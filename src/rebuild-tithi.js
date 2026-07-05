@@ -68,10 +68,17 @@ async function answerTithi(phone, user, place, intent, env) {
   const tithiFact = (!askingAboutTomorrow && m) ? `Today is ${m[1].trim()} 🙏🏾\n\n` : '';
 
   // The prompt tells Claude never to restate "Today is <tithi>" (that fact is
-  // prepended separately), but it sometimes does anyway — which reads as a
-  // duplicate line once tithiFact is prepended. Strip a leading restatement.
+  // prepended separately), but it sometimes does anyway ("Yes, today is
+  // Pancham 🙏🏾") — a duplicate once tithiFact is prepended. Strip a leading
+  // restatement of THIS tithi: optional affirmative + "today is <Name>" +
+  // trailing emoji/punctuation only (the [^\w\n]* stops at real words, so a
+  // same-line practice like "Today is X — one meal…" is never eaten).
   if (tithiFact) {
-    response = response.replace(/^\s*today is [^\n.!?]*[.!?]?\s*/i, '').trim();
+    const esc = m[1].trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    response = response.replace(
+      new RegExp(`^\\s*(?:yes|yeah|yep|yup)?[\\s,.!]*today is ${esc}[^\\w\\n]*(?:\\n+|$)`, 'i'),
+      ''
+    ).trim();
   }
 
   // On a tithi day we replace the prose "Which pachkhan are you observing?"

@@ -44,8 +44,9 @@ function isBareGreeting(text) {
   if (/^(hi|hello|hey|hola|namaste|jai jinendra)\b\s*[!.?]?$/i.test(t)) return true;
   // Greeting + bot name ("Hi Samta!", "Hello Samta")
   if (/^(hi|hello|hey|hola|namaste)\s+samta\b[!.?]*$/i.test(t)) return true;
-  // Capability questions ("what can you help with?", "Hi Samta, what can you do?")
-  if (/\b(what can you (help|do)|what do you do|how can you help|what are you( able to)? (do|help))\b/i.test(t)) return true;
+  // Capability questions ("what can you help with?", "what ELSE can you do?",
+  // "what more can you help with?", "Hi Samta, what can you do?")
+  if (/\bwhat (?:else |more )?can you (?:help|do)\b|\bwhat (?:else )?do you do\b|\bhow (?:else )?can you help\b|\bwhat are you( able to)? (?:do|help)\b/i.test(t)) return true;
   return false;
 }
 

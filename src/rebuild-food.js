@@ -367,10 +367,16 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   }
 
   // Same dedup as rebuild-tithi: on a tithi day we prepend tithiFact ("Today is
-  // <X>") to the send below. Claude sometimes restates it despite the prompt
-  // forbidding it — strip a leading restatement so it doesn't appear twice.
+  // <X>") to the send below. Claude sometimes restates it ("Yes, today is
+  // Pancham 🙏🏾") despite the prompt forbidding it — strip a leading
+  // restatement of THIS tithi so it doesn't appear twice. Trailing char class
+  // is emoji/punct only, so it can't eat a verdict or same-line content.
   if (tithiFact) {
-    cleanResponse = cleanResponse.replace(/^\s*today is [^\n.!?]*[.!?]?\s*/i, '').trim();
+    const esc = m[1].trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    cleanResponse = cleanResponse.replace(
+      new RegExp(`^\\s*(?:yes|yeah|yep|yup)?[\\s,.!]*today is ${esc}[^\\w\\n]*(?:\\n+|$)`, 'i'),
+      ''
+    ).trim();
   }
 
   // -- Strictness nudge -------------------------------------------------------

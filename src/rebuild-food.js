@@ -366,6 +366,13 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       || "Let me know what you'd like to check 🙏🏾";
   }
 
+  // Same dedup as rebuild-tithi: on a tithi day we prepend tithiFact ("Today is
+  // <X>") to the send below. Claude sometimes restates it despite the prompt
+  // forbidding it — strip a leading restatement so it doesn't appear twice.
+  if (tithiFact) {
+    cleanResponse = cleanResponse.replace(/^\s*today is [^\n.!?]*[.!?]?\s*/i, '').trim();
+  }
+
   // -- Strictness nudge -------------------------------------------------------
   // Nudge the unset user to specify their diet ONLY when this answer was
   // level-dependent — Claude signals that with the MULTILEVEL marker (a food/

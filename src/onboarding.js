@@ -37,12 +37,16 @@ Just type in your own words!`;
 // sent message; only the id reaches routing. getWelcomeMessage() is the
 // plain-text fallback if the interactive send fails.
 export function getCapabilitiesMenu() {
-  const body = `Hello 🙏🏾 I'm Samta, your Jain food helper.
+  const body = `Hello 🙏🏾 I'm Samta — your daily Jain helper. You can chat with me like a friend.
 
-📸 Send a photo of any food label — I'll check every ingredient.
-🍽 Or just ask — like *"can I eat paneer?"* or *"what can replace onion?"*
+📸 *Try this:* send a photo of any packaged food label, and I'll check every ingredient for you.
 
-Tap below for more Jain use cases 👇`;
+You can also ask:
+• What time is sunset in my city?
+• Is today a tithi?
+• Find veg restaurants near me
+
+Just type in your own words or select from below 👇`;
   const buttonLabel = 'See what else to ask';
   const rows = [
     { id: 'is today tithi',                              title: '📅 Tithi',              description: 'Is today tithi?' },

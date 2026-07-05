@@ -67,6 +67,13 @@ async function answerTithi(phone, user, place, intent, env) {
   const m = calendarData.match(/TODAY_IS_TITHI:\s*true[\s\S]*?TODAY_TITHI_NAME:\s*(.+)/i);
   const tithiFact = (!askingAboutTomorrow && m) ? `Today is ${m[1].trim()} 🙏🏾\n\n` : '';
 
+  // The prompt tells Claude never to restate "Today is <tithi>" (that fact is
+  // prepended separately), but it sometimes does anyway — which reads as a
+  // duplicate line once tithiFact is prepended. Strip a leading restatement.
+  if (tithiFact) {
+    response = response.replace(/^\s*today is [^\n.!?]*[.!?]?\s*/i, '').trim();
+  }
+
   // Tithi reminder offer: tomorrow is a tithi + before 7:30 PM → offer 8:30 PM tonight
   const tithiOffer = computeTithiReminderOffer({ calendarEvents, timezone: place.timezone });
   if (tithiOffer) tithiOffer.city = user.city || place.name || '';

@@ -431,7 +431,12 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     messageType === 'image' && isVerdict && !setPendingThisTurn,
     env.BOT_WA_LINK
   );
-  await sendMessage(phone, tithiFact + cleanResponse + footer, env);
+  // Prepend the "Today is <tithi>" reminder ONLY to actual food verdicts —
+  // that's where knowing it's a fast day matters. Bolting it onto chit-chat,
+  // "what can you do", or "send a clearer photo" replies (which fall through to
+  // this catch-all) is just noise. Same isVerdict gate the footer already uses.
+  const tithiPrefix = isVerdict ? tithiFact : '';
+  await sendMessage(phone, tithiPrefix + cleanResponse + footer, env);
 
   // The nudge is a SEPARATE, short message — never appended to the verdict.
   // WhatsApp caps interactive message bodies at 1024 chars, and label-scan

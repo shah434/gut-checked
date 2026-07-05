@@ -74,6 +74,13 @@ async function answerTithi(phone, user, place, intent, env) {
     response = response.replace(/^\s*today is [^\n.!?]*[.!?]?\s*/i, '').trim();
   }
 
+  // On a tithi day we replace the prose "Which pachkhan are you observing?"
+  // nudge (which the prompt tells Claude to add) with a tappable button below —
+  // strip the trailing prose question so we don't show both.
+  if (todayIsTithi) {
+    response = response.replace(/\s*Which pachkhan\b[\s\S]*$/i, '').trim();
+  }
+
   // Tithi reminder offer: tomorrow is a tithi + before 7:30 PM → offer 8:30 PM tonight
   const tithiOffer = computeTithiReminderOffer({ calendarEvents, timezone: place.timezone });
   if (tithiOffer) tithiOffer.city = user.city || place.name || '';
@@ -100,6 +107,12 @@ async function answerTithi(phone, user, place, intent, env) {
     : tithiFact + response;
 
   await sendMessage(phone, tithiFact + response, env);
+  // Tithi day → offer exact fasting guidance as a tappable button (replaces the
+  // old prose "which pachkhan?" question). The id is a phrase that routes to the
+  // pachkhan/fast menu exactly as a typed "give me pachkhan" would.
+  if (todayIsTithi) {
+    await sendButtons(phone, 'Observing a fast today?', [{ id: 'Can you give me pachkhan?', title: 'Get pachkhan' }], env);
+  }
   if (tithiOffer) {
     const ob = offerButton(tithiOffer);
     await sendButtons(phone, ob.body, ob.buttons, env);

@@ -39,14 +39,14 @@ Just type in your own words!`;
 export function getCapabilitiesMenu() {
   const body = `Hello 🙏🏾 I'm Samta — your daily Jain helper. You can chat with me like a friend.
 
-📸 *Try this:* send a photo of any packaged food label, and I'll check every ingredient for you.
+📸 Try this: send a photo of any food label and I'll check every ingredient.
 
-You can also ask:
-• What time is sunset in my city?
-• Is today a tithi?
-• Find veg restaurants near me
+You can also ask me to:
+• Swap ingredients — onion, garlic, gelatin & more
+• Check medicines — if they are vegetarian
+• Check tithi, sunset & pachkhan times
 
-Just type in your own words or select from below 👇`;
+Just type what you need or tap below 👇`;
   const buttonLabel = 'See what else to ask';
   const rows = [
     { id: 'is today tithi',                              title: '📅 Tithi',              description: 'Is today tithi?' },

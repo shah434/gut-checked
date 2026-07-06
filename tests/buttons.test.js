@@ -108,7 +108,7 @@ describe('getCapabilitiesMenu — shape + every row id still routes to its journ
 
   it('body teaches the label-scan magic moment and free-text entry', () => {
     expect(body.toLowerCase()).toContain('photo');
-    expect(body.toLowerCase()).toContain('your own words');
+    expect(body.toLowerCase()).toContain('type what you need');
   });
 });
 

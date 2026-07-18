@@ -1,4 +1,4 @@
-name = "greenbite"
+name = "asksamta-ingredient"
 main = "worker.js"
 compatibility_date = "2024-01-01"
 
@@ -33,7 +33,7 @@ BOT_WA_LINK = "www.isitjain.us"
 
 [[env.staging.kv_namespaces]]
 binding = "KV"
-id = "b7ce005ab1b848bf99d7430dc91a7111"
+id = "1f519bd8cf974aa9bbb1075b1a4d5402"
 
 [env.staging.triggers]
 crons = []

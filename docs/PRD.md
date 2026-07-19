@@ -301,6 +301,82 @@ documented in `scripts/` against staging data, return sane results.
 
 ---
 
+### F8 — Model routing (Haiku for extraction, Sonnet for judgment)
+
+**Principle:** Haiku handles extraction and classification against a closed
+set; Sonnet handles judgment where the answer isn't enumerable. The
+watchlist makes this possible: once a tag is known, the verdict is
+deterministic code — the model's job shrinks to reading the label, tagging
+dictionary misses, and (sometimes) prose. `route-fallback.js` is the
+existing proof of the pattern.
+
+- **P1-80** `callClaude` gains a per-call `model` parameter. Model choice is
+  declared per call-site, never per user.
+
+| Call site | Model |
+|---|---|
+| routeFallback re-router | Haiku (already) |
+| Image → ingredient-list extraction (OCR-to-JSON) | Haiku |
+| Product-front identification (`PRODUCT:` line) | Haiku |
+| Unknown-ingredient tagging (dictionary miss → closed tag set) | Haiku |
+| Restriction-hint extraction fallback (Hinglish, if regex insufficient) | Haiku |
+| Free-text capture parsing (reply → offered options) | Haiku |
+| "why" explanations (grounded in provided watchlist rule text) | Haiku |
+| Digest generation (Phase 2, cron bulk) | Haiku |
+| Verdict on profiled user, all tags known | no model — `renderVerdict()` code |
+| Nuanced food/fasting/substitution/medicine questions | Sonnet |
+| Branch-B verdict from messy web snippets | Sonnet |
+| Complex fasts (beyond menu) | Sonnet |
+
+**Risk analysis & mitigations (binding requirements):**
+
+- **P1-81 Missed allergen via weaker extraction** (the one unacceptable
+  failure). The extraction call must return a legibility/confidence signal
+  per BUSINESS_PLAN's allergy stance. Low legibility → "resend a clearer
+  photo", NEVER a best-effort ingredient list. Allergy-tier tag detection
+  runs in code against the dictionary post-extraction, so model choice can
+  only affect read quality — and low read quality aborts, it never degrades.
+- **P1-82 Confident wrong verdicts on dictionary misses.** A tag assigned
+  by Haiku (not the dictionary) may only ever produce ❓/disclosure lines —
+  never ✅ or ❌. Every model-assigned tag is logged to the conflict/review
+  queue (§6.1); it enters the dictionary only via content-team review.
+- **P1-83 Silent quality drift / no ground truth.** Before any site swaps
+  to Haiku: a golden set of ≥50 real label photos (incl. blurry, Hinglish
+  packaging, Indian sweets boxes) with hand-verified ingredient lists lives
+  in the repo; extraction accuracy is measured per model. Swap gate:
+  Haiku ≥ Sonnet−2% exact-tag recall on the golden set, and 100% parity on
+  allergy-tier tags. Re-run on every model version bump.
+- **P1-84 Latency regression on the two-call path** (Haiku extract →
+  Sonnet prose when ambiguity remains). Accepted for the minority path;
+  guard: the code-render path (no second call) must cover ≥70% of
+  profiled-user scans on staging, else the split is renegotiated.
+- **P1-85 Tone/anatomy divergence between code-rendered and
+  Sonnet-rendered verdicts.** `renderVerdict()` owns the §4.5 anatomy for
+  BOTH paths — Sonnet output is slotted into the template (explanation
+  body only), never free-form.
+- **P1-86 Multilingual quality.** Gujarati/Hindi/complex Hinglish replies
+  route to Sonnet until the golden set proves Haiku parity per language;
+  the language-detection signal already exists (`users.language`).
+- **P1-87 Failure discipline.** Every Haiku site inherits the null-sentinel
+  rule unchanged: null → defined fallback (Sonnet retry, re-ask, or
+  CLAUDE_UNAVAILABLE) — never a degraded guess.
+- **P1-88 Rollout sequencing.** Swap order: (1) product-front
+  identification, (2) OCR extraction, (3) unknown-ingredient tagging,
+  (4) hint/reply parsing — each gated on golden-set eval + one week of
+  staging conflict-log review. Never swap more than one site per deploy.
+
+**Expected effect:** ~50–65% Claude spend reduction at the 1,000-MAU cost
+model (70–80% of tokens are extraction + routine verdicts), faster image
+scans, and a higher effective daily spend-cap ceiling. Cost is the reason;
+the gates above are the price of it.
+
+**Acceptance:** golden-set eval script in `scripts/` runs against both
+models and prints per-tag recall incl. allergy-tier parity; a
+dictionary-miss tag renders as ❓ (unit test); `callClaude` model param
+defaults to current behavior so unswapped sites are byte-identical.
+
+---
+
 ## 4. Phase 1 rollout
 
 1. F0 refactors land first as their own PRs (behavior-frozen, tests green).
@@ -342,6 +418,9 @@ documented in `scripts/` against staging data, return sane results.
    scan latency complaints appear.
 4. **wa.me keyword scheme for `acquired_via`** — finalize slug format with
    the first org partner before printing any QR posters.
+5. **Golden-set sourcing (P1-83)** — who photographs/verifies the ≥50
+   labels, and are real user-submitted images usable for it under the
+   privacy posture (scan images are not currently retained)?
 
 ---
 

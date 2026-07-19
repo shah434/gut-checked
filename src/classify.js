@@ -70,7 +70,7 @@ const RE_ENGLISH_FAST = /\b(fast|fasting|paryushana|paryushan|ekadashi|nirjala|j
 const RE_GREETING = /^(hi|hello|hey|hiya|yo|namaste|namaskar|jai jinendra|jai swaminarayan|hola|good (morning|afternoon|evening))\b[\s!.?]*$/i;
 const RE_ACCOUNT  = /\b(delete me|delete my account|delete my data|remove my data|remove me|unsubscribe|stop using|forget me|opt out|wipe my)\b/i;
 const RE_CITY_STATEMENT = /^(?:my (?:city|location|place) is|i live in|i'?m (?:from|in)|set (?:my )?(?:city|location) to|change my (?:city|location) to|update my (?:city|location) to)\s+(\d{5}|[a-zA-Z][a-zA-Z0-9\s,]+?)[?.!]*$/i;
-// Level word alternation is sourced from strictness.js so the 5 levels +
+// Level word alternation is sourced from strictness.js so the 3 levels +
 // synonyms ("very strict", "flex", "relaxed", "monk") all route correctly.
 const RE_STRICTNESS_UPDATE = new RegExp(
   `\\b(?:make (?:me|it)|set (?:me|it|my (?:strict\\w*|level|setting\\w*|preference\\w*|diet\\w*)) to|i'?m|i am|changed? (?:my (?:strict\\w*|level|setting\\w*|diet\\w*) |it )?to|switch (?:me )?to|update (?:my (?:strict\\w*|level|setting\\w*|diet\\w*) )?to)\\s+(${LEVEL_WORD_PATTERN})\\b`,

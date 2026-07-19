@@ -1,0 +1,370 @@
+# PRD — Samta Ingredient-Intelligence Pivot
+
+> Companion docs: `BUSINESS_PLAN.md` (why / market), `ARCHITECTURE_AUDIT.md`
+> (current code state). This doc is the build spec: requirements carry IDs
+> (`P1-x` = Phase 1), each feature ends in testable acceptance criteria.
+> Interaction rules in BUSINESS_PLAN §4.5 are requirements here, not guidance.
+
+---
+
+## 1. Summary & goals
+
+Samta pivots from a Jain-only religious assistant to an ingredient-safety
+checker for Indian-diaspora adults (20s–40s) on WhatsApp. Vegetarian is the
+default lens; religious overlays (Jain, halal, NONG, Swaminarayan, satvik),
+allergies, and lifestyle flags layer on top. The product works with zero
+onboarding (disclosure mode) and progressively learns each user's
+restrictions from how they ask and what they confirm (verdict mode).
+
+**Phase 1 goals (this PRD's build scope):**
+
+1. Any new user gets a useful answer on their **first** message with zero
+   profile questions asked first.
+2. The product learns restrictions from question phrasing and flag
+   confirmations, and converts them into a confirmed profile via picklist —
+   never by silent inference.
+3. Existing Jain users keep every feature they have today, unchanged.
+4. Every scan, ask, and confirmation is logged well enough to tune
+   thresholds in Phase 2 from real data.
+
+**Non-goals for Phase 1:** WhatsApp Flows, profile sharing, digest,
+nutrition-panel engine (diabetes/PCOS/pregnancy), household profiles,
+annotated image verdicts, voice notes, barcode *database* integration beyond
+OpenFoodFacts lookup, monetization. (Phases 2–3, §8.)
+
+**North-star metric:** weekly returning scanners.
+**Guardrail:** soft-ask decline rate (rising = nagging).
+
+---
+
+## 2. Users
+
+See BUSINESS_PLAN §2 for full ICPs. Phase 1 serves:
+
+- **Default vegetarian** (largest; veg verdict is line 1 of every scan)
+- **Observant traditional** (Jain/Swaminarayan/NONG/satvik — existing base;
+  full feature retention required)
+- **Halal-conscious**
+- **Lactose-intolerant** (often undiagnosed)
+- **Allergy parent** (peanut/tree-nut/sesame/soy — zero-false-negative tier)
+
+---
+
+## 3. Phase 1 feature specs
+
+### F0 — Engineering prerequisites (no user-visible change)
+
+- **P1-01** Extract keyword early-exits from `worker.js` into
+  `src/commands.js` (delete flow, reminders keywords, help/greeting,
+  details). `worker.js` returns to dispatch-only. No behavior change;
+  existing tests pass unmodified.
+- **P1-02** Generalize `src/strictness.js` into:
+  - `src/watchlist.js` — ingredient-tag dictionary, category trigger sets,
+    per-profile variance points, picklist cluster→rows table. Content-team
+    owned (same model as `prompts.js`).
+  - `src/profiles.js` — profile templates and
+    `effectiveRestrictions(user) = expand(profile, strictness) ± overrides`.
+  - `strictness.js` remains as the Jain template's internals; its exports
+    are re-routed through `profiles.js`. Existing strictness tests keep
+    passing (they are the refactor's safety net).
+- **P1-03** Migration `005_profiles.sql` (both Supabase projects — prod AND
+  staging):
+  ```
+  users + base_diet            text  default 'vegetarian'
+        + religious_overlay    text  default null   -- jain|satvik|halal|swaminarayan|nong
+        + overlay_strictness   text  default null
+        + restricted_ingredients jsonb default '[]'
+        + ingredient_overrides jsonb default '[]'
+        + declined_asks        jsonb default '[]'
+        + confirmed_profiles   jsonb default '[]'
+        + acquired_via         text  default 'organic'
+  ```
+  Backfill: existing `community='jain'` → `religious_overlay='jain'`,
+  `overlay_strictness=strictness`, `base_diet='vegetarian'`. `community`
+  column is kept (read-compat) until Phase 2 removes it.
+- **P1-04** Migration `006_scan_history.sql`: table per BUSINESS_PLAN §5
+  (id, phone, scanned_at, input_kind, product_name, upc, flagged_tags,
+  verdict, profile_snapshot). 12-month retention; wiped by `deleteUser`.
+
+**Acceptance:** all 257 existing tests pass after P1-01/02; a Jain user's
+verdict for a gated ingredient (e.g. potato at moderate) is byte-identical
+before and after the refactor on staging.
+
+---
+
+### F1 — Watchlist + Tier-1 flag lists
+
+The tag dictionary and category definitions that every other feature reads.
+
+- **P1-10** Tags implement BUSINESS_PLAN §3 Tier-1 lists: vegetarian-base,
+  eggless, vegan, Jain, NONG, halal, dairy/lactose, gluten, peanut,
+  tree-nut, sesame, soy, gelatin, alcohol-derived. Indian label vocabulary
+  included (maida/sooji/atta, kaju/badam/pista, khoya/malai/ghee, til,
+  compounded hing).
+- **P1-11** Each tag carries: `id`, `aliases[]`, `category[]`,
+  `tier: 'allergy' | 'religious' | 'lifestyle'`, `veg_status`
+  (animal-derived / possibly-animal / plant).
+- **P1-12** Each category carries: `triggers[]` (tags), `min_confirmed`,
+  picklist rows for the cluster→rows table, variance points (Jain per
+  BUSINESS_PLAN §4.5).
+- **P1-13** Allergy-tier categories: "may contain" / shared-facility text is
+  a distinct tag (`cross_contamination:<allergen>`) that always surfaces as
+  ⚠️ and is never suppressed by any profile or override.
+
+**Acceptance:** unit tests — every alias resolves to its tag; every category
+trigger references an existing tag; no tag is orphaned (belongs to ≥1
+category); compounded-hing carries both `gluten` and its hing identity.
+
+---
+
+### F2 — Verdict engine: structured tagging + renderer
+
+- **P1-20** The existing single Claude call in `rebuild-food.js` returns,
+  alongside prose, a structured block:
+  `INGREDIENTS_JSON: [{name, tag|null, confidence}]` parsed by a tolerant
+  parser (malformed JSON → prose-only fallback, never a dropped reply).
+  Tagging authority: watchlist dictionary first; Claude's judgment only for
+  ingredients not in the dictionary.
+- **P1-21** New `renderVerdict()` in `src/verdict.js` (grows out of
+  `verdictFooter`) owns the §4.5 message anatomy:
+  - Line 1: symbol + verdict + deciding ingredient. Symbols exactly
+    ✅ ❌ ⚠️ ❓ — no decorative emoji.
+  - "checked against:" receipt line on every verdict, listing the active
+    effective profile (or "no diet set — showing everything notable").
+  - Footer rotates at most ONE contextual hint.
+- **P1-22** Disclosure mode (no confirmed profile): report notable
+  ingredients in first-scan order — **veg status first, then gluten →
+  peanut → onion/garlic → egg → dairy**. No SAFE/NOT-SAFE claim beyond the
+  veg call.
+- **P1-23** Verdict mode (confirmed profile / any restrictions): worst-case
+  across all effective restrictions; ❌ names the specific ingredient AND
+  which restriction it violates.
+- **P1-24** ❓ UNCERTAIN always names its reason + one next action.
+- **P1-25** "why" reply within 24h of a verdict returns the explanation:
+  ingredient → rule → source (uses existing history mechanism).
+- **P1-26** Every scan writes one `scan_history` row (deferred, mirrors the
+  existing history write; never blocks the reply).
+- **P1-27** Image-scan reaction changes 👍 → 🔍 while processing.
+- **P1-28** Transcript-ends-on-strength (§4.5): no exchange terminates on a
+  question, error, or housekeeping message; asks are appended after the
+  verdict, never sent instead of it.
+
+**Acceptance:** label photo with gelatin+MSG to a fresh user → line 1 is the
+veg call naming gelatin; receipt line says no diet set; exactly one message;
+`scan_history` row exists with both tags. Same photo to a confirmed-vegan
+user → ❌ naming gelatin and Vegan. Malformed INGREDIENTS_JSON from Claude →
+user still receives the prose verdict (fallback path test with mocked fetch).
+
+---
+
+### F3 — Signal capture: hints, soft-asks, ask queue
+
+- **P1-30** `classify()` additionally returns
+  `params.restriction_hints: [{tag|category, source_phrase}]` from question
+  phrasing ("is this vegan?", "does this have gelatin?", "isme pyaz hai?").
+  Hinglish patterns for Tier-1 categories are explicit test cases, not
+  assumed wins.
+- **P1-31** New `src/ask-queue.js` — the ONE interrogation budget:
+  - Max one ask per session (session = 24h WhatsApp window).
+  - Priority: allergy-tier confirm > generalization/picklist > everything.
+  - An ask is only eligible when its answer would change the current
+    verdict (BUSINESS_PLAN §4.5).
+  - Batched asks count as one. Declines write `declined_asks` with a 60-day
+    re-ask cooldown per tag.
+- **P1-32** Capture ladder (all responses also honored as typed text — the
+  conversational floor):
+  - 1 flag → 3-button ask `[Yes] [No] [Just this once]`. "Just this once"
+    answers the verdict without writing a restriction.
+  - 2 flags → two parallel fire-and-forget button messages; no reply in 24h
+    = soft decline (no `declined_asks` write, no cooldown).
+  - 3+ flags → Phase 1 fallback: numbered multi-select text ask ("reply
+    with numbers, e.g. 1 3"); the mini-Flow replaces this in Phase 2.
+  - Allergy-tier flags always get a dedicated solo ask.
+- **P1-33** Reaction-as-input: `reaction` leaves `SILENT_DROP_TYPES`;
+  a 👍 on a message that carried a reaction-hint ask (correlated via KV
+  `askmsg:<message_id>`, 24h TTL) confirms it. All other reactions are
+  dropped as today.
+- **P1-34** Confirms write `restricted_ingredients` with provenance
+  `{tag, source, confirmed_at, last_reinforced}` per BUSINESS_PLAN §5.
+- **P1-35** Free-text declarations/corrections work at any time: "flag
+  gelatin for me", "but I eat eggs" → profile edit + (if correcting a
+  verdict) corrected verdict re-issued.
+
+**Acceptance:** user asks "is this vegan?" twice on separate days → second
+answer's ask slot offers "Set you as Vegan? [Yes/No]" with no picklist.
+Scan with 4 lifestyle flags + 1 peanut flag → peanut solo ask this session,
+lifestyle batch waits for a later session. Decline gelatin → gelatin ask
+does not re-fire within 60 days (unit-test the queue). Two asks never fire
+in one session (queue test).
+
+---
+
+### F4 — Profile inference: picklist engine
+
+Simple lookup-table version (BUSINESS_PLAN iteration decision — no scoring
+engine in Phase 1; every picklist shown/chosen event is the training data
+that decides whether a scoring engine is ever needed).
+
+- **P1-40** Trigger: a category's `min_confirmed` distinct trigger-tag
+  confirmations across ≥2 separate occasions → queue a profile ask.
+- **P1-41** The ask is a list message whose rows come from the cluster→rows
+  table (max 4 rows incl. "None — just those ingredients"). Row order =
+  discrimination logic (dairy-also-flagged reorders Vegan above Vegetarian).
+- **P1-42** Explicit category hints skip flag accumulation: a category named
+  twice in question phrasing triggers the direct Yes/No ask.
+- **P1-43** Selecting a profile: writes `confirmed_profiles` /
+  `base_diet` / `religious_overlay` as appropriate; sends the §4.5
+  mode-change announcement (once); retires all pending ingredient asks the
+  profile now covers. "None" writes `declined_asks` for every listed tag.
+- **P1-44** Choosing Jain/NONG/satvik/swaminarayan/halal from the picklist
+  also asks the overlay's strictness question via the existing
+  strictness-buttons mechanism where applicable.
+- **P1-45** Inferred-but-unconfirmed evidence may ADD caution lines; it may
+  never relax, suppress, or auto-verdict. Only confirmed profiles change
+  verdict mode.
+- **P1-46** Variance-point capture (contextual): when a verdict hinges on a
+  variance-point tag for the user's confirmed overlay, the ask slot offers
+  the two-button override ask ("contains potato — for you? [Avoid] [Fine]")
+  → writes `ingredient_overrides`. Override beats template; survives
+  strictness changes; shows in the receipt line
+  ("Jain (strict) · your rules: potato ok").
+
+**Acceptance:** confirm wheat flag on two separate days → gluten Yes/No ask
+fires; accept → announcement sent, next wheat product is ❌ with receipt
+"Gluten-free". Confirm gelatin + milk-solids on separate days → picklist
+with Vegan ranked above Vegetarian; choose Vegetarian → dairy products stay
+✅, gelatin products ❌. Jain-strict user taps [Fine] on potato → next
+potato product ✅ with "your rules: potato ok" in receipt; strictness change
+to flexible does not erase the override.
+
+---
+
+### F5 — Commands & discoverability
+
+- **P1-50** `menu` — list message (≤10 rows, single-select: Scan a label ·
+  My profile · Set my diet · Restaurants · Fasting/pachkhan* · Tithi* ·
+  Sunset* · Reminders · Help). *-rows shown only to religious-overlay users.
+- **P1-51** `my profile` — prints base diet, overlay+strictness, template
+  restrictions vs. personal customizations (template and deltas listed
+  separately), and how each was set. Ends with edit instructions.
+- **P1-52** Conversational edits: "remove gluten", "I'm not vegan anymore",
+  "stop flagging MSG" → confirmation line, provenance updated. No Flow
+  needed in Phase 1.
+- **P1-53** Rotating footer hint (one max) teaches `menu`, `my profile`,
+  "why" contextually. New-user welcome shrinks to the §4.5 first-run
+  message (current capabilities-list welcome retires for non-Jain entry).
+- **P1-54** `acquired_via` stamped at `createUser` (default `organic`;
+  campaign/org slugs come from wa.me link keyword when present).
+
+**Acceptance:** `menu` from a no-overlay user shows no tithi/pachkhan rows;
+same command from a Jain user shows them. "stop flagging MSG" removes the
+restriction and confirms in one message. New user's row carries
+`acquired_via`.
+
+---
+
+### F6 — Journey gating
+
+- **P1-60** `tithi`, `pachkhan`/fasting, `sunset` (navkarsi paths),
+  `restaurant` (strictness-aware paths) claim only when
+  `religious_overlay` warrants them (jain/swaminarayan/satvik as
+  applicable; plain sunset/sunrise time queries remain available to all).
+- **P1-61** Existing Jain users (backfilled overlay per P1-03) experience
+  zero feature loss — every current journey, menu, reminder, and verdict
+  behavior is preserved. This is a release gate, not a nice-to-have.
+- **P1-62** classify journeys + `ALLOWED_JOURNEYS` + CLAUDE.md stay in sync
+  (add `profile_pick`, `restriction_confirm` needs to `pending.js`).
+
+**Acceptance:** staging regression pass with a backfilled Jain user across:
+label scan, food question, fasting menu, tithi, sunset+reminder, restaurant,
+delete flow — all unchanged. A fresh vegetarian-default user asking
+"pachkhan" gets a graceful "that's part of Jain practice — set Jain as your
+tradition?" (an ask-queue item), not a hard feature wall.
+
+---
+
+### F7 — Metrics & analytics
+
+- **P1-70** `events` rows gain: `base_diet`, `overlay`, `verdict`,
+  `flagged_tags`, `ask_type`, `ask_outcome`, `acquired_via`, `input_kind`
+  (nullable; only populated where relevant).
+- **P1-71** Every ask shown/answered/expired is an event (the ask-funnel
+  from BUSINESS_PLAN §7 metrics spec).
+- **P1-72** Every picklist shown + row chosen is an event (training data for
+  a possible Phase-2 scoring engine).
+- **P1-73** No raw phone numbers anywhere (existing `hashPhone` rule);
+  `scan_history` is keyed by phone (it's user data, not analytics) and dies
+  with `deleteUser`.
+
+**Acceptance:** one WAU query and one ask-funnel query, written and
+documented in `scripts/` against staging data, return sane results.
+
+---
+
+## 4. Phase 1 rollout
+
+1. F0 refactors land first as their own PRs (behavior-frozen, tests green).
+2. Migrations run in BOTH Supabase SQL editors (staging first).
+3. Features F1→F7 behind a `PIVOT_MODE` env var on staging; the staging
+   WhatsApp number runs pivot mode for ≥1 week of live self-testing
+   (there is no local dev server — live staging IS the test environment).
+4. Jain regression gate (P1-61) signed off manually before prod deploy.
+5. Prod deploy from `main` only; `isitjain.us` link/brand generalization is
+   a separate marketing-track item, not blocking.
+
+---
+
+## 5. Success criteria (90 days post-launch)
+
+| Metric | Target |
+|---|---|
+| Weekly returning scanners | growing week-over-week; baseline set in month 1 |
+| First-scan → second-scan conversion | ≥ 40% |
+| Soft-ask accept rate | ≥ 50% (below → asks fire too early) |
+| Picklist accept rate (any row except None) | ≥ 70% |
+| Time-to-confirmed-profile, median | ≤ 14 days from first message |
+| Jain-user retention through migration | no measurable drop |
+| ❓ verdict rate | < 15% of scans (higher → watchlist gaps; check per-category) |
+
+---
+
+## 6. Open questions (decide before the relevant build starts)
+
+1. **Claude tagging vs. dictionary conflicts** — when Claude tags an
+   ingredient the dictionary knows differently, dictionary wins; but log the
+   conflict. Who reviews that log, how often? (Content-team process, not
+   code.)
+2. **`PIVOT_MODE` sunset** — flag removed after prod stabilizes, or kept as
+   a kill switch through Phase 2?
+3. **OpenFoodFacts barcode lookup** — in Phase 1 as a cheap fast-path
+   (text UPC → cached ingredients) or deferred entirely to Phase 2 with the
+   community cache? Currently assumed Phase 2; cheap to pull forward if
+   scan latency complaints appear.
+4. **wa.me keyword scheme for `acquired_via`** — finalize slug format with
+   the first org partner before printing any QR posters.
+
+---
+
+## 7. Out of scope for Phase 1 (explicit)
+
+WhatsApp Flows (all of them — customize, fine-tune, 3+-flag mini-Flow);
+profile sharing / delegates; weekly digest; clean-label watchlist (MSG etc.
+— the *stance* is decided, the category ships Phase 2); skincare
+repositioning; vrat seasonal mode; safe-products list; nutrition-panel
+engine; household profiles; menu-photo scanning; annotated image verdicts;
+voice notes; group-chat presence; monetization; India-market entry.
+
+## 8. Phase 2–3 pointers (specs to be written when scheduled)
+
+- **Phase 2:** mini-Flow for 3+ flags and fine-tune variance Flow (both
+  `flow_action_payload`-prefilled, no data-exchange endpoint); customize
+  Flow; profile sharing (`profile_links`, two-sided consent, delegates
+  read-only, "for <name>" sticky switch); digest (opt-in, approved
+  template, skip weeks <3 scans); clean-label + skincare + vrat categories;
+  safe list; barcode community cache; temple/mosque/parent-group
+  distribution kits.
+- **Phase 3:** nutrition-panel engine with per-response medical disclaimer
+  (diabetes/PCOS/pregnancy); household profiles ("checking for Priya" —
+  reuses delegate active-profile resolution); menu-photo scanning;
+  annotated image verdict cards; voice-note transcription; Hinglish/Gujarati
+  response polish as a marketed feature.

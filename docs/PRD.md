@@ -145,6 +145,27 @@ category); compounded-hing carries both `gluten` and its hing identity.
 - **P1-26** Every scan writes one `scan_history` row (deferred, mirrors the
   existing history write; never blocks the reply).
 - **P1-27** Image-scan reaction changes 👍 → 🔍 while processing.
+- **P1-29a Prepared-food photos** (third image branch): a photo that is
+  cooked/plated food, not a package → honest best-effort: identify the
+  dish, list its TYPICAL notable ingredients, always ❓-tier ("ask the
+  cook"), never ✅/❌. This is a common case for the target user, not an
+  edge case.
+- **P1-29b Allergy self-check line**: any verdict involving an allergy-tier
+  tag — INCLUDING ✅ — carries "For allergies, always double-check the
+  printed label yourself." Same non-negotiable status as the medicine
+  disclaimer.
+- **P1-29c Typed brand-name grounding**: a text food question naming a
+  likely branded product routes through the same search grounding as
+  Branch B before Claude answers — typed questions must not be less
+  grounded than photographed ones.
+- **P1-29d "Is this healthy?" deflection** (scripted, until Phase 3):
+  deliver the disclosure (notable ingredients) + "I check ingredients, not
+  nutrition — that's coming soon." Never improvised by the model.
+- **P1-29e Verdict consistency cache**: same product identity + same
+  effective profile → same verdict (KV, keyed on product/UPC +
+  profile-hash). Re-scanning a product must not produce a different
+  answer — this is a trust requirement, which pulls the product-cache
+  fast-path from Phase 2 into Phase 1.
 - **P1-28** Transcript-ends-on-strength (§4.5): no exchange terminates on a
   question, error, or housekeeping message; asks are appended after the
   verdict, never sent instead of it.
@@ -173,8 +194,11 @@ user still receives the prose verdict (fallback path test with mocked fetch).
     re-ask cooldown per tag.
 - **P1-32** Capture ladder (all responses also honored as typed text — the
   conversational floor):
-  - 1 flag → 3-button ask `[Yes] [No] [Just this once]`. "Just this once"
-    answers the verdict without writing a restriction.
+  - 1 flag → 3-button ask. Button labels are ALWAYS verbs restating the
+    action — `[Avoid it always] [It's fine for me] [Just this once]` —
+    never Yes/No, which low-attention users answer against the wrong
+    implied question ("yes it has gelatin"). "Just this once" answers the
+    verdict without writing a restriction.
   - 2 flags → two parallel fire-and-forget button messages; no reply in 24h
     = soft decline (no `declined_asks` write, no cooldown).
   - 3+ flags → Phase 1 fallback: numbered multi-select text ask ("reply
@@ -241,6 +265,12 @@ to flexible does not erase the override.
 
 ### F5 — Commands & discoverability
 
+- **P1-49** Script parity: command keywords (`menu`, `my profile`, cancel,
+  help) accept Hindi/Gujarati equivalents (transliterated + native script);
+  all asks are button/list-based so replies stay script-independent. Voice
+  notes get a dedicated graceful decline ("I can't listen yet — type or
+  send a photo 🙏🏾"), not the generic unsupported-media message; voice
+  transcription is a Phase 2 candidate, not Phase 3.
 - **P1-50** `menu` — list message (≤10 rows, single-select: Scan a label ·
   My profile · Set my diet · Restaurants · Fasting/pachkhan* · Tithi* ·
   Sunset* · Reminders · Help). *-rows shown only to religious-overlay users.

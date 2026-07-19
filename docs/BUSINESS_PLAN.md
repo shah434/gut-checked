@@ -707,6 +707,9 @@ selling scan data — instant trust death for this exact audience.
 | Delegate scans against the wrong profile | Never silently guess whose restrictions apply: delegates with their own profile must name the switch ("for Anish"); delegate confirmations never mutate the owner's profile |
 | Profile sharing leaks sensitive dietary/health data | Two-sided consent (owner initiates, delegate confirms), either side revokes, WhatsApp-native links only — no public URLs |
 | Scan history is behavioral dietary data | Rolling retention window (12 mo), wiped by delete-me, never sold or shared; digest strictly opt-in |
+| **Platform dependence on Meta/WhatsApp** (number ban, template rejections, policy/pricing changes — existential) | Never let growth tactics look like spam to Meta's classifiers (no unsolicited sends, digest opt-in); keep the web presence alive as a re-acquisition channel; profile-export capability so users are portable; monitor quality rating in Meta Business Manager |
+| Inconsistent repeat verdicts destroy trust ("scanned it twice, got two answers") | Verdict consistency cache: same product + same profile → same verdict (PRD P1-29e, Phase 1) |
+| Allergy ✅ treated as absolute by users | Mandatory self-check line on every allergy-tier verdict incl. ✅ (PRD P1-29b) |
 | Wrong inferred profile | Never activates without explicit confirmation; "show/edit my restrictions" is a launch requirement, not a nice-to-have |
 | WhatsApp Flow client support | Text-numbered fallback path required (list-message fallback bug is the precedent); §4.5 conversational floor guarantees every capture works via typed text |
 | Cumulative ask fatigue across features | One global ask budget (§4.5): max one question per session, priority-queued, batches count as one ask |

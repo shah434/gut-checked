@@ -132,10 +132,11 @@ category); compounded-hing carries both `gluten` and its hing identity.
   - "checked against:" receipt line on every verdict, listing the active
     effective profile (or "no diet set — showing everything notable").
   - Footer rotates at most ONE contextual hint.
-- **P1-22** Disclosure mode (no confirmed profile): report notable
-  ingredients in first-scan order — **veg status first, then gluten →
-  peanut → onion/garlic → egg → dairy**. No SAFE/NOT-SAFE claim beyond the
-  veg call.
+- **P1-22** Disclosure mode (first scan, and thereafter only for users who
+  skipped the diet ask): report notable ingredients in first-scan order —
+  **veg status first, then gluten → peanut → onion/garlic → egg → dairy**.
+  No SAFE/NOT-SAFE claim beyond the veg call. With the P1-39 post-scan
+  diet ask, most users leave disclosure mode within their first session.
 - **P1-23** Verdict mode (confirmed profile / any restrictions): worst-case
   across all effective restrictions; ❌ names the specific ingredient AND
   which restriction it violates.
@@ -229,8 +230,33 @@ Simple lookup-table version (BUSINESS_PLAN iteration decision — no scoring
 engine in Phase 1; every picklist shown/chosen event is the training data
 that decides whether a scoring engine is ever needed).
 
-- **P1-40** Trigger: a category's `min_confirmed` distinct trigger-tag
-  confirmations across ≥2 separate occasions → queue a profile ask.
+- **P1-39 Post-first-scan diet ask (the primary profiling path).**
+  Immediately after the FIRST successful verdict is delivered (and only
+  then — never before value), spend the session's one ask on the diet
+  picklist: "Want me to check everything against your diet automatically?
+  What do you follow?" — list message rows: Vegetarian · Eggetarian ·
+  Vegan · Jain · No onion-garlic · Halal · Swaminarayan · Non-vegetarian ·
+  Skip for now. Rules:
+  - Highest ask-queue priority; fires once per user, ever.
+  - Picking a religious overlay chains its strictness question (existing
+    buttons mechanism).
+  - **Every pick is a template, not a cage** — the confirmation message
+    explicitly teaches customization in the same breath: "Set as Jain
+    (Strict). If your family's practice differs — like eating potatoes —
+    just tell me and I'll remember." Variance-point asks (P1-46),
+    conversational edits (P1-52), and overrides all apply to picked diets
+    exactly as to inferred ones; the receipt line shows the deltas.
+  - "Skip for now" → the progressive path below, with no proactive re-ask
+    (the picklist stays reachable via `menu` → Set my diet; inference
+    triggers P1-40+ may still surface a filtered ask later).
+  - Rationale (decision record): diet is identity, not a discovered
+    preference — one tap after proven value beats six days of inference
+    for the base diet. The progressive engine's job narrows to what an
+    upfront question can't capture: layered restrictions (allergies,
+    lactose, household flags) and per-family nuance.
+- **P1-40** Trigger (skippers + layered restrictions): a category's
+  `min_confirmed` distinct trigger-tag confirmations across ≥2 separate
+  occasions → queue a profile ask.
 - **P1-41** The ask is a list message whose rows come from the cluster→rows
   table (max 4 rows incl. "None — just those ingredients"). Row order =
   discrimination logic (dairy-also-flagged reorders Vegan above Vegetarian).
@@ -479,8 +505,9 @@ defaults to current behavior so unswapped sites are byte-identical.
 | Weekly returning scanners | growing week-over-week; baseline set in month 1 |
 | First-scan → second-scan conversion | ≥ 40% |
 | Soft-ask accept rate | ≥ 50% (below → asks fire too early) |
-| Picklist accept rate (any row except None) | ≥ 70% |
-| Time-to-confirmed-profile, median | ≤ 14 days from first message |
+| Picklist accept rate (any row except None/Skip) | ≥ 70% |
+| Post-first-scan diet ask: skip rate | < 30% (higher → question timing/copy wrong) |
+| Time-to-confirmed-profile, median | ≤ 1 day (pickers are the majority path; skippers converge via inference within ~14 days) |
 | Jain-user retention through migration | no measurable drop |
 | ❓ verdict rate | < 15% of scans (higher → watchlist gaps; check per-category) |
 

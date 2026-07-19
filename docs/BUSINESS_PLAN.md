@@ -408,6 +408,20 @@ I'll tell you what's really in it.
 No community question, no strictness picker, no feature list. Disclosure-first
 means full value on message one; onboarding IS the first scan.
 
+**…then ONE diet question, immediately after the first verdict.** Diet is
+identity, not a discovered preference — a user knows she's vegetarian; she
+doesn't need six days of inference to be told. Right after the first scan
+delivers value, the session's one ask is the diet picklist (Vegetarian /
+Eggetarian / Vegan / Jain / No onion-garlic / Halal / Swaminarayan /
+Non-veg / Skip for now). Sharp verdicts start from scan two, not week two.
+"Skip" falls back to the full progressive path with no re-nagging. The
+inference engine's real job is what no upfront question captures: layered
+restrictions (allergies, lactose, kids' flags) and per-family nuance.
+**Every picked diet is a template, never a cage** — the confirmation
+teaches customization in the same breath ("If your family's practice
+differs — like eating potatoes — just tell me"), and all variance-point
+asks and overrides apply to picked diets exactly as to inferred ones.
+
 **Mode changes are announced once, then silent:**
 
 ```

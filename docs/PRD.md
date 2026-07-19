@@ -274,12 +274,59 @@ to flexible does not erase the override.
 - **P1-50** `menu` — list message (≤10 rows, single-select: Scan a label ·
   My profile · Set my diet · Restaurants · Fasting/pachkhan* · Tithi* ·
   Sunset* · Reminders · Help). *-rows shown only to religious-overlay users.
-- **P1-51** `my profile` — prints base diet, overlay+strictness, template
-  restrictions vs. personal customizations (template and deltas listed
-  separately), and how each was set. Ends with edit instructions.
-- **P1-52** Conversational edits: "remove gluten", "I'm not vegan anymore",
-  "stop flagging MSG" → confirmation line, provenance updated. No Flow
-  needed in Phase 1.
+- **P1-51 Profile view.** Trigger phrases (all equivalent, incl.
+  Hindi/Gujarati equivalents per P1-49): `my profile`, `my restrictions`,
+  `my diet`, `what do you know about me`, `show my settings` — plus the
+  "My profile" row in `menu`. Output format (fixed anatomy, like verdicts):
+
+  ```
+  Your profile 📋
+
+  Diet: Vegetarian
+  Tradition: Jain (Strict)
+
+  From Jain rules: onion, garlic, potato & root veg,
+  honey, mushrooms …
+  Your own rules:
+  • potato — okay for you   (you tapped "It's fine" · 12 Jun)
+  • MSG — flagged           (you confirmed on a scan · 3 Jul)
+
+  To change anything, just tell me — e.g. "remove MSG",
+  "I eat potatoes", "change my diet". Or reply "reset my
+  profile" to start over.
+  ```
+
+  Rules: template restrictions and personal deltas are ALWAYS listed
+  separately (in a religious context, what the tradition says vs. what the
+  user personalized must never blur); every personal entry shows its
+  provenance (how + when it was set); the message always ends with edit
+  instructions — the view IS the edit surface's front door.
+- **P1-52 Edit paths.** Four ways in, all writing the same
+  `restricted_ingredients` / `ingredient_overrides` / profile fields:
+  1. **Conversational** (works anytime, any phrasing): "remove gluten",
+     "stop flagging MSG", "I'm not vegan anymore", "I eat potatoes now",
+     "also flag soy", "make me moderate". Each edit → one confirmation
+     line restating what changed ("Done — MSG unflagged. ✏️"), never a
+     re-print of the whole profile.
+  2. **Buttons after the profile view**: the P1-51 message is followed by
+     up to 3 quick-edit buttons for the most likely changes
+     (`[Change diet]` `[Change strictness]` `[Remove a rule]` — the last
+     opens a list message of the user's own current restrictions, tap one
+     to remove it). Tap-only path for users who won't type.
+  3. **In-flow correction** (P1-35): replying "but I eat eggs" to a
+     verdict edits the profile AND re-issues the corrected verdict.
+  4. **Fine-tune Flow** (Phase 2) — prefilled variance-point checkboxes;
+     not required for Phase 1 because paths 1–3 cover every edit.
+- **P1-52b Reset & removal semantics.** `reset my profile` → one
+  confirmation button ask, then clears base_diet override, overlay,
+  restrictions, overrides, declined_asks (scan history and account remain
+  — reset ≠ delete; the existing `delete me` flow is separate and the
+  reset confirmation says so). Removing a CONFIRMED profile ("I'm not
+  gluten-free anymore") also clears that category's restrictions but
+  keeps `declined_asks` history so retired asks don't immediately
+  re-fire. Removing an allergy-tier restriction gets one extra explicit
+  confirmation (relaxing safety warnings is the one place friction is
+  correct — mirrors the override rule in BUSINESS_PLAN §4.5).
 - **P1-53** Rotating footer hint (one max) teaches `menu`, `my profile`,
   "why" contextually. New-user welcome shrinks to the §4.5 first-run
   message (current capabilities-list welcome retires for non-Jain entry).
@@ -288,8 +335,13 @@ to flexible does not erase the override.
 
 **Acceptance:** `menu` from a no-overlay user shows no tithi/pachkhan rows;
 same command from a Jain user shows them. "stop flagging MSG" removes the
-restriction and confirms in one message. New user's row carries
-`acquired_via`.
+restriction and confirms in one message. `my profile` for a Jain user with
+overrides shows template and personal rules in separate sections, each
+personal rule with provenance and date, followed by quick-edit buttons;
+`[Remove a rule]` lists only that user's own restrictions. "remove my
+peanut restriction" requires a second explicit confirmation before it
+takes effect. `reset my profile` clears profile fields but leaves
+scan_history and the account intact. New user's row carries `acquired_via`.
 
 ---
 

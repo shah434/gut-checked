@@ -56,6 +56,32 @@ That branch has all three docs plus the cleanup commits. Nothing in
 dead-file deletion, no runtime behavior changes. `npm test` should still
 pass 257/257 exactly like before.
 
+## Also — set up your staging environment
+
+You'll need this once we start actually building (F0 in the PRD), so get
+it done now rather than later. Full walkthrough is already written up in
+[`STAGING_SETUP.md`](../STAGING_SETUP.md) at the repo root — follow it
+top to bottom:
+
+1. `npm install`, get added to the Cloudflare team and the Meta Developer
+   app (ask Parth for both).
+2. `npx wrangler login`.
+3. Set the 8 staging secrets (`npx wrangler secret put ... --env staging`)
+   — WhatsApp token, phone number ID, verify token (pick your own string),
+   Anthropic key, Supabase URL/key, Google Places key, Brave API key. Ask
+   Parth for anything marked "ask Parth" in that doc's table.
+4. `npx wrangler deploy --env staging`, then register the webhook in the
+   Meta Developer Console (`STAGING_SETUP.md` Step 4 has the exact curl
+   check + callback URL).
+5. Use a **test phone number** against staging, not your real one —
+   staging has its own isolated KV namespace and its own Supabase
+   project, separate from prod.
+
+One thing to flag: there's no local dev server for this project — staging
+IS the test environment. That matters more once we're actually building,
+since the PRD's rollout plan (§4) assumes ≥1 week of live self-testing on
+staging before anything touches prod.
+
 ## What I need from you
 
 1. **Review [PR #22](https://github.com/shah434/ask-samta-ingredients/pull/22)**

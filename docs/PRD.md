@@ -28,9 +28,9 @@ restrictions from how they ask and what they confirm (verdict mode).
    thresholds in Phase 2 from real data.
 
 **Removed from the product entirely (decisions, not deferrals):**
-pachkhan/fasting menu (P1-60b), vrat mode, nutrition-panel engine
-(diabetes/PCOS numeric reading — Samta is ingredient-flags only), WhatsApp
-Channel (revisit post-launch).
+vrat mode, nutrition-panel engine (diabetes/PCOS numeric reading — Samta
+is ingredient-flags only), WhatsApp Channel (revisit post-launch).
+Pachkhan/fasting menu is KEPT (gated to religious-overlay users, P1-60).
 
 **Non-goals for Phase 1:** WhatsApp Flows, profile sharing, weekly digest
 (lower priority — the in-session kitchen report P1-56 replaces it for
@@ -344,9 +344,9 @@ to flexible does not erase the override.
   send a photo 🙏🏾"), not the generic unsupported-media message; voice
   transcription is a Phase 2 candidate, not Phase 3.
 - **P1-50** `menu` — list message (≤10 rows, single-select: Scan a label ·
-  My profile · Set my diet · Kitchen report · Restaurants · Tithi* ·
-  Sunset* · Reminders · Help). *-rows shown only to religious-overlay
-  users. (Pachkhan/fasting row removed — journey retired with the pivot.)
+  My profile · Set my diet · Kitchen report · Restaurants ·
+  Fasting/pachkhan* · Tithi* · Sunset* · Reminders · Help). *-rows shown
+  only to religious-overlay users.
 - **P1-51 Profile view.** Trigger phrases (all equivalent, incl.
   Hindi/Gujarati equivalents per P1-49): `my profile`, `my restrictions`,
   `my diet`, `what do you know about me`, `show my settings` — plus the
@@ -439,34 +439,22 @@ scan_history and the account intact. New user's row carries `acquired_via`.
 
 ### F6 — Journey gating
 
-- **P1-60** `tithi`, `sunset` (navkarsi paths), `restaurant`
-  (strictness-aware paths) claim only when `religious_overlay` warrants
-  them (jain/swaminarayan/satvik as applicable; plain sunset/sunrise time
-  queries remain available to all).
-- **P1-60b Pachkhan/fasting journey RETIRED** (decision). The code-driven
-  fast-rules menu (`fasting-rules.js`, `fasting-match.js`, `fast_pick` /
-  `upvas_pick` pendings, FAST_MENU_LIST/UPVAS_MENU_BUTTONS) is removed
-  with the pivot. Fasting questions route to the normal food journey and
-  Claude answers them as questions (fasting prompt block retained for
-  context). Existing Jain users see a one-time notice the first time they
-  invoke the old menu ("the fasting menu has retired — just ask me
-  directly, e.g. 'ekasan rules'"). Retired code is deleted, not gated —
-  add to the ARCHITECTURE_AUDIT dead-code list.
-- **P1-61** Existing Jain users (backfilled overlay per P1-03) keep every
-  OTHER journey unchanged — food, tithi, sunset+reminders, restaurant,
-  delete. The pachkhan retirement is the single accepted feature removal;
-  everything else is a release gate.
+- **P1-60** `tithi`, `pachkhan`/fasting, `sunset` (navkarsi paths),
+  `restaurant` (strictness-aware paths) claim only when
+  `religious_overlay` warrants them (jain/swaminarayan/satvik as
+  applicable; plain sunset/sunrise time queries remain available to all).
+- **P1-61** Existing Jain users (backfilled overlay per P1-03) experience
+  zero feature loss — every current journey (incl. the pachkhan/fasting
+  menu), reminder, and verdict behavior is preserved. This is a release
+  gate, not a nice-to-have.
 - **P1-62** classify journeys + `ALLOWED_JOURNEYS` + CLAUDE.md stay in sync
-  (add `profile_pick`, `restriction_confirm`; remove `fast_pick`,
-  `upvas_pick`, `pachkhan`).
+  (add `profile_pick`, `restriction_confirm` needs to `pending.js`).
 
 **Acceptance:** staging regression pass with a backfilled Jain user across:
-label scan, food question, tithi, sunset+reminder, restaurant, delete flow
-— all unchanged. "pachkhan" / "fasting menu" from a Jain user → the
-one-time retirement notice, then Claude answers fasting questions
-conversationally. A fresh vegetarian-default user asking "pachkhan" gets a
-graceful "that's part of Jain practice — set Jain as your tradition?", not
-a hard feature wall.
+label scan, food question, fasting menu, tithi, sunset+reminder,
+restaurant, delete flow — all unchanged. A fresh vegetarian-default user
+asking "pachkhan" gets a graceful "that's part of Jain practice — set Jain
+as your tradition?" (an ask-queue item), not a hard feature wall.
 
 ---
 
@@ -625,8 +613,9 @@ profiles; menu-photo scanning; annotated image verdicts; voice notes;
 group-chat presence; monetization; India-market entry; halal distribution
 push (category built Phase 1, marketed Phase 2).
 
-Removed entirely (decisions, not deferrals): pachkhan/fasting menu; vrat
-mode; nutrition-panel engine; WhatsApp Channel (revisit post-launch).
+Removed entirely (decisions, not deferrals): vrat mode; nutrition-panel
+engine; WhatsApp Channel (revisit post-launch). Pachkhan/fasting menu is
+kept, gated to religious-overlay users.
 
 ## 8. Phase 2–3 pointers (specs to be written when scheduled)
 

@@ -336,22 +336,21 @@ features.
 | Customize Flow | WhatsApp Flow, checkbox groups | full profile batch-set | current profile (blank-open v1) |
 | Show/edit restrictions | text command, always available | corrections ("forget gluten") | profile |
 | Profile sharing (spouse/caretaker) | "share my profile" → invite link → linked number scans on their behalf ("checking for Anish") | **new-user acquisition** — every share onboards a phone number | linked profile (read-only for delegate) |
-| Tithi/sunset/restaurant (existing) | unchanged, gated to religious-overlay users | — | overlay |
+| Fasting/pachkhan/tithi/sunset/restaurant (existing) | unchanged, gated to religious-overlay users | — | overlay |
 
 Removed from the roadmap (decision, not deferral): **vrat mode** (the
-vrat-friendly category drops to Tier-3 organic), **pachkhan/fasting menu**
-(the code-driven fast-rules journey retires with the pivot; fasting
-questions route to the normal food journey and Claude answers them as
-questions), and **nutrition-panel reading** (no numeric nutrition engine —
-ingredient-level categories only).
+vrat-friendly category drops to Tier-3 organic) and **nutrition-panel
+reading** (no numeric nutrition engine — ingredient-level categories
+only). The pachkhan/fasting menu is KEPT, gated like the other Jain
+journeys.
 
 ### Journey gating
 
-Existing Jain journeys tithi, sunset (navkarsi), restaurant stay intact but
-only claim messages when the user's religious overlay warrants them. The
-pachkhan/fasting-menu journey is REMOVED (see above). Everyone else gets
-the lean core: `food | skincare | customize | city_update |
-profile_update | greeting | offtopic`.
+Existing Jain journeys (tithi, pachkhan/fasting menu, sunset incl.
+navkarsi, restaurant) stay intact but only claim messages when the user's
+religious overlay warrants them. Everyone else gets the lean core:
+`food | skincare | customize | city_update | profile_update | greeting |
+offtopic`.
 
 ### 4.5 Interaction design principles (spec-level — the PRD inherits these as requirements)
 
@@ -768,8 +767,8 @@ watchlists (veg, eggless, NONG, Jain, dairy, **gluten**, nut allergies;
 halal list built but Tier-2 push). Post-first-scan diet ask. Discriminator-
 driven category asks. Kitchen report at 5 scans. Tap-first soft-asks
 (allergy-tier first). Show/edit restrictions. Barcode fast-path.
-`scan_history` from day one. Tithi/sunset/restaurant gated; pachkhan
-journey retired. Generalize brand link.
+`scan_history` from day one. Jain journeys (tithi, pachkhan, sunset,
+restaurant) kept and gated. Generalize brand link.
 
 **Phase 2 — Expand (months 3–6):** Customize + fine-tune Flows (prefilled).
 Clean-label watchlist (inform-stance). Skincare promoted to first-class.

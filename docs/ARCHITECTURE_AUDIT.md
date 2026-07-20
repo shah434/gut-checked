@@ -67,14 +67,6 @@ them.**
 - `strictness.js` comment said "5 levels" — leftover from the abandoned
   5-level experiment; `LEVELS` is 3.
 
-### Retired by pivot decision (delete during F6 build, not before)
-
-- `src/fasting-rules.js`, `src/fasting-match.js`, the `fast_pick` /
-  `upvas_pick` pendings, `FAST_MENU_LIST` / `UPVAS_MENU_BUTTONS`, and the
-  `pachkhan` journey in classify — the code-driven fasting menu is removed
-  with the pivot (PRD P1-60b). Fasting questions route to the food journey;
-  the fasting prompt block in `prompts.js` is retained for Claude context.
-
 ### Flagged, not yet actioned
 
 - **Meme URLs in `worker.js`** hardcode

@@ -32,8 +32,8 @@ in §3.
 | ICP | Persona sketch | Categories they activate | Why they're first |
 |---|---|---|---|
 | **The default vegetarian** | 28-year-old in New Jersey; grew up veg, checks labels reflexively but Western labels hide gelatin/rennet/carmine in unfamiliar names | Vegetarian, Eggless | Largest population; shortest hop from today's product; "eggless" is a gap every Western app misses |
-| **The observant traditional** | 35-year-old Jain/Swaminarayan/Vaishnav parent; needs no-onion-no-garlic or full Jain rules; extended family relies on their judgment | Jain, No Onion No Garlic, Swaminarayan, Satvik, Vrat-friendly | Existing trust base; highest willingness to evangelize; Samta's proven wedge |
-| **The halal-conscious** | 30-year-old Indian Muslim professional; alcohol-derived and pork-derived ingredients hide in Western products (vanilla extract, E471, gelatin) | Halal, Alcohol-free, Gelatin-free | Large population, clean rule set, same engine as veg overlays |
+| **The observant traditional** | 35-year-old Jain/Swaminarayan/Vaishnav parent; needs no-onion-no-garlic or full Jain rules; extended family relies on their judgment | Jain, No Onion No Garlic, Swaminarayan, Satvik | Existing trust base; highest willingness to evangelize; Samta's proven wedge |
+| **The gluten-allergic** | 33-year-old with celiac or diagnosed gluten sensitivity; needs maida/sooji/atta/daliya recognized, not just "wheat" — and the compounded-hing trap caught | Gluten-free | Safety-tier need (not lifestyle), high retention, and the Indian-label vocabulary is the differentiator no Western app has |
 | **The lactose-intolerant (often undiagnosed)** | 32-year-old who feels bad after dairy but has never connected it to a label; South Asians have among the world's highest lactase non-persistence rates | Dairy-free / Lactose-free | Huge latent need, low current awareness = "did you know" acquisition content writes itself |
 | **The allergy parent** | 38-year-old checking every school snack for a nut-allergic kid; zero tolerance for error | Peanut-free, Tree-nut-free, Sesame-free, Soy-free | Safety-critical → highest retention and highest forwarding behavior in parent groups |
 
@@ -43,9 +43,12 @@ in §3.
 |---|---|---|---|
 | **The clean-label parent** | Scans kids' snacks for MSG, artificial colors, preservatives; Ajinomoto anxiety is real in Indian households | MSG-free, Preservative/color-free, Seed-oil-free | Highly forwardable content; decide the stance: *inform*, don't fearmonger |
 | **The expecting mother** | First pregnancy in a Western country; navigating both OB guidance and mother-in-law's food rules | Pregnancy-aware | Highest emotional stickiness; strongest disclaimer discipline required |
-| **The gluten-avoider** | Diagnosed celiac or self-directed; needs maida/sooji/atta recognized, not just "wheat" | Gluten-free | Clean build; Indian-label vocabulary is the differentiator |
-| **The metabolic manager** | 42-year-old with prediabetes or PCOS; needs sugar/carb reading, not just ingredient flags | Diabetes-aware, PCOS-aware | Requires the nutrition-panel engine (Phase 3) — different extraction + numeric thresholds |
+| **The halal-conscious** | 30-year-old Indian Muslim professional; alcohol/pork derivatives hide in Western products (vanilla extract, E471, gelatin) | Halal, Alcohol-free, Gelatin-free | Moved from Tier 1 (swapped with gluten-allergic); category and flag list unchanged — priority only |
 | **The skincare reader** | Checks cosmetics for animal-derived, harsh, or unsafe ingredients incl. mercury/steroids in imported fairness creams | Skincare | Engine already exists; this is positioning work, not build work |
+
+(Metabolic manager — diabetes/PCOS — removed from the roadmap with the
+nutrition-panel engine; ingredient-level categories only, no numeric
+nutrition reading planned.)
 
 ### Tier 3 (organic only — no dedicated build or marketing)
 
@@ -139,7 +142,7 @@ include the Indian-label vocabulary Western apps miss.
 
 *Wine vinegar ruled permissible by some schools — disclose + note, don't hard-verdict.
 
-### Vrat / fasting-friendly (seasonal overlay: Navratri, Ekadashi, etc.)
+### Vrat / fasting-friendly (DEMOTED to Tier-3 organic — vrat mode cut; list kept as reference content)
 
 | Flag | Notes |
 |---|---|
@@ -224,11 +227,11 @@ prescription-medicine disclaimer pattern).
 | Hydroquinone | regulated/banned levels vary by market |
 | Parabens, SLS/SLES, phthalates, formaldehyde releasers | clean-label preference — inform-not-alarm stance |
 
-### Diabetes / PCOS-aware (Phase 3 — nutrition-panel engine, not ingredient flags)
+### Diabetes / PCOS-aware — REMOVED from the roadmap
 
-Reads Nutrition Facts, not ingredient lists: total sugar per serving, added
-sugar, refined-flour position in ingredient order, maltodextrin/HFCS presence,
-net-carb estimate. Numeric thresholds + always the medical disclaimer.
+The nutrition-panel engine (numeric sugar/carb thresholds) is cut by
+decision. Samta is an ingredient-flag product; "is this healthy?" gets the
+scripted deflection (PRD P1-29d), permanently, not "coming soon."
 
 ---
 
@@ -291,16 +294,31 @@ accelerator, not a prerequisite.
 
 ### Signal sources, ranked by strength
 
-1. **Question phrasing** (free, explicit): "is this vegan?" *is* a declared
-   restriction. `classify()` extracts `restriction_hints` alongside intent —
-   no extra API call.
-2. **Soft-ask confirmations** (explicit, prompted): yes/no on a flagged
-   ingredient at a genuine decision point.
-3. **Generalization asks** (explicit, category-level): after 1–2 confirmed
-   restrictions on a category trigger, ask the category question directly
-   rather than waiting for coverage across future scans.
-4. **Customize Flow** (explicit, batch): WhatsApp Flow with checkbox groups —
-   the manual override for people who'd rather just set it all at once.
+**Design assumption: users scan, they don't type.** The default user sends
+photos and taps buttons; typed text is the minority path. Rankings and all
+capture design follow from that.
+
+1. **Flag confirmations via taps** (primary): button/picklist answers on a
+   flagged ingredient at a genuine decision point.
+2. **Category asks driven by discriminating ingredients**: each category's
+   watchlist marks its *discriminators* — the tags that separate it from
+   neighbors (dairy splits vegan/vegetarian; root veg splits Jain/NONG;
+   pork/alcohol point halal). The moment confirmed flags cover a category's
+   discriminator threshold, ask the category question IMMEDIATELY — same
+   session if the budget allows — rather than waiting for more occasions.
+   If evidence supports TWO categories at once, the ask presents both (plus
+   "Both" and "Neither") and the user chooses — never confirm one silently.
+3. **Question phrasing** (secondary — valuable but rare): "is this vegan?"
+   *is* a declared restriction when it happens; `classify()` extracts
+   `restriction_hints`. Don't depend on it — most users never type.
+4. **Customize Flow** (explicit, batch): the manual override for people
+   who'd rather set it all at once.
+
+**After any category pick — from the diet ask, a picklist, or a
+discriminator ask — immediately offer customization**: the category's
+variance points as a quick follow-up ("Jain families differ on a few
+things — fine-tune yours?"). Pick → customize is one motion, not two
+features.
 
 ### Use-case map
 
@@ -313,19 +331,26 @@ accelerator, not a prerequisite.
 | Skincare scan | same pipeline, cosmetic watchlist | same | profile (veg/vegan/Jain crossover) |
 | "Explain the flag" | cite ingredient + rule + source | trust; reduces wrong-decline of soft-asks | verdict context |
 | Safe list ("show my safe products") | reads scan_history for past ✅ verdicts | re-engagement | profile + scan history |
-| Weekly digest (opt-in) | scheduled cron → summarize scan_history → approved template send | re-engagement + forwardable summary | scan history + profile |
+| Kitchen report (after 5 scans) | offered in-session the moment the 5th scan completes — summary of scans, flags, top concern; free (inside 24h window), no template needed | re-engagement + forwardable summary | scan history + profile |
+| Weekly digest (opt-in) — LOWER PRIORITY | scheduled cron → summarize scan_history → approved template send | re-engagement | scan history + profile |
 | Customize Flow | WhatsApp Flow, checkbox groups | full profile batch-set | current profile (blank-open v1) |
 | Show/edit restrictions | text command, always available | corrections ("forget gluten") | profile |
 | Profile sharing (spouse/caretaker) | "share my profile" → invite link → linked number scans on their behalf ("checking for Anish") | **new-user acquisition** — every share onboards a phone number | linked profile (read-only for delegate) |
-| Vrat mode (seasonal) | same pipeline + vrat watchlist, auto-offered near Navratri/Ekadashi via calendar | seasonal overlay adoption | calendar + profile |
-| Fasting/tithi/sunset/restaurant (existing) | unchanged, gated to religious-overlay users | — | overlay |
-| Nutrition-panel reading (Phase 3) | new extraction branch + numeric thresholds | health-profile hints | health profile |
+| Tithi/sunset/restaurant (existing) | unchanged, gated to religious-overlay users | — | overlay |
+
+Removed from the roadmap (decision, not deferral): **vrat mode** (the
+vrat-friendly category drops to Tier-3 organic), **pachkhan/fasting menu**
+(the code-driven fast-rules journey retires with the pivot; fasting
+questions route to the normal food journey and Claude answers them as
+questions), and **nutrition-panel reading** (no numeric nutrition engine —
+ingredient-level categories only).
 
 ### Journey gating
 
-Existing Jain journeys (tithi, pachkhan, sunset, restaurant) stay intact but
-only claim messages when the user's religious overlay warrants them. Everyone
-else gets the lean core: `food | skincare | customize | city_update |
+Existing Jain journeys tithi, sunset (navkarsi), restaurant stay intact but
+only claim messages when the user's religious overlay warrants them. The
+pachkhan/fasting-menu journey is REMOVED (see above). Everyone else gets
+the lean core: `food | skincare | customize | city_update |
 profile_update | greeting | offtopic`.
 
 ### 4.5 Interaction design principles (spec-level — the PRD inherits these as requirements)
@@ -367,11 +392,16 @@ the budget limits interruptions, not data points.
 
 | Situation | Primary mechanism | Always also honored |
 |---|---|---|
-| 1 flagged ingredient | Reaction hint ("react 👍 and I'll flag gelatin always") or 3-button ask `[Yes] [No] [Just this once]` | typed reply |
-| 2 flagged | Parallel fire-and-forget button messages, one per ingredient — tap what matters, silence = soft decline | typed reply |
+| 1 flagged ingredient | Reaction hint ("react 👍 and I'll flag gelatin always") or 2-button ask `[Avoid it always] [It's fine for me]` | typed reply |
+| 2 flagged | Parallel fire-and-forget button messages, one per ingredient — user can answer BOTH (each records independently; that's the point of parallel messages over a single list); tap what matters, silence = soft decline | typed reply |
 | 3+ flagged | Mini-Flow, single screen, checkboxes for THIS scan's flags only + "None of these" (batch-decline writes declined_asks for all) | typed reply |
 | Allergy-tier flag | Dedicated solo button ask — never one checkbox among lifestyle flags | typed reply |
-| Anytime | — | free-text declaration/correction ("but I eat eggs" → profile edit + corrected verdict re-issued) |
+| Anytime | — | free-text declaration/correction ("but I eat eggs" → profile edit + corrected verdict re-issued). NOT a freebie: requires a properly built parser (dedicated Haiku-backed NLU per PRD P1-35, with its own test suite incl. Hinglish) |
+
+**Tap-first rule:** every advertised action must be completable by taps
+alone — most users will never type. Typed text is an accelerator for the
+minority, and the "Just this once" escape is handled by simply not
+answering the ask (silence never writes a restriction).
 
 Never serialize what you can batch; never batch what's safety-critical.
 Mini-Flows take screen data in the send payload (`flow_action_payload`) — no
@@ -402,10 +432,15 @@ UNCERTAINs close with the next action, never with the failure.
 
 ```
 Namaste 🙏 Send me a photo of any food label —
-I'll tell you what's really in it.
+I’ll tell you what’s really in it.
+
+As you scan, I learn your diet — and you can
+customize it anytime, down to single ingredients.
 ```
 
-No community question, no strictness picker, no feature list. Disclosure-first
+No community question, no strictness picker, no feature list — but the
+intro DOES name the two things that make Samta different (it learns, and
+it's customizable), in two lines, before the first scan. Disclosure-first
 means full value on message one; onboarding IS the first scan.
 
 **…then ONE diet question, immediately after the first verdict.** Diet is
@@ -503,8 +538,17 @@ users
                          when unset, non-veg always selectable)
   religious_overlay     jain | satvik | halal | swaminarayan | nong | none
   overlay_strictness    strict | moderate | flexible | null
-  seasonal_overlay      vrat | null            (auto-expires via calendar)
-  health_profiles       string[]               (phase 3: diabetes, pcos, pregnancy)
+  (removed with their features: seasonal_overlay — vrat mode cut;
+   health_profiles — nutrition-panel engine cut)
+
+  KEEP: history_1_q/a … history_3_q/a — last-3 Q/A context survives the
+  pivot (mistype recovery: Claude sees its own last answers, so "no I
+  meant paneer" resolves correctly).
+
+  DROP (migration 007, after backfill verifies — Phase 2):
+    community    → replaced by religious_overlay (backfilled in 005)
+    strictness   → replaced by overlay_strictness (backfilled in 005)
+    observance   → stale column, unused by any journey
   restricted_ingredients jsonb[]:
       { tag: "gelatin",
         source: "question_hint" | "soft_ask" | "flow" | "generalization",
@@ -625,22 +669,24 @@ that:
 2. **Family-group mechanics.** "Forward any label photo from your family group
    to Samta" — the aunties' food-warning chain-message culture, but verified.
    A `check for my family` share card after strong verdicts.
-3. **Seasonal spikes as campaigns.** Navratri/Ekadashi (vrat mode),
-   Paryushana (Jain), Ramadan (halal): pre-built moments when whole
-   communities suddenly need ingredient checking at once. Auto-offer the
-   seasonal overlay via the calendar infra that already exists.
+3. **Seasonal spikes as campaigns.** Navratri/Ekadashi, Paryushana (Jain),
+   Ramadan (halal): pre-built moments when whole communities suddenly need
+   ingredient checking at once — marketing moments only (vrat mode as a
+   product feature was cut).
 4. **Trust-network distribution (B2B2C), per category** — the tier mapping:
-   - Temples/mandirs (BAPS, ISKCON, Swaminarayan sabhas) → veg/NONG/vrat/Jain
-   - Mosques & Islamic centers → halal
-   - City-level "Indian Moms of ___" groups → allergy + clean-label
-   - South Asian health nonprofits & fairs → lactose, diabetes, PCOS
+   - Temples/mandirs (BAPS, ISKCON, Swaminarayan sabhas) → veg/NONG/Jain
+   - City-level "Indian Moms of ___" groups → allergy (nut + gluten) + clean-label
+   - Celiac/gluten-free diaspora communities → gluten
+   - Mosques & Islamic centers → halal (Tier 2 timing)
+   - South Asian health nonprofits & fairs → lactose intolerance
    - Indian OB-GYNs/doulas → pregnancy
-5. **Weekly digest as a forwardable artifact (opt-in).** "This week: 14
-   products scanned, 3 flagged — gelatin was your top concern. 2 safe swaps:
-   …" — a summary people forward to the family group the same way they
-   forward verdicts. Strictly opt-in (it's a paid template send outside the
-   24-hour window, and unrequested weekly messages are the nagging posture we
-   designed away from); the digest's last line is the share hook.
+5. **Kitchen report as the forwardable summary.** Offered in-session the
+   moment the 5th scan completes ("Want your kitchen report? 5 products,
+   2 flagged — gelatin is your top concern") — free (inside the 24h
+   window), no template, no opt-in machinery, and the report's last line
+   is the share hook. The scheduled WEEKLY digest (paid template, opt-in)
+   is retained but LOWER PRIORITY — build only after the kitchen report
+   proves the format.
 6. **"Did you know" content engine.** The lactose-genetics angle ("most South
    Asians are lactose intolerant — here's how to check"), the compounded-hing
    gluten trap, the mercury-in-fairness-creams warning: each is a
@@ -664,11 +710,12 @@ from **placement, rhythm, and other people**, not notifications:
 2. **Teach the pin, once** — after the first successful week, one footer
    hint: "pin this chat." A pinned chat is a permanent home-screen slot.
 3. **Festival calendar triggers (opt-in)** — the calendar infra
-   generalizes: "Navratri starts Thursday — want vrat-checking on?"
+   generalizes: "Paryushana starts Thursday — I'm here for label checks."
    Festivals are when whole communities re-need checking at once.
-4. **WhatsApp Channel for content, 1:1 for answers** — "did you know"
-   content ships on a Samta Channel (no template cost, no spam exposure,
-   ambient presence); every post ends "scan yours."
+4. **WhatsApp Channel — NOT YET (deferred by decision).** The "did you
+   know" content-on-a-Channel idea is parked; revisit after launch once
+   the 1:1 product is proven. Content still exists as forwardable 1:1
+   material (item 6 below).
 5. **Forwards are the notifications we don't send** — forwarded verdicts
    and digests re-surface Samta to dormant users via family groups.
 
@@ -716,25 +763,26 @@ Maybe-later (parked): tithi/festival-calendar cohorting of activity spikes.
 
 ## 8. Expansion strategy
 
-**Phase 1 — Land (months 0–3):** Disclosure-first engine + Tier-1 watchlists
-(veg, eggless, NONG, Jain, halal, dairy, gluten, nut allergies). Question-hint
-mining. Soft-asks (allergy-tier first, 1/day cap). Show/edit restrictions
-command. Barcode fast-path. `scan_history` table from day one (four later
-features depend on it). Keep existing Jain journeys gated. Generalize brand
-link.
+**Phase 1 — Land (months 0–3):** Disclosure-first engine + Tier-1
+watchlists (veg, eggless, NONG, Jain, dairy, **gluten**, nut allergies;
+halal list built but Tier-2 push). Post-first-scan diet ask. Discriminator-
+driven category asks. Kitchen report at 5 scans. Tap-first soft-asks
+(allergy-tier first). Show/edit restrictions. Barcode fast-path.
+`scan_history` from day one. Tithi/sunset/restaurant gated; pachkhan
+journey retired. Generalize brand link.
 
-**Phase 2 — Expand (months 3–6):** Customize Flow (WhatsApp Flow, blank-open
-v1). Generalization asks + confirmed profiles. Clean-label watchlist
-(inform-stance). Skincare promoted to first-class. Vrat seasonal mode.
-Safe-products list. Weekly digest (opt-in, approved template). Profile
-sharing (spouse/caretaker links + invite loop). Temple/mosque/parent-group
-distribution push.
+**Phase 2 — Expand (months 3–6):** Customize + fine-tune Flows (prefilled).
+Clean-label watchlist (inform-stance). Skincare promoted to first-class.
+Safe-products list. Profile sharing (spouse/caretaker links + invite loop).
+Halal distribution push (mosques/Islamic centers). Temple/parent-group
+distribution push. Migration 007 column drops. Weekly digest only if the
+kitchen report proves the format (lower priority).
 
-**Phase 3 — Deepen (months 6–12):** Nutrition-panel engine (diabetes, PCOS,
-pregnancy) with disclaimer discipline. Household profiles ("checking for
+**Phase 3 — Deepen (months 6–12):** Household profiles ("checking for
 Priya"). Menu-photo scanning. Annotated image verdicts (§4.5). Voice-note
 input. Group-chat presence. Hindi/Gujarati-first response polish
-(multi-language already exists — make it a marketed feature).
+(multi-language already exists — make it a marketed feature). Revisit
+WhatsApp Channel.
 
 **Phase 4 — Optionality (12+ months):** B2B2C white-label for community orgs
 (own WhatsApp number, own rule-set, shared infra — the multi-tenant door the
@@ -744,7 +792,7 @@ e-commerce (Weee!, Patel Brothers online, Quicklly) as a certification layer.
 
 **Monetization posture:** stay free/donation through Phase 2 (trust-building
 is the moat; costs are trivially low). Phase 3+: freemium (unlimited scans
-free; household profiles + health engine as premium ~$2–3/mo), and/or
+free; household profiles as premium ~$2–3/mo), and/or
 community-org sponsorship ($50–100/mo per org white-label). Never ads, never
 selling scan data — instant trust death for this exact audience.
 

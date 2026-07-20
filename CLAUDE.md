@@ -38,13 +38,13 @@ See `ARCHITECTURE.md` for the full picture. Key points for day-to-day work:
 `worker.js` never re-reads `text` to decide routing — only the intent object.
 
 **Journey list** (must stay in sync between `classify.js` and `ALLOWED_JOURNEYS` in `pending.js`):
-`food | tithi | sunset | restaurant | city_update | profile_update | pachkhan | greeting | offtopic`
+`food | tithi | sunset | restaurant | city_update | profile_update | pachkhan | greeting | account | offtopic`
 
 **City-needing journeys** (sunset, restaurant, tithi, city_update) all share one resolve/pending/resume core in `rebuild-city-journey.js`. To add a new city journey, supply only an `askCityPrompt` string and an `answer(phone, user, place, intent, env)` function — the shared core handles geocoding, picker, pending, and resume.
 
 **Pending state** is ONE validated JSON column (`users.pending_action`). Shape:
 ```js
-{ need: 'city' | 'city_pick' | 'strictness' | 'fast_pick', intent, choices? }
+{ need: 'city' | 'city_pick' | 'strictness' | 'fast_pick' | 'upvas_pick' | 'tithi_followup' | 'tithi_food_followup' | 'food_followup' | 'delete_confirm' | 'reminder_confirm', intent, choices?, reminder? }
 ```
 `readPending()` returns `null` on any corruption — always treat null as "start fresh". `serializePending()` refuses unknown `need` values or journeys. Never write `pending_action` directly to KV — always use `updateUser`.
 
@@ -57,7 +57,7 @@ See `ARCHITECTURE.md` for the full picture. Key points for day-to-day work:
 - All dietary rules and prompt text live in `src/prompts.js`. Edit there; nowhere else.
 - `resolveLocation()` returns `resolved | ambiguous | missing | error`. `missing` = re-ask; `error` = geocoder down. Never conflate them.
 - `routeFallback()` (Haiku, JSON-only) is called only when classify defaults to `food` with no food signal AND text is ≥ 3 chars. It re-routes to `sunset` or `restaurant` only.
-- Fasting is code-driven (`fasting-rules.js`) for named fasts 1–7. Claude is only invoked for option 8 (complex fasts). The fasting menu is sent verbatim — never paraphrase it. It now goes out as a tappable list (`FAST_MENU_LIST`) whose rows carry the same wording; `FAST_MENU` text remains as the fallback.
+- Fasting is code-driven (`fasting-rules.js`) for menu options 1–8 (named fasts). Claude is only invoked for anything beyond the menu (complex fasts). The fasting menu is sent verbatim — never paraphrase it. It now goes out as a tappable list (`FAST_MENU_LIST`) whose rows carry the same wording; `FAST_MENU` text remains as the fallback.
 - Tests cover pure-logic only: `classify`, `readPending`/`serializePending`, `cityJourneyClaims`, `detectFastTerm`, `stripTags`, `hashPhone`, `verdictFooter`, plus mocked-fetch tests for `callClaude`'s null sentinel and `logEvent`. Network-dependent code is tested live.
 - `callClaude` returns `null` on any API failure. Every caller must handle null: send `CLAUDE_UNAVAILABLE` and skip history/pending writes. Never let an apology string reach verdict correction or history.
 - Never log a raw phone number — use `hashPhone()` from `src/utils.js` (same hash keys the `events` analytics table).

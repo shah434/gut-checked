@@ -12,7 +12,7 @@ Deployed on Cloudflare Workers at `asksamta.greenbitenyc.workers.dev`.
 - **Food label scanning** — reads ingredient lists from photos and flags concerns
 - **Cosmetic and skincare scanning** — checks personal care product ingredients
 - **Restaurant finder** — finds Jain-friendly restaurants nearby via Google Places
-- **Fasting / pachkhan guidance** — Jain menu: Upvas Chovihar, Upvas Tivihar, Ekasan, Ayambil, Biyasan, Chauvihar, Tivihar, Navkarsi — each with a YouTube video link; bare "upvas" prompts a Chovihar/Tivihar sub-question; option 8 (complex fasts) handled by Claude
+- **Fasting / pachkhan guidance** — Jain menu: Upvas Chovihar, Upvas Tivihar, Ekasan, Ayambil, Biyasan, Chauvihar, Tivihar, Navkarsi — each with a YouTube video link; bare "upvas" prompts a Chovihar/Tivihar sub-question; anything beyond the 8-option menu (complex fasts) handled by Claude
 - **Jain tithi calendar** — live data from YJA calendar; today's observance, upcoming tithis with 7-day window, correct day names per timezone
 - **Sunrise and sunset** — exact times for any city worldwide, today or tomorrow; offers tithi check after sunset reply
 - **Ingredient substitution** — suggests community-compliant alternatives with exact ratios
@@ -67,7 +67,7 @@ src/
   pending.js                 — serializePending / readPending with validation
   fasting-rules.js           — Code-driven fasting rules, menus, YouTube links
   fasting-match.js           — Fuzzy matching for transliterated fast names
-  search.js                  — identifyProduct (vision) + searchProductIngredients (Brave)
+  search.js                  — searchProductIngredients (Brave); product identification happens inside rebuild-food.js's single Claude call
   resolveLocation.js         — Open-Meteo geocoder
   reverseGeocode.js          — Reverse geocoding from coordinates
   route-fallback.js          — Haiku re-router for ambiguous messages

@@ -653,6 +653,47 @@ that:
 8. **Group-chat presence (later).** Samta as an addable member of family
    groups answering @-mentions. High-leverage, but hold until 1:1 UX is tuned.
 
+### Top-of-mind & activation
+
+WhatsApp forbids push (paid templates, spam risk) — so top-of-mind comes
+from **placement, rhythm, and other people**, not notifications:
+
+1. **Physical placement at the decision point** — fridge-magnet / pantry
+   QR ("Is it safe? Ask Samta") distributed at temple events and community
+   fairs; the scan moment lives in the kitchen and the grocery aisle.
+2. **Teach the pin, once** — after the first successful week, one footer
+   hint: "pin this chat." A pinned chat is a permanent home-screen slot.
+3. **Festival calendar triggers (opt-in)** — the calendar infra
+   generalizes: "Navratri starts Thursday — want vrat-checking on?"
+   Festivals are when whole communities re-need checking at once.
+4. **WhatsApp Channel for content, 1:1 for answers** — "did you know"
+   content ships on a Samta Channel (no template cost, no spam exposure,
+   ambient presence); every post ends "scan yours."
+5. **Forwards are the notifications we don't send** — forwarded verdicts
+   and digests re-surface Samta to dormant users via family groups.
+
+**Activation hypothesis (to validate, not hardcode): 3 scans across ≥2
+distinct days in week one.** Separate days matter more than count — three
+scans in one grocery trip is curiosity; a self-initiated return on day 4
+is a habit. Instrumented via `scan_history`; retention curves decide the
+real threshold. Each scan has a designed job: scan 1 = value + diet set
+(P1-39); scan 2 = first personalized verdict, ideally with a surprise;
+scan 3 = self-initiated return.
+
+**Guided discovery, NOT gamification.** No points, streaks, or badges —
+an elder doesn't give XP, and streaks punish the healthy (need-based)
+usage pattern. Instead:
+- **The Pantry Check** — after the diet is set: "Do a quick 3-item pantry
+  check — one snack, one sauce, one brand you've always trusted. Most
+  families find at least one surprise." The trusted-brand item is where
+  surprise verdicts (and forwards) live.
+- **Completion = a report, not a badge** — "Pantry check done ✅ — 3
+  checked, 1 flagged" + kitchen summary; also the moment to teach the pin.
+- **Curiosity chaining** — each verdict's single footer hint tees the next
+  specific target ("sauces are where onion-garlic hides — check one next").
+- **Family surprise loop** — "forward this — see whose snack fails":
+  competition lives between relatives, never in Samta's own tone.
+
 **North-star metric:** weekly returning scanners (not signups). Trust product
 → retention is the whole game. Guardrail metric: soft-ask decline rate (rising
 declines = we're nagging).

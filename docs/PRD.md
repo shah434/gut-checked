@@ -356,6 +356,13 @@ to flexible does not erase the override.
 - **P1-53** Rotating footer hint (one max) teaches `menu`, `my profile`,
   "why" contextually. New-user welcome shrinks to the §4.5 first-run
   message (current capabilities-list welcome retires for non-Jain entry).
+- **P1-55 Pantry Check (activation mission).** After the P1-39 diet pick:
+  one message inviting a 3-item pantry check (snack · sauce · a trusted
+  brand). Footer hints then chain the next specific target after scans 1–2;
+  on the third scan, a completion report ("3 checked, 1 flagged" + kitchen
+  summary) that also teaches chat-pinning. Guided-discovery tone only — no
+  points, streaks, badges, or progress bars, ever (brand rule). Skippable
+  and silent-failing: if the user never continues, nothing chases them.
 - **P1-54** `acquired_via` stamped at `createUser` (default `organic`;
   campaign/org slugs come from wa.me link keyword when present).
 
@@ -504,6 +511,8 @@ defaults to current behavior so unswapped sites are byte-identical.
 |---|---|
 | Weekly returning scanners | growing week-over-week; baseline set in month 1 |
 | First-scan → second-scan conversion | ≥ 40% |
+| Activation: 3 scans across ≥2 distinct days in week one (hypothesis — validate threshold from scan_history retention curves) | baseline month 1, then target set from data |
+| Pantry Check completion (3-item starter mission) | ≥ 25% of diet-setters |
 | Soft-ask accept rate | ≥ 50% (below → asks fire too early) |
 | Picklist accept rate (any row except None/Skip) | ≥ 70% |
 | Post-first-scan diet ask: skip rate | < 30% (higher → question timing/copy wrong) |

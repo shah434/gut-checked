@@ -97,6 +97,7 @@ export async function fetchProfile(phone, env) {
     for (const f of PROFILE_SELECT_FIELDS) {
       if (row[f] !== undefined) profile[f] = row[f];
     }
+    console.log(`[db] fetchProfile_ok religious_overlay=${profile.religious_overlay} community_key_present=${'community' in profile} base_diet=${profile.base_diet} confirmed_profiles=${JSON.stringify(profile.confirmed_profiles)}`);
     return profile;
   } catch (err) {
     console.log(`[db] fetchProfile_error phone=${await hashPhone(phone)} err=${err.message}`);

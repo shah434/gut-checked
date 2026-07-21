@@ -1,0 +1,164 @@
+// ============================================
+// commands.js — keyword early-exit commands (delete flow, reminders
+// keywords, help/greeting, details)
+// ============================================
+// Pulled out of worker.js (P1-01, docs/PRD.md F0) so worker.js can go back
+// to dispatch-only. Pure move — no behavior change. Each handler here either
+// sends a reply and returns true (worker.js should stop and return OK), or
+// returns false (fall through to the rest of dispatch).
+// ============================================
+
+import { readPending, serializePending } from './pending.js';
+import { sendMessage, sendButtons, sendList, sendImage } from './whatsapp.js';
+import { clearReminders, activeReminders, cancelSummary, listRemindersText } from './reminders.js';
+import { getCapabilitiesMenu, getWelcomeMessage, getStrictnessDetails } from './onboarding.js';
+import { updateUser, deleteUser } from './database.js';
+
+const VIN_FAMILY_URL = 'https://raw.githubusercontent.com/shah434/whatsapp-religious-friend/ad4ff7ebb697e22a7ba7abac1e0c94e4c7af3987/vin%20family.png';
+const VIN_GOODBYE_URL = 'https://raw.githubusercontent.com/shah434/whatsapp-religious-friend/ad4ff7ebb697e22a7ba7abac1e0c94e4c7af3987/vin%20goodbye.png';
+const VIN_STAY_URL = 'https://raw.githubusercontent.com/shah434/whatsapp-religious-friend/403944f9447d7975e07322f8cdaca25030dc50b0/vin%20stay.png';
+
+export function isBareGreeting(text) {
+  const t = (text || '').trim();
+  if (/^(hi|hello|hey|hola|namaste|jai jinendra)\b\s*[!.?]?$/i.test(t)) return true;
+  // Greeting + bot name ("Hi Samta!", "Hello Samta")
+  if (/^(hi|hello|hey|hola|namaste)\s+samta\b[!.?]*$/i.test(t)) return true;
+  // Capability questions ("what can you help with?", "what ELSE can you do?",
+  // "what more can you help with?", "Hi Samta, what can you do?")
+  if (/\bwhat (?:else |more )?can you (?:help|do)\b|\bwhat (?:else )?do you do\b|\bhow (?:else )?can you help\b|\bwhat are you( able to)? (?:do|help)\b/i.test(t)) return true;
+  return false;
+}
+
+// A bare help / menu ask → show the capabilities picker. Anchored (^…$) so a
+// real question that merely CONTAINS "help" ("can you help me check onion?")
+// is NOT swallowed — it falls through and gets answered normally.
+export function isHelpRequest(text) {
+  const t = (text || '').trim().toLowerCase().replace(/[!.?]+$/, '').trim();
+  return /^(help|help me|pls help|please help|i need help|need help|can you help( me)?|menu|options|show( me)?( the)? (menu|options))$/.test(t);
+}
+
+// Shared by the "delete me" keyword and the classified `account` journey —
+// both arm the same delete_confirm pending and send the same YES/Cancel
+// buttons, so there is only one confirm mechanism for both entry points.
+export async function armDeleteConfirmation(phone, env) {
+  const rec = serializePending({ need: 'delete_confirm', intent: { journey: 'food', params: {} } });
+  await updateUser(phone, { pending_action: rec }, env);
+  await sendButtons(
+    phone,
+    'Are you sure you want to leave the family? This permanently removes your account and all saved data.',
+    [
+      { id: 'YES', title: 'Yes, delete me' },
+      { id: 'cancel', title: 'Cancel' },
+    ],
+    env,
+    VIN_FAMILY_URL
+  );
+}
+
+// Tries every keyword command in priority order. Returns true if one handled
+// the message (a reply was already sent — worker.js should return OK), false
+// to fall through to the rest of dispatch (location pin, classify, etc.).
+export async function handleCommand(phone, text, messageType, user, env, track) {
+  // -- Pending delete confirmation ---------------------------------------
+  // Stored in pending_action (Supabase-backed) so it survives KV eventual
+  // consistency lag. Previously used a separate KV key which could be
+  // invisible to the next request if it landed on a different edge node.
+  const pendingDeleteRecord = readPending(user.pending_action);
+  if (pendingDeleteRecord?.need === 'delete_confirm') {
+    track('delete_confirm');
+    // Any message type cancels unless it's the exact text "YES".
+    // Images and location pins arriving mid-flow are treated as a cancel —
+    // they should never silently leave delete_confirm active to fire later.
+    await updateUser(phone, { pending_action: null }, env);
+    if (messageType === 'text' && text.trim().toUpperCase() === 'YES') {
+      await deleteUser(phone, env);
+      await sendImage(phone, VIN_GOODBYE_URL, "You've been removed from the family. Take care. 🙏🏾", env);
+    } else {
+      await sendImage(phone, VIN_STAY_URL, "Deletion cancelled — you're still family. 🙏🏾", env);
+    }
+    return true;
+  }
+
+  // -- bare "delete" — disambiguate reminders vs account deletion ----------
+  if (messageType === 'text' && text.trim().toLowerCase() === 'delete') {
+    track('delete_disambig');
+    await sendMessage(phone, `Did you mean to cancel your reminders, or delete your account?\n\n• Reply *cancel* to remove your reminders\n• Reply *delete me* to delete your account 🙏🏾`, env);
+    return true;
+  }
+
+  // -- "delete me" keyword -----------------------------------------------
+  if (messageType === 'text' && text.trim().toLowerCase() === 'delete me') {
+    track('delete_request');
+    await armDeleteConfirmation(phone, env);
+    return true;
+  }
+
+  // -- help / menu request → capabilities picker -------------------------
+  if (messageType === 'text' && isHelpRequest(text)) {
+    track('help');
+    const menu = getCapabilitiesMenu();
+    await sendList(phone, menu.body, menu.buttonLabel, menu.rows, env, getWelcomeMessage());
+    return true;
+  }
+
+  // -- "cancel" keyword — clear all scheduled reminders ------------------
+  // Catches "cancel", "cancel reminders", "cancel my reminders".
+  // Reads fresh from Supabase so it reliably sees a just-set reminder.
+  const cancelNorm = text.trim().toLowerCase();
+  if (messageType === 'text' && (cancelNorm === 'cancel' || /^cancel (my |all |all my )?reminders?$/.test(cancelNorm))) {
+    track('reminder_cancel');
+    const active = await activeReminders(phone, env);
+    await clearReminders(phone, user, env);
+    // Also clear any pending reminder_confirm so a stray "yes" can't
+    // re-add the just-cancelled reminder on the next message.
+    const pendingForCancel = readPending(user.pending_action);
+    if (pendingForCancel?.need === 'reminder_confirm') {
+      await updateUser(phone, { pending_action: null }, env);
+      user.pending_action = null;
+    }
+    await sendMessage(phone, active.length
+      ? `✅ Done — I've cancelled your ${cancelSummary(active)}.`
+      : `You don't have any reminders set right now 🙏🏾`, env);
+    return true;
+  }
+
+  // -- "my reminders" keyword — list all active reminders ----------------
+  if (messageType === 'text' && /^(my reminders?|reminders?|(list|show|check)( all| my| me| all my)? reminders?|(give|tell|show) me( (about|all|my|all my))? reminders?|what( are)? (all )?my reminders?|what reminders? (do i|have i|i) (have|got|set)?|(when is( my)?|do i have (any|a)?) (next )?reminders?|next reminder)\??$/i.test(text.trim())) {
+    track('reminder_list');
+    const active = await activeReminders(phone, env);
+    await sendMessage(phone, listRemindersText(active), env);
+    // One-tap cancel when there's something to cancel. id 'cancel' is the
+    // exact token the cancel handler above accepts, so tap === typed.
+    if (active.length) {
+      await sendButtons(phone, 'Tap to remove your reminders:', [
+        { id: 'cancel', title: 'Cancel reminders' },
+      ], env);
+    }
+    return true;
+  }
+
+  // -- "details" keyword — strictness level explainer --------------------
+  // Fires when strictness question is pending (show the breakdown; the
+  // pending stays 'strictness' untouched so the buttons already on screen
+  // are still tappable — no need to re-send the menu), OR when the user
+  // says "details" with no other pending context (treat as "what does my
+  // strictness level mean?").
+  if (messageType === 'text' && text.trim().toLowerCase() === 'details') {
+    const detailsPending = readPending(user.pending_action);
+    if (detailsPending?.need === 'strictness' || !detailsPending) {
+      track('details');
+      await sendMessage(phone, getStrictnessDetails(user.community), env);
+      return true;
+    }
+  }
+
+  // -- Bare greeting → show welcome --------------------------------------
+  if (messageType === 'text' && isBareGreeting(text)) {
+    track('greeting');
+    const menu = getCapabilitiesMenu();
+    await sendList(phone, menu.body, menu.buttonLabel, menu.rows, env, getWelcomeMessage());
+    return true;
+  }
+
+  return false;
+}

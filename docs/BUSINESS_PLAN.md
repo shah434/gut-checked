@@ -607,6 +607,16 @@ will need later. Design rules:
   their own defaults to the linked profile; a delegate with their own profile
   must name the switch ("for Anish") — never silently guess whose restrictions
   apply, a wrong guess on an allergy profile is a safety failure.
+- **Read-only means read-only — no exceptions, no suggestion queue.** A
+  delegate cannot edit or propose edits to the owner's profile in any
+  form. If a delegate believes the profile is wrong, their only path is
+  switching back to their own profile ("for me") and, outside Samta,
+  telling the owner directly — the owner is the sole editor, full stop.
+  This is intentionally stricter than a "suggest a change" flow: multiple
+  people can be linked to one profile (a nanny and a parent both checking
+  for the same kid), and any write path — even a confirm-gated suggestion
+  — reopens the exact silent-corruption risk the read-only rule exists to
+  close. Switching is instant and always available; editing never is.
 - Restriction lists are health/religious data — links are per-number, no
   public URLs; sharing surface is WhatsApp-native only.
 

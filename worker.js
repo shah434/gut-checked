@@ -11,7 +11,7 @@ import { handleRebuildRestaurant, rebuildRestaurantClaims } from './src/rebuild-
 import { handleCityUpdate, cityUpdateClaims } from './src/rebuild-city-update.js';
 import { handleProfileUpdate, profileUpdateClaims } from './src/rebuild-profile-update.js';
 import { handleRebuildTithi, tithiClaims } from './src/rebuild-tithi.js';
-import { getUser, createUser, updateUser, fetchPendingAction, fetchProfile } from './src/database.js';
+import { getUser, createUser, updateUser, fetchPendingAction, fetchProfile, normalizeUserProfile } from './src/database.js';
 import { routeFallback } from './src/route-fallback.js';
 import { sendMessage, sendButtons, sendList, sendReaction, getImageAsBase64 } from './src/whatsapp.js';
 import { handleRebuildFood } from './src/rebuild-food.js';
@@ -317,14 +317,24 @@ export default {
 
       // Always overwrite KV profile fields with fresh Supabase values.
       // KV eventual consistency means profile changes (strictness, city, etc.)
-      // can take up to 60s to propagate across edge PoPs — this guarantees freshness.
+      // can take up to 60s to propagate across edge PoPs — this guarantees
+      // freshness. Applies both legacy and pivot profile fields (whichever the
+      // env's schema has); each is only set when actually present so a missing
+      // column never clobbers a live in-memory value with undefined.
       if (freshProfile && freshProfile.exists && user) {
-        const { strictness, community, city, language } = freshProfile;
-        if (strictness  !== undefined) user.strictness  = strictness;
-        if (community   !== undefined) user.community   = community;
-        if (city        !== undefined) user.city        = city;
-        if (language    !== undefined) user.language    = language;
+        const PROFILE_FIELDS = [
+          'strictness', 'community', 'city', 'language',
+          'religious_overlay', 'overlay_strictness', 'base_diet',
+          'confirmed_profiles', 'restricted_ingredients', 'ingredient_overrides',
+        ];
+        for (const f of PROFILE_FIELDS) {
+          if (freshProfile[f] !== undefined) user[f] = freshProfile[f];
+        }
       }
+
+      // Back-fill legacy community/strictness from the pivot columns when the
+      // old ones were dropped (staging), so every legacy read site keeps working.
+      normalizeUserProfile(user);
 
       console.log(`[perf] phase1_parallel=${Date.now() - t0}ms type=${messageType}`);
 

@@ -925,3 +925,17 @@ Rules for this block:
 - "name": the ingredient as printed — keep Indian names as-is (maida, sooji, kaju, khoya, hing…).
 - "tag": your best guess at a dietary-concern label (e.g. gelatin, egg, milk_solids, wheat, peanut, onion), or null if none/unsure. Accurate "name" matters more than "tag".
 - Emit this block ONLY when you actually read an ingredient list. NEVER for a product-front (PRODUCT:) reply or general conversation.`;
+
+// Appended to non-Jain image-scan calls ONLY (F2, P1-29a) — deliberately NOT
+// sent to Jain users, who keep their exact current behavior (a committed
+// verdict from Claude's own Jain-rules judgment, e.g. "alcohol is never
+// permitted"); forcing every prepared-food photo to uncertain would be a
+// regression for them, not an improvement (P1-61). For everyone else, a photo
+// of a plate/glass of prepared food (not a packaged label) gets an honest
+// best-effort: identify the dish + its typical notable ingredients, always
+// uncertain-tier — recipes vary, so this can never be a confident verdict.
+export const PREPARED_FOOD_INSTRUCTION =
+`\n\nA THIRD possibility: if this is a photo of PREPARED/COOKED food (a plated dish, a drink, restaurant food) rather than a packaged product with a label, your ENTIRE reply must be exactly this format and nothing else:
+DISH: [dish or drink name]
+TYPICAL: [comma-separated list of ingredients typically notable for this dish — dietary/allergy concerns, e.g. "peanuts, egg, fish sauce, gluten (noodles)"]
+Do NOT give a SAFE or NOT SAFE verdict for prepared food — recipes vary too much to confirm from a photo. Do NOT say anything else.`;

@@ -12,6 +12,8 @@
 // orderNotable), but the renderer itself never re-derives a verdict.
 // ============================================
 
+import { findTagByAlias, TIERS } from './watchlist.js';
+
 // The only four symbols. No decorative emoji anywhere in a verdict (P1-21).
 export const SYMBOL = {
   safe: '✅',
@@ -204,5 +206,35 @@ export function renderWhyExplanation({ evald, explained, productName, profileLab
     lines.join('\n'),
     '',
     receiptLine(productName, profileLabel),
+  ]);
+}
+
+// ── Prepared-food photos (P1-29a) ────────────────────────────────────────────
+// Deterministic by construction: this NEVER calls evaluateVerdict, so there is
+// no code path by which a confidently-tagged typical ingredient could produce
+// a hard ✅/❌ here — the "always uncertain" guarantee doesn't depend on trusting
+// Claude's confidence score, it's structural. The watchlist lookup below is
+// used ONLY to decide whether to show the allergy self-check line (P1-45:
+// inferred-but-unconfirmed evidence may ADD caution, never relax or verdict).
+export function renderPreparedFoodVerdict({ dishName, typicalConcerns, productName, profileLabel, hint }) {
+  const concerns = typicalConcerns || [];
+  const hasAllergyTag = concerns.some((c) => {
+    const t = findTagByAlias(c);
+    return t && t.tier === TIERS.ALLERGY;
+  });
+
+  const lines = [`${SYMBOL.uncertain} Can't say for sure — ${dishName} is a prepared dish, not a packaged label`];
+  if (concerns.length) lines.push(`Typically contains: ${concerns.join(', ')}`);
+  lines.push(`Best to ask the cook, or check the label if it has one 🙏🏾`);
+
+  const footer = [];
+  if (hasAllergyTag) footer.push(ALLERGY_SELFCHECK);
+  if (hint) footer.push(hint);
+
+  return assemble([
+    lines.join('\n'),
+    '',
+    receiptLine(productName, profileLabel),
+    footer.length ? footer.join('\n') : '',
   ]);
 }

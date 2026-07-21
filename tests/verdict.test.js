@@ -4,7 +4,7 @@
 // ============================================
 import { describe, it, expect } from 'vitest';
 import {
-  renderVerdict, receiptLine, orderNotable, renderWhyExplanation,
+  renderVerdict, receiptLine, orderNotable, renderWhyExplanation, renderPreparedFoodVerdict,
   SYMBOL, ALLERGY_SELFCHECK, DISCLOSURE_ORDER,
 } from '../src/verdict.js';
 
@@ -210,5 +210,47 @@ describe('renderWhyExplanation (P1-25)', () => {
     const msg = renderWhyExplanation({ evald, explained: [], productName: 'Mystery Snack', profileLabel: null });
     expect(msg.split('\n')[0]).toBe("gelatin is animal-derived, so this isn't vegetarian.");
     expect(msg).toContain('checked against: no diet set — showing everything notable');
+  });
+});
+
+describe('renderPreparedFoodVerdict (P1-29a)', () => {
+  it('is ALWAYS uncertain — line 1 leads with the uncertain symbol, never safe/not-safe', () => {
+    const msg = renderPreparedFoodVerdict({
+      dishName: 'Pad Thai', typicalConcerns: ['peanuts', 'egg', 'fish sauce', 'gluten (noodles)'],
+      productName: null, profileLabel: 'Peanut allergy',
+    });
+    expect(msg.startsWith(SYMBOL.uncertain)).toBe(true);
+    expect(msg).not.toMatch(/^[✅❌]/);
+    expect(msg).toContain('Typically contains: peanuts, egg, fish sauce, gluten (noodles)');
+    expect(msg).toContain('ask the cook');
+  });
+
+  it('flags the allergy self-check line when a typical concern is allergy-tier', () => {
+    const msg = renderPreparedFoodVerdict({
+      dishName: 'Pad Thai', typicalConcerns: ['peanuts'], productName: null, profileLabel: null,
+    });
+    expect(msg).toContain(ALLERGY_SELFCHECK);
+  });
+
+  it('does NOT show the allergy self-check line when nothing typical is allergy-tier', () => {
+    const msg = renderPreparedFoodVerdict({
+      dishName: 'Aloo Gobi', typicalConcerns: ['ghee'], productName: null, profileLabel: null,
+    });
+    expect(msg).not.toContain(ALLERGY_SELFCHECK);
+  });
+
+  it('works with no typical concerns at all (Claude gave a bare dish name)', () => {
+    const msg = renderPreparedFoodVerdict({ dishName: 'Mystery Curry', typicalConcerns: [], productName: null, profileLabel: null });
+    expect(msg.startsWith(SYMBOL.uncertain)).toBe(true);
+    expect(msg).not.toContain('Typically contains');
+  });
+
+  it('carries the receipt line and an optional hint, matching other verdict messages', () => {
+    const msg = renderPreparedFoodVerdict({
+      dishName: 'Beer', typicalConcerns: ['alcohol'], productName: null,
+      profileLabel: 'Vegan', hint: 'Reply "why" for details',
+    });
+    expect(msg).toContain('checked against: Vegan');
+    expect(msg).toContain('Reply "why" for details');
   });
 });

@@ -1,0 +1,71 @@
+// ============================================
+// verdict-cache.js — verdict consistency cache (F2, PRD P1-29e).
+// "Same product identity + same effective profile → same verdict." A trust
+// requirement, not a latency optimization: re-scanning a product must never
+// silently produce a different answer.
+//
+// Scope note: with no barcode/perceptual-image-hash today, a scan's identity
+// is only knowable AFTER Claude reads the label (productName from branch B,
+// or the extracted ingredient list for branch A) — so this cannot skip the
+// Claude call. What it guarantees is narrower but is the literal ask: once
+// identity is known, a noisy re-extraction of the SAME product can never
+// flip the verdict the user already saw and trusted.
+//
+// buildCacheKey is pure (easy to test); get/set are the only KV I/O.
+// ============================================
+
+async function sha256Hex(str) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
+  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+// Product identity: prefer productName (branch B, from Claude's PRODUCT: line)
+// — the strongest signal. Branch A never extracts a name, so fall back to a
+// fingerprint of the extracted ingredient names themselves (sorted + lower-
+// cased so trivial OCR noise like casing/whitespace doesn't fragment the cache).
+function productIdentity(productName, taggedIngredients) {
+  if (productName && productName.trim()) return `name:${productName.trim().toLowerCase()}`;
+  const names = (taggedIngredients || []).map((i) => (i.name || '').trim().toLowerCase()).filter(Boolean).sort();
+  return `ingredients:${names.join('|')}`;
+}
+
+// Profile fingerprint: the exact rule set the verdict was computed against.
+// Two users both labeled "Vegan" but with different ingredient_overrides must
+// NOT share a cached verdict. Disclosure mode (profile null) gets its own
+// stable fingerprint so it's still covered by the consistency guarantee.
+function profileFingerprint(profile) {
+  if (!profile || !profile.hasProfile) return 'disclosure';
+  const restrictions = (profile.restrictions || []).map((r) => r.category).sort().join(',');
+  const overrides = Object.entries(profile.overrides || {}).sort().map(([k, v]) => `${k}=${v}`).join(',');
+  return `${profile.profileLabel || 'none'}|${restrictions}|${overrides}`;
+}
+
+export async function buildCacheKey(productName, taggedIngredients, profile) {
+  const identity = await sha256Hex(productIdentity(productName, taggedIngredients));
+  const fingerprint = await sha256Hex(profileFingerprint(profile));
+  return `verdictcache:${identity.slice(0, 16)}:${fingerprint.slice(0, 16)}`;
+}
+
+// 90 days — long enough that "the same product" stays consistent across
+// normal re-purchases, short enough that a genuine recipe reformulation
+// eventually falls out of the cache rather than serving a stale verdict
+// forever. No code currently invalidates it early; that's a deliberate
+// simplicity trade-off for Phase 1 (content-team process, not automated).
+const CACHE_TTL = 60 * 60 * 24 * 90;
+
+// Best-effort — a cache read/write failure must never block or alter the
+// reply; it only means this scan skips the consistency guarantee this once.
+export async function getCachedVerdict(env, key) {
+  try {
+    const raw = await env.KV.get(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function setCachedVerdict(env, key, evald) {
+  try {
+    await env.KV.put(key, JSON.stringify(evald), { expirationTtl: CACHE_TTL });
+  } catch {}
+}

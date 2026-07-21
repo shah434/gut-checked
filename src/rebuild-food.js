@@ -32,6 +32,13 @@ function isLikelyGreeting(text) {
   return /^(hi|hello|hey|jai jinendra|namaste|hola)\b\s*[!.?]?$/i.test((text || '').trim());
 }
 
+// "Is this healthy?" deflection (P1-29d): the nutrition-panel engine is CUT
+// from the product, permanently, not deferred (BUSINESS_PLAN §3). Matched
+// against typed text or an image caption — never against Claude's own prose,
+// so the deflection is always scripted, never improvised by the model.
+const RE_HEALTH_QUESTION = /\b(?:is (?:this|it) (?:healthy|nutritious|unhealthy|good for (?:me|you|my )?health)|how healthy (?:is|are)|healthy or (?:not|unhealthy))\b/i;
+const HEALTH_DEFLECTION_LINE = 'I check ingredients, not nutrition.';
+
 // context = { messageType, imagePromise, calendarEvents, t0, ctx }
 export async function handleRebuildFood(phone, text, user, intent, env, context) {
   const { messageType, imagePromise, calendarEvents, t0, ctx } = context;
@@ -55,6 +62,20 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // image prompt, so Jain users never see the new DISH: instruction at all and
   // keep their exact current behavior (P1-61).
   const profile = effectiveRestrictions(user);
+
+  // -- "Is this healthy?" deflection, TEXT-only (P1-29d) ---------------------
+  // No image means nothing to disclose from — skip Claude entirely (cheapest,
+  // and guarantees the reply is scripted, never improvised) and redirect to
+  // scanning. The image case is handled further down, after tagging, so it
+  // can disclose real notable ingredients instead of just redirecting.
+  if (messageType !== 'image' && RE_HEALTH_QUESTION.test(text)) {
+    await sendMessage(
+      phone,
+      `${HEALTH_DEFLECTION_LINE} Send me a photo of the label and I'll tell you what's flagged 🙏🏾`,
+      env
+    );
+    return true;
+  }
 
   // -- Build Claude messages --------------------------------------------------
   let claudeMessages = [];
@@ -233,6 +254,39 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     const tagged = taggedIngredients.filter(t => t.tag).length;
     const conflicts = taggedIngredients.filter(t => t.conflict).length;
     console.log(`[tagging] branch=${scanBranch || 'text'} ingredients=${taggedIngredients.length} tagged=${tagged} conflicts=${conflicts}`);
+  }
+
+  // -- "Is this healthy?" deflection, IMAGE case (P1-29d) --------------------
+  // Applies to EVERY user, Jain included — unlike prepared-food (P1-29a),
+  // there's no existing good behavior to preserve here: today a health
+  // question gets Claude's own improvised nutrition commentary, which is
+  // exactly the out-of-scope answer this piece exists to replace. Forced
+  // disclosure mode (profile=null) regardless of the user's actual profile —
+  // "healthy" doesn't map onto any diet restriction, so the body is always
+  // the notable-ingredients disclosure, never a profile-based verdict. The
+  // receipt line still shows the user's REAL profile (transparency), and
+  // scan_branch !== null confirms Claude actually read a label (skip this
+  // for e.g. a "can't read this" fallback with no scanBranch set).
+  if (messageType === 'image' && scanBranch && RE_HEALTH_QUESTION.test(text)) {
+    const disclosure = evaluateVerdict(taggedIngredients, null);
+    const msg = renderVerdict({
+      ...disclosure, productName, profileLabel: profile.profileLabel,
+      hint: HEALTH_DEFLECTION_LINE,
+    });
+    await sendMessage(phone, msg + verdictFooter(true, env.BOT_WA_LINK), env);
+
+    logScanHistory(env, ctx, phone, {
+      input_kind: scanBranch === 'B' ? 'product_front' : 'label_photo',
+      product_name: productName,
+      flagged_tags: [...new Set((taggedIngredients || []).map((t) => t.tag).filter(Boolean))],
+      verdict: 'disclosure_only',
+      profile_snapshot: profile.profileLabel ? [profile.profileLabel] : [],
+    });
+
+    const historyQuestion = `[sent a photo${productName ? ` of ${productName}` : ' of a food label'} asking if it's healthy]`;
+    ctx.waitUntil(updateUser(phone, buildHistoryUpdate(user, historyQuestion, msg), env));
+    console.log(`[perf] sent=${Date.now() - t0}ms TOTAL health_deflection=true`);
+    return true;
   }
 
   // -- New verdict engine (F2 #3c, P1-20..24) --------------------------------

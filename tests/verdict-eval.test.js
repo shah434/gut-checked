@@ -1,0 +1,141 @@
+// ============================================
+// verdict-eval.test.js — pure-logic tests for the verdict brain
+// (PRD P1-22, P1-23, P1-24, P1-45, P1-82). Also exercises the full
+// evaluate → renderVerdict pipeline on a couple of cases.
+// ============================================
+import { describe, it, expect } from 'vitest';
+import { evaluateVerdict } from '../src/verdict-eval.js';
+import { renderVerdict } from '../src/verdict.js';
+
+// Helpers to build the input contracts tersely.
+const ing = (name, tag, source = 'dictionary') => ({ name, tag, confidence: 1, source, conflict: false });
+const restriction = (category, label, violatingTags) => ({ category, label, violatingTags });
+const profile = (label, restrictions, overrides = {}) => ({
+  hasProfile: true, profileLabel: label, restrictions, overrides,
+});
+
+describe('evaluateVerdict — disclosure mode (no diet)', () => {
+  it('names the veg violator on line 1 and discloses other notables (P1-22)', () => {
+    const out = evaluateVerdict(
+      [ing('gelatin', 'gelatin'), ing('maida', 'wheat'), ing('sugar', null)],
+      null
+    );
+    expect(out.mode).toBe('disclosure');
+    expect(out.vegCall).toEqual({ verdict: 'not_safe', deciding: { name: 'gelatin', detail: 'animal-derived' } });
+    expect(out.notable).toContainEqual({ category: 'gluten_free', text: 'Gluten: contains maida' });
+    expect(out.profileLabel).toBeNull();
+  });
+
+  it('a clean vegetarian product gets a safe veg call, no false NOT-SAFE', () => {
+    const out = evaluateVerdict([ing('milk', 'milk_solids'), ing('salt', null)], null);
+    expect(out.vegCall.verdict).toBe('safe');
+    expect(out.notable).toContainEqual({ category: 'dairy_free', text: 'Dairy: contains milk' });
+  });
+
+  it('surfaces cross-contamination as a caution and flags allergy self-check (P1-13, P1-29b)', () => {
+    const out = evaluateVerdict(
+      [ing('may contain tree nuts', 'cross_contamination:tree_nut')],
+      null
+    );
+    expect(out.cautions).toEqual([{ name: 'may contain tree nuts', detail: 'shared facility' }]);
+    expect(out.hasAllergyTag).toBe(true);
+  });
+});
+
+describe('evaluateVerdict — verdict mode', () => {
+  const veganTags = ['gelatin', 'milk_solids', 'egg', 'honey'];
+
+  it('❌ names the ingredient AND the restriction it violates (P1-23)', () => {
+    const out = evaluateVerdict(
+      [ing('gelatin', 'gelatin'), ing('sugar', null)],
+      profile('Vegan', [restriction('vegan', 'Vegan', veganTags)])
+    );
+    expect(out.verdict).toBe('not_safe');
+    expect(out.deciding).toEqual({ name: 'gelatin', detail: 'animal-derived', violates: 'Vegan' });
+  });
+
+  it('milk violates a Vegan profile', () => {
+    const out = evaluateVerdict(
+      [ing('milk solids', 'milk_solids')],
+      profile('Vegan', [restriction('vegan', 'Vegan', veganTags)])
+    );
+    expect(out.verdict).toBe('not_safe');
+    expect(out.deciding.violates).toBe('Vegan');
+  });
+
+  it('an ingredient_override "allow" beats the template → safe (P1-46)', () => {
+    const out = evaluateVerdict(
+      [ing('potato starch', 'root_veg')],
+      profile('Jain (Strict)', [restriction('jain', 'Jain', ['root_veg', 'onion', 'garlic'])], { root_veg: 'allow' })
+    );
+    expect(out.verdict).toBe('safe');
+  });
+
+  it('a MODEL-sourced tag can only reach ❓, never ❌ (P1-82)', () => {
+    const out = evaluateVerdict(
+      [ing('some novel emulsifier', 'gelatin', 'model')],
+      profile('Vegan', [restriction('vegan', 'Vegan', ['gelatin'])])
+    );
+    expect(out.verdict).toBe('uncertain');
+    expect(out.uncertain.reason).toContain('some novel emulsifier');
+  });
+
+  it('a possibly-animal tag (E471) reaches ❓, not ❌ (P1-24)', () => {
+    const out = evaluateVerdict(
+      [ing('E471', 'emulsifier_471_472')],
+      profile('Halal', [restriction('halal', 'Halal', ['emulsifier_471_472', 'pork', 'alcohol'])])
+    );
+    expect(out.verdict).toBe('uncertain');
+  });
+
+  it('a hard hit outranks an uncertain hit for the verdict', () => {
+    const out = evaluateVerdict(
+      [ing('E471', 'emulsifier_471_472'), ing('pork', 'pork')],
+      profile('Halal', [restriction('halal', 'Halal', ['emulsifier_471_472', 'pork', 'alcohol'])])
+    );
+    expect(out.verdict).toBe('not_safe');
+    expect(out.deciding.name).toBe('pork');
+  });
+
+  it('nothing violating → safe', () => {
+    const out = evaluateVerdict(
+      [ing('sugar', null), ing('salt', null)],
+      profile('Vegan', [restriction('vegan', 'Vegan', veganTags)])
+    );
+    expect(out.verdict).toBe('safe');
+    expect(out.deciding).toBeNull();
+  });
+
+  it('cross-contamination still warns even on an otherwise-safe verdict (P1-13)', () => {
+    const out = evaluateVerdict(
+      [ing('sugar', null), ing('may contain peanuts', 'cross_contamination:peanut')],
+      profile('Vegan', [restriction('vegan', 'Vegan', veganTags)])
+    );
+    expect(out.verdict).toBe('safe');
+    expect(out.cautions).toHaveLength(1);
+    expect(out.hasAllergyTag).toBe(true);
+  });
+});
+
+describe('evaluate → renderVerdict pipeline', () => {
+  it('vegan + gelatin renders the full P1-23 message', () => {
+    const evald = evaluateVerdict(
+      [ing('gelatin', 'gelatin')],
+      profile('Vegan', [restriction('vegan', 'Vegan', ['gelatin'])])
+    );
+    const msg = renderVerdict({ ...evald, productName: 'Gummy Bears', hint: 'Reply "why" for details' });
+    expect(msg.split('\n')[0]).toBe('❌ Better skip this — contains gelatin (animal-derived), which isn\'t Vegan');
+    expect(msg).toContain('Gummy Bears · checked against: Vegan');
+  });
+
+  it('fresh user + gelatin+wheat renders the disclosure message (F2 acceptance)', () => {
+    const evald = evaluateVerdict(
+      [ing('gelatin', 'gelatin'), ing('maida', 'wheat')],
+      null
+    );
+    const msg = renderVerdict({ ...evald, productName: 'Mystery Snack' });
+    expect(msg.split('\n')[0]).toBe('❌ Not vegetarian — contains gelatin (animal-derived)');
+    expect(msg).toContain('• Gluten: contains maida');
+    expect(msg).toContain('checked against: no diet set — showing everything notable');
+  });
+});

@@ -1,0 +1,177 @@
+// ============================================
+// verdict-eval.js — the verdict brain (F2, PRD P1-22, P1-23, P1-24, P1-45,
+// P1-82). Pure logic: tagged ingredients + a resolved profile → the structured
+// verdict object that renderVerdict() consumes. No I/O, no model calls.
+//
+// The judgment lives here; the wording lives in verdict.js. This module never
+// produces user-facing prose — it decides verdict/deciding/cautions/notable and
+// hands them to the renderer.
+//
+// INPUT CONTRACT
+//   taggedIngredients — retagAgainstWatchlist() output:
+//     [{ name, tag|null, confidence, source: 'dictionary'|'model'|null, conflict }]
+//   profile — effectiveRestrictions() output (built in F2 #3b):
+//     { hasProfile, profileLabel, restrictions, overrides }
+//       hasProfile   — false ⇒ disclosure mode (no diet set)
+//       profileLabel — receipt string ("Vegan, Nut allergy") | null
+//       restrictions — [{ category, label, violatingTags: string[] }]
+//                       violatingTags = the tag ids this restriction forbids,
+//                       already resolved for strictness/overrides upstream
+//       overrides    — { [tagId]: 'allow' | 'block' } (ingredient_overrides)
+//
+// OUTPUT: an object ready to spread into renderVerdict() (the caller adds
+// productName + hint).
+// ============================================
+
+import { TAGS, TIERS, VEG_STATUS } from './watchlist.js';
+
+// Categories a disclosure-mode scan surfaces, and how each notable line reads.
+// Order itself is applied by verdict.js orderNotable(); this only maps a hit
+// category → its human label for the "• Gluten: contains wheat" line.
+const NOTABLE_LABEL = {
+  gluten_free: 'Gluten',
+  peanut: 'Peanut',
+  tree_nut: 'Tree nut',
+  sesame: 'Sesame',
+  soy: 'Soy',
+  nong: 'Onion/garlic',
+  eggless: 'Egg',
+  dairy_free: 'Dairy',
+};
+
+// Is this tag an allergy-tier concern (drives the P1-29b self-check line)?
+function isAllergyTag(tagId) {
+  const t = TAGS[tagId];
+  return !!t && t.tier === TIERS.ALLERGY;
+}
+
+// A tag whose animal-status is uncertain (possibly_animal) can never drive a
+// hard ❌ — it produces ❓ instead (mirrors the old E471/natural-flavors rule,
+// and P1-24). Also: a tag that came from the MODEL (not the dictionary) is
+// capped at ❓ (P1-82) — a weaker-extraction guess must never assert ✅/❌.
+function isUncertainOnly(ing) {
+  if (ing.source === 'model') return true;
+  const t = TAGS[ing.tag];
+  return !!t && t.vegStatus === VEG_STATUS.POSSIBLY_ANIMAL;
+}
+
+// Human detail for a deciding/notable ingredient, e.g. "animal-derived".
+function tagDetail(tagId) {
+  const t = TAGS[tagId];
+  if (!t) return null;
+  if (t.vegStatus === VEG_STATUS.ANIMAL) return 'animal-derived';
+  if (t.vegStatus === VEG_STATUS.POSSIBLY_ANIMAL) return 'source unclear';
+  return null;
+}
+
+// Cross-contamination tags (alwaysWarn) → ⚠️ cautions, never suppressed by any
+// profile or override (P1-13). Returns [{ name, detail }].
+function collectCautions(taggedIngredients) {
+  const cautions = [];
+  for (const ing of taggedIngredients) {
+    const t = TAGS[ing.tag];
+    if (t && t.alwaysWarn) {
+      cautions.push({ name: ing.name, detail: 'shared facility' });
+    }
+  }
+  return cautions;
+}
+
+// ── Disclosure mode (P1-22): no diet set ─────────────────────────────────────
+// Line 1 is the veg call (the one verdict allowed without a profile), then the
+// notable watchlist hits. No ✅/❌ beyond the veg call.
+function evaluateDisclosure(taggedIngredients) {
+  const cautions = collectCautions(taggedIngredients);
+  const hasAllergyTag = taggedIngredients.some((i) => isAllergyTag(i.tag)) || cautions.length > 0;
+
+  // Veg call: any animal-derived tag in the vegetarian category → not vegetarian.
+  const vegViolator = taggedIngredients.find((i) => {
+    const t = TAGS[i.tag];
+    return t && t.category.includes('vegetarian') && t.vegStatus === VEG_STATUS.ANIMAL
+      && i.source !== 'model'; // a model guess can't assert "not vegetarian"
+  });
+  const vegCall = vegViolator
+    ? { verdict: 'not_safe', deciding: { name: vegViolator.name, detail: tagDetail(vegViolator.tag) } }
+    : { verdict: 'safe' };
+
+  // Notable list: first hit per notable category (excluding the veg violator,
+  // already shown on line 1). Deduped by category.
+  const seen = new Set();
+  const notable = [];
+  for (const ing of taggedIngredients) {
+    const t = TAGS[ing.tag];
+    if (!t) continue;
+    for (const cat of t.category) {
+      if (!NOTABLE_LABEL[cat] || seen.has(cat)) continue;
+      if (ing === vegViolator) continue;
+      seen.add(cat);
+      notable.push({ category: cat, text: `${NOTABLE_LABEL[cat]}: contains ${ing.name}` });
+    }
+  }
+
+  return { mode: 'disclosure', profileLabel: null, vegCall, notable, cautions, hasAllergyTag };
+}
+
+// ── Verdict mode (P1-23): confirmed profile / any restrictions ───────────────
+// Worst-case across every effective restriction. ❌ names the specific
+// ingredient AND the restriction it violates. A possibly-animal or model-tagged
+// violator only reaches ❓ (P1-82, P1-24), never ❌.
+function evaluateWithProfile(taggedIngredients, profile) {
+  const overrides = profile.overrides || {};
+  const cautions = collectCautions(taggedIngredients);
+  const hasAllergyTag = taggedIngredients.some((i) => isAllergyTag(i.tag)) || cautions.length > 0;
+
+  let hardHit = null;      // { ing, restriction } → drives ❌
+  let uncertainHit = null; // { ing, restriction } → drives ❓ when no hard hit
+
+  for (const restriction of profile.restrictions) {
+    const forbidden = new Set(restriction.violatingTags);
+    for (const ing of taggedIngredients) {
+      if (!ing.tag || !forbidden.has(ing.tag)) continue;
+      if (overrides[ing.tag] === 'allow') continue; // user override beats template
+      if (isUncertainOnly(ing)) {
+        uncertainHit = uncertainHit || { ing, restriction };
+      } else {
+        // First hard hit wins the deciding line (restrictions are already in
+        // the user's priority order from effectiveRestrictions).
+        hardHit = hardHit || { ing, restriction };
+      }
+    }
+    if (hardHit) break;
+  }
+
+  if (hardHit) {
+    return {
+      mode: 'verdict', verdict: 'not_safe', profileLabel: profile.profileLabel,
+      deciding: {
+        name: hardHit.ing.name,
+        detail: tagDetail(hardHit.ing.tag),
+        violates: hardHit.restriction.label,
+      },
+      cautions, hasAllergyTag,
+    };
+  }
+
+  if (uncertainHit) {
+    return {
+      mode: 'verdict', verdict: 'uncertain', profileLabel: profile.profileLabel,
+      uncertain: {
+        reason: `${uncertainHit.ing.name} — source isn't specified for ${uncertainHit.restriction.label}`,
+        nextAction: 'Want me to check the manufacturer, or is the label clearer up close?',
+      },
+      cautions, hasAllergyTag,
+    };
+  }
+
+  return {
+    mode: 'verdict', verdict: 'safe', profileLabel: profile.profileLabel,
+    deciding: null, cautions, hasAllergyTag,
+  };
+}
+
+// Entry point: dispatch on whether the user has a confirmed profile.
+export function evaluateVerdict(taggedIngredients, profile) {
+  const list = taggedIngredients || [];
+  if (!profile || !profile.hasProfile) return evaluateDisclosure(list);
+  return evaluateWithProfile(list, profile);
+}

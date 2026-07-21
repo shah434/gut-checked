@@ -10,10 +10,10 @@ import { searchProductIngredients } from './search.js';
 import { serializePending } from './pending.js';
 import { getDietNudgeListPicker } from './onboarding.js';
 import { labelFor, ORDINAL, LEVELS, shouldAskStrictness, gatedViolationInLine, effectiveRestrictions } from './profiles.js';
-import { INGREDIENTS_JSON_INSTRUCTION } from './prompts.js';
+import { INGREDIENTS_JSON_INSTRUCTION, PREPARED_FOOD_INSTRUCTION } from './prompts.js';
 import { parseIngredientsJson, retagAgainstWatchlist } from './ingredient-tagging.js';
 import { evaluateVerdict } from './verdict-eval.js';
-import { renderVerdict } from './verdict.js';
+import { renderVerdict, renderPreparedFoodVerdict } from './verdict.js';
 import { logScanHistory } from './scan-history.js';
 
 const TITHI_CLAIM_PATTERNS = [
@@ -50,6 +50,12 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   const m = calendarData.match(/TODAY_IS_TITHI:\s*true[\s\S]*?TODAY_TITHI_NAME:\s*(.+)/i);
   const tithiFact = m ? `Today is ${m[1].trim()} 🙏🏾\n\n` : '';
 
+  // Hoisted early (used to be computed after the Claude call) — the prepared-
+  // food photo branch (P1-29a) needs to know legacyOverlay BEFORE building the
+  // image prompt, so Jain users never see the new DISH: instruction at all and
+  // keep their exact current behavior (P1-61).
+  const profile = effectiveRestrictions(user);
+
   // -- Build Claude messages --------------------------------------------------
   let claudeMessages = [];
   let searchSnippets = null;
@@ -74,7 +80,9 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       const identifyPrompt = (text
         ? `${text}\n\nIMPORTANT: If the full ingredient list is NOT visible in this image, your ENTIRE reply must be exactly this format and nothing else:\nPRODUCT: [full product name and brand]\nDo NOT explain. Do NOT ask questions. Do NOT say anything else.`
         : `If the full ingredient list is visible in this image, scan it and assess each ingredient for my diet.\n\nIMPORTANT: If only the product front is visible (no ingredient list), your ENTIRE reply must be exactly:\nPRODUCT: [full product name and brand]\nNothing else — no explanation, no questions, just that one line.`)
-        + INGREDIENTS_JSON_INSTRUCTION;
+        + INGREDIENTS_JSON_INSTRUCTION
+        // Jain users deliberately never see this (P1-29a) — see prompts.js.
+        + (profile.legacyOverlay ? '' : PREPARED_FOOD_INSTRUCTION);
 
       console.log(`[perf] claude_start=${Date.now() - t0}ms`);
       const firstReply = await callClaude([{
@@ -122,6 +130,38 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             return true;
           }
         }
+      }
+
+      if (resolvedFirstReply.trim().toUpperCase().startsWith('DISH:')) {
+        // Branch C (P1-29a): prepared/cooked food, not a packaged label. Render
+        // immediately — deterministic, always uncertain, no second Claude call,
+        // no evaluateVerdict (renderPreparedFoodVerdict never touches it, so
+        // there's no path to a hard ✅/❌ here even if parsing gives odd input).
+        const dishMatch = resolvedFirstReply.match(/DISH:\s*(.+?)\s*(?:\n|$)/i);
+        const typicalMatch = resolvedFirstReply.match(/TYPICAL:\s*(.+)/i);
+        const dishName = dishMatch ? dishMatch[1].trim() : 'This dish';
+        const typicalConcerns = typicalMatch
+          ? typicalMatch[1].split(',').map((s) => s.trim()).filter(Boolean)
+          : [];
+        console.log(`[image] branch=C dish="${dishName}" concerns=${typicalConcerns.length} latency=${Date.now() - t0}ms`);
+
+        const msg = renderPreparedFoodVerdict({
+          dishName, typicalConcerns, productName: null, profileLabel: profile.profileLabel,
+        });
+        await sendMessage(phone, msg + verdictFooter(true, env.BOT_WA_LINK), env);
+
+        logScanHistory(env, ctx, phone, {
+          input_kind: 'prepared_food',
+          product_name: dishName,
+          flagged_tags: [],
+          verdict: 'uncertain',
+          profile_snapshot: profile.profileLabel ? [profile.profileLabel] : [],
+        });
+
+        const historyQuestion = `[sent a photo of ${dishName}]`;
+        ctx.waitUntil(updateUser(phone, buildHistoryUpdate(user, historyQuestion, msg), env));
+        console.log(`[perf] sent=${Date.now() - t0}ms TOTAL branch=C`);
+        return true;
       }
 
       if (resolvedFirstReply.trim().toUpperCase().startsWith('PRODUCT:')) {
@@ -202,7 +242,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // correction-regex below runs for this path. Jain users (legacyOverlay — see
   // profiles.js) and any scan without usable tags fall through to the existing
   // prose path unchanged, so existing behavior is fully preserved for them.
-  const profile = effectiveRestrictions(user);
+  // (profile is computed near the top of this function now — see hoist note.)
   const useNewEngine =
     messageType === 'image' && !!scanBranch && !!taggedIngredients?.length && !profile.legacyOverlay;
   if (useNewEngine) {

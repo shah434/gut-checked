@@ -31,6 +31,32 @@ describe('effectiveRestrictions — disclosure vs verdict mode', () => {
     expect(r.restrictions.map((x) => x.category)).toContain('vegetarian');
     expect(r.restrictions.map((x) => x.category)).not.toContain('eggless');
   });
+
+  // Regression: a P1-39 staging test picked "Vegan" from the diet picklist,
+  // base_diet was correctly written, but the user stayed in disclosure mode
+  // on the next scan. Root cause: base_diet ALONE never signals confirmation
+  // (its DB default is 'vegetarian' for every user, picked or not) — the
+  // picklist handler must ALSO write confirmed_profiles for base-diet-only
+  // picks (no religious_overlay). This test locks that contract in place.
+  it('base_diet alone (no confirmed_profiles) stays in disclosure mode — the P1-39 bug', () => {
+    const r = effectiveRestrictions({ base_diet: 'vegan' });
+    expect(r.hasProfile).toBe(false);
+  });
+
+  it('base_diet + confirmed_profiles=[base_diet] (the fix) exits disclosure mode with the full expansion', () => {
+    const r = effectiveRestrictions({ base_diet: 'vegan', confirmed_profiles: ['vegan'] });
+    expect(r.hasProfile).toBe(true);
+    expect(r.restrictions.map((x) => x.category).sort()).toEqual(['eggless', 'vegan', 'vegetarian']);
+  });
+
+  it('a marker value with no matching CATEGORIES key (non_vegetarian, eggetarian) still exits disclosure mode', () => {
+    // DIET_PICK_MAP uses base_diet's own string as the marker for picks with
+    // no real watchlist category (Non-vegetarian, Eggetarian) — the array
+    // LENGTH is what hasConfirmation checks, not whether addCategory resolves it.
+    const r = effectiveRestrictions({ base_diet: 'non_vegetarian', confirmed_profiles: ['non_vegetarian'] });
+    expect(r.hasProfile).toBe(true);
+    expect(r.restrictions).toEqual([]); // non_vegetarian expands to no restrictions
+  });
 });
 
 describe('effectiveRestrictions — overlays', () => {

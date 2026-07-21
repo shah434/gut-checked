@@ -510,7 +510,20 @@ export default {
           const pick = /^[1-8]$/.test(norm) ? DIET_PICK_MAP[norm] : null;
           if (pick) {
             const fields = { pending_action: null, base_diet: pick.base_diet };
-            if (pick.religious_overlay) fields.religious_overlay = pick.religious_overlay;
+            if (pick.religious_overlay) {
+              fields.religious_overlay = pick.religious_overlay;
+            } else {
+              // Base-diet-only picks (Vegetarian/Eggetarian/Vegan/Non-vegetarian)
+              // set no overlay, and base_diet ALONE never signals confirmation to
+              // effectiveRestrictions (its DB default is 'vegetarian' for every
+              // user, picked or not) -- push into confirmed_profiles so the
+              // hasConfirmation gate actually fires and this user leaves
+              // disclosure mode. Safe to overwrite (not append): this is the
+              // user's first-ever confirmation, so confirmed_profiles is empty
+              // going in. Restriction EXPANSION still comes from base_diet's own
+              // mapping; this array entry is purely the confirmation marker.
+              fields.confirmed_profiles = [pick.base_diet];
+            }
             await updateUser(phone, fields, env);
             user.pending_action = null;
             // Every pick is a template, not a cage — the confirmation teaches

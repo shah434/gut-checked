@@ -4,7 +4,7 @@
 // ============================================
 import { describe, it, expect } from 'vitest';
 import {
-  renderVerdict, receiptLine, orderNotable,
+  renderVerdict, receiptLine, orderNotable, renderWhyExplanation,
   SYMBOL, ALLERGY_SELFCHECK, DISCLOSURE_ORDER,
 } from '../src/verdict.js';
 
@@ -154,5 +154,61 @@ describe('renderVerdict — transcript ends on strength (P1-28)', () => {
     for (const e of emojiInMsg) {
       expect(allowed.has(e), `unexpected emoji ${e}`).toBe(true);
     }
+  });
+});
+
+describe('renderWhyExplanation (P1-25)', () => {
+  it('leads with reasoning, then the full list — the ONLY place it appears', () => {
+    const evald = {
+      mode: 'verdict', verdict: 'not_safe', profileLabel: 'Vegan',
+      deciding: { name: 'gelatin', detail: 'animal-derived', violates: 'Vegan' },
+    };
+    const explained = [
+      { name: 'gelatin', tag: 'gelatin', violates: 'Vegan', overridden: false, alwaysWarn: false, source: 'dictionary' },
+      { name: 'sugar', tag: null, violates: null, overridden: false, alwaysWarn: false, source: 'dictionary' },
+    ];
+    const msg = renderWhyExplanation({ evald, explained, productName: 'Gummy Bears', profileLabel: 'Vegan' });
+    const lines = msg.split('\n');
+    expect(lines[0]).toBe("gelatin is flagged (animal-derived), which isn't Vegan.");
+    expect(msg).toContain('Full ingredient list:');
+    expect(msg).toContain('❌ gelatin — Vegan');
+    expect(msg).toContain('· sugar');
+    expect(msg).toContain('Gummy Bears · checked against: Vegan');
+    // "why" must lead with reasoning, not open on the ingredient list.
+    expect(lines[0]).not.toMatch(/^[❌✅⚠️❓·]/);
+  });
+
+  it('marks a model-sourced tag distinctly from a dictionary one', () => {
+    const evald = { mode: 'verdict', verdict: 'safe', profileLabel: 'Vegan', deciding: null };
+    const explained = [
+      { name: 'mystery emulsifier', tag: 'gelatin', violates: 'Vegan', overridden: false, alwaysWarn: false, source: 'model' },
+    ];
+    const msg = renderWhyExplanation({ evald, explained, productName: null, profileLabel: 'Vegan' });
+    expect(msg).toContain("mystery emulsifier — Vegan (Claude's read)");
+  });
+
+  it('marks an overridden ingredient as user-cleared, not violating', () => {
+    const evald = { mode: 'verdict', verdict: 'safe', profileLabel: 'Jain (Strict)', deciding: null };
+    const explained = [
+      { name: 'potato starch', tag: 'root_veg', violates: null, overridden: true, alwaysWarn: false, source: 'dictionary' },
+    ];
+    const msg = renderWhyExplanation({ evald, explained, productName: null, profileLabel: 'Jain (Strict)' });
+    expect(msg).toContain('✅ potato starch — you said this is fine');
+  });
+
+  it('cross-contamination always shows the shared-facility warning', () => {
+    const evald = { mode: 'verdict', verdict: 'safe', profileLabel: 'Peanut allergy', deciding: null };
+    const explained = [
+      { name: 'may contain peanuts', tag: 'cross_contamination:peanut', violates: null, overridden: false, alwaysWarn: true, source: 'dictionary' },
+    ];
+    const msg = renderWhyExplanation({ evald, explained, productName: null, profileLabel: 'Peanut allergy' });
+    expect(msg).toContain('⚠️ may contain peanuts — shared-facility warning, always shown');
+  });
+
+  it('disclosure mode explains the veg call', () => {
+    const evald = { mode: 'disclosure', vegCall: { verdict: 'not_safe', deciding: { name: 'gelatin', detail: 'animal-derived' } } };
+    const msg = renderWhyExplanation({ evald, explained: [], productName: 'Mystery Snack', profileLabel: null });
+    expect(msg.split('\n')[0]).toBe("gelatin is animal-derived, so this isn't vegetarian.");
+    expect(msg).toContain('checked against: no diet set — showing everything notable');
   });
 });

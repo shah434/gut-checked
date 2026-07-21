@@ -156,3 +156,53 @@ export function renderVerdict(v) {
     footer.length ? footer.join('\n') : '',
   ]);
 }
+
+// ── "why" (P1-25) ────────────────────────────────────────────────────────────
+// Reasoning FIRST, then the full ingredient list — the terse verdict
+// deliberately drops the old ✓/✗ breakdown; "why" is where it comes back.
+// Only appears here, nowhere else, per the copy decision this replaces.
+//
+// Input:
+//   evald      — evaluateVerdict() output for the SAME scan (mode/verdict/
+//                vegCall/deciding/uncertain/profileLabel)
+//   explained  — explainIngredients() output: [{name,tag,violates,overridden,
+//                alwaysWarn,source}]
+//   productName
+function reasoningLine(evald) {
+  if (evald.mode === 'disclosure') {
+    return evald.vegCall.verdict === 'not_safe'
+      ? `${evald.vegCall.deciding.name} is animal-derived, so this isn't vegetarian.`
+      : `Nothing here breaks vegetarian.`;
+  }
+  if (evald.verdict === 'not_safe') {
+    const violates = evald.deciding.violates;
+    return `${evald.deciding.name} is flagged${evald.deciding.detail ? ` (${evald.deciding.detail})` : ''}, which isn't ${violates}.`;
+  }
+  if (evald.verdict === 'uncertain') {
+    return evald.uncertain.reason.charAt(0).toUpperCase() + evald.uncertain.reason.slice(1) + '.';
+  }
+  return evald.profileLabel
+    ? `Nothing here matches your ${evald.profileLabel} restrictions.`
+    : `Nothing here was flagged.`;
+}
+
+function ingredientLine(ing) {
+  if (ing.alwaysWarn) return `⚠️ ${ing.name} — shared-facility warning, always shown`;
+  if (ing.violates) return `❌ ${ing.name} — ${ing.violates}${ing.source === 'model' ? " (Claude's read)" : ''}`;
+  if (ing.overridden) return `✅ ${ing.name} — you said this is fine`;
+  return `· ${ing.name}`;
+}
+
+export function renderWhyExplanation({ evald, explained, productName, profileLabel }) {
+  const lines = [reasoningLine(evald)];
+  if (explained.length) {
+    lines.push('');
+    lines.push('Full ingredient list:');
+    for (const ing of explained) lines.push(ingredientLine(ing));
+  }
+  return assemble([
+    lines.join('\n'),
+    '',
+    receiptLine(productName, profileLabel),
+  ]);
+}

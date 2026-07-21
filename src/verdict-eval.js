@@ -197,3 +197,30 @@ export function evaluateVerdict(taggedIngredients, profile) {
   if (!profile || !profile.hasProfile) return evaluateDisclosure(list);
   return evaluateWithProfile(list, profile);
 }
+
+// Per-ingredient breakdown for the "why" handler (P1-25): every scanned
+// ingredient → which restriction (if any) it violates, whether an override
+// cleared it, whether it always warns, and where its tag came from. Reuses
+// the exact same restriction-matching evaluateWithProfile uses, so "why"
+// can never disagree with the verdict it's explaining.
+export function explainIngredients(taggedIngredients, profile) {
+  const overrides = profile?.overrides || {};
+  const restrictions = profile?.restrictions || [];
+  return (taggedIngredients || []).map((ing) => {
+    if (!ing.tag) {
+      return { name: ing.name, tag: null, violates: null, overridden: false, alwaysWarn: false, source: ing.source };
+    }
+    const t = TAGS[ing.tag];
+    const overridden = overrides[ing.tag] === 'allow';
+    let violates = null;
+    if (!overridden) {
+      for (const r of restrictions) {
+        if (r.violatingTags.includes(ing.tag)) { violates = r.label; break; }
+      }
+    }
+    return {
+      name: ing.name, tag: ing.tag, violates, overridden,
+      alwaysWarn: !!(t && t.alwaysWarn), source: ing.source,
+    };
+  });
+}

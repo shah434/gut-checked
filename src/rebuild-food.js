@@ -206,7 +206,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     messageType === 'image' && !!scanBranch && !!taggedIngredients?.length && !profile.legacyOverlay;
   if (useNewEngine) {
     const evald = evaluateVerdict(taggedIngredients, profile);
-    const verdictMsg = renderVerdict({ ...evald, productName });
+    const verdictMsg = renderVerdict({ ...evald, productName, hint: 'Reply "why" for details' });
     const footer = verdictFooter(true, env.BOT_WA_LINK);
 
     // KV scan log — mirrors the legacy path's log so both engines are inspectable.
@@ -219,6 +219,22 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           response: verdictMsg, latencyMs: Date.now() - t0,
         }),
         { expirationTtl: 2592000 }
+      );
+    } catch {}
+
+    // "why" snapshot (P1-25): the profile used for THIS verdict, so a later
+    // "why" explains what was shown, not a fresh verdict against a profile
+    // the user may have since changed. 24h TTL matches the acceptance window.
+    // Best-effort — a failed write just means "why" degrades to its no-recent-
+    // scan message, never blocks the reply.
+    try {
+      await env.KV.put(
+        `why:${phone}`,
+        JSON.stringify({
+          productName, taggedIngredients,
+          profile: { hasProfile: profile.hasProfile, profileLabel: profile.profileLabel, restrictions: profile.restrictions, overrides: profile.overrides },
+        }),
+        { expirationTtl: 86400 }
       );
     } catch {}
 

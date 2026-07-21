@@ -13,6 +13,8 @@ import { sendMessage, sendButtons, sendList, sendImage } from './whatsapp.js';
 import { clearReminders, activeReminders, cancelSummary, listRemindersText } from './reminders.js';
 import { getCapabilitiesMenu, getWelcomeMessage, getStrictnessDetails } from './onboarding.js';
 import { updateUser, deleteUser } from './database.js';
+import { evaluateVerdict, explainIngredients } from './verdict-eval.js';
+import { renderWhyExplanation } from './verdict.js';
 
 const VIN_FAMILY_URL = 'https://raw.githubusercontent.com/shah434/whatsapp-religious-friend/ad4ff7ebb697e22a7ba7abac1e0c94e4c7af3987/vin%20family.png';
 const VIN_GOODBYE_URL = 'https://raw.githubusercontent.com/shah434/whatsapp-religious-friend/ad4ff7ebb697e22a7ba7abac1e0c94e4c7af3987/vin%20goodbye.png';
@@ -150,6 +152,34 @@ export async function handleCommand(phone, text, messageType, user, env, track) 
       await sendMessage(phone, getStrictnessDetails(user.community), env);
       return true;
     }
+  }
+
+  // -- "why" keyword — explain the last new-engine verdict (P1-25) --------
+  // Reads the snapshot rebuild-food.js wrote at scan time (profile AS IT WAS
+  // then, so "why" explains the verdict shown, not a fresh one against a
+  // since-changed profile). 24h TTL matches the acceptance window; a missing/
+  // expired snapshot (incl. Jain users, who don't get one — legacy path)
+  // degrades to a graceful message, never an error.
+  if (messageType === 'text' && text.trim().toLowerCase() === 'why') {
+    track('why');
+    let snapshot;
+    try {
+      const raw = await env.KV.get(`why:${phone}`);
+      snapshot = raw ? JSON.parse(raw) : null;
+    } catch {
+      snapshot = null;
+    }
+    if (!snapshot) {
+      await sendMessage(phone, `Nothing recent to explain — scan a label and ask "why" right after 🙏🏾`, env);
+      return true;
+    }
+    const evald = evaluateVerdict(snapshot.taggedIngredients, snapshot.profile);
+    const explained = explainIngredients(snapshot.taggedIngredients, snapshot.profile);
+    const msg = renderWhyExplanation({
+      evald, explained, productName: snapshot.productName, profileLabel: snapshot.profile?.profileLabel,
+    });
+    await sendMessage(phone, msg, env);
+    return true;
   }
 
   // -- Bare greeting → show welcome --------------------------------------

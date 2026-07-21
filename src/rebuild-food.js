@@ -9,9 +9,11 @@ import { buildSystemPrompt, buildHistoryMessages, buildHistoryUpdate, stripTags,
 import { searchProductIngredients } from './search.js';
 import { serializePending } from './pending.js';
 import { getDietNudgeListPicker } from './onboarding.js';
-import { labelFor, ORDINAL, LEVELS, shouldAskStrictness, gatedViolationInLine } from './profiles.js';
+import { labelFor, ORDINAL, LEVELS, shouldAskStrictness, gatedViolationInLine, effectiveRestrictions } from './profiles.js';
 import { INGREDIENTS_JSON_INSTRUCTION } from './prompts.js';
 import { parseIngredientsJson, retagAgainstWatchlist } from './ingredient-tagging.js';
+import { evaluateVerdict } from './verdict-eval.js';
+import { renderVerdict } from './verdict.js';
 
 const TITHI_CLAIM_PATTERNS = [
   /\btoday\s+is\s+(a\s+)?(?:beej|bij|chaturdashi|chaumasi|paryushan(?:a)?|ekadashi|atthai|attham|chhath|punam|ashtami|nom|amavasya|purnima|fast day|tithi)\b/i,
@@ -190,6 +192,44 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     const tagged = taggedIngredients.filter(t => t.tag).length;
     const conflicts = taggedIngredients.filter(t => t.conflict).length;
     console.log(`[tagging] branch=${scanBranch || 'text'} ingredients=${taggedIngredients.length} tagged=${tagged} conflicts=${conflicts}`);
+  }
+
+  // -- New verdict engine (F2 #3c, P1-20..24) --------------------------------
+  // Non-Jain label scans with structured tags render through the CODE path:
+  // evaluate the tags against the user's effective profile, then renderVerdict.
+  // The verdict is computed in code from tags, so NONE of the legacy prose
+  // correction-regex below runs for this path. Jain users (legacyOverlay — see
+  // profiles.js) and any scan without usable tags fall through to the existing
+  // prose path unchanged, so existing behavior is fully preserved for them.
+  const profile = effectiveRestrictions(user);
+  const useNewEngine =
+    messageType === 'image' && !!scanBranch && !!taggedIngredients?.length && !profile.legacyOverlay;
+  if (useNewEngine) {
+    const evald = evaluateVerdict(taggedIngredients, profile);
+    const verdictMsg = renderVerdict({ ...evald, productName });
+    const footer = verdictFooter(true, env.BOT_WA_LINK);
+
+    // KV scan log — mirrors the legacy path's log so both engines are inspectable.
+    try {
+      await env.KV.put(
+        `log:image:${new Date().toISOString()}:${Math.random().toString(36).slice(2, 8)}`,
+        JSON.stringify({
+          productName, branch: scanBranch, engine: 'new', snippetsFound: !!searchSnippets,
+          taggedIngredients, verdict: evald.verdict || evald.vegCall?.verdict,
+          response: verdictMsg, latencyMs: Date.now() - t0,
+        }),
+        { expirationTtl: 2592000 }
+      );
+    } catch {}
+
+    await sendMessage(phone, verdictMsg + footer, env);
+    console.log(`[perf] sent=${Date.now() - t0}ms TOTAL engine=new verdict=${evald.verdict || evald.vegCall?.verdict}`);
+
+    // History write (deferred) so "what did I just scan?" resolves. verdictMsg
+    // is footer-free here on purpose — history never sees the forward line.
+    const historyQuestion = `[sent a photo${productName ? ` of ${productName}` : ' of a food label'}]`;
+    ctx.waitUntil(updateUser(phone, buildHistoryUpdate(user, historyQuestion, verdictMsg), env));
+    return true;
   }
 
   // MULTILEVEL marker: the prompt emits this for an unset user when the verdict

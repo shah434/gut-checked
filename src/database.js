@@ -62,14 +62,26 @@ async function mergeUserKVOnly(phone, fields, env) {
 // Always reads profile fields fresh from Supabase — KV is unreliable for these
 // because KV eventual consistency means a write at one edge PoP may not be
 // visible at another PoP for up to 60s.
+//
+// Uses select=* rather than naming columns: staging and prod have DIVERGENT
+// schemas during the pivot (staging dropped community/strictness in migration
+// 007; prod hasn't added the new columns until 005 runs), and a select naming
+// a column that doesn't exist 400s the WHOLE query. select=* returns whatever
+// columns exist in each environment, so the refresh works on both.
+//
 // Returns:
-//   { exists: true, strictness, community, city, language } — user found
-//   { exists: false }                                        — no row (KV ghost)
-//   undefined                                                — fetch error
+//   { exists: true, ...profileFields } — user found (new + old columns as present)
+//   { exists: false }                  — no row (KV ghost)
+//   undefined                          — fetch error
+const PROFILE_SELECT_FIELDS = [
+  'strictness', 'community', 'city', 'language',                 // legacy
+  'religious_overlay', 'overlay_strictness', 'base_diet',        // pivot
+  'confirmed_profiles', 'restricted_ingredients', 'ingredient_overrides',
+];
 export async function fetchProfile(phone, env) {
   try {
     const res = await fetch(
-      `${env.SUPABASE_URL}/rest/v1/users?phone_number=eq.${encodeURIComponent(phone)}&select=strictness,community,city,language&limit=1`,
+      `${env.SUPABASE_URL}/rest/v1/users?phone_number=eq.${encodeURIComponent(phone)}&select=*&limit=1`,
       { headers: { apikey: env.SUPABASE_KEY, Authorization: `Bearer ${env.SUPABASE_KEY}` } }
     );
     const data = await res.json();
@@ -78,12 +90,38 @@ export async function fetchProfile(phone, env) {
       return undefined;
     }
     if (data.length === 0) return { exists: false };
-    const { strictness, community, city, language } = data[0];
-    return { exists: true, strictness, community, city, language };
+    const row = data[0];
+    const profile = { exists: true };
+    // Only surface fields that are actually present in this env's schema, so
+    // the caller's reconciliation never overwrites a live value with undefined.
+    for (const f of PROFILE_SELECT_FIELDS) {
+      if (row[f] !== undefined) profile[f] = row[f];
+    }
+    return profile;
   } catch (err) {
     console.log(`[db] fetchProfile_error phone=${await hashPhone(phone)} err=${err.message}`);
     return undefined;
   }
+}
+
+// Back-fill the legacy in-memory fields (community, strictness) from the new
+// pivot columns when the old ones are absent (staging dropped them). Keeps the
+// ~8 legacy read sites — the Jain THRESHOLD path, calendar gating, prompt
+// building — working WITHOUT touching each call site. Mutates and returns user.
+// swaminarayan ⇒ community 'baps' (its legacy identity); other overlays ⇒ jain
+// only when the overlay is actually jain, else leaves community unset (the
+// legacy code treats a non-jain/non-baps community as the default lens).
+export function normalizeUserProfile(user) {
+  if (!user) return user;
+  if (user.community == null && user.religious_overlay != null) {
+    user.community = user.religious_overlay === 'swaminarayan' ? 'baps'
+      : user.religious_overlay === 'jain' ? 'jain'
+      : user.community;
+  }
+  if (user.strictness == null && user.overlay_strictness != null) {
+    user.strictness = user.overlay_strictness;
+  }
+  return user;
 }
 
 // Run this in parallel with getUser so it adds no wall-clock latency.
@@ -294,7 +332,11 @@ export async function updateUser(phone, fields, env) {
   // PoP for up to 60s, causing stale profile reads.
   // History/pending fields are low-stakes — a merge is fine and avoids the
   // extra Supabase read on the next message.
-  const PROFILE_FIELDS = new Set(['strictness', 'community', 'city', 'language']);
+  const PROFILE_FIELDS = new Set([
+    'strictness', 'community', 'city', 'language',
+    'religious_overlay', 'overlay_strictness', 'base_diet',
+    'confirmed_profiles', 'restricted_ingredients', 'ingredient_overrides',
+  ]);
   const touchesProfile = Object.keys(fields).some(k => PROFILE_FIELDS.has(k));
 
   try {

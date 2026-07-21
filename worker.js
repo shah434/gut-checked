@@ -180,8 +180,13 @@ export default {
       const track = (journey) => logEvent(env, ctx, phone, {
         journey,
         message_type: rawMessageType,
-        community: user?.community ?? null,
-        strictness_set: user ? !!user.strictness : null,
+        // Cross-schema during the pivot: staging has religious_overlay /
+        // overlay_strictness (community/strictness dropped), prod still has the
+        // old columns (migration 005 not yet run there). Read new first, fall
+        // back to old, so events populate correctly in BOTH environments. F7
+        // (P1-70) does the real rename to `overlay` + the new event dimensions.
+        community: user?.religious_overlay ?? user?.community ?? null,
+        strictness_set: user ? !!(user.overlay_strictness ?? user.strictness) : null,
         is_new_user: isNewUser,
       });
 

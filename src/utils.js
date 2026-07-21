@@ -13,6 +13,7 @@ import {
   CORE_IDENTITY,
   RULES_JAIN,
   RULES_BAPS,
+  RULES_GENERAL,
   USE_CASE_GENERAL,
   USE_CASE_LABEL_SCAN,
   USE_CASE_RESTAURANT,
@@ -21,7 +22,7 @@ import {
   USE_CASE_FASTING,
   USE_CASE_CALENDAR,
 } from './prompts.js';
-import { labelFor } from './profiles.js';
+import { labelFor, effectiveRestrictions } from './profiles.js';
 
 // All use cases joined once — this is the constant static block per community.
 const ALL_USE_CASES =
@@ -165,7 +166,13 @@ export function fetchWithTimeout(url, options, ms) {
 }
 
 export function buildSystemPrompt(user, calendarData, sunData, searchSnippets = null) {
-  const rules = user.community === 'baps' ? RULES_BAPS : RULES_JAIN;
+  // Three cache buckets: jain, baps, general (everyone else — disclosure
+  // mode or a confirmed non-religious-overlay profile). Previously defaulted
+  // any non-BAPS user to RULES_JAIN, which fed Jain-strictness framing to
+  // e.g. a confirmed-Vegan user's Claude call (found via P1-39 staging test).
+  const isJain = user.community === 'jain';
+  const isBaps = user.community === 'baps';
+  const rules = isBaps ? RULES_BAPS : isJain ? RULES_JAIN : RULES_GENERAL;
 
   // STATIC content — cached by Anthropic.
   // Always identical for the same community → reliable cache hits.
@@ -181,10 +188,16 @@ export function buildSystemPrompt(user, calendarData, sunData, searchSnippets = 
     day: 'numeric'
   });
 
+  // Dietary profile line: the pivot's actual base_diet/religious_overlay
+  // description for non-Jain users, so Claude knows who it's actually
+  // talking to instead of the stale "Community: jain" default it used to see.
+  const dietProfile = effectiveRestrictions(user);
+
   const profile = `
 CURRENT USER PROFILE:
-Community: ${user.community || 'jain'}
-Strictness: ${labelFor(user.strictness)}
+Community: ${isJain ? 'jain' : isBaps ? 'baps' : 'general'}
+Dietary profile: ${isJain || isBaps ? 'n/a — see community' : (dietProfile.profileLabel || 'not set — first scan, give a plain disclosure')}
+Strictness: ${isJain ? labelFor(user.strictness) : 'not applicable'}
 Language: ${user.language || 'en'}
 Observance: ${user.observance || 'none'}
 City: ${user.city || 'not set'}
@@ -199,7 +212,10 @@ HISTORY WARNING: Conversation history may reference tithis from previous days. T
   const sun    = sunData        ? `\n${sunData}`        : '';
   const search = searchSnippets ? `\n${searchSnippets}` : '';
 
-  const strictnessReminder = !user.strictness
+  // Jain-only mechanic — a non-Jain user has no "strictness level" concept at
+  // all (RULES_GENERAL tells Claude this explicitly), so this reminder must
+  // never fire for them regardless of whether user.strictness is set.
+  const strictnessReminder = (isJain && !user.strictness)
     ? `\nHISTORY LEVELS ARE STALE: conversation history may mention a level ("your Moderate level") from before this user's profile changed. The profile line above is the ONLY source of truth — never repeat a level from history and never write "your <Level> level" when Strictness is "not set".
 NEVER ask the user for their level in prose ("let me know which fits you") — give the threshold verdict with the MULTILEVEL marker and the system will ask for you.
 STRICTNESS OVERRIDE: This user has NO strictness set. Do NOT assume a level. For any strictness-sensitive verdict (food or label scan), give the single threshold answer ("safe at <Level> and more relaxed; not permitted at stricter levels") instead of one flat verdict, and end the message with the hidden marker MULTILEVEL:true on its own line. If every ingredient is safe at all five levels, or something is never permitted at any level, give one clean verdict and do NOT emit the marker.

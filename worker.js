@@ -330,6 +330,17 @@ export default {
         for (const f of PROFILE_FIELDS) {
           if (freshProfile[f] !== undefined) user[f] = freshProfile[f];
         }
+        // When the legacy columns are GONE from the schema (staging dropped
+        // community/strictness in migration 007) but the pivot columns exist,
+        // a select=* refresh can't overwrite a STALE cached community/strictness
+        // (there's no column to return) — so it would poison effectiveRestrictions
+        // via its legacy fallback. Detect the drop by key ABSENCE in the fresh
+        // row and clear the stale copies; normalizeUserProfile re-derives them
+        // from the pivot columns. On prod (columns present) this never fires.
+        if (!('community' in freshProfile) && ('religious_overlay' in freshProfile)) {
+          delete user.community;
+          delete user.strictness;
+        }
       }
 
       // Back-fill legacy community/strictness from the pivot columns when the

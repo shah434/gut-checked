@@ -15,6 +15,7 @@ import { parseIngredientsJson, retagAgainstWatchlist } from './ingredient-taggin
 import { evaluateVerdict } from './verdict-eval.js';
 import { renderVerdict, renderPreparedFoodVerdict } from './verdict.js';
 import { logScanHistory } from './scan-history.js';
+import { buildCacheKey, getCachedVerdict, setCachedVerdict } from './verdict-cache.js';
 
 const TITHI_CLAIM_PATTERNS = [
   /\btoday\s+is\s+(a\s+)?(?:beej|bij|chaturdashi|chaumasi|paryushan(?:a)?|ekadashi|atthai|attham|chhath|punam|ashtami|nom|amavasya|purnima|fast day|tithi)\b/i,
@@ -300,7 +301,19 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   const useNewEngine =
     messageType === 'image' && !!scanBranch && !!taggedIngredients?.length && !profile.legacyOverlay;
   if (useNewEngine) {
-    const evald = evaluateVerdict(taggedIngredients, profile);
+    // Verdict-consistency cache (P1-29e): identity is only knowable AFTER
+    // Claude reads the label, so this can't skip the call above — what it
+    // guarantees is narrower but is the literal ask: once identity is known,
+    // a noisy re-extraction of the SAME product can never flip the verdict
+    // the user already saw. Cache hit → reuse the stored decision verbatim;
+    // miss → compute fresh and store it for the next re-scan.
+    const cacheKey = await buildCacheKey(productName, taggedIngredients, profile);
+    let evald = await getCachedVerdict(env, cacheKey);
+    const cacheHit = !!evald;
+    if (!evald) {
+      evald = evaluateVerdict(taggedIngredients, profile);
+      await setCachedVerdict(env, cacheKey, evald);
+    }
     const verdictMsg = renderVerdict({ ...evald, productName, hint: 'Reply "why" for details' });
     const footer = verdictFooter(true, env.BOT_WA_LINK);
 
@@ -310,7 +323,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         `log:image:${new Date().toISOString()}:${Math.random().toString(36).slice(2, 8)}`,
         JSON.stringify({
           productName, branch: scanBranch, engine: 'new', snippetsFound: !!searchSnippets,
-          taggedIngredients, verdict: evald.verdict || evald.vegCall?.verdict,
+          taggedIngredients, verdict: evald.verdict || evald.vegCall?.verdict, cacheHit,
           response: verdictMsg, latencyMs: Date.now() - t0,
         }),
         { expirationTtl: 2592000 }
@@ -334,7 +347,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     } catch {}
 
     await sendMessage(phone, verdictMsg + footer, env);
-    console.log(`[perf] sent=${Date.now() - t0}ms TOTAL engine=new verdict=${evald.verdict || evald.vegCall?.verdict}`);
+    console.log(`[perf] sent=${Date.now() - t0}ms TOTAL engine=new verdict=${evald.verdict || evald.vegCall?.verdict} cache=${cacheHit ? 'hit' : 'miss'}`);
 
     // scan_history (P1-26) — one row per scan. Deferred, never blocks the reply.
     logScanHistory(env, ctx, phone, {

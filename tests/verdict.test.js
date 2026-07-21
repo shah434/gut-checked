@@ -58,8 +58,8 @@ describe('renderVerdict — verdict mode', () => {
       hasAllergyTag: true,
       hint: 'Reply "why" for details',
     });
-    expect(msg).toContain('❌ Not for you — contains gelatin (animal-derived), which isn\'t Vegan');
-    expect(msg).toContain('⚠️ Also: may contain tree nuts (shared facility)');
+    expect(msg).toContain('❌ Better skip this — contains gelatin (animal-derived), which isn\'t Vegan');
+    expect(msg).toContain('⚠️ Heads up: may contain tree nuts (shared facility)');
     expect(msg).toContain('Parle-G Gold · checked against: Vegan, Nut allergy');
     expect(msg).toContain(ALLERGY_SELFCHECK);
     expect(msg).toContain('Reply "why" for details');
@@ -94,7 +94,7 @@ describe('renderVerdict — verdict mode', () => {
         nextAction: 'Want me to check the manufacturer\'s site?',
       },
     });
-    expect(msg.split('\n')[0]).toBe('❓ Not sure — "natural flavors" isn\'t specified');
+    expect(msg.split('\n')[0]).toBe('❓ Can\'t say for sure — "natural flavors" isn\'t specified');
     expect(msg).toContain('Want me to check the manufacturer\'s site?');
     expect(msg).toContain('Mystery Mix · checked against: Vegan');
   });

@@ -23,8 +23,8 @@ export const SYMBOL = {
 // Line-1 verdict phrase per verdict kind.
 const VERDICT_PHRASE = {
   safe: 'Safe for you',
-  not_safe: 'Not for you',
-  uncertain: 'Not sure',
+  not_safe: 'Better skip this',
+  uncertain: "Can't say for sure",
 };
 
 // Non-negotiable, same status as the medicine disclaimer (P1-29b). Appears on
@@ -136,7 +136,7 @@ export function renderVerdict(v) {
     // ⚠️ caution lines (cross-contamination etc.), after line 1.
     for (const c of (v.cautions || [])) {
       const detail = c.detail ? ` (${c.detail})` : '';
-      lines.push(`${SYMBOL.caution} Also: ${c.name}${detail}`);
+      lines.push(`${SYMBOL.caution} Heads up: ${c.name}${detail}`);
     }
   }
 

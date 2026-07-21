@@ -370,10 +370,17 @@ export default {
       // -- New user creation + welcome ---------------------------------------
       if (!user) {
         isNewUser = true;
+        // religious_overlay, not community: that column is GONE on staging
+        // (migration 007) but present on prod (migration 005 ran, 007 did
+        // not) -- religious_overlay exists on BOTH now, so this is the one
+        // field that inserts cleanly everywhere. normalizeUserProfile below
+        // back-fills the legacy user.community the rest of this turn's
+        // journey handlers still read, so behavior is unchanged either way.
         user = await createUser(phone, {
-          community: DEFAULT_DIET,
+          religious_overlay: DEFAULT_DIET,
           timezone: defaultTimezoneFromPhone(phone)
         }, env);
+        if (user) normalizeUserProfile(user);
         const menu = getCapabilitiesMenu();
         await sendList(phone, menu.body, menu.buttonLabel, menu.rows, env, getWelcomeMessage());
 

@@ -14,6 +14,7 @@ import { INGREDIENTS_JSON_INSTRUCTION } from './prompts.js';
 import { parseIngredientsJson, retagAgainstWatchlist } from './ingredient-tagging.js';
 import { evaluateVerdict } from './verdict-eval.js';
 import { renderVerdict } from './verdict.js';
+import { logScanHistory } from './scan-history.js';
 
 const TITHI_CLAIM_PATTERNS = [
   /\btoday\s+is\s+(a\s+)?(?:beej|bij|chaturdashi|chaumasi|paryushan(?:a)?|ekadashi|atthai|attham|chhath|punam|ashtami|nom|amavasya|purnima|fast day|tithi)\b/i,
@@ -240,6 +241,17 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
 
     await sendMessage(phone, verdictMsg + footer, env);
     console.log(`[perf] sent=${Date.now() - t0}ms TOTAL engine=new verdict=${evald.verdict || evald.vegCall?.verdict}`);
+
+    // scan_history (P1-26) — one row per scan. Deferred, never blocks the reply.
+    logScanHistory(env, ctx, phone, {
+      input_kind: scanBranch === 'B' ? 'product_front' : 'label_photo',
+      product_name: productName,
+      flagged_tags: [...new Set(taggedIngredients.map((t) => t.tag).filter(Boolean))],
+      verdict: evald.mode === 'disclosure' ? 'disclosure_only' : evald.verdict,
+      profile_snapshot: profile.restrictions.length
+        ? profile.restrictions.map((r) => r.label)
+        : (profile.profileLabel ? [profile.profileLabel] : []),
+    });
 
     // History write (deferred) so "what did I just scan?" resolves. verdictMsg
     // is footer-free here on purpose — history never sees the forward line.
@@ -513,6 +525,24 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // journey still shows it, because there the user explicitly asked.) The
   // leading-restatement strip above is the backstop if the model adds it.
   await sendMessage(phone, cleanResponse + footer, env);
+
+  // scan_history (P1-26) — one row per scan, legacy (Jain) path. Mirrors the
+  // new-engine write above; gated on isVerdict so non-verdict replies (e.g.
+  // "send a clearer photo") don't log a row. Deferred, never blocks the reply.
+  if (messageType === 'image' && scanBranch && isVerdict) {
+    const legacyVerdict = /^✅/.test(cleanResponse) ? 'safe'
+      : /^✋/.test(cleanResponse) ? 'not_safe'
+      : 'uncertain';
+    logScanHistory(env, ctx, phone, {
+      input_kind: scanBranch === 'B' ? 'product_front' : 'label_photo',
+      product_name: productName,
+      flagged_tags: [...new Set((taggedIngredients || []).map((t) => t.tag).filter(Boolean))],
+      verdict: legacyVerdict,
+      profile_snapshot: profile.profileLabel
+        ? [profile.profileLabel, profile.strictness].filter(Boolean)
+        : [],
+    });
+  }
 
   // The nudge is a SEPARATE, short message — never appended to the verdict.
   // WhatsApp caps interactive message bodies at 1024 chars, and label-scan

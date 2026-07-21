@@ -16,7 +16,7 @@ import { routeFallback } from './src/route-fallback.js';
 import { sendMessage, sendButtons, sendList, sendReaction, getImageAsBase64 } from './src/whatsapp.js';
 import { handleRebuildFood } from './src/rebuild-food.js';
 import { commitReminder, confirmText, dispatchDueReminders } from './src/reminders.js';
-import { DEFAULT_DIET, getWelcomeMessage, getCapabilitiesMenu } from './src/onboarding.js';
+import { DEFAULT_DIET, getWelcomeMessage, getCapabilitiesMenu, DIET_PICK_MAP } from './src/onboarding.js';
 import { getCalendarCached, getTodayAndUpcomingEvents } from './src/calendar.js';
 import { hashPhone, extractInteractiveText } from './src/utils.js';
 import { logEvent } from './src/events.js';
@@ -493,6 +493,39 @@ export default {
         const isShortAffirmative = (maxLen) =>
           /^(yes|yea|yeah|yep|sure|ok|okay|please|sounds good)\b/i.test(trimmed) &&
           trimmed.length < maxLen;
+
+        // -- Diet picklist reply (P1-39, F4) -----------------------------------
+        // Row ids are the typed tokens ('1'..'9'), same convention as
+        // fast_pick. An unrecognized reply falls through unhandled — the
+        // generic stale-pending clear further down picks it up, and the
+        // message routes normally (the ask never blocks the conversation).
+        if (pending?.need === 'diet_pick') {
+          const norm = trimmed.toLowerCase();
+          if (norm === '9' || /^skip/.test(norm)) {
+            await updateUser(phone, { pending_action: null }, env);
+            user.pending_action = null;
+            await sendMessage(phone, "No worries — I'll keep learning as you scan 🙏🏾", env);
+            return new Response('OK', { status: 200 });
+          }
+          const pick = /^[1-8]$/.test(norm) ? DIET_PICK_MAP[norm] : null;
+          if (pick) {
+            const fields = { pending_action: null, base_diet: pick.base_diet };
+            if (pick.religious_overlay) fields.religious_overlay = pick.religious_overlay;
+            await updateUser(phone, fields, env);
+            user.pending_action = null;
+            // Every pick is a template, not a cage — the confirmation teaches
+            // customization in the same breath (BUSINESS_PLAN §4.5).
+            const customizeLine = pick.religious_overlay
+              ? `If your family's practice differs — like eating potatoes — just tell me and I'll remember.`
+              : `If anything's different for you, just tell me and I'll remember.`;
+            await sendMessage(
+              phone,
+              `Got it — you're set as ${pick.label}. From now on I'll check labels against that automatically. ${customizeLine}`,
+              env
+            );
+            return new Response('OK', { status: 200 });
+          }
+        }
 
         // -- Food followup: Claude ended with a question or numbered menu --------
         // Clear pending and fall through — Claude sees its own question/menu in

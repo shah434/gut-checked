@@ -4,7 +4,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { extractInteractiveText } from '../src/utils.js';
 import { getStrictnessButtons, getDietNudgeListPicker, getCapabilitiesMenu } from '../src/onboarding.js';
-import { sendButtons } from '../src/whatsapp.js';
+import { sendButtons, sendReaction } from '../src/whatsapp.js';
 import { classify } from '../src/classify.js';
 
 describe('extractInteractiveText — taps become typed tokens', () => {
@@ -322,5 +322,36 @@ describe('fasting menus — interactive forms stay in lock-step with the typed f
     expect(FAST_MENU_LIST.fallbackText).toBe(FAST_MENU);
     expect(UPVAS_MENU_BUTTONS.buttons.map(b => b.id)).toEqual(['1', '2']);
     for (const b of UPVAS_MENU_BUTTONS.buttons) expect(b.title.length).toBeLessThanOrEqual(20);
+  });
+});
+
+describe('sendReaction — emoji parameter (P1-27)', () => {
+  const env = { PHONE_NUMBER_ID: '123', WHATSAPP_TOKEN: 'tok' };
+
+  it('defaults to the standard acknowledgment when no emoji is passed', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', fetchMock);
+    await sendReaction('15551234567', 'wamid.1', env);
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.reaction.emoji).toBe('🙏🏾');
+    vi.unstubAllGlobals();
+  });
+
+  it('uses the passed emoji (image scans pass 🔍)', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', fetchMock);
+    await sendReaction('15551234567', 'wamid.1', env, '🔍');
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.reaction.emoji).toBe('🔍');
+    vi.unstubAllGlobals();
+  });
+
+  it('undefined (the worker.js non-image call site) falls back to the default, not literal undefined', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', fetchMock);
+    await sendReaction('15551234567', 'wamid.1', env, undefined);
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.reaction.emoji).toBe('🙏🏾');
+    vi.unstubAllGlobals();
   });
 });

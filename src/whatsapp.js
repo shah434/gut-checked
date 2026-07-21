@@ -152,7 +152,11 @@ export async function sendLocationRequest(to, bodyText, env) {
   }
 }
 
-export async function sendReaction(to, messageId, env) {
+// emoji defaults to the standard acknowledgment; image scans pass 🔍 (P1-27)
+// so the reaction itself signals "reviewing" — matching the "Reviewing your
+// request... 🔍" text already sent for images — while the longer Claude call
+// runs. No second reaction after processing; one acknowledgment is enough.
+export async function sendReaction(to, messageId, env, emoji = '🙏🏾') {
   const res = await fetch(
     `${WA_BASE}/${env.PHONE_NUMBER_ID}/messages`,
     {
@@ -167,7 +171,7 @@ export async function sendReaction(to, messageId, env) {
         type: 'reaction',
         reaction: {
           message_id: messageId,
-          emoji: '🙏🏾'
+          emoji
         }
       })
     }

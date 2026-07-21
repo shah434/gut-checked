@@ -41,6 +41,48 @@ describe('watchlist — tag shape', () => {
     expect(findTagByAlias('kombucha')).toBeNull();
     expect(findTagByAlias('')).toBeNull();
   });
+});
+
+describe('findTagByAlias — compound-name containment (real labels)', () => {
+  it('matches a tag inside a compound ingredient name', () => {
+    expect(findTagByAlias('Medium White Cheddar Cheese (Cultured Milk, Salt, Enzymes)')?.id).toBe('milk_solids');
+    expect(findTagByAlias('Wheat Flour (Maida)')?.id).toBe('wheat');
+    expect(findTagByAlias('Dehydrated Onion Powder')?.id).toBe('onion');
+    expect(findTagByAlias('Roasted Peanuts')?.id).toBe('peanut');
+    expect(findTagByAlias('Soy Lecithin (E322)')?.id).toBe('soy');
+  });
+
+  it('matches newly-added dairy aliases', () => {
+    expect(findTagByAlias('cultured milk')?.id).toBe('milk_solids');
+    expect(findTagByAlias('mozzarella')?.id).toBe('milk_solids');
+  });
+});
+
+describe('findTagByAlias — false-positive guards (safety-critical)', () => {
+  it('does NOT flag plant milks as DAIRY (but still catches their real concern)', () => {
+    expect(findTagByAlias('coconut milk')).toBeNull();          // coconut not a tag, milk guarded
+    expect(findTagByAlias('oat milk')).toBeNull();              // oat not a distinct tag, milk guarded
+    // almond/soy milk are correctly flagged for their nut/soy concern, NOT dairy:
+    expect(findTagByAlias('almond milk')?.id).toBe('tree_nut');
+    expect(findTagByAlias('soy milk')?.id).toBe('soy');
+  });
+
+  it('does NOT flag non-dairy butters/creams as dairy', () => {
+    expect(findTagByAlias('cocoa butter')).toBeNull();
+    expect(findTagByAlias('peanut butter')?.id).toBe('peanut'); // peanut wins, not dairy butter
+    expect(findTagByAlias('shea butter')).toBeNull();
+    expect(findTagByAlias('cream of tartar')).toBeNull();
+  });
+
+  it('does NOT flag negated mentions ("milk-free", "no milk")', () => {
+    expect(findTagByAlias('milk-free chocolate')).toBeNull();
+    expect(findTagByAlias('made without milk')).toBeNull();
+  });
+
+  it('still flags real dairy in a compound with a plant word elsewhere', () => {
+    // "coconut oil" is fine, but "milk solids" present → dairy.
+    expect(findTagByAlias('Coconut Oil, Milk Solids, Sugar')?.id).toBe('milk_solids');
+  });
 
   it('no tag is orphaned — every category it lists exists in CATEGORIES', () => {
     for (const tag of TAG_LIST) {

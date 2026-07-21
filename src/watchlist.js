@@ -102,7 +102,7 @@ export const TAG_LIST = [
     category: ['halal'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
 
   // ── Dairy-free / Lactose-free ──────────────────────────────────────
-  { id: 'milk_solids', aliases: ['milk', 'skimmed milk powder', 'whole milk powder'],
+  { id: 'milk_solids', aliases: ['milk', 'milk solids', 'skimmed milk powder', 'whole milk powder', 'milk powder', 'cultured milk', 'cheese', 'cheddar', 'cheddar cheese', 'mozzarella', 'milk protein'],
     category: ['dairy_free', 'vegan'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'lactose', aliases: ['lactose (filler)'],
     category: ['dairy_free', 'vegan'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.ANIMAL },
@@ -254,13 +254,76 @@ export function triggersForCategory(categoryId) {
   return TAG_LIST.filter(t => t.category.includes(categoryId)).map(t => t.id);
 }
 
-// Resolve free text (an ingredient name, or a full "hides as" alias) to its
-// tag. Exact match only — this is a dictionary lookup, not fuzzy matching;
-// Claude's judgment (per PRD P1-20) handles anything not in here.
+// Resolve free text to a tag. Real labels give compound names like
+// "Cheddar Cheese (Cultured Milk, Salt, Enzymes)", so exact match alone misses
+// almost everything — we also match an alias appearing as a whole word/phrase
+// INSIDE the text. That containment match is guarded against the classic
+// false positives (plant milks, non-dairy butters/creams, negations) because a
+// wrong dictionary tag drives a hard ✅/❌ (P1-82 only caps MODEL tags, not
+// dictionary ones), and a wrong safety verdict is the one unacceptable failure.
+
+const RE_ESC = /[.*+?^${}()|[\]\\]/g;
+const esc = (s) => s.replace(RE_ESC, '\\$&');
+
+// Aliases prone to non-dairy homographs → require a clean context to count.
+// Keyed by alias; value = words that, immediately before the alias, mean it is
+// NOT the dairy sense ("coconut milk", "cocoa butter", "cream of tartar").
+const DAIRY_GUARDS = {
+  milk: { before: ['coconut', 'almond', 'soy', 'soya', 'oat', 'rice', 'cashew', 'hemp', 'macadamia', 'hazelnut', 'pea', 'plant', 'vegan', 'nut', 'breast'], afterOf: [] },
+  cream: { before: ['coconut', 'cashew', 'soy', 'oat', 'almond', 'sour'], afterOf: ['tartar', 'wheat'] },
+  butter: { before: ['cocoa', 'shea', 'peanut', 'nut', 'almond', 'apple', 'seed', 'sunflower', 'coconut', 'cashew', 'body'], afterOf: [] },
+};
+// Words right after "<alias>[- ]" that negate the dairy sense ("milk-free").
+const NEGATING_SUFFIX = new Set(['free', 'substitute', 'alternative', 'replacer']);
+// Words right before the alias that negate presence ("no milk", "without milk").
+const NEGATING_PREFIX = new Set(['no', 'without', 'non', 'not', 'sans']);
+
+// Does `alias` appear as a clean whole-word match in `text` (dairy guards applied)?
+function aliasPresent(alias, text) {
+  // Optional trailing "s" so English plurals match (peanuts, eggs, almonds).
+  const guard = DAIRY_GUARDS[alias];
+  if (!guard) {
+    return new RegExp(`\\b${esc(alias)}s?\\b`, 'i').test(text);
+  }
+  // Capture the word before and the qualifier after each occurrence.
+  const re = new RegExp(`(\\b[\\w']+\\b[\\s-]+)?\\b${esc(alias)}s?\\b(?:[\\s-]+(\\w+))?`, 'ig');
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    const before = (m[1] || '').trim().replace(/[-\s]+$/, '').toLowerCase();
+    const after = (m[2] || '').toLowerCase();
+    if (NEGATING_SUFFIX.has(after)) continue;                 // "milk-free"
+    if (guard.before.includes(before)) continue;              // "coconut milk"
+    if (NEGATING_PREFIX.has(before)) continue;                // "no milk"
+    if (after === 'of' && guard.afterOf.length) {
+      // "cream of tartar" — peek the next word.
+      const rest = text.slice(m.index + m[0].length).trim().split(/[\s,.)]/)[0]?.toLowerCase();
+      if (guard.afterOf.includes(rest)) continue;
+    }
+    return true; // a clean dairy occurrence
+  }
+  return false;
+}
+
 export function findTagByAlias(text) {
   const norm = (text || '').trim().toLowerCase();
   if (!norm) return null;
-  return TAG_LIST.find(t =>
-    t.id.toLowerCase() === norm || t.aliases.some(a => a.toLowerCase() === norm)
-  ) || null;
+
+  // 1. Exact match (id or alias) — fast, unambiguous.
+  const exact = TAG_LIST.find(
+    (t) => t.id.toLowerCase() === norm || t.aliases.some((a) => a.toLowerCase() === norm)
+  );
+  if (exact) return exact;
+
+  // 2. Whole-word containment inside a compound name. The tag id is included as
+  //    a candidate (many ids are real words: onion, wheat, peanut, honey);
+  //    snake_case ids simply never whole-word-match normal text. Longest
+  //    candidate first so "cheddar cheese" beats "cheese", and the first
+  //    matching tag (TAG_LIST order = concern priority) wins.
+  for (const t of TAG_LIST) {
+    const candidates = [t.id, ...t.aliases].sort((a, b) => b.length - a.length);
+    for (const c of candidates) {
+      if (aliasPresent(c.toLowerCase(), norm)) return t;
+    }
+  }
+  return null;
 }

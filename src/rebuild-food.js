@@ -10,6 +10,8 @@ import { searchProductIngredients } from './search.js';
 import { serializePending } from './pending.js';
 import { getDietNudgeListPicker } from './onboarding.js';
 import { labelFor, ORDINAL, LEVELS, shouldAskStrictness, gatedViolationInLine } from './profiles.js';
+import { INGREDIENTS_JSON_INSTRUCTION } from './prompts.js';
+import { parseIngredientsJson, retagAgainstWatchlist } from './ingredient-tagging.js';
 
 const TITHI_CLAIM_PATTERNS = [
   /\btoday\s+is\s+(a\s+)?(?:beej|bij|chaturdashi|chaumasi|paryushan(?:a)?|ekadashi|atthai|attham|chhath|punam|ashtami|nom|amavasya|purnima|fast day|tithi)\b/i,
@@ -66,9 +68,10 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       // eliminating the separate identification round-trip. Branch B (product
       // front) returns "PRODUCT: <name>" and we fall through to a Brave search
       // followed by a second Claude call with the text-only search snippets.
-      const identifyPrompt = text
+      const identifyPrompt = (text
         ? `${text}\n\nIMPORTANT: If the full ingredient list is NOT visible in this image, your ENTIRE reply must be exactly this format and nothing else:\nPRODUCT: [full product name and brand]\nDo NOT explain. Do NOT ask questions. Do NOT say anything else.`
-        : `If the full ingredient list is visible in this image, scan it and assess each ingredient for my diet.\n\nIMPORTANT: If only the product front is visible (no ingredient list), your ENTIRE reply must be exactly:\nPRODUCT: [full product name and brand]\nNothing else — no explanation, no questions, just that one line.`;
+        : `If the full ingredient list is visible in this image, scan it and assess each ingredient for my diet.\n\nIMPORTANT: If only the product front is visible (no ingredient list), your ENTIRE reply must be exactly:\nPRODUCT: [full product name and brand]\nNothing else — no explanation, no questions, just that one line.`)
+        + INGREDIENTS_JSON_INSTRUCTION;
 
       console.log(`[perf] claude_start=${Date.now() - t0}ms`);
       const firstReply = await callClaude([{
@@ -77,7 +80,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           { type: 'image', source: { type: 'base64', media_type: mimeType, data: base64 } },
           { type: 'text', text: identifyPrompt }
         ]
-      }], system, env, 600, ctx);
+      }], system, env, 900, ctx);
       console.log(`[perf] claude_done=${Date.now() - t0}ms`);
 
       // API failure — apologise and stop. No history write, no strictness ask.
@@ -141,7 +144,8 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         system = buildSystemPrompt(user, calendarData, '', searchSnippets);
         claudeMessages = [{
           role: 'user',
-          content: text || `Please check if ${productName} is safe for my diet based on the search results provided.`
+          content: (text || `Please check if ${productName} is safe for my diet based on the search results provided.`)
+            + INGREDIENTS_JSON_INSTRUCTION
         }];
         // response will be set by the main callClaude below
       } else {
@@ -162,7 +166,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // -- Second Claude call for branch B and all text messages -----------------
   if (!response) {
     console.log(`[perf] claude_start=${Date.now() - t0}ms`);
-    response = await callClaude(claudeMessages, system, env, scanBranch === 'B' ? 400 : 250, ctx);
+    response = await callClaude(claudeMessages, system, env, scanBranch === 'B' ? 700 : 250, ctx);
     console.log(`[perf] claude_done=${Date.now() - t0}ms`);
   }
 
@@ -170,6 +174,22 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   if (response === null) {
     await sendMessage(phone, CLAUDE_UNAVAILABLE, env);
     return true;
+  }
+
+  // -- Structured ingredient tagging (P1-20) ---------------------------------
+  // On label scans Claude appends INGREDIENTS_JSON after its prose. Parse it
+  // out and STRIP it from `response` BEFORE any verdict-correction regex or
+  // stripTags runs — the block must never leak, and its brackets/digits must
+  // not confuse the numbered-menu / ends-with-"?" heuristics below. A missing
+  // or malformed block is a no-op: prose passes through exactly as today.
+  // Captured for logging now; the renderer consumes it in the next F2 step.
+  const { ingredients: parsedIngredients, stripped: strippedResponse } = parseIngredientsJson(response);
+  const taggedIngredients = retagAgainstWatchlist(parsedIngredients);
+  response = strippedResponse;
+  if (taggedIngredients?.length) {
+    const tagged = taggedIngredients.filter(t => t.tag).length;
+    const conflicts = taggedIngredients.filter(t => t.conflict).length;
+    console.log(`[tagging] branch=${scanBranch || 'text'} ingredients=${taggedIngredients.length} tagged=${tagged} conflicts=${conflicts}`);
   }
 
   // MULTILEVEL marker: the prompt emits this for an unset user when the verdict
@@ -352,7 +372,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     try {
       await env.KV.put(
         `log:image:${new Date().toISOString()}:${Math.random().toString(36).slice(2, 8)}`,
-        JSON.stringify({ productName, branch: scanBranch, snippetsFound: !!searchSnippets, response: cleanResponse, latencyMs: Date.now() - t0 }),
+        JSON.stringify({ productName, branch: scanBranch, snippetsFound: !!searchSnippets, taggedIngredients, response: cleanResponse, latencyMs: Date.now() - t0 }),
         { expirationTtl: 2592000 }
       );
     } catch {}

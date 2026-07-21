@@ -910,3 +910,18 @@ export const LOCATION_SHARE_INVITE =
 // Appended to restaurant/temple responses when no city is saved yet.
 export const LOCATION_SHARE_FOR_RESULTS =
   `\n\nFor results near your exact spot, share your location 📍\nTap *+* or 📎 → *Location* → *Share Current Location*`;
+
+// Appended to label/product-scan Claude calls only (F2, P1-20). Asks Claude to
+// emit a machine-readable ingredient list AFTER its normal prose verdict. The
+// block is parsed out and STRIPPED before the user ever sees it (see
+// ingredient-tagging.js) — it never replaces the prose. `name` accuracy is
+// what matters: the system re-checks each name against its own watchlist
+// dictionary (dictionary wins), so `tag` is only a best-effort hint.
+export const INGREDIENTS_JSON_INSTRUCTION =
+`\n\nAFTER your normal verdict, on a new line, append the ingredient list as JSON — this is machine-read and removed before the user sees it, so it does NOT replace your verdict:
+INGREDIENTS_JSON: [{"name":"<ingredient exactly as printed>","tag":"<a concern tag, or null>","confidence":<0 to 1>}]
+Rules for this block:
+- Include EVERY ingredient you can read, in label order.
+- "name": the ingredient as printed — keep Indian names as-is (maida, sooji, kaju, khoya, hing…).
+- "tag": your best guess at a dietary-concern label (e.g. gelatin, egg, milk_solids, wheat, peanut, onion), or null if none/unsure. Accurate "name" matters more than "tag".
+- Emit this block ONLY when you actually read an ingredient list. NEVER for a product-front (PRODUCT:) reply or general conversation.`;

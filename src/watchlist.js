@@ -1,0 +1,266 @@
+// ============================================
+// watchlist.js — ingredient-tag dictionary + category definitions
+// (F1, docs/PRD.md P1-10..13). Content-team owned, same model as prompts.js.
+//
+// Content sourced from docs/BUSINESS_PLAN.md §3 (Tier-1 flag lists) and §4.5
+// (discriminators, variance points). Only Tier-1 categories are here —
+// MSG/clean-label, pregnancy, skincare, vrat, diabetes are Tier-2/demoted/
+// removed per BUSINESS_PLAN and out of scope for Phase 1.
+//
+// TAG_LIST is the single source of truth (one entry per ingredient-tag).
+// TAGS is a ready-to-use id -> tag lookup, derived from TAG_LIST — never
+// hand-duplicate a tag elsewhere. Category trigger sets are likewise
+// DERIVED (triggersForCategory), not hand-maintained, so a tag's category
+// membership can never drift from what CATEGORIES thinks it has.
+// ============================================
+
+export const TIERS = { ALLERGY: 'allergy', RELIGIOUS: 'religious', LIFESTYLE: 'lifestyle' };
+export const VEG_STATUS = { ANIMAL: 'animal', POSSIBLY_ANIMAL: 'possibly_animal', PLANT: 'plant' };
+
+export const TAG_LIST = [
+  // ── Vegetarian-base (animal-derived, hidden on labels) ─────────────────
+  { id: 'gelatin', aliases: ['gelatine', 'hydrolyzed collagen', 'kosher gelatin', 'bovine gelatin', 'fish gelatin'],
+    category: ['vegetarian', 'vegan', 'halal'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+  { id: 'rennet_animal', aliases: ['rennet', 'enzymes (cheese)', 'traditional rennet'],
+    category: ['vegetarian', 'vegan', 'halal'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+  { id: 'carmine', aliases: ['cochineal', 'e120', 'natural red 4', 'crimson lake'],
+    category: ['vegetarian', 'vegan', 'halal'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+  { id: 'shellac', aliases: ['e904', "confectioner's glaze", 'resinous glaze'],
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+  { id: 'l_cysteine', aliases: ['e920'],
+    category: ['vegetarian', 'vegan', 'halal'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
+  { id: 'isinglass', aliases: ['fish-derived fining agent'],
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+  { id: 'lard_tallow', aliases: ['lard', 'tallow', 'animal fat', 'shortening (unspecified)', 'dripping'],
+    category: ['vegetarian', 'vegan', 'halal'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+  { id: 'fish_derivatives', aliases: ['fish sauce', 'fish oil', 'anchovy', 'worcestershire sauce', 'bonito'],
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+  { id: 'meat_stock', aliases: ['chicken stock', 'beef stock', 'broth powder', 'meat extract'],
+    category: ['vegetarian', 'vegan', 'halal'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+  { id: 'pepsin_lipase', aliases: ['pepsin', 'lipase (animal)'],
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+  { id: 'vitamin_d3_lanolin', aliases: ['vitamin d3', 'cholecalciferol'],
+    category: ['vegan'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
+  { id: 'omega_3_fish', aliases: ['omega-3', 'fish oil (fortified)'],
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+  { id: 'bone_char_sugar', aliases: ['natural charcoal-filtered sugar', 'bone char sugar'],
+    category: ['vegan'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
+
+  // ── Eggless ──────────────────────────────────────────────────────────
+  { id: 'egg', aliases: ['egg white', 'egg yolk', 'albumin', 'ovalbumin', 'meringue'],
+    category: ['eggless', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+  { id: 'lysozyme', aliases: ['e1105'],
+    category: ['eggless', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+  { id: 'egg_lecithin', aliases: ['lecithin (egg)'],
+    category: ['eggless', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+  { id: 'egg_binders', aliases: ['globulin', 'livetin', 'vitellin'],
+    category: ['eggless', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+  { id: 'mayonnaise', aliases: ['aioli'],
+    category: ['eggless', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+  { id: 'albumen_glaze', aliases: ['egg wash', 'pastry glaze (egg)'],
+    category: ['eggless', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+
+  // ── Vegan-only additions ────────────────────────────────────────────
+  { id: 'honey', aliases: ['honey powder', 'mel'],
+    category: ['vegan', 'jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+  { id: 'beeswax', aliases: ['e901'],
+    category: ['vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+  { id: 'whey_casein', aliases: ['whey', 'casein', 'caseinate', 'non-dairy creamer (casein)'],
+    category: ['vegan', 'dairy_free'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.ANIMAL },
+
+  // ── Jain ─────────────────────────────────────────────────────────────
+  { id: 'onion', aliases: ['onion powder', 'dehydrated onion', 'onion salt', 'fried onion'],
+    category: ['jain', 'nong'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
+  { id: 'garlic', aliases: ['garlic powder', 'garlic oil', 'roasted garlic flavor'],
+    category: ['jain', 'nong'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
+  { id: 'root_veg', aliases: ['potato', 'carrot', 'beetroot', 'radish', 'mooli', 'turnip', 'ginger root', 'sunth'],
+    category: ['jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
+  { id: 'hing_compounded', aliases: ['asafoetida', 'hing', 'compounded hing'],
+    category: ['jain', 'gluten_free'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT,
+    note: 'Compounded hing is usually cut on a wheat or rice base — the base is the flag carrier for both the Jain hing identity and gluten, not hing itself.' },
+  { id: 'mushroom', aliases: ['fungi', 'mushroom extract'],
+    category: ['jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
+  { id: 'yeast_fermented', aliases: ['yeast extract', 'vinegar', 'idli batter', 'dosa batter', 'soy sauce (fermented)'],
+    category: ['jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
+  { id: 'brinjal_figs', aliases: ['eggplant', 'aubergine', 'figs', 'anjeer'],
+    category: ['jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
+
+  // ── No Onion No Garlic (standalone; onion/garlic shared with Jain) ─────
+  { id: 'natural_flavors_opaque', aliases: ['natural flavors', 'spices (unspecified)'],
+    category: ['nong'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
+  { id: 'allium_family', aliases: ['chives', 'leeks', 'shallots', 'scallions'],
+    category: ['nong'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
+
+  // ── Halal ────────────────────────────────────────────────────────────
+  { id: 'pork', aliases: ['bacon', 'bacon bits', 'pork gelatin', 'ham'],
+    category: ['halal'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+  { id: 'alcohol', aliases: ['ethanol', 'vanilla extract', 'wine vinegar', 'mirin', 'rum flavoring', 'beer batter'],
+    category: ['halal'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
+  { id: 'emulsifier_471_472', aliases: ['e471', 'e472', 'mono- and diglycerides'],
+    category: ['halal'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
+  { id: 'animal_shortening', aliases: ['shortening (animal)'],
+    category: ['halal'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+
+  // ── Dairy-free / Lactose-free ──────────────────────────────────────
+  { id: 'milk_solids', aliases: ['milk', 'skimmed milk powder', 'whole milk powder'],
+    category: ['dairy_free', 'vegan'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.ANIMAL },
+  { id: 'lactose', aliases: ['lactose (filler)'],
+    category: ['dairy_free', 'vegan'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.ANIMAL },
+  { id: 'ghee_butter_cream', aliases: ['ghee', 'butter', 'cream', 'malai'],
+    category: ['dairy_free', 'vegan'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.ANIMAL },
+  { id: 'paneer_khoya_curd', aliases: ['paneer', 'khoya', 'curd', 'dahi'],
+    category: ['dairy_free', 'vegan'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.ANIMAL },
+  { id: 'buttermilk_milk_fat', aliases: ['buttermilk', 'milk fat'],
+    category: ['dairy_free', 'vegan'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.ANIMAL },
+
+  // ── Gluten-free ──────────────────────────────────────────────────────
+  { id: 'wheat', aliases: ['atta', 'maida', 'sooji', 'semolina', 'rava', 'daliya', 'seitan', 'vermicelli', 'sevai', 'couscous'],
+    category: ['gluten_free'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
+  { id: 'barley', aliases: ['jau', 'malt', 'malt extract', 'malt vinegar', "brewer's yeast"],
+    category: ['gluten_free'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
+  { id: 'rye', aliases: ['rye flour'],
+    category: ['gluten_free'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
+  { id: 'wheat_starch', aliases: ['hydrolyzed wheat protein'],
+    category: ['gluten_free'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
+  { id: 'oats_cross_contam', aliases: ['oats (uncertified)'],
+    category: ['gluten_free'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
+
+  // ── Allergy tiers: peanut / tree nut / sesame / soy — zero false negatives
+  { id: 'peanut', aliases: ['groundnut', 'arachis oil', 'peanut flour', 'moongphali'],
+    category: ['peanut'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
+  { id: 'tree_nut', aliases: ['almond', 'badam', 'cashew', 'kaju', 'pistachio', 'pista', 'walnut', 'akhrot', 'hazelnut', 'marzipan', 'praline'],
+    category: ['tree_nut'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
+  { id: 'sesame', aliases: ['til', 'tahini', 'gingelly oil', 'til ka tel'],
+    category: ['sesame'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
+  { id: 'soy', aliases: ['soy lecithin', 'e322', 'soy protein', 'tvp', 'edamame', 'miso', 'tamari', 'soybean oil'],
+    category: ['soy'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
+
+  // ── Cross-contamination (P1-13) ─────────────────────────────────────
+  // Distinct tags, not a property of the allergen tag itself — always
+  // surface as ⚠️, never suppressed by any profile or override.
+  { id: 'cross_contamination:peanut', aliases: ['may contain peanuts', 'processed in a facility with peanuts'],
+    category: ['peanut'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT, alwaysWarn: true },
+  { id: 'cross_contamination:tree_nut', aliases: ['may contain tree nuts', 'processed in a facility with nuts'],
+    category: ['tree_nut'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT, alwaysWarn: true },
+  { id: 'cross_contamination:sesame', aliases: ['may contain sesame'],
+    category: ['sesame'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT, alwaysWarn: true },
+  { id: 'cross_contamination:soy', aliases: ['may contain soy'],
+    category: ['soy'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT, alwaysWarn: true },
+];
+
+// id -> tag lookup, derived from TAG_LIST.
+export const TAGS = TAG_LIST.reduce((acc, tag) => {
+  acc[tag.id] = tag;
+  return acc;
+}, {});
+
+// Category definitions: discriminators (the triggers that separate a
+// category from its neighbors — drives ask timing, P1-40), minConfirmed
+// (how many discriminator hits before the category ask fires), pickerRows
+// (cluster→rows table for the picklist ask, P1-41, max 4 rows), and
+// variancePoints (the tags real families genuinely diverge on — content-team
+// owned, BUSINESS_PLAN §4.5; only Jain and NONG have documented variance
+// points today, so the rest are empty rather than invented).
+export const CATEGORIES = {
+  vegetarian: {
+    label: 'Vegetarian',
+    discriminators: ['gelatin', 'rennet_animal', 'meat_stock', 'fish_derivatives'],
+    minConfirmed: 1,
+    pickerRows: ['Vegetarian', 'Eggetarian', 'Vegan', 'None — just those ingredients'],
+    variancePoints: [],
+  },
+  eggless: {
+    label: 'Eggless',
+    discriminators: ['egg'],
+    minConfirmed: 1,
+    pickerRows: ['Eggetarian', 'Vegan', 'None — just those ingredients'],
+    variancePoints: [],
+  },
+  vegan: {
+    label: 'Vegan',
+    discriminators: ['milk_solids', 'ghee_butter_cream', 'honey', 'whey_casein'],
+    minConfirmed: 2,
+    pickerRows: ['Vegan', 'Vegetarian', 'Both', 'None — just those ingredients'],
+    variancePoints: [],
+  },
+  jain: {
+    label: 'Jain',
+    discriminators: ['root_veg', 'onion', 'garlic', 'mushroom', 'hing_compounded'],
+    minConfirmed: 2,
+    pickerRows: ['Jain', 'No onion-garlic', 'Both', 'None — just those ingredients'],
+    variancePoints: ['root_veg', 'honey', 'yeast_fermented', 'brinjal_figs'],
+  },
+  nong: {
+    label: 'No onion no garlic',
+    discriminators: ['onion', 'garlic'],
+    minConfirmed: 1,
+    pickerRows: ['No onion-garlic', 'Jain', 'Both', 'None — just those ingredients'],
+    variancePoints: ['allium_family'],
+  },
+  halal: {
+    label: 'Halal',
+    discriminators: ['pork', 'alcohol'],
+    minConfirmed: 1,
+    pickerRows: ['Halal', 'None — just those ingredients'],
+    variancePoints: [],
+  },
+  dairy_free: {
+    label: 'Dairy-free',
+    discriminators: ['milk_solids', 'lactose'],
+    minConfirmed: 1,
+    pickerRows: ['Dairy-free', 'Lactose-free (certified dairy OK)', 'None — just those ingredients'],
+    variancePoints: [],
+  },
+  gluten_free: {
+    label: 'Gluten-free',
+    discriminators: ['wheat', 'barley', 'rye'],
+    minConfirmed: 1,
+    pickerRows: ['Gluten-free', 'None — just those ingredients'],
+    variancePoints: [],
+  },
+  peanut: {
+    label: 'Peanut allergy',
+    discriminators: ['peanut'],
+    minConfirmed: 1,
+    pickerRows: ['Peanut allergy', 'None — just this ingredient'],
+    variancePoints: [],
+  },
+  tree_nut: {
+    label: 'Tree nut allergy',
+    discriminators: ['tree_nut'],
+    minConfirmed: 1,
+    pickerRows: ['Tree nut allergy', 'None — just this ingredient'],
+    variancePoints: [],
+  },
+  sesame: {
+    label: 'Sesame allergy',
+    discriminators: ['sesame'],
+    minConfirmed: 1,
+    pickerRows: ['Sesame allergy', 'None — just this ingredient'],
+    variancePoints: [],
+  },
+  soy: {
+    label: 'Soy allergy',
+    discriminators: ['soy'],
+    minConfirmed: 1,
+    pickerRows: ['Soy allergy', 'None — just this ingredient'],
+    variancePoints: [],
+  },
+};
+
+// The full trigger set for a category — every tag whose `category` array
+// includes it. Derived, not hand-maintained, so it can't drift from TAG_LIST.
+export function triggersForCategory(categoryId) {
+  return TAG_LIST.filter(t => t.category.includes(categoryId)).map(t => t.id);
+}
+
+// Resolve free text (an ingredient name, or a full "hides as" alias) to its
+// tag. Exact match only — this is a dictionary lookup, not fuzzy matching;
+// Claude's judgment (per PRD P1-20) handles anything not in here.
+export function findTagByAlias(text) {
+  const norm = (text || '').trim().toLowerCase();
+  if (!norm) return null;
+  return TAG_LIST.find(t =>
+    t.id.toLowerCase() === norm || t.aliases.some(a => a.toLowerCase() === norm)
+  ) || null;
+}

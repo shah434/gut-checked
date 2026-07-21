@@ -4,7 +4,7 @@
 // evaluate → renderVerdict pipeline on a couple of cases.
 // ============================================
 import { describe, it, expect } from 'vitest';
-import { evaluateVerdict } from '../src/verdict-eval.js';
+import { evaluateVerdict, explainIngredients } from '../src/verdict-eval.js';
 import { renderVerdict } from '../src/verdict.js';
 
 // Helpers to build the input contracts tersely.
@@ -158,5 +158,42 @@ describe('evaluate → renderVerdict pipeline', () => {
     expect(msg.split('\n')[0]).toBe('❌ Not vegetarian — contains gelatin (animal-derived)');
     expect(msg).toContain('• Gluten: contains maida');
     expect(msg).toContain('checked against: no diet set — showing everything notable');
+  });
+});
+
+describe('explainIngredients (P1-25 "why" breakdown)', () => {
+  const veganTags = ['gelatin', 'milk_solids', 'egg', 'honey'];
+
+  it('marks the violating ingredient, leaves the rest unflagged', () => {
+    const out = explainIngredients(
+      [ing('gelatin', 'gelatin'), ing('sugar', null)],
+      profile('Vegan', [restriction('vegan', 'Vegan', veganTags)])
+    );
+    expect(out).toEqual([
+      { name: 'gelatin', tag: 'gelatin', violates: 'Vegan', overridden: false, alwaysWarn: false, source: 'dictionary' },
+      { name: 'sugar', tag: null, violates: null, overridden: false, alwaysWarn: false, source: 'dictionary' },
+    ]);
+  });
+
+  it('marks an overridden ingredient as overridden, not violating', () => {
+    const out = explainIngredients(
+      [ing('potato starch', 'root_veg')],
+      profile('Jain (Strict)', [restriction('jain', 'Jain', ['root_veg'])], { root_veg: 'allow' })
+    );
+    expect(out[0].violates).toBeNull();
+    expect(out[0].overridden).toBe(true);
+  });
+
+  it('marks cross-contamination as alwaysWarn regardless of profile', () => {
+    const out = explainIngredients(
+      [ing('may contain peanuts', 'cross_contamination:peanut')],
+      profile('Vegan', [restriction('vegan', 'Vegan', veganTags)])
+    );
+    expect(out[0].alwaysWarn).toBe(true);
+  });
+
+  it('null profile (disclosure mode) never marks anything as violating', () => {
+    const out = explainIngredients([ing('gelatin', 'gelatin')], null);
+    expect(out[0].violates).toBeNull();
   });
 });

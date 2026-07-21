@@ -1,0 +1,110 @@
+// ============================================
+// ingredient-tagging.test.js — pure-logic tests for the INGREDIENTS_JSON
+// parser + dictionary-first retagger (PRD P1-20, P1-82).
+// ============================================
+import { describe, it, expect } from 'vitest';
+import { parseIngredientsJson, retagAgainstWatchlist } from '../src/ingredient-tagging.js';
+
+describe('parseIngredientsJson', () => {
+  it('extracts a valid block and strips it from the prose', () => {
+    const raw = [
+      '❌ Better skip this — contains gelatin',
+      '',
+      'INGREDIENTS_JSON: [{"name":"gelatin","tag":"gelatin","confidence":0.98},{"name":"sugar","tag":null,"confidence":0.9}]',
+    ].join('\n');
+    const { ingredients, stripped } = parseIngredientsJson(raw);
+    expect(stripped).toBe('❌ Better skip this — contains gelatin');
+    expect(ingredients).toEqual([
+      { name: 'gelatin', tag: 'gelatin', confidence: 0.98 },
+      { name: 'sugar', tag: null, confidence: 0.9 },
+    ]);
+  });
+
+  it('returns ingredients=null and the original prose when there is no block', () => {
+    const raw = '✅ Safe for you — nothing flagged';
+    const { ingredients, stripped } = parseIngredientsJson(raw);
+    expect(ingredients).toBeNull();
+    expect(stripped).toBe(raw);
+  });
+
+  it('malformed JSON → prose-only fallback, block still stripped (P1-20 acceptance)', () => {
+    const raw = 'Prose verdict here.\n\nINGREDIENTS_JSON: [{"name":"gelatin", oops not json ]';
+    const { ingredients, stripped } = parseIngredientsJson(raw);
+    expect(ingredients).toBeNull();
+    // The half-written block must NOT reach the user.
+    expect(stripped).toBe('Prose verdict here.');
+    expect(stripped).not.toContain('INGREDIENTS_JSON');
+  });
+
+  it('non-array JSON → null, block stripped', () => {
+    const raw = 'Prose.\n\nINGREDIENTS_JSON: {"name":"gelatin"}';
+    const { ingredients, stripped } = parseIngredientsJson(raw);
+    expect(ingredients).toBeNull();
+    expect(stripped).toBe('Prose.');
+  });
+
+  it('drops entries with no usable name but keeps the rest', () => {
+    const raw = 'P\n\nINGREDIENTS_JSON: [{"name":"gelatin","tag":"gelatin"},{"tag":"sugar"},{"name":"   "}]';
+    const { ingredients } = parseIngredientsJson(raw);
+    expect(ingredients).toEqual([{ name: 'gelatin', tag: 'gelatin', confidence: null }]);
+  });
+
+  it('tolerates missing tag/confidence and coerces bad types to null', () => {
+    const raw = 'P\n\nINGREDIENTS_JSON: [{"name":"maida","tag":123,"confidence":"high"}]';
+    const { ingredients } = parseIngredientsJson(raw);
+    expect(ingredients).toEqual([{ name: 'maida', tag: null, confidence: null }]);
+  });
+
+  it('handles null / non-string input without throwing', () => {
+    expect(parseIngredientsJson(null)).toEqual({ ingredients: null, stripped: '' });
+    expect(parseIngredientsJson(undefined)).toEqual({ ingredients: null, stripped: '' });
+  });
+
+  it('is case-insensitive on the marker', () => {
+    const raw = 'P\n\ningredients_json: [{"name":"honey","tag":"honey"}]';
+    const { ingredients, stripped } = parseIngredientsJson(raw);
+    expect(stripped).toBe('P');
+    expect(ingredients).toEqual([{ name: 'honey', tag: 'honey', confidence: null }]);
+  });
+});
+
+describe('retagAgainstWatchlist — dictionary-first (P1-20, P1-82)', () => {
+  it('null in → null out', () => {
+    expect(retagAgainstWatchlist(null)).toBeNull();
+  });
+
+  it('an alias in the dictionary resolves to its tag with source=dictionary', () => {
+    const out = retagAgainstWatchlist([{ name: 'gelatine', tag: null, confidence: 0.5 }]);
+    expect(out).toEqual([
+      { name: 'gelatine', tag: 'gelatin', confidence: 1, source: 'dictionary', conflict: false },
+    ]);
+  });
+
+  it('the dictionary overrides a DIFFERENT model tag and flags the conflict', () => {
+    const out = retagAgainstWatchlist([{ name: 'maida', tag: 'soy', confidence: 0.9 }]);
+    expect(out[0].tag).toBe('wheat');
+    expect(out[0].source).toBe('dictionary');
+    expect(out[0].conflict).toBe(true);
+  });
+
+  it('a dictionary miss trusts a REAL model tag with source=model', () => {
+    const out = retagAgainstWatchlist([{ name: 'some novel additive', tag: 'carmine', confidence: 0.7 }]);
+    expect(out).toEqual([
+      { name: 'some novel additive', tag: 'carmine', confidence: 0.7, source: 'model', conflict: false },
+    ]);
+  });
+
+  it('a dictionary miss with an UNKNOWN model tag discards the tag (never invented)', () => {
+    const out = retagAgainstWatchlist([{ name: 'mystery goo', tag: 'not_a_real_tag', confidence: 0.7 }]);
+    expect(out).toEqual([
+      { name: 'mystery goo', tag: null, confidence: 0.7, source: null, conflict: false },
+    ]);
+  });
+
+  it('a dictionary miss with no model tag stays untagged', () => {
+    const out = retagAgainstWatchlist([{ name: 'water', tag: null, confidence: 1 }]);
+    expect(out).toEqual([
+      { name: 'water', tag: null, confidence: 1, source: null, conflict: false },
+    ]);
+  });
+});

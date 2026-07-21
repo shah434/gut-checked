@@ -45,14 +45,33 @@ function isAllergyTag(tagId) {
   return !!t && t.tier === TIERS.ALLERGY;
 }
 
-// A tag whose animal-status is uncertain (possibly_animal) can never drive a
-// hard ❌ — it produces ❓ instead (mirrors the old E471/natural-flavors rule,
-// and P1-24). Also: a tag that came from the MODEL (not the dictionary) is
-// capped at ❓ (P1-82) — a weaker-extraction guess must never assert ✅/❌.
+// Confidence at/above which a MODEL-tagged NON-allergen ingredient may drive a
+// hard ✅/❌ instead of being capped at ❓. The model reliably knows "cheddar is
+// dairy," so blanket-capping every model tag at ❓ (the original P1-82) was too
+// conservative and pushed the alias dictionary to chase completeness. We trust
+// the model for the low-stakes majority and keep the dictionary as the
+// high-stakes backstop.
+const MODEL_VERDICT_CONFIDENCE = 0.8;
+
+// May this tagged ingredient ONLY ever produce ❓ (never a hard ✅/❌)?
+//  - possibly-animal status (E471, "natural flavors") → always ❓ (genuinely
+//    ambiguous source; P1-24).
+//  - MODEL-sourced (a dictionary miss, per P1-82):
+//      • allergen-tier → ❓ ALWAYS. A model guess must never assert a hard
+//        allergen verdict — dictionary confirmation is required (zero-false-
+//        negative stance). This is the one place we stay strict.
+//      • non-allergen → ❓ only when the model's confidence is below threshold;
+//        a confident non-allergen model tag is trusted to drive a verdict.
+//  - dictionary-sourced → trusted.
 function isUncertainOnly(ing) {
-  if (ing.source === 'model') return true;
   const t = TAGS[ing.tag];
-  return !!t && t.vegStatus === VEG_STATUS.POSSIBLY_ANIMAL;
+  if (t && t.vegStatus === VEG_STATUS.POSSIBLY_ANIMAL) return true;
+  if (ing.source === 'model') {
+    if (t && t.tier === TIERS.ALLERGY) return true;
+    const conf = typeof ing.confidence === 'number' ? ing.confidence : 0;
+    return conf < MODEL_VERDICT_CONFIDENCE;
+  }
+  return false;
 }
 
 // Human detail for a deciding/notable ingredient, e.g. "animal-derived".
@@ -85,10 +104,13 @@ function evaluateDisclosure(taggedIngredients) {
   const hasAllergyTag = taggedIngredients.some((i) => isAllergyTag(i.tag)) || cautions.length > 0;
 
   // Veg call: any animal-derived tag in the vegetarian category → not vegetarian.
+  // A low-confidence or possibly-animal model guess can't assert "not vegetarian"
+  // (isUncertainOnly), but a confident non-allergen model tag can (same gating
+  // as verdict mode).
   const vegViolator = taggedIngredients.find((i) => {
     const t = TAGS[i.tag];
     return t && t.category.includes('vegetarian') && t.vegStatus === VEG_STATUS.ANIMAL
-      && i.source !== 'model'; // a model guess can't assert "not vegetarian"
+      && !isUncertainOnly(i);
   });
   const vegCall = vegViolator
     ? { verdict: 'not_safe', deciding: { name: vegViolator.name, detail: tagDetail(vegViolator.tag) } }

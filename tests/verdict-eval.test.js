@@ -8,7 +8,7 @@ import { evaluateVerdict } from '../src/verdict-eval.js';
 import { renderVerdict } from '../src/verdict.js';
 
 // Helpers to build the input contracts tersely.
-const ing = (name, tag, source = 'dictionary') => ({ name, tag, confidence: 1, source, conflict: false });
+const ing = (name, tag, source = 'dictionary', confidence = 1) => ({ name, tag, confidence, source, conflict: false });
 const restriction = (category, label, violatingTags) => ({ category, label, violatingTags });
 const profile = (label, restrictions, overrides = {}) => ({
   hasProfile: true, profileLabel: label, restrictions, overrides,
@@ -71,13 +71,34 @@ describe('evaluateVerdict — verdict mode', () => {
     expect(out.verdict).toBe('safe');
   });
 
-  it('a MODEL-sourced tag can only reach ❓, never ❌ (P1-82)', () => {
+  it('a CONFIDENT non-allergen model tag CAN drive a hard ❌ (refined P1-82)', () => {
+    // gelatin is a religious-tier (non-allergen) tag; a high-confidence model
+    // tag on it is trusted to drive a verdict (the model knows its dietary sense).
     const out = evaluateVerdict(
-      [ing('some novel emulsifier', 'gelatin', 'model')],
+      [ing('fish-derived gelatine', 'gelatin', 'model', 0.95)],
+      profile('Vegan', [restriction('vegan', 'Vegan', ['gelatin'])])
+    );
+    expect(out.verdict).toBe('not_safe');
+    expect(out.deciding.violates).toBe('Vegan');
+  });
+
+  it('a LOW-confidence non-allergen model tag stays at ❓ (refined P1-82)', () => {
+    const out = evaluateVerdict(
+      [ing('some novel emulsifier', 'gelatin', 'model', 0.5)],
       profile('Vegan', [restriction('vegan', 'Vegan', ['gelatin'])])
     );
     expect(out.verdict).toBe('uncertain');
     expect(out.uncertain.reason).toContain('some novel emulsifier');
+  });
+
+  it('an ALLERGEN model tag ALWAYS stays at ❓, even at high confidence (safety backstop)', () => {
+    // peanut is allergy-tier: a model guess must never assert a hard allergen
+    // verdict — dictionary confirmation required, regardless of confidence.
+    const out = evaluateVerdict(
+      [ing('groundnut extract', 'peanut', 'model', 0.99)],
+      profile('Peanut allergy', [restriction('peanut', 'Peanut allergy', ['peanut'])])
+    );
+    expect(out.verdict).toBe('uncertain');
   });
 
   it('a possibly-animal tag (E471) reaches ❓, not ❌ (P1-24)', () => {

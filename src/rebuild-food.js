@@ -9,7 +9,7 @@ import { buildSystemPrompt, buildHistoryMessages, buildHistoryUpdate, stripTags,
 import { searchProductIngredients } from './search.js';
 import { serializePending } from './pending.js';
 import { getDietNudgeListPicker } from './onboarding.js';
-import { labelFor, ORDINAL, LEVELS, shouldAskStrictness, gatedViolationInLine } from './strictness.js';
+import { labelFor, ORDINAL, LEVELS, shouldAskStrictness, gatedViolationInLine } from './profiles.js';
 
 const TITHI_CLAIM_PATTERNS = [
   /\btoday\s+is\s+(a\s+)?(?:beej|bij|chaturdashi|chaumasi|paryushan(?:a)?|ekadashi|atthai|attham|chhath|punam|ashtami|nom|amavasya|purnima|fast day|tithi)\b/i,

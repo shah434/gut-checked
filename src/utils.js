@@ -21,7 +21,7 @@ import {
   USE_CASE_FASTING,
   USE_CASE_CALENDAR,
 } from './prompts.js';
-import { labelFor } from './strictness.js';
+import { labelFor } from './profiles.js';
 
 // All use cases joined once — this is the constant static block per community.
 const ALL_USE_CASES =

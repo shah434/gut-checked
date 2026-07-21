@@ -1,0 +1,158 @@
+// ============================================
+// verdict.js — the §4.5 message anatomy renderer (F2, PRD P1-21..24, P1-28,
+// P1-29b). Grows out of utils.js verdictFooter — this module owns the verdict
+// grammar for BOTH the code-rendered path and (later, P1-85) the slotted
+// Sonnet-prose path, so the two can never diverge in shape.
+//
+// renderVerdict() is a PURE ASSEMBLER: it trusts its structured input and
+// only decides wording/layout. The judgment — which ingredient is worst-case,
+// which restriction a tag violates, what's notable — is computed by the caller
+// (F2 verdict evaluation) and handed in already-decided. Ordering of the
+// disclosure list is anatomy, so its RULE lives here (DISCLOSURE_ORDER +
+// orderNotable), but the renderer itself never re-derives a verdict.
+// ============================================
+
+// The only four symbols. No decorative emoji anywhere in a verdict (P1-21).
+export const SYMBOL = {
+  safe: '✅',
+  not_safe: '❌',
+  caution: '⚠️',
+  uncertain: '❓',
+};
+
+// Line-1 verdict phrase per verdict kind.
+const VERDICT_PHRASE = {
+  safe: 'Safe for you',
+  not_safe: 'Not for you',
+  uncertain: 'Not sure',
+};
+
+// Non-negotiable, same status as the medicine disclaimer (P1-29b). Appears on
+// ANY verdict touching an allergy-tier tag, including a ✅.
+export const ALLERGY_SELFCHECK =
+  'For allergies, always double-check the printed label yourself.';
+
+// First-scan disclosure ordering (P1-22): veg status is line 1 (handled
+// separately as the one allowed verdict call), then the rest in this fixed
+// order. Categories from watchlist.js. `orderNotable` sorts a caller's notable
+// list into this sequence; anything unlisted sorts last, stably.
+export const DISCLOSURE_ORDER = ['gluten_free', 'peanut', 'nong', 'eggless', 'dairy_free'];
+
+// ── helpers ────────────────────────────────────────────────────────────────
+
+// The receipt line present on EVERY verdict (P1-21). With a confirmed profile
+// it names it; with none it states the disclosure framing verbatim.
+export function receiptLine(productName, profileLabel) {
+  const against = profileLabel
+    ? `checked against: ${profileLabel}`
+    : 'checked against: no diet set — showing everything notable';
+  return productName ? `${productName} · ${against}` : against;
+}
+
+// Order a caller's notable-ingredient list into the P1-22 disclosure sequence.
+// Each item: { category, text }. Stable; unknown categories keep input order
+// after the known ones.
+export function orderNotable(notable) {
+  const rank = (c) => {
+    const i = DISCLOSURE_ORDER.indexOf(c);
+    return i === -1 ? DISCLOSURE_ORDER.length : i;
+  };
+  return [...notable]
+    .map((item, idx) => ({ item, idx }))
+    .sort((a, b) => rank(a.item.category) - rank(b.item.category) || a.idx - b.idx)
+    .map(({ item }) => item);
+}
+
+// A single deciding clause: "gelatin (animal-derived), which isn't Vegan".
+// `detail` and `violates` are both optional.
+function decidingClause(deciding) {
+  if (!deciding) return '';
+  let s = deciding.name;
+  if (deciding.detail) s += ` (${deciding.detail})`;
+  if (deciding.violates) s += `, which isn't ${deciding.violates}`;
+  return s;
+}
+
+// Join non-empty parts with single blank lines, trimming trailing whitespace so
+// the message never ends on a blank (P1-28: end on strength, not housekeeping).
+function assemble(parts) {
+  return parts.filter(Boolean).join('\n').replace(/\s+$/, '');
+}
+
+// ── the renderer ─────────────────────────────────────────────────────────────
+//
+// Input contract (all fields optional unless noted):
+//   mode          'verdict' | 'disclosure'          (required)
+//   productName   string | null
+//   profileLabel  string | null                     (null ⇒ disclosure framing)
+//   hasAllergyTag boolean                            (adds the self-check line)
+//   hint          string | null                     (≤1 footer hint, P1-21)
+//
+//   -- verdict mode --
+//   verdict       'safe' | 'not_safe' | 'uncertain' (required in verdict mode)
+//   deciding      { name, detail?, violates? } | null  (the ✅/❌ ingredient)
+//   cautions      [{ name, detail? }]                (⚠️ lines, e.g. cross-contam)
+//   uncertain     { reason, nextAction }             (required when verdict==='uncertain', P1-24)
+//
+//   -- disclosure mode --
+//   vegCall       { verdict:'safe'|'not_safe', deciding? }  (the one allowed call, P1-22)
+//   notable       [{ category, text }]               (already ordered, or pass through orderNotable)
+//
+// Returns the assembled WhatsApp message string.
+export function renderVerdict(v) {
+  const lines = [];
+
+  if (v.mode === 'disclosure') {
+    // Line 1 is the veg call — the only ✅/❌ we make without a profile.
+    if (v.vegCall) {
+      const sym = SYMBOL[v.vegCall.verdict];
+      const clause = decidingClause(v.vegCall.deciding);
+      const label = v.vegCall.verdict === 'not_safe' ? 'Not vegetarian' : 'Vegetarian';
+      lines.push(clause ? `${sym} ${label} — contains ${clause}` : `${sym} ${label}`);
+    }
+    // The rest is disclosure only — no verdict symbols (P1-22).
+    for (const n of (v.notable || [])) {
+      lines.push(`• ${n.text}`);
+    }
+  } else {
+    // Verdict mode.
+    const sym = SYMBOL[v.verdict];
+    const phrase = VERDICT_PHRASE[v.verdict];
+
+    if (v.verdict === 'uncertain') {
+      // ❓ always names its reason + one next action (P1-24).
+      const reason = v.uncertain?.reason ? ` — ${v.uncertain.reason}` : '';
+      lines.push(`${sym} ${phrase}${reason}`);
+      if (v.uncertain?.nextAction) lines.push(v.uncertain.nextAction);
+    } else {
+      const clause = decidingClause(v.deciding);
+      if (v.verdict === 'not_safe') {
+        lines.push(clause ? `${sym} ${phrase} — contains ${clause}` : `${sym} ${phrase}`);
+      } else {
+        lines.push(clause ? `${sym} ${phrase} — ${clause}` : `${sym} ${phrase} — nothing flagged`);
+      }
+    }
+
+    // ⚠️ caution lines (cross-contamination etc.), after line 1.
+    for (const c of (v.cautions || [])) {
+      const detail = c.detail ? ` (${c.detail})` : '';
+      lines.push(`${SYMBOL.caution} Also: ${c.name}${detail}`);
+    }
+  }
+
+  // Receipt line — blank line then the receipt, on every verdict.
+  const receipt = receiptLine(v.productName, v.profileLabel);
+
+  // Footer stack: allergy self-check line (non-negotiable when present),
+  // then at most one rotating hint.
+  const footer = [];
+  if (v.hasAllergyTag) footer.push(ALLERGY_SELFCHECK);
+  if (v.hint) footer.push(v.hint);
+
+  return assemble([
+    lines.join('\n'),
+    '',
+    receipt,
+    footer.length ? footer.join('\n') : '',
+  ]);
+}

@@ -274,7 +274,9 @@ export default {
 
       // Reaction is fire-and-forget — result is never used. Registered with
       // ctx.waitUntil so it survives any fast-exit path added in future.
-      ctx.waitUntil(sendReaction(phone, messageId, env));
+      // Image scans get 🔍 (P1-27, "reviewing" signal) instead of the default
+      // 🙏🏾 — the label-scan Claude call is the slowest path in the app.
+      ctx.waitUntil(sendReaction(phone, messageId, env, messageType === 'image' ? '🔍' : undefined));
 
       let calendarEvents, freshPending, freshProfile;
       [user, calendarEvents, freshPending, freshProfile] = await Promise.all([

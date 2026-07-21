@@ -31,7 +31,7 @@
 // ============================================
 
 import { detectFastTerm } from './fasting-match.js';
-import { LEVEL_WORD_PATTERN, parseStrictnessInput } from './strictness.js';
+import { LEVEL_WORD_PATTERN, parseStrictnessInput } from './profiles.js';
 
 // ── Bare topic nouns → the journey they open ────────────────────────────────
 // A message that is essentially JUST one of these (no real question, no food)

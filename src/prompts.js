@@ -4,10 +4,11 @@
 // use cases, and bot identity.
 //
 // Jain strictness rules are GENERATED from src/strictness.js (the single
-// source of truth) — do not hand-edit level thresholds here.
+// source of truth), imported through profiles.js — do not hand-edit level
+// thresholds here.
 // ============================================
 
-import { renderJainRules, RULESET_VERSION } from './strictness.js';
+import { renderJainRules, RULESET_VERSION } from './profiles.js';
 
 export const CORE_IDENTITY = `
 STRICTNESS RULESET: ${RULESET_VERSION}

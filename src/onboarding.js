@@ -2,7 +2,7 @@
 // onboarding.js — Welcome message + strictness question text
 // ============================================
 
-import { LEVELS, LABELS, ORDINAL } from './strictness.js';
+import { LEVELS, LABELS, ORDINAL } from './profiles.js';
 
 // Default community for new users. Change when BAPS launches.
 export const DEFAULT_DIET = 'jain';

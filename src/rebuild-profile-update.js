@@ -4,7 +4,7 @@
 import { readPending, serializePending } from './pending.js';
 import { sendMessage, sendButtons } from './whatsapp.js';
 import { updateUser } from './database.js';
-import { parseStrictnessInput, labelFor } from './strictness.js';
+import { parseStrictnessInput, labelFor } from './profiles.js';
 import { getStrictnessButtons } from './onboarding.js';
 
 // Claims when:

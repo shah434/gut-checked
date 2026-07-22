@@ -34,12 +34,12 @@ const ALLOWED_JOURNEYS = new Set([
 ]);
 
 // The fields a journey can be waiting on.
-const ALLOWED_NEEDS = new Set(['city', 'strictness', 'city_pick', 'fast_pick', 'tithi_followup', 'tithi_food_followup', 'food_followup', 'upvas_pick', 'delete_confirm', 'reminder_confirm', 'diet_pick']);
+const ALLOWED_NEEDS = new Set(['city', 'strictness', 'city_pick', 'fast_pick', 'tithi_followup', 'tithi_food_followup', 'food_followup', 'upvas_pick', 'delete_confirm', 'reminder_confirm', 'diet_pick', 'category_pick']);
 // ── Serialize ───────────────────────────────────────────────────────────────
 // Build the JSON string to store in users.pending_action.
 // Returns null if the input is structurally invalid — callers should treat a
 // null return as "don't set a pending record" rather than storing garbage.
-export function serializePending({ need, intent, choices, reminder }) {
+export function serializePending({ need, intent, choices, reminder, categoryId }) {
   if (!ALLOWED_NEEDS.has(need)) {
     console.log(`[pending] refuse_serialize bad_need=${need}`);
     return null;
@@ -58,10 +58,18 @@ export function serializePending({ need, intent, choices, reminder }) {
     console.log(`[pending] refuse_serialize reminder_confirm_without_reminder`);
     return null;
   }
+  if (need === 'category_pick' && !isValidCategoryPick({ categoryId, choices })) {
+    console.log(`[pending] refuse_serialize category_pick_invalid`);
+    return null;
+  }
 
   const record = { need, intent, created_at: Date.now() };
   if (need === 'city_pick') record.choices = choices;
   if (need === 'reminder_confirm') record.reminder = reminder;
+  if (need === 'category_pick') {
+    record.categoryId = categoryId;
+    record.choices = choices;
+  }
 
   try {
     return JSON.stringify(record);
@@ -110,10 +118,18 @@ export function readPending(storedValue) {
     console.log(`[pending] event=corrupt reason=reminder_confirm_without_reminder`);
     return null;
   }
+  if (parsed.need === 'category_pick' && !isValidCategoryPick({ categoryId: parsed.categoryId, choices: parsed.choices })) {
+    console.log(`[pending] event=corrupt reason=category_pick_invalid`);
+    return null;
+  }
 
   const clean = { need: parsed.need, intent: parsed.intent };
   if (parsed.need === 'city_pick') clean.choices = parsed.choices;
   if (parsed.need === 'reminder_confirm') clean.reminder = parsed.reminder;
+  if (parsed.need === 'category_pick') {
+    clean.categoryId = parsed.categoryId;
+    clean.choices = parsed.choices;
+  }
 
   // Expire stale records so ghost pending can't intercept unrelated messages.
   const TTL_MS = {
@@ -125,6 +141,7 @@ export function readPending(storedValue) {
     food_followup:       30 * 60 * 1000,
     reminder_confirm:    30 * 60 * 1000,         // 30 min — a "yes" must be prompt
     diet_pick:           24 * 60 * 60 * 1000,     // 24h — matches the WhatsApp session window
+    category_pick:       24 * 60 * 60 * 1000,     // 24h — same convention as diet_pick
     strictness:          7 * 24 * 60 * 60 * 1000, // 7 days
     city:                7 * 24 * 60 * 60 * 1000,
     city_pick:           7 * 24 * 60 * 60 * 1000,
@@ -148,6 +165,17 @@ function isValidIntent(intent) {
   if (!ALLOWED_JOURNEYS.has(intent.journey)) return false;
   if (intent.params != null && typeof intent.params !== 'object') return false;
   return true;
+}
+
+// A category_pick record must carry the category id it's asking about and
+// the exact row labels offered (choices) — the reply handler resolves the
+// user's numbered tap against THESE labels, not a freshly recomputed list,
+// so a mid-flight watchlist.js change can't shift what a stale pending
+// record thinks was offered.
+function isValidCategoryPick({ categoryId, choices }) {
+  if (typeof categoryId !== 'string' || !categoryId) return false;
+  if (!Array.isArray(choices) || choices.length === 0) return false;
+  return choices.every((c) => typeof c === 'string' && c);
 }
 
 // A reminder offer stashed for the user to confirm with "yes". Shallow check:

@@ -77,6 +77,18 @@ describe('pending — round trip', () => {
     expect(serializePending({ need: 'reminder_confirm', intent: intent('sunset'), reminder: { type: 'sunset', send_at: 'nope', sun_time: 'x', display: 'y', city: 'z' } })).toBeNull();
   });
 
+  it('category_pick round-trips WITH categoryId and choices (P1-40/41)', () => {
+    const stored = serializePending({
+      need: 'category_pick', intent: intent('food'),
+      categoryId: 'gluten_free', choices: ['Gluten-free', 'None — just those ingredients'],
+    });
+    expect(stored).not.toBeNull();
+    const back = readPending(stored);
+    expect(back.need).toBe('category_pick');
+    expect(back.categoryId).toBe('gluten_free');
+    expect(back.choices).toEqual(['Gluten-free', 'None — just those ingredients']);
+  });
+
   it('preserves intent params through the round trip', () => {
     const stored = serializePending({
       need: 'city',
@@ -108,6 +120,18 @@ describe('pending — serialize refuses bad input', () => {
 
   it('city_pick with empty choices array → null', () => {
     expect(serializePending({ need: 'city_pick', intent: intent('sunset'), choices: [] })).toBeNull();
+  });
+
+  it('category_pick without categoryId → null', () => {
+    expect(serializePending({ need: 'category_pick', intent: intent('food'), choices: ['A', 'B'] })).toBeNull();
+  });
+
+  it('category_pick without choices → null', () => {
+    expect(serializePending({ need: 'category_pick', intent: intent('food'), categoryId: 'vegan' })).toBeNull();
+  });
+
+  it('category_pick with empty choices array → null', () => {
+    expect(serializePending({ need: 'category_pick', intent: intent('food'), categoryId: 'vegan', choices: [] })).toBeNull();
   });
 });
 

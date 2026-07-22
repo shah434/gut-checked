@@ -9,6 +9,7 @@ import { buildSystemPrompt, buildHistoryMessages, buildHistoryUpdate, stripTags,
 import { searchProductIngredients } from './search.js';
 import { serializePending } from './pending.js';
 import { getDietNudgeListPicker, DIET_PICKLIST } from './onboarding.js';
+import { incrementFlagHits, findTriggeredCategory, buildCategoryAsk } from './category-ask.js';
 import { labelFor, ORDINAL, LEVELS, shouldAskStrictness, gatedViolationInLine, effectiveRestrictions } from './profiles.js';
 import { INGREDIENTS_JSON_INSTRUCTION, PREPARED_FOOD_INSTRUCTION } from './prompts.js';
 import { parseIngredientsJson, retagAgainstWatchlist } from './ingredient-tagging.js';
@@ -373,12 +374,45 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // skip). A SEPARATE message, appended after the verdict, never instead
     // of it (P1-28). Only for disclosure-mode users — a confirmed profile
     // (incl. legacy Jain) never sees this.
+    let dietAskFiredThisTurn = false;
     if (evald.mode === 'disclosure' && !user.diet_ask_sent_at) {
       const rec = serializePending({ need: 'diet_pick', intent });
       if (rec) {
         await updateUser(phone, { pending_action: rec, diet_ask_sent_at: new Date().toISOString() }, env);
         await sendList(phone, DIET_PICKLIST.body, DIET_PICKLIST.buttonLabel, DIET_PICKLIST.rows, env, DIET_PICKLIST.fallbackText);
+        dietAskFiredThisTurn = true;
       }
+    }
+
+    // -- Category ask trigger (P1-40/41, F4) -------------------------------
+    // Layered-restriction / skipper follow-up: once confirmed dictionary
+    // flags cross a category's discriminator threshold, ask that category's
+    // own question IMMEDIATELY (P1-40: "don't wait for extra occasions") —
+    // same precedence rule as the diet ask above, which also fires
+    // regardless of any stale pending already in flight. An unanswered ask
+    // must never permanently block a later, more specific one: with a
+    // pending guard here, a user who ignores one ask (7-day strictness TTL)
+    // would never see ANY contextual ask again for up to a week. Only
+    // exception: never send two asks in the SAME turn (dietAskFiredThisTurn).
+    const updatedFlagHits = incrementFlagHits(user, taggedIngredients);
+    let categorySent = false;
+    if (!dietAskFiredThisTurn) {
+      const triggeredCat = findTriggeredCategory(user, updatedFlagHits, profile);
+      if (triggeredCat) {
+        const ask = buildCategoryAsk(triggeredCat);
+        const rec = serializePending({
+          need: 'category_pick', intent,
+          categoryId: triggeredCat, choices: ask.rows.map((r) => r.title),
+        });
+        if (rec) {
+          await updateUser(phone, { pending_action: rec, flag_hits: updatedFlagHits }, env);
+          await sendList(phone, ask.body, ask.buttonLabel, ask.rows, env, ask.fallbackText);
+          categorySent = true;
+        }
+      }
+    }
+    if (!categorySent) {
+      ctx.waitUntil(updateUser(phone, { flag_hits: updatedFlagHits }, env));
     }
     return true;
   }

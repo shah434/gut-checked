@@ -28,7 +28,12 @@ export async function handleProfileUpdate(phone, text, user, intent, env) {
     // Fallback: 1–3 reply to a pending strictness ask
     || (pending?.need === 'strictness' ? parseStrictnessInput(text) : null);
   if (strictness) {
-    await updateUser(phone, { strictness, pending_action: null }, env);
+    // Write the new pivot column only (overlay_strictness) — the old
+    // `strictness` column was dropped in migration 007 on staging (prod
+    // still has it but reads overlay_strictness first anyway, per
+    // effectiveRestrictions' cross-schema fallback), so writing to it here
+    // 400s on staging and leaves this pending record stuck forever.
+    await updateUser(phone, { overlay_strictness: strictness, pending_action: null }, env);
     await sendMessage(phone, `Got it 🙏🏾 set you to *${labelFor(strictness)}*.\n\nYou can always change your diet by writing *change my diet*.`, env);
     return true;
   }
@@ -44,10 +49,13 @@ export async function handleProfileUpdate(phone, text, user, intent, env) {
     return true;
   }
 
-  // Fresh: explicit community declaration
+  // Fresh: explicit community declaration. Same cross-schema reasoning as
+  // above — write religious_overlay (new column, present on both projects),
+  // never the dropped-on-staging `community` column.
   const community = intent.params.community;
   if (community) {
-    await updateUser(phone, { community, pending_action: null }, env);
+    const religious_overlay = community === 'baps' ? 'swaminarayan' : 'jain';
+    await updateUser(phone, { religious_overlay, pending_action: null }, env);
     const label = community === 'baps' ? 'BAPS' : 'Jain';
     await sendMessage(phone, `Got it 🙏🏾 set your community to ${label}. Ask me anything!`, env);
     return true;

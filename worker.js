@@ -16,7 +16,8 @@ import { routeFallback } from './src/route-fallback.js';
 import { sendMessage, sendButtons, sendList, sendReaction, getImageAsBase64 } from './src/whatsapp.js';
 import { handleRebuildFood } from './src/rebuild-food.js';
 import { commitReminder, confirmText, dispatchDueReminders } from './src/reminders.js';
-import { DEFAULT_DIET, getWelcomeMessage, getCapabilitiesMenu, DIET_PICK_MAP } from './src/onboarding.js';
+import { DEFAULT_DIET, getWelcomeMessage, getCapabilitiesMenu, DIET_PICK_MAP, getStrictnessButtons } from './src/onboarding.js';
+import { resolveCategoryPick } from './src/category-ask.js';
 import { getCalendarCached, getTodayAndUpcomingEvents } from './src/calendar.js';
 import { hashPhone, extractInteractiveText } from './src/utils.js';
 import { logEvent } from './src/events.js';
@@ -36,6 +37,22 @@ const CITY_JOURNEY_NAMES = new Set(['sunset', 'restaurant', 'city_update', 'tith
 // ────────────────────────────────────────────────────────────────────────────
 // Helpers
 // ────────────────────────────────────────────────────────────────────────────
+// P1-44 (F4): picking Jain or Swaminarayan from either the diet picklist or
+// a category ask chains the overlay's strictness question immediately,
+// instead of waiting for the reactive MULTILEVEL fallback on their next
+// verdict. "Where applicable" per the PRD — nong/halal have no strictness
+// levels defined (getStrictnessButtons only has real copy for Jain/BAPS),
+// so they're deliberately left out rather than shown the wrong blurbs.
+async function maybeChainStrictnessAsk(phone, religiousOverlay, env) {
+  if (religiousOverlay !== 'jain' && religiousOverlay !== 'swaminarayan') return;
+  const community = religiousOverlay === 'swaminarayan' ? 'baps' : 'jain';
+  const rec = serializePending({ need: 'strictness', intent: { journey: 'food', params: {} } });
+  if (!rec) return;
+  await updateUser(phone, { pending_action: rec }, env);
+  const { body, buttons } = getStrictnessButtons(community);
+  await sendButtons(phone, body, buttons, env);
+}
+
 function defaultTimezoneFromPhone(phone) {
   if (phone.startsWith('91')) return 'Asia/Kolkata';
   if (phone.startsWith('44')) return 'Europe/London';
@@ -536,6 +553,52 @@ export default {
               `Got it — you're set as ${pick.label}. From now on I'll check labels against that automatically. ${customizeLine}`,
               env
             );
+            await maybeChainStrictnessAsk(phone, pick.religious_overlay, env);
+            return new Response('OK', { status: 200 });
+          }
+        }
+
+        // -- Category ask reply (P1-40/41/43, F4) ------------------------------
+        // Row ids are the typed tokens ('1'..N, matching pending.choices order),
+        // same convention as diet_pick. An unrecognized reply falls through
+        // unhandled — the ask never blocks the conversation.
+        if (pending?.need === 'category_pick') {
+          const norm = trimmed.toLowerCase();
+          const idx = /^[1-9]$/.test(norm) ? Number(norm) - 1 : -1;
+          const label = idx >= 0 ? pending.choices[idx] : null;
+          const action = label ? resolveCategoryPick(pending.categoryId, label) : null;
+          if (action) {
+            user.pending_action = null;
+            if (action.decline) {
+              const declined = Array.isArray(user.declined_asks) ? user.declined_asks : [];
+              await updateUser(phone, {
+                pending_action: null,
+                declined_asks: [...new Set([...declined, pending.categoryId])],
+              }, env);
+              await sendMessage(phone, `Got it — I'll leave that alone and just flag the specific ingredients 🙏🏾`, env);
+              return new Response('OK', { status: 200 });
+            }
+            const fields = { pending_action: null };
+            if (action.base_diet) fields.base_diet = action.base_diet;
+            if (action.religious_overlay) fields.religious_overlay = action.religious_overlay;
+            if (action.confirmed_profiles?.length) {
+              const existing = Array.isArray(user.confirmed_profiles) ? user.confirmed_profiles : [];
+              fields.confirmed_profiles = [...new Set([...existing, ...action.confirmed_profiles])];
+            }
+            if (action.restricted_ingredient_tag) {
+              const existing = Array.isArray(user.restricted_ingredients) ? user.restricted_ingredients : [];
+              fields.restricted_ingredients = [
+                ...existing,
+                { tag: action.restricted_ingredient_tag, source: 'category_ask', confirmed_at: new Date().toISOString() },
+              ];
+            }
+            await updateUser(phone, fields, env);
+            await sendMessage(
+              phone,
+              `Got it — I'll check labels for that from now on. If anything's different for you, just tell me and I'll remember.`,
+              env
+            );
+            await maybeChainStrictnessAsk(phone, action.religious_overlay, env);
             return new Response('OK', { status: 200 });
           }
         }

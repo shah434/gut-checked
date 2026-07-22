@@ -75,7 +75,24 @@ export const TAG_LIST = [
     category: ['nong'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
   { id: 'garlic', aliases: ['garlic powder', 'garlic oil', 'roasted garlic flavor'],
     category: ['nong'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
-  { id: 'root_veg', aliases: ['potato', 'carrot', 'beetroot', 'radish', 'mooli', 'turnip', 'ginger root', 'sunth'],
+  // Split from the old single 'root_veg' tag — potato and "everything else
+  // root-y" sit at DIFFERENT Jain strictness thresholds (potato is
+  // Flexible-only; carrot/beetroot/etc. are Moderate+), which one coarse
+  // tag couldn't express (see profiles.js's legacyOverlay comment — this
+  // was the exact reason Jain stayed off the watchlist engine). Ginger
+  // ('ginger root', 'sunth'/dried) is folded into other_root_veg's looser
+  // threshold rather than tracked separately — fresh-vs-powder form isn't
+  // reliably readable from a label photo the way e.g. hing_compounded's
+  // compounded-vs-pure distinction is, so this is a deliberate
+  // simplification, not an oversight (Jain migration Phase 1).
+  { id: 'potato', aliases: ['aloo'],
+    category: ['jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
+  { id: 'other_root_veg', aliases: ['carrot', 'beetroot', 'radish', 'mooli', 'turnip', 'yam', 'suran', 'sweet potato', 'taro', 'arbi', 'ginger root', 'sunth', 'lotus root', 'water chestnut'],
+    category: ['jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
+  // No prior representation at all — strictness.js's THRESHOLD table has
+  // always tracked this (Moderate+) but the watchlist never carried a tag
+  // for it (Jain migration Phase 1).
+  { id: 'sprouted_pulses', aliases: ['sprouted moong', 'sprouted lentils', 'sprouts (pulses)', 'sprouted beans'],
     category: ['jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
   { id: 'hing_compounded', aliases: ['asafoetida', 'hing', 'compounded hing'],
     category: ['jain', 'gluten_free'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT,
@@ -193,10 +210,14 @@ export const CATEGORIES = {
   },
   jain: {
     label: 'Jain',
-    discriminators: ['root_veg', 'onion', 'garlic', 'mushroom', 'hing_compounded'],
+    discriminators: ['potato', 'other_root_veg', 'onion', 'garlic', 'mushroom', 'hing_compounded'],
     minConfirmed: 2,
     pickerRows: ['Jain', 'No onion-garlic', 'Both', 'None — just those ingredients'],
-    variancePoints: ['root_veg', 'honey', 'yeast_fermented', 'brinjal_figs'],
+    // potato/other_root_veg replace the old single 'root_veg' variance point
+    // (Jain migration Phase 1) — families genuinely diverge on these at
+    // different strictness thresholds (potato Flexible-only, other roots
+    // Moderate+), which is exactly why they needed separate tags.
+    variancePoints: ['potato', 'other_root_veg', 'sprouted_pulses', 'honey', 'yeast_fermented', 'brinjal_figs'],
     extends: ['nong'],
   },
   nong: {
@@ -298,23 +319,28 @@ export function allTriggersForCategory(categoryId) {
 const RE_ESC = /[.*+?^${}()|[\]\\]/g;
 const esc = (s) => s.replace(RE_ESC, '\\$&');
 
-// Aliases prone to non-dairy homographs → require a clean context to count.
-// Keyed by alias; value = words that, immediately before the alias, mean it is
-// NOT the dairy sense ("coconut milk", "cocoa butter", "cream of tartar").
-const DAIRY_GUARDS = {
+// Aliases prone to homographs → require a clean context to count. Keyed by
+// alias; value = words that, immediately before the alias, mean it is NOT
+// the tagged sense ("coconut milk", "cocoa butter", "cream of tartar",
+// "sweet potato" — the last one added for the potato/other_root_veg split:
+// "potato" matches as a whole word inside "sweet potato", but sweet potato
+// belongs to the looser other_root_veg threshold, not bare potato's
+// stricter one, so it needs the same guard treatment as the dairy cases).
+const WORD_GUARDS = {
   milk: { before: ['coconut', 'almond', 'soy', 'soya', 'oat', 'rice', 'cashew', 'hemp', 'macadamia', 'hazelnut', 'pea', 'plant', 'vegan', 'nut', 'breast'], afterOf: [] },
   cream: { before: ['coconut', 'cashew', 'soy', 'oat', 'almond', 'sour'], afterOf: ['tartar', 'wheat'] },
   butter: { before: ['cocoa', 'shea', 'peanut', 'nut', 'almond', 'apple', 'seed', 'sunflower', 'coconut', 'cashew', 'body'], afterOf: [] },
+  potato: { before: ['sweet'], afterOf: [] },
 };
 // Words right after "<alias>[- ]" that negate the dairy sense ("milk-free").
 const NEGATING_SUFFIX = new Set(['free', 'substitute', 'alternative', 'replacer']);
 // Words right before the alias that negate presence ("no milk", "without milk").
 const NEGATING_PREFIX = new Set(['no', 'without', 'non', 'not', 'sans']);
 
-// Does `alias` appear as a clean whole-word match in `text` (dairy guards applied)?
+// Does `alias` appear as a clean whole-word match in `text` (word guards applied)?
 function aliasPresent(alias, text) {
   // Optional trailing "s" so English plurals match (peanuts, eggs, almonds).
-  const guard = DAIRY_GUARDS[alias];
+  const guard = WORD_GUARDS[alias];
   if (!guard) {
     return new RegExp(`\\b${esc(alias)}s?\\b`, 'i').test(text);
   }

@@ -387,13 +387,16 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // -- Category ask trigger (P1-40/41, F4) -------------------------------
     // Layered-restriction / skipper follow-up: once confirmed dictionary
     // flags cross a category's discriminator threshold, ask that category's
-    // own question. Lower priority than the diet ask above — if that fired
-    // this turn, the category ask waits for a later scan. Scoped to the new
-    // (non-Jain) engine only; Jain users' allergy-tier layering is deferred
-    // to a follow-up PR (see findTriggeredCategory).
+    // own question IMMEDIATELY (P1-40: "don't wait for extra occasions") —
+    // same precedence rule as the diet ask above, which also fires
+    // regardless of any stale pending already in flight. An unanswered ask
+    // must never permanently block a later, more specific one: with a
+    // pending guard here, a user who ignores one ask (7-day strictness TTL)
+    // would never see ANY contextual ask again for up to a week. Only
+    // exception: never send two asks in the SAME turn (dietAskFiredThisTurn).
     const updatedFlagHits = incrementFlagHits(user, taggedIngredients);
     let categorySent = false;
-    if (!dietAskFiredThisTurn && !user.pending_action) {
+    if (!dietAskFiredThisTurn) {
       const triggeredCat = findTriggeredCategory(user, updatedFlagHits, profile);
       if (triggeredCat) {
         const ask = buildCategoryAsk(triggeredCat);
@@ -724,12 +727,14 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // being used. findTriggeredCategory only considers allergy categories for a
   // jainLegacy profile (see category-ask.js), so this can't fire the
   // vegetarian/vegan/halal/gluten_free/dairy_free asks Jain has already
-  // resolved. Skipped when this turn already sent the strictness nudge above
-  // (one ask per turn) or a pending is already in flight.
+  // resolved. Fires regardless of any stale pending already in flight — same
+  // "don't wait for extra occasions" precedence as the new-engine trigger
+  // above (see its comment) — only skipped if THIS turn already sent the
+  // strictness nudge (one ask per turn).
   let jainCategoryAskSent = false;
   if (
     messageType === 'image' && scanBranch && taggedIngredients?.length &&
-    profile.legacyOverlay === 'jain' && !setPendingThisTurn && !user.pending_action
+    profile.legacyOverlay === 'jain' && !setPendingThisTurn
   ) {
     const updatedFlagHits = incrementFlagHits(user, taggedIngredients);
     const triggeredCat = findTriggeredCategory(user, updatedFlagHits, profile);

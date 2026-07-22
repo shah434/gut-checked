@@ -17,16 +17,7 @@
 // ============================================
 
 import { CATEGORIES, ancestorsOf } from './watchlist.js';
-
-// Ask priority when more than one category is eligible in the same turn —
-// allergy-tier confirms outrank religious, which outrank lifestyle (mirrors
-// the P1-31 ask-queue priority ordering, reused here since F3 doesn't exist
-// yet to own it).
-const PRIORITY = [
-  'peanut', 'tree_nut', 'sesame', 'soy',
-  'jain', 'nong', 'halal',
-  'vegetarian', 'eggless', 'vegan', 'dairy_free', 'gluten_free',
-];
+import { PRIORITY } from './ask-queue.js';
 
 // Row label -> the profile fields that picking it writes. 'Both' and the
 // "None" rows are resolved separately (see resolveCategoryPick below).

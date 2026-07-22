@@ -5,7 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   TAG_LIST, TAGS, CATEGORIES, TIERS, VEG_STATUS,
-  triggersForCategory, findTagByAlias,
+  triggersForCategory, allTriggersForCategory, ancestorsOf, findTagByAlias,
 } from '../src/watchlist.js';
 
 describe('watchlist — tag shape', () => {
@@ -94,13 +94,18 @@ describe('findTagByAlias — false-positive guards (safety-critical)', () => {
 });
 
 describe('watchlist — category shape', () => {
-  it('every category has discriminators that reference real tags in its own trigger set', () => {
+  it('every category has discriminators that reference real tags in its (own or inherited) trigger set', () => {
+    // allTriggersForCategory, not the direct triggersForCategory — a
+    // discriminator may legitimately come from an ancestor's trigger set
+    // (jain's onion/garlic discriminators are inherited evidence from nong,
+    // via CATEGORIES.jain.extends; onion/garlic are tagged category:['nong']
+    // only, not duplicated onto 'jain' in TAG_LIST).
     for (const [catId, cat] of Object.entries(CATEGORIES)) {
-      const triggers = triggersForCategory(catId);
+      const triggers = allTriggersForCategory(catId);
       expect(triggers.length, `category "${catId}" has no triggers`).toBeGreaterThan(0);
       for (const d of cat.discriminators) {
         expect(TAGS[d], `discriminator "${d}" on "${catId}" is not a real tag`).toBeDefined();
-        expect(triggers, `discriminator "${d}" on "${catId}" is not one of its own triggers`).toContain(d);
+        expect(triggers, `discriminator "${d}" on "${catId}" is not one of its own or inherited triggers`).toContain(d);
       }
     }
   });
@@ -153,5 +158,51 @@ describe('watchlist — content spot checks', () => {
     expect(CATEGORIES.jain.variancePoints.sort()).toEqual(
       ['brinjal_figs', 'honey', 'root_veg', 'yeast_fermented'].sort()
     );
+  });
+});
+
+describe('watchlist — category hierarchy (extends)', () => {
+  it('ancestorsOf a root category (no extends) is just itself', () => {
+    expect(ancestorsOf('nong')).toEqual(['nong']);
+    expect(ancestorsOf('vegetarian')).toEqual(['vegetarian']);
+  });
+
+  it('ancestorsOf jain includes nong, ancestors first', () => {
+    expect(ancestorsOf('jain')).toEqual(['nong', 'jain']);
+  });
+
+  it('ancestorsOf vegan includes vegetarian and eggless', () => {
+    expect(ancestorsOf('vegan').sort()).toEqual(['eggless', 'vegan', 'vegetarian'].sort());
+  });
+
+  it('allTriggersForCategory(jain) inherits onion/garlic from nong even though they are only tagged nong in TAG_LIST', () => {
+    const jainTriggers = allTriggersForCategory('jain');
+    expect(jainTriggers).toContain('onion');
+    expect(jainTriggers).toContain('garlic');
+    // Direct (non-inherited) triggers do NOT include them — proves this is
+    // inheritance via extends, not a lingering dual-tag in TAG_LIST.
+    expect(triggersForCategory('jain')).not.toContain('onion');
+  });
+
+  it('allTriggersForCategory(jain) closes the coverage gap onion/garlic dual-tagging used to miss: NONG-only ambiguity tags', () => {
+    // natural_flavors_opaque and allium_family are tagged category:['nong']
+    // only — before this refactor, Jain's trigger set (hand-tagged per-tag)
+    // never included them even though a Jain follower should reasonably
+    // care about the same onion/garlic ambiguity a NONG follower does.
+    const jainTriggers = allTriggersForCategory('jain');
+    expect(jainTriggers).toContain('natural_flavors_opaque');
+    expect(jainTriggers).toContain('allium_family');
+  });
+
+  it('allTriggersForCategory(vegan) includes vegetarian and eggless triggers', () => {
+    const veganTriggers = allTriggersForCategory('vegan');
+    expect(veganTriggers).toContain('gelatin');   // vegetarian's own trigger
+    expect(veganTriggers).toContain('egg');       // eggless's own trigger
+    expect(veganTriggers).toContain('honey');     // vegan's own trigger
+  });
+
+  it('a category with no extends has an identical direct and inherited trigger set', () => {
+    expect(allTriggersForCategory('peanut').sort()).toEqual(triggersForCategory('peanut').sort());
+    expect(allTriggersForCategory('halal').sort()).toEqual(triggersForCategory('halal').sort());
   });
 });

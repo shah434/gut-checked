@@ -15,7 +15,7 @@ import {
   parseStrictnessInput, labelFor, shouldAskStrictness,
   gatedViolationInLine, renderJainRules,
 } from './strictness.js';
-import { CATEGORIES, TAGS, triggersForCategory } from './watchlist.js';
+import { CATEGORIES, TAGS, allTriggersForCategory, ancestorsOf } from './watchlist.js';
 
 export {
   LEVELS, ORDINAL, LABELS, LEVEL_BY_NUMBER, LEVEL_WORD_PATTERN,
@@ -28,10 +28,16 @@ export {
 // default lens (its animal-derived flags); vegan is the superset; eggetarian
 // eats eggs so it's just the vegetarian flags (egg lives in the eggless
 // category, which eggetarian does NOT get); non_vegetarian adds no base flags.
+// vegetarian/vegan's chains are GENERATED from CATEGORIES.vegan.extends
+// (watchlist.js) rather than hand-typed, so this can't drift from the single
+// declared hierarchy — each ancestor still gets its OWN restriction entry
+// below (addCategory), which is what drives the "Vegetarian, Eggless, Vegan"
+// receipt line. eggetarian/non_vegetarian aren't part of that graph (no
+// watchlist category of their own) and stay hand-written.
 const BASE_DIET_CATEGORIES = {
-  vegetarian: ['vegetarian'],
+  vegetarian: ancestorsOf('vegetarian'),
   eggetarian: ['vegetarian'],
-  vegan: ['vegetarian', 'eggless', 'vegan'],
+  vegan: ancestorsOf('vegan'),
   non_vegetarian: [],
 };
 
@@ -87,7 +93,12 @@ export function effectiveRestrictions(user) {
   const addCategory = (catId) => {
     const cat = CATEGORIES[catId];
     if (!cat || restrictions.some((r) => r.category === catId)) return;
-    restrictions.push({ category: catId, label: cat.label, violatingTags: triggersForCategory(catId) });
+    // allTriggersForCategory (not the direct triggersForCategory) so a
+    // single-category confirm — e.g. a future 'jain' entry in
+    // confirmed_profiles — correctly inherits everything its ancestor
+    // (nong) restricts too, without needing its own ancestor-array
+    // expansion the way BASE_DIET_CATEGORIES gets above.
+    restrictions.push({ category: catId, label: cat.label, violatingTags: allTriggersForCategory(catId) });
   };
   const addTag = (tag) => {
     if (!tag || !TAGS[tag] || restrictions.some((r) => r.violatingTags.includes(tag))) return;

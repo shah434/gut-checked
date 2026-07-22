@@ -187,6 +187,21 @@ category); compounded-hing carries both `gluten` and its hing identity.
   profile-hash). Re-scanning a product must not produce a different
   answer — this is a trust requirement, which pulls the product-cache
   fast-path from Phase 2 into Phase 1.
+- **P1-29f UPC/barcode text fast-path (pulled into Phase 1 — cost & speed).**
+  When a scan resolves a UPC/barcode, look ingredients up as TEXT from
+  OpenFoodFacts BEFORE any vision-extraction Claude call; a hit skips the
+  most expensive call the product makes (image → Claude) entirely and goes
+  straight to tagging + `renderVerdict()`. This is the single biggest
+  cost+latency lever in the scan path (vision calls dominate spend), and it
+  also SHRINKS F8's ROI — if UPC covers a meaningful share of packaged
+  scans, the multi-week Haiku extraction swap matters less, so this is
+  prototyped/measured BEFORE committing F8's sequencing. Miss → fall through
+  to today's image path unchanged. Cache OpenFoodFacts responses in KV
+  (community cache, keyed by UPC) so a product is looked up once across all
+  users. Allergy-tier stance unchanged: OpenFoodFacts text is tagged in code
+  against the dictionary exactly like extracted text; low-confidence/missing
+  data → the same "double-check the printed label" discipline, never a
+  best-effort guess.
 - **P1-28** Transcript-ends-on-strength (§4.5): no exchange terminates on a
   question, error, or housekeeping message; asks are appended after the
   verdict, never sent instead of it.
@@ -209,13 +224,49 @@ user still receives the prose verdict (fallback path test with mocked fetch).
   users scan and tap, they don't type; nothing in the profile engine may
   depend on hints existing. Tap-captured flag confirmations are the
   primary signal (BUSINESS_PLAN §4 tap-first rule).
-- **P1-31** New `src/ask-queue.js` — the ONE interrogation budget:
-  - Max one ask per session (session = 24h WhatsApp window).
+- **P1-31** New `src/ask-queue.js` — the ONE interrogation budget, and the
+  authority EVERY ask routes through. This is built as a governor first;
+  the F4 asks already shipped (diet ask P1-39, category ask P1-40, the
+  strictness chain) are RETROFITTED to call it rather than firing on their
+  own — until they do, the "one ask per session" rule is not actually
+  enforced (they currently fire independently, which is the known debt this
+  item closes).
+  - Max one interrogation ask per session (session = 24h WhatsApp window).
   - Priority: allergy-tier confirm > generalization/picklist > everything.
   - An ask is only eligible when its answer would change the current
-    verdict (BUSINESS_PLAN §4.5).
+    verdict (BUSINESS_PLAN §4.5). This SUPERSEDES the raw
+    discriminator-threshold trigger shipped in P1-40: crossing a threshold
+    makes an ask *candidate*, but the queue only fires it if confirming it
+    would actually flip THIS scan's verdict (else it waits for a scan where
+    it matters). "Fire immediately" (P1-40) means "immediately when the
+    budget is free," never "unconditionally."
   - Batched asks count as one. Declines write `declined_asks` with a 60-day
     re-ask cooldown per tag.
+  - **Data model (resolves the single-slot vs. parallel-ask fork).**
+    `pending_action` stays the ONE validated slot for strictly-sequential
+    BLOCKING flows only (city, strictness, delete_confirm — where the next
+    message IS the answer). Fire-and-forget asks (P1-32's parallel button
+    asks, and any ask that doesn't block the conversation) do NOT use
+    `pending_action`; they correlate by the message id we set at send time
+    via KV `askmsg:<message_id>` (24h TTL), so a tap/reply resolves by which
+    message it answers, not by a single global slot. This is the only way
+    two live asks can each await their own independent answer, and it keeps
+    `pending.js`'s single-record invariant intact for the blocking flows
+    that actually need it.
+- **P1-31b** ONE proactive-message budget spanning BOTH interrogation asks
+  AND engagement nudges. The ask-queue (P1-31) governs questions; but the
+  diet ask (P1-39), category ask (P1-40), Pantry Check invite (P1-55),
+  Kitchen Report offer (P1-56), and rotating footer hints (P1-53) are all
+  bot-INITIATED messages the user experiences as one stream — "how pushy is
+  this bot." Governing them in separate subsystems means each thinks it's
+  restrained while their SUM over-messages. Rule: at most ONE proactive
+  addition after any given verdict (the interrogation ask OR one engagement
+  nudge, never both), and a per-session cap across all proactive types.
+  Priority when several are eligible in the same turn: allergy-tier ask >
+  any other interrogation ask > engagement nudge. Footer hints (a single
+  appended line, not a separate message) are exempt from the message cap but
+  still rotate one-at-a-time. The ask-queue owns this budget — it is the one
+  place the aggregate is enforced.
 - **P1-32** Capture ladder (all responses also honored as typed text — the
   conversational floor):
   - 1 flag → 2-button ask. Button labels are ALWAYS verbs restating the
@@ -230,10 +281,16 @@ user still receives the prose verdict (fallback path test with mocked fetch).
   - 3+ flags → Phase 1 fallback: numbered multi-select text ask ("reply
     with numbers, e.g. 1 3"); the mini-Flow replaces this in Phase 2.
   - Allergy-tier flags always get a dedicated solo ask.
-- **P1-33** Reaction-as-input: `reaction` leaves `SILENT_DROP_TYPES`;
-  a 👍 on a message that carried a reaction-hint ask (correlated via KV
-  `askmsg:<message_id>`, 24h TTL) confirms it. All other reactions are
-  dropped as today.
+- **P1-33 — REMOVED (cut, not deferred).** Reaction-as-input (a 👍
+  confirming an ask) is cut entirely. On WhatsApp users 👍 as
+  acknowledgement ("ok, thanks"), not semantic confirmation, so inferring a
+  restriction from a reaction is a false-positive generator — unacceptable
+  for allergy-tier, where a wrong write is a safety write. `reaction` stays
+  in `SILENT_DROP_TYPES` permanently (no code change; today's behavior is
+  already correct). The `askmsg:<message_id>` correlation mechanism still
+  exists — it now serves only real replies/taps (P1-31 data model), not
+  reactions. Every confirm therefore comes from an explicit verb-button tap
+  or typed text (P1-32), never an ambiguous emoji.
 - **P1-34** Confirms write `restricted_ingredients` with provenance
   `{tag, source, confirmed_at, last_reinforced}` per BUSINESS_PLAN §5.
 - **P1-35** Free-text declarations/corrections work at any time: "flag
@@ -539,6 +596,13 @@ existing proof of the pattern.
   identification, (2) OCR extraction, (3) unknown-ingredient tagging,
   (4) hint/reply parsing — each gated on golden-set eval + one week of
   staging conflict-log review. Never swap more than one site per deploy.
+  **Prerequisites (both from §6 open questions):** the golden set must
+  exist (open q#5 — critical path) and the UPC fast-path (P1-29f) must be
+  measured first, since if barcode lookup covers a large share of packaged
+  scans, OCR extraction — the token sink, and the reason to reconsider
+  whether it should lead the swap order over identification — carries fewer
+  tokens than assumed and F8's ROI shrinks accordingly. Re-baseline F8's
+  expected savings against post-P1-29f traffic before starting.
 
 **Expected effect:** ~50–65% Claude spend reduction at the 1,000-MAU cost
 model (70–80% of tokens are extraction + routine verdicts), faster image
@@ -590,15 +654,32 @@ defaults to current behavior so unswapped sites are byte-identical.
    code.)
 2. **`PIVOT_MODE` sunset** — flag removed after prod stabilizes, or kept as
    a kill switch through Phase 2?
-3. **OpenFoodFacts barcode lookup** — in Phase 1 as a cheap fast-path
-   (text UPC → cached ingredients) or deferred entirely to Phase 2 with the
-   community cache? Currently assumed Phase 2; cheap to pull forward if
-   scan latency complaints appear.
+3. **OpenFoodFacts barcode lookup** — DECIDED: pulled into Phase 1 as a
+   cost/latency fast-path (P1-29f), not deferred. It's the single biggest
+   spend lever in the scan path (skips the vision call for known products)
+   and it gates F8's ROI, so it's built/measured early rather than reactively
+   "if complaints appear."
 4. **wa.me keyword scheme for `acquired_via`** — finalize slug format with
    the first org partner before printing any QR posters.
-5. **Golden-set sourcing (P1-83)** — who photographs/verifies the ≥50
-   labels, and are real user-submitted images usable for it under the
-   privacy posture (scan images are not currently retained)?
+5. **Golden-set sourcing (P1-83) — CRITICAL PATH, unblock now.** The golden
+   set is the gate on F8, which is the biggest cost win (~50-65% spend cut),
+   so its sourcing is no longer a "decide later" item — it blocks the whole
+   F8 track and must be resolved before F8 starts. Decision needed: (a) a
+   CONSENTED opt-in image-retention path built specifically for eval (the
+   default no-retention posture stays for everyone else), and/or (b)
+   public/synthetic Indian-market label images to seed the set. Assign an
+   owner to photograph/verify the ≥50 labels (incl. blurry, Hinglish
+   packaging, sweets boxes). Until this exists, F8 cannot start regardless of
+   engineering availability.
+6. **Prompt-cache TTL revisit** — the static-block cache runs a 5-min
+   ephemeral TTL today (not 1h) on the premise that traffic is "bursty."
+   Pantry Check (P1-55) and Kitchen Report (P1-56) are explicitly designed to
+   create MULTI-SCAN sessions (3-item check, 5th scan in one session), which
+   converts bursty traffic into dense sessions and likely flips the 1h TTL
+   back to favorable. Re-measure the cache economics AFTER P1-55/56 ship;
+   the current 5-min choice is an assumption those features are built to
+   invalidate, not a settled decision. (If raised to 1h, also bump the
+   cache_creation multiplier in `claude.js` per its existing note.)
 
 ---
 

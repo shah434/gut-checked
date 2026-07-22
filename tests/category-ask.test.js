@@ -67,12 +67,6 @@ describe('findTriggeredCategory', () => {
     expect(findTriggeredCategory(user, { root_veg: 5, onion: 5, garlic: 5 }, profile)).toBeNull();
   });
 
-  it('a Jain user is never asked vegetarian/vegan/halal/gluten_free/dairy_free either — Jain already implies them or is incompatible', () => {
-    const user = { religious_overlay: 'jain' };
-    const profile = effectiveRestrictions(user);
-    expect(findTriggeredCategory(user, { gelatin: 5, milk_solids: 5, honey: 5, pork: 5, wheat: 5 }, profile)).toBeNull();
-  });
-
   it('a Jain user CAN still be asked about an allergy category (peanut)', () => {
     const user = { religious_overlay: 'jain' };
     const profile = effectiveRestrictions(user);

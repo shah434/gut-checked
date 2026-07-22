@@ -714,13 +714,50 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     await sendList(phone, body, buttonLabel, rows, env);
   }
 
+  // -- Allergy-tier category ask, Jain path (P1-40, F4) -----------------------
+  // Jain stays on this legacy prose engine (root_veg is too coarse for its
+  // per-strictness rules — see jain-legacy-verdict-engine decision), but
+  // allergy tags are a genuinely SEPARATE axis from the religious/lifestyle
+  // one the legacy engine already owns, and INGREDIENTS_JSON is parsed for
+  // every image scan regardless of engine — so a Jain user's peanut/tree-nut/
+  // sesame/soy signal is real evidence the code already has; it just wasn't
+  // being used. findTriggeredCategory only considers allergy categories for a
+  // jainLegacy profile (see category-ask.js), so this can't fire the
+  // vegetarian/vegan/halal/gluten_free/dairy_free asks Jain has already
+  // resolved. Skipped when this turn already sent the strictness nudge above
+  // (one ask per turn) or a pending is already in flight.
+  let jainCategoryAskSent = false;
+  if (
+    messageType === 'image' && scanBranch && taggedIngredients?.length &&
+    profile.legacyOverlay === 'jain' && !setPendingThisTurn && !user.pending_action
+  ) {
+    const updatedFlagHits = incrementFlagHits(user, taggedIngredients);
+    const triggeredCat = findTriggeredCategory(user, updatedFlagHits, profile);
+    if (triggeredCat) {
+      const ask = buildCategoryAsk(triggeredCat);
+      const rec = serializePending({
+        need: 'category_pick', intent,
+        categoryId: triggeredCat, choices: ask.rows.map((r) => r.title),
+      });
+      if (rec) {
+        await updateUser(phone, { pending_action: rec, flag_hits: updatedFlagHits }, env);
+        await sendList(phone, ask.body, ask.buttonLabel, ask.rows, env, ask.fallbackText);
+        jainCategoryAskSent = true;
+      } else {
+        ctx.waitUntil(updateUser(phone, { flag_hits: updatedFlagHits }, env));
+      }
+    } else {
+      ctx.waitUntil(updateUser(phone, { flag_hits: updatedFlagHits }, env));
+    }
+  }
+
   // -- Food follow-up pending ------------------------------------------------
   // Set when Claude ended with a question OR generated a numbered menu.
   // Numbered menus (e.g. "1 — X\n2 — Y") need the same pending so the user's
   // "2" reply falls through to Claude (which sees the menu in history) instead
   // of hitting the orphaned-bare-number trap.
   const hasNumberedMenu = /^[1-9][\s.—–-]/m.test(cleanResponse);
-  if (!setPendingThisTurn && (cleanResponse.trimEnd().endsWith('?') || hasNumberedMenu)) {
+  if (!setPendingThisTurn && !jainCategoryAskSent && (cleanResponse.trimEnd().endsWith('?') || hasNumberedMenu)) {
     const rec = serializePending({ need: 'food_followup', intent });
     if (rec) await updateUser(phone, { pending_action: rec }, env);
   }

@@ -86,10 +86,20 @@ export function incrementFlagHits(user, taggedIngredients) {
   return next;
 }
 
+const ALLERGY_CATEGORIES = new Set(['peanut', 'tree_nut', 'sesame', 'soy']);
+
 // The category (if any) whose discriminator threshold is newly crossed and
 // isn't already confirmed or declined. `profile` is effectiveRestrictions(user)
 // for the SAME user — passed in rather than recomputed so callers that
 // already have it don't pay twice.
+//
+// A Jain (legacy-overlay) user's religious/lifestyle axis is ALREADY fully
+// resolved by the legacy engine — Jain is a strict superset of vegetarian/
+// vegan/gluten_free/dairy_free/nong, and halal is religiously incompatible
+// with it — so `profile.restrictions` staying empty for them (legacy users
+// don't populate it, see profiles.js) must NOT be read as "nothing's
+// confirmed yet". Only the allergy tier is a genuinely separate axis for a
+// Jain user, so that's the only thing this ever asks them about.
 export function findTriggeredCategory(user, flagHits, profile) {
   const declined = Array.isArray(user?.declined_asks) ? user.declined_asks : [];
   const confirmedCats = new Set((profile?.restrictions || []).map((r) => r.category));
@@ -98,7 +108,7 @@ export function findTriggeredCategory(user, flagHits, profile) {
   for (const catId of PRIORITY) {
     if (declined.includes(catId)) continue;
     if (confirmedCats.has(catId)) continue;
-    if (jainLegacy && (catId === 'jain' || catId === 'nong')) continue;
+    if (jainLegacy && !ALLERGY_CATEGORIES.has(catId)) continue;
     const cat = CATEGORIES[catId];
     if (discriminatorHits(catId, flagHits) >= cat.minConfirmed) return catId;
   }

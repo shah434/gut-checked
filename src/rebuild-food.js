@@ -10,7 +10,7 @@ import { searchProductIngredients } from './search.js';
 import { serializePending } from './pending.js';
 import { getDietNudgeListPicker, DIET_PICKLIST } from './onboarding.js';
 import { incrementFlagHits, findTriggeredCategory, buildCategoryAsk } from './category-ask.js';
-import { recordAskSent } from './ask-queue.js';
+import { mayAsk, recordAskSent } from './ask-queue.js';
 import { labelFor, ORDINAL, LEVELS, shouldAskStrictness, gatedViolationInLine, effectiveRestrictions } from './profiles.js';
 import { INGREDIENTS_JSON_INSTRUCTION, PREPARED_FOOD_INSTRUCTION } from './prompts.js';
 import { parseIngredientsJson, retagAgainstWatchlist } from './ingredient-tagging.js';
@@ -404,12 +404,18 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // Layered-restriction / skipper follow-up: once confirmed dictionary
     // flags cross a category's discriminator threshold, ask that category's
     // own question IMMEDIATELY (P1-40: "don't wait for extra occasions") —
-    // same precedence rule as the diet ask above, which also fires
-    // regardless of any stale pending already in flight. An unanswered ask
-    // must never permanently block a later, more specific one: with a
-    // pending guard here, a user who ignores one ask (7-day strictness TTL)
-    // would never see ANY contextual ask again for up to a week. Only
-    // exception: never send two asks in the SAME turn (dietAskFiredThisTurn).
+    // same precedence rule as the diet ask above. An unanswered ask must
+    // never permanently block a later, more specific one — the governor's
+    // session budget (mayAsk, below) is a 24h KV TTL that ALWAYS self-expires
+    // regardless of whether the user answers, unlike the old pending_action-
+    // based guard this replaced (which could stay stuck until manually
+    // cleared — see the earlier live bug this session where a stale
+    // pending_action:'strictness' silently blocked every future ask). Two
+    // levels of "don't double-send": dietAskFiredThisTurn is the SAME-TURN
+    // guard (still needed — recordAskSent below is ctx.waitUntil'd, so its
+    // write isn't guaranteed visible to a mayAsk() read later in this same
+    // request); mayAsk() is the CROSS-SESSION guard (P1-31, retrofit 2/3).
+    //
     // Only NEW evidence counts. A cache hit means this exact product identity
     // was already scanned — re-counting it would let ONE product cross a
     // multi-hit threshold by itself (e.g. re-scanning a single dairy bar twice
@@ -423,7 +429,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     let categorySent = false;
     if (!dietAskFiredThisTurn) {
       const triggeredCat = findTriggeredCategory(user, updatedFlagHits, profile);
-      if (triggeredCat) {
+      if (triggeredCat && await mayAsk(phone, env)) {
         const ask = buildCategoryAsk(triggeredCat);
         const rec = serializePending({
           need: 'category_pick', intent,
@@ -433,6 +439,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           await updateUser(phone, { pending_action: rec, flag_hits: updatedFlagHits }, env);
           await sendList(phone, ask.body, ask.buttonLabel, ask.rows, env, ask.fallbackText);
           categorySent = true;
+          ctx.waitUntil(recordAskSent(phone, env));
         }
       }
     }

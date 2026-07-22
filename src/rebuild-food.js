@@ -318,34 +318,39 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     const verdictMsg = renderVerdict({ ...evald, productName, hint: 'Reply "why" for details' });
     const footer = verdictFooter(true, env.BOT_WA_LINK);
 
-    // KV scan log — mirrors the legacy path's log so both engines are inspectable.
-    try {
-      await env.KV.put(
-        `log:image:${new Date().toISOString()}:${Math.random().toString(36).slice(2, 8)}`,
-        JSON.stringify({
-          productName, branch: scanBranch, engine: 'new', snippetsFound: !!searchSnippets,
-          taggedIngredients, verdict: evald.verdict || evald.vegCall?.verdict, cacheHit,
-          response: verdictMsg, latencyMs: Date.now() - t0,
-        }),
-        { expirationTtl: 2592000 }
-      );
-    } catch {}
-
-    // "why" snapshot (P1-25): the profile used for THIS verdict, so a later
-    // "why" explains what was shown, not a fresh verdict against a profile
-    // the user may have since changed. 24h TTL matches the acceptance window.
-    // Best-effort — a failed write just means "why" degrades to its no-recent-
-    // scan message, never blocks the reply.
-    try {
-      await env.KV.put(
-        `why:${phone}`,
-        JSON.stringify({
-          productName, taggedIngredients,
-          profile: { hasProfile: profile.hasProfile, profileLabel: profile.profileLabel, restrictions: profile.restrictions, overrides: profile.overrides },
-        }),
-        { expirationTtl: 86400 }
-      );
-    } catch {}
+    // Two KV writes deferred off the hot path (P1 perf): the re-scan log and
+    // the "why" snapshot both tolerate landing a few ms AFTER the reply — a
+    // user can't physically type "why" faster than waitUntil drains — so
+    // neither should block time-to-verdict. Best-effort; a failed write just
+    // means the log is missing / "why" degrades to its no-recent-scan message.
+    const latencyMs = Date.now() - t0;
+    ctx.waitUntil((async () => {
+      // KV scan log — mirrors the legacy path's log so both engines are inspectable.
+      try {
+        await env.KV.put(
+          `log:image:${new Date().toISOString()}:${Math.random().toString(36).slice(2, 8)}`,
+          JSON.stringify({
+            productName, branch: scanBranch, engine: 'new', snippetsFound: !!searchSnippets,
+            taggedIngredients, verdict: evald.verdict || evald.vegCall?.verdict, cacheHit,
+            response: verdictMsg, latencyMs,
+          }),
+          { expirationTtl: 2592000 }
+        );
+      } catch {}
+      // "why" snapshot (P1-25): the profile used for THIS verdict, so a later
+      // "why" explains what was shown, not a fresh verdict against a profile
+      // the user may have since changed. 24h TTL matches the acceptance window.
+      try {
+        await env.KV.put(
+          `why:${phone}`,
+          JSON.stringify({
+            productName, taggedIngredients,
+            profile: { hasProfile: profile.hasProfile, profileLabel: profile.profileLabel, restrictions: profile.restrictions, overrides: profile.overrides },
+          }),
+          { expirationTtl: 86400 }
+        );
+      } catch {}
+    })());
 
     await sendMessage(phone, verdictMsg + footer, env);
     console.log(`[perf] sent=${Date.now() - t0}ms TOTAL engine=new verdict=${evald.verdict || evald.vegCall?.verdict} cache=${cacheHit ? 'hit' : 'miss'}`);
@@ -394,7 +399,16 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // pending guard here, a user who ignores one ask (7-day strictness TTL)
     // would never see ANY contextual ask again for up to a week. Only
     // exception: never send two asks in the SAME turn (dietAskFiredThisTurn).
-    const updatedFlagHits = incrementFlagHits(user, taggedIngredients);
+    // Only NEW evidence counts. A cache hit means this exact product identity
+    // was already scanned — re-counting it would let ONE product cross a
+    // multi-hit threshold by itself (e.g. re-scanning a single dairy bar twice
+    // = milk_solids:2 = vegan's minConfirmed), which contradicts the
+    // consistency cache's own premise that a re-scan is the same evidence, not
+    // new evidence. Reuse the cacheHit signal already computed above. The ask
+    // logic still runs on a hit (in case an earlier ask was suppressed that
+    // turn by the diet ask), it just doesn't inflate the counter.
+    const incremented = !cacheHit;
+    const updatedFlagHits = incremented ? incrementFlagHits(user, taggedIngredients) : (user.flag_hits || {});
     let categorySent = false;
     if (!dietAskFiredThisTurn) {
       const triggeredCat = findTriggeredCategory(user, updatedFlagHits, profile);
@@ -411,7 +425,9 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         }
       }
     }
-    if (!categorySent) {
+    // Persist the counter only when it actually changed (a miss) and wasn't
+    // already written alongside a category ask above.
+    if (!categorySent && incremented) {
       ctx.waitUntil(updateUser(phone, { flag_hits: updatedFlagHits }, env));
     }
     return true;

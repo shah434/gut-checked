@@ -43,12 +43,21 @@ const CITY_JOURNEY_NAMES = new Set(['sunset', 'restaurant', 'city_update', 'tith
 // verdict. "Where applicable" per the PRD — nong/halal have no strictness
 // levels defined (getStrictnessButtons only has real copy for Jain/BAPS),
 // so they're deliberately left out rather than shown the wrong blurbs.
-async function maybeChainStrictnessAsk(phone, religiousOverlay, env) {
-  if (religiousOverlay !== 'jain' && religiousOverlay !== 'swaminarayan') return;
+// Returns the strictness-pending record to fold into the caller's OWN profile
+// write (so a Jain/Swaminarayan pick is a single updateUser, not a
+// pending_action:null write immediately overwritten by a second write here),
+// plus the community whose buttons to send. Null when this overlay has no
+// strictness scale. Send the buttons with sendStrictnessButtons AFTER the
+// caller's confirmation message.
+function strictnessChainFor(religiousOverlay) {
+  if (religiousOverlay !== 'jain' && religiousOverlay !== 'swaminarayan') return null;
   const community = religiousOverlay === 'swaminarayan' ? 'baps' : 'jain';
   const rec = serializePending({ need: 'strictness', intent: { journey: 'food', params: {} } });
-  if (!rec) return;
-  await updateUser(phone, { pending_action: rec }, env);
+  if (!rec) return null;
+  return { rec, community };
+}
+
+async function sendStrictnessButtons(phone, community, env) {
   const { body, buttons } = getStrictnessButtons(community);
   await sendButtons(phone, body, buttons, env);
 }
@@ -528,7 +537,11 @@ export default {
           }
           const pick = /^[1-8]$/.test(norm) ? DIET_PICK_MAP[norm] : null;
           if (pick) {
-            const fields = { pending_action: null, base_diet: pick.base_diet };
+            // Fold the strictness-chain pending (if any) into THIS write, so a
+            // Jain/Swaminarayan pick is one updateUser, not a pending:null write
+            // immediately overwritten by a second one.
+            const chain = strictnessChainFor(pick.religious_overlay);
+            const fields = { pending_action: chain ? chain.rec : null, base_diet: pick.base_diet };
             if (pick.religious_overlay) {
               fields.religious_overlay = pick.religious_overlay;
             } else {
@@ -544,7 +557,7 @@ export default {
               fields.confirmed_profiles = [pick.base_diet];
             }
             await updateUser(phone, fields, env);
-            user.pending_action = null;
+            user.pending_action = chain ? chain.rec : null;
             // Every pick is a template, not a cage — the confirmation teaches
             // customization in the same breath (BUSINESS_PLAN §4.5).
             const customizeLine = pick.religious_overlay
@@ -555,7 +568,7 @@ export default {
               `Got it — you're set as ${pick.label}. From now on I'll check labels against that automatically. ${customizeLine}`,
               env
             );
-            await maybeChainStrictnessAsk(phone, pick.religious_overlay, env);
+            if (chain) await sendStrictnessButtons(phone, chain.community, env);
             return new Response('OK', { status: 200 });
           }
         }
@@ -580,7 +593,8 @@ export default {
               await sendMessage(phone, `Got it — I'll leave that alone and just flag the specific ingredients 🙏🏾`, env);
               return new Response('OK', { status: 200 });
             }
-            const fields = { pending_action: null };
+            const chain = strictnessChainFor(action.religious_overlay);
+            const fields = { pending_action: chain ? chain.rec : null };
             if (action.base_diet) fields.base_diet = action.base_diet;
             if (action.religious_overlay) fields.religious_overlay = action.religious_overlay;
             if (action.confirmed_profiles?.length) {
@@ -600,7 +614,7 @@ export default {
               `Got it — I'll check labels for that from now on. If anything's different for you, just tell me and I'll remember.`,
               env
             );
-            await maybeChainStrictnessAsk(phone, action.religious_overlay, env);
+            if (chain) await sendStrictnessButtons(phone, chain.community, env);
             return new Response('OK', { status: 200 });
           }
         }

@@ -11,7 +11,7 @@ import { validateUpcChecksum, productNamesRoughlyMatch, lookupByUpc } from './of
 import { serializePending } from './pending.js';
 import { getDietNudgeListPicker, DIET_PICKLIST } from './onboarding.js';
 import { incrementFlagHits, findTriggeredCategory, buildCategoryAsk } from './category-ask.js';
-import { labelFor, ORDINAL, LEVELS, shouldAskStrictness, gatedViolationInLine, effectiveRestrictions } from './profiles.js';
+import { shouldAskStrictness, effectiveRestrictions } from './profiles.js';
 import { INGREDIENTS_JSON_INSTRUCTION, PREPARED_FOOD_INSTRUCTION } from './prompts.js';
 import { parseIngredientsJson, retagAgainstWatchlist } from './ingredient-tagging.js';
 import { evaluateVerdict } from './verdict-eval.js';
@@ -60,10 +60,6 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   const m = calendarData.match(/TODAY_IS_TITHI:\s*true[\s\S]*?TODAY_TITHI_NAME:\s*(.+)/i);
   const tithiFact = m ? `Today is ${m[1].trim()} 🙏🏾\n\n` : '';
 
-  // Hoisted early (used to be computed after the Claude call) — the prepared-
-  // food photo branch (P1-29a) needs to know legacyOverlay BEFORE building the
-  // image prompt, so Jain users never see the new DISH: instruction at all and
-  // keep their exact current behavior (P1-61).
   const profile = effectiveRestrictions(user);
 
   // -- "Is this healthy?" deflection, TEXT-only (P1-29d) ---------------------
@@ -109,8 +105,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         ? `${text}\n\nIMPORTANT: If the full ingredient list is NOT visible in this image, your ENTIRE reply must be exactly this format and nothing else:\nPRODUCT: [full product name and brand]\nBARCODE: [the barcode digits, ONLY if clearly legible in the photo — omit this line entirely otherwise, never guess digits]\nDo NOT explain. Do NOT ask questions. Do NOT say anything else.`
         : `If the full ingredient list is visible in this image, scan it and assess each ingredient for my diet.\n\nIMPORTANT: If only the product front is visible (no ingredient list), your ENTIRE reply must be exactly:\nPRODUCT: [full product name and brand]\nBARCODE: [the barcode digits, ONLY if clearly legible in the photo — omit this line entirely otherwise, never guess digits]\nNothing else — no explanation, no questions, just those lines.`)
         + INGREDIENTS_JSON_INSTRUCTION
-        // Jain users deliberately never see this (P1-29a) — see prompts.js.
-        + (profile.legacyOverlay ? '' : PREPARED_FOOD_INSTRUCTION);
+        + PREPARED_FOOD_INSTRUCTION;
 
       console.log(`[perf] claude_start=${Date.now() - t0}ms`);
       const firstReply = await callClaude([{
@@ -354,15 +349,16 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   }
 
   // -- New verdict engine (F2 #3c, P1-20..24) --------------------------------
-  // Non-Jain label scans with structured tags render through the CODE path:
-  // evaluate the tags against the user's effective profile, then renderVerdict.
-  // The verdict is computed in code from tags, so NONE of the legacy prose
-  // correction-regex below runs for this path. Jain users (legacyOverlay — see
-  // profiles.js) and any scan without usable tags fall through to the existing
-  // prose path unchanged, so existing behavior is fully preserved for them.
-  // (profile is computed near the top of this function now — see hoist note.)
+  // Label scans with structured tags render through the CODE path: evaluate
+  // the tags against the user's effective profile, then renderVerdict. The
+  // verdict is computed in code from tags, so NONE of the legacy prose
+  // correction-regex below runs for this path. Jain moved onto this same path
+  // in the Jain migration (Phase 3) — CATEGORIES.jain (watchlist.js) carries
+  // the per-ingredient nuance that used to live in strictness.js's THRESHOLD
+  // table, with ingredient_overrides customizing per user. Any scan without
+  // usable tags falls through to the existing prose path unchanged.
   const useNewEngine =
-    messageType === 'image' && !!scanBranch && !!taggedIngredients?.length && !profile.legacyOverlay;
+    messageType === 'image' && !!scanBranch && !!taggedIngredients?.length;
   if (useNewEngine) {
     // Verdict-consistency cache (P1-29e): identity is only knowable AFTER
     // Claude reads the label, so this can't skip the call above — what it
@@ -561,101 +557,6 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         cleanResponse = cleanResponse.replace(/^✅\s*SAFE/, '⚠️ UNCERTAIN');
         console.log('[verdict] upgraded SAFE→UNCERTAIN (unset): ⚠️ ingredient in label scan');
       }
-    }
-  }
-
-  // -- Verdict correction -------------------------------------------------------
-  // Runs only when strictness is set (we know the user's actual level).
-  if (user.strictness) {
-    const lvl = user.strictness; // canonical key, e.g. 'flex' | 'very_strict'
-    // The prompt refers to levels by their label ("Flex", "Very Strict"). Match
-    // either the label or the raw key so corrections fire regardless of phrasing.
-    const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const lvlAlt = `(?:${esc(labelFor(lvl))}|${esc(lvl)})`;
-
-    // Case 1: Claude self-corrected — wrote ✋ NOT SAFE but closing line confirms it's safe.
-    // Flip verdict, fix all ✗ ingredient lines, strip the correction paragraph.
-    const hasNotSafeVerdict = /^✋\s*NOT SAFE/i.test(cleanResponse.trimStart());
-    const selfCorrectionLine = /\n[^\n]*\b(?:safe for you overall|this is safe for you|are allowed[^.]*safe)\b[^\n]*$/i;
-    if (hasNotSafeVerdict && selfCorrectionLine.test(cleanResponse)) {
-      cleanResponse = cleanResponse
-        .replace(/✋\s*NOT SAFE/, '✅ SAFE')
-        .replace(/^✗([^\n]*)/gm, '✓$1')
-        .replace(selfCorrectionLine, '')
-        .trim();
-      cleanResponse += '\nAll good 🙏🏾';
-      console.log(`[verdict] self_correction detected, corrected not_safe→safe strictness=${lvl}`);
-    }
-
-    // Fix contradictory lines: ✓ symbol but body says "not permitted at [level]".
-    cleanResponse = cleanResponse.replace(
-      /^✓([^\n]*\bnot permitted at\b[^\n]*)$/gm, '✗$1'
-    );
-
-    // Gated-ingredient backstop: a Flexible-only food (or its starch/flour/
-    // powder derivative) marked ✓/allowed for a user BELOW Flexible means
-    // Claude dropped the DERIVATIVES RULE — e.g. "✓ Potato starch — permitted
-    // at Moderate" for a Moderate user (potato starch = potato = Flexible only).
-    // The guards below miss it (the ✓ line is self-consistently wrong: a
-    // POSITIVE "permitted at <their level>" claim, no ✗, no "not permitted").
-    // Assert the threshold from the table: flip the offending line to ✗ with
-    // the real status. The Case 2 check right after then downgrades the header.
-    const userOrd = ORDINAL[lvl];
-    let gatedViolation = false;
-    if (userOrd < 3) {
-      cleanResponse = cleanResponse.split('\n').map(line => {
-        const food = gatedViolationInLine(line, userOrd);
-        if (!food) return line;
-        gatedViolation = true;
-        return line
-          .replace(/^✓/, '✗')
-          .replace(/\s+[—–-]\s+.*$/, ` — ${food}, not permitted at ${labelFor(lvl)}`);
-      }).join('\n');
-      if (gatedViolation) {
-        console.log(`[verdict] gated_ingredient flip strictness=${lvl}`);
-        // Drop a trailing all-clear/"Enjoy" line — it contradicts the ✗ we
-        // just wrote and the NOT SAFE header Case 2 is about to set.
-        cleanResponse = cleanResponse
-          .replace(/\n[^\n]*\b(?:enjoy|all (?:good|clear|dairy)[^\n]*|safe (?:at|for) (?:you|your)[^\n]*)\b[^\n]*$/i, '')
-          .trim();
-      }
-    }
-
-    // Case 2: Claude pre-decided ✅ SAFE but correctly flagged an ingredient below.
-    const hasSafeVerdict = /^✅\s*SAFE/i.test(cleanResponse.trimStart());
-
-    // Bug fix: allow optional words between "at" and the level name
-    // e.g. "not permitted at your Moderate level" would previously not match.
-    const notPermittedHere =
-      new RegExp(`not permitted at (?:\\w+ )?${lvlAlt}`, 'i').test(cleanResponse) ||
-      new RegExp(`not (?:safe|allowed) at (?:\\w+ )?${lvlAlt}`, 'i').test(cleanResponse);
-
-    // Bug fix: detect when Claude names a threshold more relaxed than the user's level,
-    // meaning the food is NOT permitted at the user's current level.
-    // e.g. "Eggs are permitted at Relaxed" for a Flex user → eggs are NOT safe at Flex.
-    const moreRelaxedLabels = LEVELS
-      .filter(k => ORDINAL[k] > ORDINAL[lvl])
-      .map(k => labelFor(k).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-    const permittedAtMoreRelaxed = moreRelaxedLabels.length > 0 && (() => {
-      const lbls = moreRelaxedLabels.join('|');
-      return (
-        new RegExp(`\\bonly(?:\\s+(?:permitted|allowed))?\\s+at\\s+(?:${lbls})\\b`, 'i').test(cleanResponse) ||
-        new RegExp(`\\b(?:permitted|allowed)\\s+only\\s+at\\s+(?:${lbls})\\b`, 'i').test(cleanResponse) ||
-        new RegExp(`\\bpermitted at\\s+(?:${lbls})\\b`, 'i').test(cleanResponse)
-      );
-    })();
-
-    const hasFlaggedIngredient =
-      /^✗/m.test(cleanResponse) ||
-      notPermittedHere ||
-      new RegExp(`at ${lvlAlt}[^.]*not be permitted`, 'i').test(cleanResponse) ||
-      new RegExp(`at ${lvlAlt}[^.]*not safe`, 'i').test(cleanResponse) ||
-      new RegExp(`at ${lvlAlt}[^.]*would not`, 'i').test(cleanResponse) ||
-      /i.?d skip this/i.test(cleanResponse) ||
-      permittedAtMoreRelaxed;
-    if (hasSafeVerdict && hasFlaggedIngredient) {
-      cleanResponse = cleanResponse.replace(/✅\s*SAFE/, '✋ NOT SAFE');
-      console.log(`[verdict] corrected safe→not_safe strictness=${lvl} permittedAtMoreRelaxed=${permittedAtMoreRelaxed}`);
     }
   }
 

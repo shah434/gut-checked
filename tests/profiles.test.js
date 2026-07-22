@@ -75,19 +75,34 @@ describe('effectiveRestrictions — overlays', () => {
     expect(catOf(r, 'nong')).toBeDefined();
   });
 
-  it('jain overlay sets legacyOverlay and does NOT add a jain watchlist restriction', () => {
+  it('jain overlay adds the jain watchlist restriction (Jain migration Phase 3 — no more legacy prose engine)', () => {
     const r = effectiveRestrictions({ religious_overlay: 'jain', overlay_strictness: 'moderate' });
-    expect(r.legacyOverlay).toBe('jain');
     expect(r.strictness).toBe('moderate');
-    expect(r.restrictions.some((x) => x.category === 'jain')).toBe(false);
+    expect(catOf(r, 'jain')).toBeDefined();
+    // Jain extends nong — onion/garlic inherited without a second entry.
+    expect(catOf(r, 'jain').violatingTags).toEqual(expect.arrayContaining(['onion', 'garlic', 'potato']));
     expect(r.hasProfile).toBe(true);
+    // base_diet defaults to 'vegetarian', so the label picks up both.
+    expect(r.profileLabel).toBe('Vegetarian, Jain');
+  });
+
+  it('a jain ingredient_overrides allow entry is exposed on overrides, not subtracted from violatingTags', () => {
+    // evaluateWithProfile (verdict-eval.js) applies 'allow' overrides at the
+    // ingredient-tag level directly — effectiveRestrictions just surfaces them.
+    const r = effectiveRestrictions({
+      religious_overlay: 'jain',
+      overlay_strictness: 'flex',
+      ingredient_overrides: [{ tag: 'potato', action: 'allow' }],
+    });
+    expect(r.overrides.potato).toBe('allow');
+    expect(catOf(r, 'jain').violatingTags).toContain('potato');
   });
 });
 
 describe('effectiveRestrictions — cross-schema fallback (prod has old columns)', () => {
-  it('community=jain (no religious_overlay) → legacyOverlay jain, strictness from old column', () => {
+  it('community=jain (no religious_overlay) → jain watchlist restriction, strictness from old column', () => {
     const r = effectiveRestrictions({ community: 'jain', strictness: 'strict' });
-    expect(r.legacyOverlay).toBe('jain');
+    expect(catOf(r, 'jain')).toBeDefined();
     expect(r.strictness).toBe('strict');
   });
 

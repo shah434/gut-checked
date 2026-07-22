@@ -14,12 +14,14 @@ const staticText = (blocks) => blocks[0].text;
 const dynamicText = (blocks) => blocks[1].text;
 
 describe('buildSystemPrompt — community rules selection', () => {
-  it('a Jain user gets RULES_JAIN (strictness levels present)', () => {
+  it('a Jain user gets RULES_GENERAL now (Jain migration Phase 3 — no more strictness rule table)', () => {
     const blocks = buildSystemPrompt({ community: 'jain', strictness: 'moderate' }, '', null);
-    expect(staticText(blocks)).toContain('JAIN DIETARY RESTRICTIONS');
+    const text = staticText(blocks);
+    expect(text).not.toContain('JAIN DIETARY RESTRICTIONS');
+    expect(text).toContain('There is no "strictness level" concept for this user');
   });
 
-  it('a BAPS user gets RULES_BAPS, never RULES_JAIN content', () => {
+  it('a BAPS user gets RULES_BAPS, never RULES_GENERAL\'s "no strictness level" text', () => {
     const blocks = buildSystemPrompt({ community: 'baps' }, '', null);
     expect(staticText(blocks)).toContain('BAPS SWAMINARAYAN DIETARY RULES');
     expect(staticText(blocks)).not.toContain('JAIN DIETARY RESTRICTIONS');
@@ -48,17 +50,18 @@ describe('buildSystemPrompt — dynamic profile line', () => {
     expect(dynamicText(blocks)).toContain('Dietary profile: Vegetarian, Eggless, Vegan');
   });
 
-  it('a Jain user still shows their strictness label as before', () => {
+  it('a Jain user now shows a real Dietary profile label and "not applicable" strictness (Jain migration Phase 3)', () => {
     const blocks = buildSystemPrompt({ community: 'jain', strictness: 'strict' }, '', null);
     expect(dynamicText(blocks)).toContain('Community: jain');
-    expect(dynamicText(blocks)).toContain('Strictness: Strict');
+    expect(dynamicText(blocks)).toContain('Dietary profile: Vegetarian, Jain');
+    expect(dynamicText(blocks)).toContain('Strictness: not applicable');
   });
 });
 
-describe('buildSystemPrompt — strictnessReminder / MULTILEVEL is Jain-only', () => {
-  it('an unset-strictness Jain user gets the MULTILEVEL reminder (unchanged behavior)', () => {
+describe('buildSystemPrompt — MULTILEVEL reminder no longer exists (Jain migration Phase 3)', () => {
+  it('a Jain user never gets the MULTILEVEL reminder, even with strictness unset', () => {
     const blocks = buildSystemPrompt({ community: 'jain', strictness: null }, '', null);
-    expect(dynamicText(blocks)).toContain('MULTILEVEL:true');
+    expect(dynamicText(blocks)).not.toContain('MULTILEVEL');
   });
 
   it('a non-Jain user (no strictness concept at all) NEVER gets the MULTILEVEL reminder, even with no profile', () => {

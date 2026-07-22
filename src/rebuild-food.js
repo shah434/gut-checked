@@ -10,6 +10,7 @@ import { searchProductIngredients } from './search.js';
 import { serializePending } from './pending.js';
 import { getDietNudgeListPicker, DIET_PICKLIST } from './onboarding.js';
 import { incrementFlagHits, findTriggeredCategory, buildCategoryAsk } from './category-ask.js';
+import { recordAskSent } from './ask-queue.js';
 import { labelFor, ORDINAL, LEVELS, shouldAskStrictness, gatedViolationInLine, effectiveRestrictions } from './profiles.js';
 import { INGREDIENTS_JSON_INSTRUCTION, PREPARED_FOOD_INSTRUCTION } from './prompts.js';
 import { parseIngredientsJson, retagAgainstWatchlist } from './ingredient-tagging.js';
@@ -379,6 +380,15 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // skip). A SEPARATE message, appended after the verdict, never instead
     // of it (P1-28). Only for disclosure-mode users — a confirmed profile
     // (incl. legacy Jain) never sees this.
+    //
+    // Ask-queue governor retrofit (P1-31, first call site): diet-ask stays
+    // EXEMPT from the shared session budget (mayAsk) — it's a once-per-
+    // lifetime ask, the PRD's own "highest ask-queue priority" item, not a
+    // recurring interrogation the budget is meant to throttle. It DOES now
+    // record into the shared ledger (recordAskSent) when it fires, so the
+    // next call site retrofitted onto the governor (category-ask) correctly
+    // sees "an ask already went out this session" via the governor itself,
+    // not just this local same-turn flag.
     let dietAskFiredThisTurn = false;
     if (evald.mode === 'disclosure' && !user.diet_ask_sent_at) {
       const rec = serializePending({ need: 'diet_pick', intent });
@@ -386,6 +396,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         await updateUser(phone, { pending_action: rec, diet_ask_sent_at: new Date().toISOString() }, env);
         await sendList(phone, DIET_PICKLIST.body, DIET_PICKLIST.buttonLabel, DIET_PICKLIST.rows, env, DIET_PICKLIST.fallbackText);
         dietAskFiredThisTurn = true;
+        ctx.waitUntil(recordAskSent(phone, env));
       }
     }
 

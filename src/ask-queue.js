@@ -1,30 +1,28 @@
 // ============================================
-// ask-queue.js — the ask-queue governor (F3, docs/PRD.md P1-31/P1-31b).
+// ask-queue.js — shared ask priority ordering (F3, docs/PRD.md P1-31).
 //
-// v1 scope (intentionally leaner than the full PRD spec): a session-wide
-// ask budget and the shared priority ordering every ask type routes
-// through. Ships as new, INERT infrastructure — not yet wired into the
-// three existing ask call sites (diet-ask, category-ask, the strictness
-// chain in worker.js); that retrofit is separate follow-up work, one call
-// site at a time, given how many live bugs surfaced in exactly those three
-// flows under testing.
+// A session-wide ask budget (P1-31's "max one interrogation ask per
+// session") was built and briefly wired into diet-ask/category-ask, then
+// reverted: the actual product intent is for the profile to build up
+// AS a user scans — each category's own discriminator threshold is
+// already the throttle (you only get asked once real evidence exists),
+// and an additional blanket "one ask per 24h" cap delayed real signals
+// (e.g. a peanut-allergy ask suppressed for a day because an unrelated
+// diet-ask fired earlier that session) in a way that worked against that
+// goal, confirmed live. If a genuine over-asking problem shows up later,
+// revisit with a narrower fix (e.g. only throttle WITHIN a single turn,
+// which the existing dietAskFiredThisTurn-style flags already do per call
+// site) rather than reintroducing a blanket cross-session budget.
 //
-// Cut from v1 (deliberate, not an oversight — see the PRD's P1-31 note):
-//   - verdict-diffing eligibility ("would this ask's answer change the
-//     current verdict"). Real bug risk: applied uniformly it can starve
-//     allergy-tier asks — the HIGHEST-priority category — indefinitely for
-//     a user whose scans keep tripping on something else first. Needs an
-//     allergy-tier exemption before it's safe to build; revisit then.
-//   - declined_asks cooldown timestamps (the 60-day re-ask window). Scope
-//     creep past the demonstrated bug (no shared budget existed at all);
-//     revisit when the cooldown itself is being built.
+// What's left here: the shared priority ordering every ask type uses when
+// more than one is eligible in the same turn. Relocated from
+// category-ask.js, which owned a copy of this exact ordering with a
+// comment admitting it belonged here "since F3 doesn't exist yet" — this
+// is that promise coming due; category-ask.js now imports it back.
 // ============================================
 
 // Priority when more than one ask is eligible in the same turn — allergy-tier
-// confirms outrank religious, which outrank lifestyle. Relocated here from
-// category-ask.js, which owned a copy of this exact ordering with a comment
-// admitting it belonged here "since F3 doesn't exist yet" — this is that
-// promise coming due; category-ask.js now imports it back from here.
+// confirms outrank religious, which outrank lifestyle.
 export const PRIORITY = [
   'peanut', 'tree_nut', 'sesame', 'soy',
   'jain', 'nong', 'halal',
@@ -40,39 +38,4 @@ export function highestPriority(eligibleCatIds) {
     if (eligibleCatIds.includes(catId)) return catId;
   }
   return null;
-}
-
-// -- Session budget (P1-31: "max one interrogation ask per session, session
-// = 24h WhatsApp window") ---------------------------------------------------
-// A KV key with a 24h TTL IS the session window — no new Supabase column, no
-// migration, and it self-expires exactly on the boundary the PRD describes
-// instead of needing manual date-math against a stored timestamp. Best-effort
-// like every other KV read/write in this codebase (verdict-cache.js,
-// scan-history.js): a KV failure must never block or alter the reply, so a
-// failed budget check just means "assume allowed" (mayAsk fails open) and a
-// failed record-write just means the budget resets a little early next time —
-// never worse than today's total lack of a budget.
-const SESSION_TTL = 24 * 60 * 60; // seconds
-
-function sessionKey(phone) {
-  return `ask_session:${phone}`;
-}
-
-// May we send ANY interrogation ask to this user right now? False means
-// "another ask already went out this session — defer, try again later."
-export async function mayAsk(phone, env) {
-  try {
-    const existing = await env.KV.get(sessionKey(phone));
-    return !existing;
-  } catch {
-    return true; // fail open — see header note
-  }
-}
-
-// Call this in the SAME turn an ask is actually SENT (not before — a caller
-// that decides not to send after all must not consume the budget).
-export async function recordAskSent(phone, env) {
-  try {
-    await env.KV.put(sessionKey(phone), '1', { expirationTtl: SESSION_TTL });
-  } catch {}
 }

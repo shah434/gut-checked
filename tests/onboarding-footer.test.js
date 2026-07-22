@@ -17,10 +17,15 @@ describe('getWelcomeMessage — single magic-moment CTA', () => {
     expect(bullets.length).toBeLessThanOrEqual(3);
   });
 
-  it('still covers sunset / tithi / restaurants as examples', () => {
+  it('still covers sunset / ingredient swaps / restaurants as examples', () => {
     expect(msg).toMatch(/sunset/i);
-    expect(msg).toMatch(/tithi/i);
+    expect(msg).toMatch(/swap/i);
     expect(msg).toMatch(/restaurants/i);
+  });
+
+  it('never assumes Jain — no community-specific framing for a fresh general-disclosure user', () => {
+    expect(msg).not.toMatch(/jain/i);
+    expect(msg).not.toMatch(/tithi/i);
   });
 });
 

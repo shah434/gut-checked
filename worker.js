@@ -16,7 +16,7 @@ import { routeFallback } from './src/route-fallback.js';
 import { sendMessage, sendButtons, sendList, sendReaction, getImageAsBase64 } from './src/whatsapp.js';
 import { handleRebuildFood } from './src/rebuild-food.js';
 import { commitReminder, confirmText, dispatchDueReminders } from './src/reminders.js';
-import { DEFAULT_DIET, getWelcomeMessage, getCapabilitiesMenu, DIET_PICK_MAP, getStrictnessButtons } from './src/onboarding.js';
+import { getWelcomeMessage, getCapabilitiesMenu, DIET_PICK_MAP, getStrictnessButtons } from './src/onboarding.js';
 import { resolveCategoryPick } from './src/category-ask.js';
 import { getCalendarCached, getTodayAndUpcomingEvents } from './src/calendar.js';
 import { hashPhone, extractInteractiveText } from './src/utils.js';
@@ -389,14 +389,16 @@ export default {
       // -- New user creation + welcome ---------------------------------------
       if (!user) {
         isNewUser = true;
-        // religious_overlay, not community: that column is GONE on staging
-        // (migration 007) but present on prod (migration 005 ran, 007 did
-        // not) -- religious_overlay exists on BOTH now, so this is the one
-        // field that inserts cleanly everywhere. normalizeUserProfile below
-        // back-fills the legacy user.community the rest of this turn's
-        // journey handlers still read, so behavior is unchanged either way.
+        // No religious_overlay on signup — a fresh user starts in disclosure
+        // mode (base_diet defaults to 'vegetarian' in the DB, confirmed_profiles
+        // stays empty) per the pivot's actual design: first scan discloses,
+        // then the post-first-scan diet ask (P1-39) asks what they follow.
+        // Previously defaulted every new signup straight to religious_overlay
+        // = 'jain' (a leftover from the pre-pivot Jain-only product), which
+        // silently routed every new user onto the legacy Jain engine and made
+        // the new engine / diet-ask / category-ask unreachable via normal
+        // organic signup — found via live prod testing (2026-07-22).
         user = await createUser(phone, {
-          religious_overlay: DEFAULT_DIET,
           timezone: defaultTimezoneFromPhone(phone)
         }, env);
         if (user) normalizeUserProfile(user);

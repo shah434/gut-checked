@@ -151,9 +151,15 @@ export async function handleCommand(phone, text, messageType, user, env, track) 
   if (messageType === 'text' && text.trim().toLowerCase() === 'details') {
     const detailsPending = readPending(user.pending_action);
     if (detailsPending?.need === 'strictness' || !detailsPending) {
-      track('details');
-      await sendMessage(phone, getStrictnessDetails(user.community), env);
-      return true;
+      const details = getStrictnessDetails(user.community);
+      // null for anyone without a strictness concept at all (general/vegan/
+      // etc — never had one; nong/halal — never had one either) — fall
+      // through to normal routing instead of a confusing non-answer.
+      if (details) {
+        track('details');
+        await sendMessage(phone, details, env);
+        return true;
+      }
     }
   }
 

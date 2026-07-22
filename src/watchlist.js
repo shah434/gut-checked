@@ -69,10 +69,12 @@ export const TAG_LIST = [
     category: ['vegan', 'dairy_free'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.ANIMAL },
 
   // ── Jain ─────────────────────────────────────────────────────────────
+  // 'nong' only, not 'jain' — Jain inherits nong's triggers via
+  // CATEGORIES.jain.extends (see below), so this doesn't need dual-tagging.
   { id: 'onion', aliases: ['onion powder', 'dehydrated onion', 'onion salt', 'fried onion'],
-    category: ['jain', 'nong'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
+    category: ['nong'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
   { id: 'garlic', aliases: ['garlic powder', 'garlic oil', 'roasted garlic flavor'],
-    category: ['jain', 'nong'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
+    category: ['nong'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
   { id: 'root_veg', aliases: ['potato', 'carrot', 'beetroot', 'radish', 'mooli', 'turnip', 'ginger root', 'sunth'],
     category: ['jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
   { id: 'hing_compounded', aliases: ['asafoetida', 'hing', 'compounded hing'],
@@ -157,10 +159,15 @@ export const TAGS = TAG_LIST.reduce((acc, tag) => {
 // Category definitions: discriminators (the triggers that separate a
 // category from its neighbors — drives ask timing, P1-40), minConfirmed
 // (how many discriminator hits before the category ask fires), pickerRows
-// (cluster→rows table for the picklist ask, P1-41, max 4 rows), and
-// variancePoints (the tags real families genuinely diverge on — content-team
-// owned, BUSINESS_PLAN §4.5; only Jain and NONG have documented variance
-// points today, so the rest are empty rather than invented).
+// (cluster→rows table for the picklist ask, P1-41, max 4 rows), variancePoints
+// (the tags real families genuinely diverge on — content-team owned,
+// BUSINESS_PLAN §4.5; only Jain and NONG have documented variance points
+// today, so the rest are empty rather than invented), and extends (the
+// category/categories this one is a strict SUPERSET of — declared once here
+// so nothing else has to hand-restate the relationship; see
+// allTriggersForCategory below). Vegan extends vegetarian+eggless (a vegan
+// is also vegetarian and eggless); Jain extends nong (Jain bans onion/garlic
+// too, on top of its own root-veg/mushroom/fermented rules).
 export const CATEGORIES = {
   vegetarian: {
     label: 'Vegetarian',
@@ -182,6 +189,7 @@ export const CATEGORIES = {
     minConfirmed: 2,
     pickerRows: ['Vegan', 'Vegetarian', 'Both', 'None — just those ingredients'],
     variancePoints: [],
+    extends: ['vegetarian', 'eggless'],
   },
   jain: {
     label: 'Jain',
@@ -189,6 +197,7 @@ export const CATEGORIES = {
     minConfirmed: 2,
     pickerRows: ['Jain', 'No onion-garlic', 'Both', 'None — just those ingredients'],
     variancePoints: ['root_veg', 'honey', 'yeast_fermented', 'brinjal_figs'],
+    extends: ['nong'],
   },
   nong: {
     label: 'No onion no garlic',
@@ -252,6 +261,30 @@ export const CATEGORIES = {
 // includes it. Derived, not hand-maintained, so it can't drift from TAG_LIST.
 export function triggersForCategory(categoryId) {
   return TAG_LIST.filter(t => t.category.includes(categoryId)).map(t => t.id);
+}
+
+// categoryId plus every ancestor it `extends` (recursively), ancestors first,
+// categoryId last, deduped. Walks CATEGORIES' extends graph — the single
+// declared source of the "is X a superset of Y" relationship (see the
+// CATEGORIES doc comment above). Cycles aren't expected (extends only ever
+// points at simpler root categories) but the seen-set guards against one
+// anyway rather than infinite-looping on a future data-entry mistake.
+export function ancestorsOf(categoryId, seen = new Set()) {
+  if (seen.has(categoryId)) return [];
+  seen.add(categoryId);
+  const cat = CATEGORIES[categoryId];
+  const parents = cat?.extends || [];
+  const chain = parents.flatMap((p) => ancestorsOf(p, seen));
+  return [...chain, categoryId];
+}
+
+// Every trigger tag for a category AND everything it extends — e.g. Jain
+// inherits NONG's onion/garlic (plus anything else NONG's own triggers cover,
+// such as natural_flavors_opaque/allium_family) without those tags needing a
+// second, hand-maintained 'jain' entry in their TAG_LIST category array.
+export function allTriggersForCategory(categoryId) {
+  const tags = ancestorsOf(categoryId).flatMap(triggersForCategory);
+  return [...new Set(tags)];
 }
 
 // Resolve free text to a tag. Real labels give compound names like

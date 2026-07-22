@@ -16,7 +16,7 @@
 // layering for Jain users is deferred to a follow-up PR).
 // ============================================
 
-import { CATEGORIES } from './watchlist.js';
+import { CATEGORIES, ancestorsOf } from './watchlist.js';
 
 // Ask priority when more than one category is eligible in the same turn —
 // allergy-tier confirms outrank religious, which outrank lifestyle (mirrors
@@ -53,16 +53,31 @@ function isNoneRow(label) {
   return /^None\s*—/.test(label || '');
 }
 
+// Whichever religious_overlay is the more SPECIFIC one wins a merge —
+// generic over CATEGORIES' extends graph (watchlist.js), not a hardcoded
+// pair. `extends` points child → parent (jain extends nong, like a subclass
+// extends a superclass): ancestorsOf('jain') = ['nong', 'jain']. The child
+// (jain) already covers everything the parent (nong) restricts PLUS its own
+// rules, so it's the correct single value to store. Today's only case is
+// jain/nong ("Both" always resolves to jain), but this needs no new branch
+// if another overlapping overlay is added later. Incomparable overlays
+// (neither extends the other) fall back to whichever is present, preferring
+// `a`.
+function widerOverlay(a, b) {
+  if (!a) return b || undefined;
+  if (!b) return a;
+  if (a === b) return a;
+  if (ancestorsOf(a).includes(b)) return a; // a extends b (a is the specific descendant)
+  if (ancestorsOf(b).includes(a)) return b; // b extends a
+  return a;
+}
+
 function mergeActions(a, b) {
   const confirmed = [...new Set([...(a.confirmed_profiles || []), ...(b.confirmed_profiles || [])])];
   return {
     confirmed_profiles: confirmed,
     base_diet: a.base_diet || b.base_diet || undefined,
-    // 'jain' is the superset (routes through the legacy engine, which
-    // already covers onion/garlic) — always wins over 'nong' on a merge.
-    religious_overlay: (a.religious_overlay === 'jain' || b.religious_overlay === 'jain')
-      ? 'jain'
-      : (a.religious_overlay || b.religious_overlay || undefined),
+    religious_overlay: widerOverlay(a.religious_overlay, b.religious_overlay),
     restricted_ingredient_tag: a.restricted_ingredient_tag || b.restricted_ingredient_tag || undefined,
   };
 }

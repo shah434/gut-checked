@@ -22,6 +22,7 @@ import {
   USE_CASE_CALENDAR,
 } from './prompts.js';
 import { effectiveRestrictions } from './profiles.js';
+import { TAGS } from './watchlist.js';
 
 // All use cases joined once — this is the constant static block per community.
 const ALL_USE_CASES =
@@ -218,13 +219,26 @@ Today's date: ${today}`;
         );
         const avoid = jainRestriction.violatingTags.filter((t) => !allowedTags.has(t));
         const allowed = jainRestriction.violatingTags.filter((t) => allowedTags.has(t));
-        const humanize = (t) => t.replace(/_/g, ' ');
+        // A bare tag id ("other_root_veg") is too abstract for Claude to map
+        // a real food onto — it was seen conflating "other_root_veg" (allowed
+        // for this user) with "potato" (still restricted) since both are
+        // vaguely "root vegetables". Naming actual example foods from the
+        // tag's own alias list (same data TAGS/watchlist.js already carries)
+        // disambiguates without hand-maintaining a second list.
+        const describeTag = (t) => {
+          const label = t.replace(/_/g, ' ');
+          const examples = TAGS[t]?.aliases?.slice(0, 5);
+          return examples?.length ? `${label} (e.g. ${examples.join(', ')})` : label;
+        };
         return `
 JAIN RESTRICTIONS FOR THIS USER — authoritative, overrides any general Jain
 knowledge you have (this reflects THIS user's own customized settings, which
-may differ from generic Jain practice):
-Avoid: ${avoid.map(humanize).join(', ') || 'none'}
-${allowed.length ? `Personally allowed for this user (their own override — do NOT flag these even though some Jain families avoid them): ${allowed.map(humanize).join(', ')}\n` : ''}For a text-only question, answer using exactly this list, not your own general knowledge of Jain dietary rules. For a label/image scan, a separate system computes the verdict from this same data — your job there is just to tag ingredients accurately.`;
+may differ from generic Jain practice). Match foods to these categories by
+their ACTUAL identity, not by vague association ("root vegetable" is not one
+category here — potato and other root vegetables are listed and treated
+separately, on purpose):
+Avoid: ${avoid.map(describeTag).join('; ') || 'none'}
+${allowed.length ? `Personally allowed for this user (their own override — do NOT flag these even though some Jain families avoid them): ${allowed.map(describeTag).join('; ')}\n` : ''}For a text-only question, answer using exactly this list, not your own general knowledge of Jain dietary rules. For a label/image scan, a separate system computes the verdict from this same data — your job there is just to tag ingredients accurately.`;
       })()
     : '';
 

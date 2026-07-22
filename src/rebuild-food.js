@@ -658,7 +658,12 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     /\byour\s+(?:strict|moderate|flex\w*|strictness)?\s*level\b/i.test(cleanResponse);
   if (claimsLevelWhileUnset) console.log('[verdict] unset_user_level_claim — history contamination, forcing strictness ask');
 
-  const needsStrictnessAsk = shouldAskStrictness({
+  // Jain has no strictness-level concept anymore (Jain migration Phase 3) —
+  // RULES_GENERAL (which Jain now uses) never emits MULTILEVEL, so this
+  // already shouldn't fire in practice; guarded explicitly anyway so a
+  // history-contamination false-positive (claimsLevelWhileUnset) can never
+  // resurrect the old level-picker nudge for a Jain user.
+  const needsStrictnessAsk = user.community !== 'jain' && shouldAskStrictness({
     strictnessSet: !!user.strictness,
     multiLevelVerdict: (multiLevelVerdict && !responseIsAlwaysBanned) || claimsLevelWhileUnset,
     isFasting: intent.prompt_blocks.includes('fasting'),

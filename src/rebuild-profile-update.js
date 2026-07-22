@@ -5,7 +5,7 @@ import { readPending, serializePending } from './pending.js';
 import { sendMessage, sendButtons } from './whatsapp.js';
 import { updateUser } from './database.js';
 import { parseStrictnessInput, labelFor } from './profiles.js';
-import { getStrictnessButtons } from './onboarding.js';
+import { getStrictnessButtons, JAIN_NO_LEVELS_EXPLAINER } from './onboarding.js';
 
 // Claims when:
 //   a) fresh profile_update intent (explicit statement)
@@ -20,6 +20,10 @@ export function profileUpdateClaims(user, intent, text) {
 
 export async function handleProfileUpdate(phone, text, user, intent, env) {
   const pending = readPending(user.pending_action);
+  // Jain has no strictness-level concept anymore (Jain migration Phase 3) —
+  // it defaults to the strictest ruleset and customizes contextually via the
+  // per-scan variance-ask instead. Checked once, guards both branches below.
+  const isJain = user.community === 'jain';
 
   // Fresh explicit declaration takes priority — classify already extracted the level.
   // Check this BEFORE pending so "set my strictness to strict" always wins over
@@ -27,6 +31,13 @@ export async function handleProfileUpdate(phone, text, user, intent, env) {
   const strictness = intent.params.strictness_level
     // Fallback: 1–3 reply to a pending strictness ask
     || (pending?.need === 'strictness' ? parseStrictnessInput(text) : null);
+  if (strictness && isJain) {
+    // Stale pending / a level word from an old habit — explain the new
+    // model instead of writing now-meaningless overlay_strictness data.
+    await updateUser(phone, { pending_action: null }, env);
+    await sendMessage(phone, JAIN_NO_LEVELS_EXPLAINER, env);
+    return true;
+  }
   if (strictness) {
     // Write the new pivot column only (overlay_strictness) — the old
     // `strictness` column was dropped in migration 007 on staging (prod
@@ -40,8 +51,13 @@ export async function handleProfileUpdate(phone, text, user, intent, env) {
 
   // Level-less change request ("change my strictness") → show the picker
   // buttons and arm the strictness pending, so the tap (or typed digit/word)
-  // resolves through the exact same path as the reactive ask.
+  // resolves through the exact same path as the reactive ask. Jain gets the
+  // explainer instead — no buttons, no pending, since there's no level to pick.
   if (intent.params.ask_level) {
+    if (isJain) {
+      await sendMessage(phone, JAIN_NO_LEVELS_EXPLAINER, env);
+      return true;
+    }
     const rec = serializePending({ need: 'strictness', intent: { journey: 'food', params: {} } });
     if (rec) await updateUser(phone, { pending_action: rec }, env);
     const { body, buttons } = getStrictnessButtons(user.community);

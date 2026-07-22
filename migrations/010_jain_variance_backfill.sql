@@ -29,15 +29,22 @@
 -- ingredient_overrides is still the column default ('[]'::jsonb) — running
 -- it twice is a no-op the second time, it will never double-append.
 
+-- SCHEMA NOTE (corrected 2026-07-22): both staging AND prod have already
+-- dropped the legacy `strictness`/`community` columns (migration 007) --
+-- confirmed live by a "column strictness does not exist" error on PROD, not
+-- just staging. The queries below read `overlay_strictness` only, no
+-- coalesce/fallback needed. (This migration file originally assumed prod
+-- still had the old column; that assumption was wrong.)
+
 -- ── STEP 1 — DRY RUN. Run this first. Read the output. Write nothing. ──────
 -- One row per Jain user, showing their current level and exactly what
 -- ingredient_overrides this migration WOULD write for them.
 select
   phone_number,
   religious_overlay,
-  coalesce(overlay_strictness, strictness) as effective_level,
+  overlay_strictness as effective_level,
   ingredient_overrides as current_overrides,
-  case coalesce(overlay_strictness, strictness)
+  case overlay_strictness
     when 'moderate' then
       '[{"tag":"other_root_veg","action":"allow"},{"tag":"brinjal_figs","action":"allow"},{"tag":"yeast_fermented","action":"allow"},{"tag":"sprouted_pulses","action":"allow"}]'::jsonb
     when 'flex' then
@@ -53,7 +60,7 @@ order by effective_level nulls first;
 -- above) and guarded to untouched rows only (see "SAFE TO RE-RUN" above).
 update users
 set ingredient_overrides = (
-  case coalesce(overlay_strictness, strictness)
+  case overlay_strictness
     when 'moderate' then
       '[{"tag":"other_root_veg","action":"allow"},{"tag":"brinjal_figs","action":"allow"},{"tag":"yeast_fermented","action":"allow"},{"tag":"sprouted_pulses","action":"allow"}]'::jsonb
     when 'flex' then
@@ -61,8 +68,14 @@ set ingredient_overrides = (
   end
 )
 where religious_overlay = 'jain'
-  and coalesce(overlay_strictness, strictness) in ('moderate', 'flex')
+  and overlay_strictness in ('moderate', 'flex')
   and ingredient_overrides = '[]'::jsonb;
 
 -- ── STEP 3 — VERIFY. Re-run Step 1's SELECT; current_overrides should now
 -- match would_write_overrides for every moderate/flex row. ─────────────────
+--
+-- RUN LOG:
+-- 2026-07-22 — run against PROD. 115 Jain users total (101 unset, 3 strict,
+-- 7 moderate, 4 flex). 11 rows updated (7 moderate + 4 flex), verified —
+-- ingredient_overrides matches would_write_overrides exactly for all 11.
+-- Staging has zero Jain users (no-op there, nothing to verify against).

@@ -3,7 +3,7 @@
 
 import { formatEventsForClaude } from './calendar.js';
 import { callClaude, CLAUDE_UNAVAILABLE } from './claude.js';
-import { sendMessage, sendList } from './whatsapp.js';
+import { sendMessage, sendList, sendButtons } from './whatsapp.js';
 import { updateUser } from './database.js';
 import { buildSystemPrompt, buildHistoryMessages, buildHistoryUpdate, stripTags, stripLevelMenu, stripLeadingFalseVerdict, verdictFooter } from './utils.js';
 import { searchProductIngredients } from './search.js';
@@ -11,6 +11,7 @@ import { validateUpcChecksum, productNamesRoughlyMatch, lookupByUpc } from './of
 import { serializePending } from './pending.js';
 import { getDietNudgeListPicker, DIET_PICKLIST } from './onboarding.js';
 import { incrementFlagHits, findTriggeredCategory, buildCategoryAsk } from './category-ask.js';
+import { findVariancePointToAsk, buildVarianceAsk } from './variance-ask.js';
 import { shouldAskStrictness, effectiveRestrictions } from './profiles.js';
 import { INGREDIENTS_JSON_INSTRUCTION, PREPARED_FOOD_INSTRUCTION } from './prompts.js';
 import { parseIngredientsJson, retagAgainstWatchlist } from './ingredient-tagging.js';
@@ -448,6 +449,31 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       }
     }
 
+    // -- Variance-point ask trigger (P1-46, Jain migration Phase 3/3) -----
+    // Jain-only, wired here (not inside variance-ask.js) on purpose — the
+    // module's own isJainVariancePoint only checks tag membership, not
+    // whether the USER is Jain, since honey is ALSO a vegan category
+    // discriminator; an ungated check would misfire on a confirmed-Vegan
+    // user whose verdict decides on honey (caught before shipping in Phase
+    // 2's PR, where the module itself shipped inert specifically because this
+    // Jain-only guard didn't exist yet outside the cutover). Reuses
+    // evald.deciding — the tag that JUST decided this verdict — the single
+    // most relevant, timely thing to ask about, not a separate re-scan.
+    // Same precedence family as the diet ask: never two asks in one turn.
+    let varianceAskFiredThisTurn = false;
+    if (!dietAskFiredThisTurn && profile.restrictions.some((r) => r.category === 'jain')) {
+      const varianceTag = findVariancePointToAsk(evald, user);
+      if (varianceTag) {
+        const ask = buildVarianceAsk(varianceTag);
+        const rec = serializePending({ need: 'variance_pick', intent, tag: varianceTag });
+        if (rec) {
+          await updateUser(phone, { pending_action: rec }, env);
+          await sendButtons(phone, ask.body, ask.buttons, env);
+          varianceAskFiredThisTurn = true;
+        }
+      }
+    }
+
     // -- Category ask trigger (P1-40/41, F4) -------------------------------
     // Layered-restriction / skipper follow-up: once confirmed dictionary
     // flags cross a category's discriminator threshold, ask that category's
@@ -457,7 +483,8 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // must never permanently block a later, more specific one: with a
     // pending guard here, a user who ignores one ask (7-day strictness TTL)
     // would never see ANY contextual ask again for up to a week. Only
-    // exception: never send two asks in the SAME turn (dietAskFiredThisTurn).
+    // exception: never send two asks in the SAME turn (dietAskFiredThisTurn,
+    // varianceAskFiredThisTurn).
     // Only NEW evidence counts. A cache hit means this exact product identity
     // was already scanned — re-counting it would let ONE product cross a
     // multi-hit threshold by itself (e.g. re-scanning a single dairy bar twice
@@ -469,7 +496,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     const incremented = !cacheHit;
     const updatedFlagHits = incremented ? incrementFlagHits(user, taggedIngredients) : (user.flag_hits || {});
     let categorySent = false;
-    if (!dietAskFiredThisTurn) {
+    if (!dietAskFiredThisTurn && !varianceAskFiredThisTurn) {
       const triggeredCat = findTriggeredCategory(user, updatedFlagHits, profile);
       if (triggeredCat) {
         const ask = buildCategoryAsk(triggeredCat);

@@ -497,7 +497,8 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     const updatedFlagHits = incremented ? incrementFlagHits(user, taggedIngredients) : (user.flag_hits || {});
     let categorySent = false;
     if (!dietAskFiredThisTurn && !varianceAskFiredThisTurn) {
-      const triggeredCat = findTriggeredCategory(user, updatedFlagHits, profile);
+      const currentScanTags = taggedIngredients.map((t) => t?.tag).filter(Boolean);
+      const triggeredCat = findTriggeredCategory(user, updatedFlagHits, profile, currentScanTags);
       if (triggeredCat) {
         const ask = buildCategoryAsk(triggeredCat);
         const rec = serializePending({

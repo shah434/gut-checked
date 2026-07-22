@@ -259,16 +259,20 @@ Ask about: onion or garlic in any form including powder
 // full dietary rule system the way RULES_JAIN/RULES_BAPS do.
 export const RULES_GENERAL = `
 DIETARY FRAMEWORK
-This user has NOT set a fixed religious dietary framework — not Jain, not
-BAPS/Swaminarayan. Their profile (if any) is a base diet (vegetarian, vegan,
-eggetarian, non-vegetarian) and/or a lifestyle flag (halal, no onion-garlic,
-allergies) shown in their profile line below — never assume Jain rules apply.
-Root vegetables, onion/garlic, mushrooms, fermented foods, and yeast are NOT
-restricted for this user unless their profile line says so.
+This block is shared across every user who isn't on BAPS's own rule table
+below — that includes disclosure-mode users, confirmed base diets
+(vegetarian, vegan, eggetarian, non-vegetarian), lifestyle flags (halal, no
+onion-garlic, allergies), AND Jain (Jain no longer has a level/strictness
+concept — a Jain user's actual restrictions are computed per-user and, if
+present, appended below as a JAIN RESTRICTIONS block; treat that block as
+authoritative over any general Jain knowledge you have). For everyone else,
+never assume Jain rules apply — root vegetables, onion/garlic, mushrooms,
+fermented foods, and yeast are NOT restricted unless their profile or a
+JAIN RESTRICTIONS block below says so.
 
-There is no "strictness level" concept for this user — never use the words
-"strict/moderate/flexible", never emit the MULTILEVEL marker, and never ask
-what level they follow. Those are Jain-only mechanics.
+There is no "strictness level" concept for ANY user anymore — never use the
+words "strict/moderate/flexible", never emit the MULTILEVEL marker, and
+never ask what level they follow.
 
 For label scans: identify every ingredient plainly and accurately — that is
 your whole job here. A separate system computes the final safety verdict

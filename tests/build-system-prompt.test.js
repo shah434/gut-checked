@@ -18,7 +18,7 @@ describe('buildSystemPrompt — community rules selection', () => {
     const blocks = buildSystemPrompt({ community: 'jain', strictness: 'moderate' }, '', null);
     const text = staticText(blocks);
     expect(text).not.toContain('JAIN DIETARY RESTRICTIONS');
-    expect(text).toContain('There is no "strictness level" concept for this user');
+    expect(text).toContain('There is no "strictness level" concept for ANY user anymore');
   });
 
   it('a BAPS user gets RULES_BAPS, never RULES_GENERAL\'s "no strictness level" text', () => {
@@ -34,7 +34,7 @@ describe('buildSystemPrompt — community rules selection', () => {
     expect(text).not.toContain('JAIN DIETARY RESTRICTIONS');
     expect(text).not.toContain('BAPS SWAMINARAYAN DIETARY RULES');
     // RULES_GENERAL itself explicitly denies the strictness-level concept.
-    expect(text).toContain('There is no "strictness level" concept for this user');
+    expect(text).toContain('There is no "strictness level" concept for ANY user anymore');
   });
 });
 
@@ -55,6 +55,38 @@ describe('buildSystemPrompt — dynamic profile line', () => {
     expect(dynamicText(blocks)).toContain('Community: jain');
     expect(dynamicText(blocks)).toContain('Dietary profile: Vegetarian, Jain');
     expect(dynamicText(blocks)).toContain('Strictness: not applicable');
+  });
+
+  it('a Jain user with backfilled overrides gets a JAIN RESTRICTIONS block reflecting their real settings, not generic Jain knowledge (regression: text Q&A was answering from Claude training data, ignoring ingredient_overrides entirely)', () => {
+    const blocks = buildSystemPrompt({
+      community: 'jain',
+      religious_overlay: 'jain',
+      overlay_strictness: 'moderate',
+      ingredient_overrides: [
+        { tag: 'other_root_veg', action: 'allow' },
+        { tag: 'brinjal_figs', action: 'allow' },
+        { tag: 'yeast_fermented', action: 'allow' },
+        { tag: 'sprouted_pulses', action: 'allow' },
+      ],
+    }, '', null);
+    const text = dynamicText(blocks);
+    expect(text).toContain('JAIN RESTRICTIONS FOR THIS USER');
+    expect(text).toMatch(/Avoid:.*\bpotato\b/);
+    expect(text).toMatch(/Personally allowed.*\bother root veg\b/);
+    expect(text).not.toMatch(/Avoid:.*\bother root veg\b/);
+  });
+
+  it('a Jain user with NO overrides (fresh pick / strict) shows every jain-restricted tag under Avoid, nothing under allowed', () => {
+    const blocks = buildSystemPrompt({ community: 'jain', religious_overlay: 'jain' }, '', null);
+    const text = dynamicText(blocks);
+    expect(text).toContain('JAIN RESTRICTIONS FOR THIS USER');
+    expect(text).toMatch(/Avoid:.*\bpotato\b/);
+    expect(text).not.toContain('Personally allowed');
+  });
+
+  it('a non-Jain user never gets a JAIN RESTRICTIONS block', () => {
+    const blocks = buildSystemPrompt({ base_diet: 'vegan', confirmed_profiles: ['vegan'] }, '', null);
+    expect(dynamicText(blocks)).not.toContain('JAIN RESTRICTIONS');
   });
 });
 

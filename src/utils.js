@@ -203,6 +203,31 @@ Observance: ${user.observance || 'none'}
 City: ${user.city || 'not set'}
 Today's date: ${today}`;
 
+  // Jain restrictions, per-user (dynamic, never cached) — RULES_GENERAL is
+  // shared across every non-BAPS user including confirmed-Vegan etc, so it
+  // can't carry Jain specifics in its cached STATIC block. This is what
+  // replaces RULES_JAIN's static threshold table for TEXT-only questions
+  // (image scans don't need this — they're code-computed from the same
+  // CATEGORIES.jain data via evaluateVerdict). Built from the same
+  // restrictions/overrides the evaluator uses, so it can never drift.
+  const jainRestriction = isJain ? dietProfile.restrictions.find((r) => r.category === 'jain') : null;
+  const jainNote = jainRestriction
+    ? (() => {
+        const allowedTags = new Set(
+          Object.entries(dietProfile.overrides).filter(([, action]) => action === 'allow').map(([tag]) => tag)
+        );
+        const avoid = jainRestriction.violatingTags.filter((t) => !allowedTags.has(t));
+        const allowed = jainRestriction.violatingTags.filter((t) => allowedTags.has(t));
+        const humanize = (t) => t.replace(/_/g, ' ');
+        return `
+JAIN RESTRICTIONS FOR THIS USER — authoritative, overrides any general Jain
+knowledge you have (this reflects THIS user's own customized settings, which
+may differ from generic Jain practice):
+Avoid: ${avoid.map(humanize).join(', ') || 'none'}
+${allowed.length ? `Personally allowed for this user (their own override — do NOT flag these even though some Jain families avoid them): ${allowed.map(humanize).join(', ')}\n` : ''}For a text-only question, answer using exactly this list, not your own general knowledge of Jain dietary rules. For a label/image scan, a separate system computes the verdict from this same data — your job there is just to tag ingredients accurately.`;
+      })()
+    : '';
+
   const calendar = calendarData
     ? `\nJAIN CALENDAR — NEXT 30 DAYS:\n${calendarData}
 TITHI RULE: Never state the tithi name or that today is/isn't a tithi — that line is added separately. If today is a tithi, give ONLY a 2-line explanation of its dietary practice. Do not name it. Do NOT open with any greeting (no "Jai Jinendra", "🙏🏾", etc.) — a greeting is already added separately.
@@ -212,7 +237,7 @@ HISTORY WARNING: Conversation history may reference tithis from previous days. T
   const sun    = sunData        ? `\n${sunData}`        : '';
   const search = searchSnippets ? `\n${searchSnippets}` : '';
 
-  const dynamicContent = profile + calendar + sun + search;
+  const dynamicContent = profile + jainNote + calendar + sun + search;
 
   return [
     {

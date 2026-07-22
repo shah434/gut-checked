@@ -97,23 +97,36 @@ export function incrementFlagHits(user, taggedIngredients) {
 // for the SAME user — passed in rather than recomputed so callers that
 // already have it don't pay twice.
 //
+// currentScanTags — the tags THIS scan actually flagged. Required: without
+// it, a category could trigger on a scan totally unrelated to it (e.g. an
+// unflavored-chips scan asking about peanut, because peanut showed up in a
+// PAST scan and the cumulative count crossed the threshold on THIS turn only
+// because incrementFlagHits ran again for unrelated tags). The ask must be
+// contextually relevant to what the user is looking at right now — the
+// cumulative flagHits count still decides WHEN a category is ready to ask
+// about, but only a scan that itself contains one of that category's
+// discriminators may be the one that actually asks.
+//
 // confirmedCats includes every category's ANCESTORS too (ancestorsOf), so a
 // confirmed Jain user (whose restriction entry is just 'jain') also counts
 // 'nong' as covered — Jain extends nong, so a separate onion/garlic ask would
 // be redundant. Generic over the extends graph, not a Jain-specific check
 // (this replaced a hardcoded jainLegacy guard once Jain moved onto the same
 // evaluator as everyone else — Jain migration Phase 3).
-export function findTriggeredCategory(user, flagHits, profile) {
+export function findTriggeredCategory(user, flagHits, profile, currentScanTags) {
   const declined = Array.isArray(user?.declined_asks) ? user.declined_asks : [];
   const confirmedCats = new Set(
     (profile?.restrictions || []).flatMap((r) => ancestorsOf(r.category))
   );
+  const scanTags = currentScanTags instanceof Set ? currentScanTags : new Set(currentScanTags || []);
 
   for (const catId of PRIORITY) {
     if (declined.includes(catId)) continue;
     if (confirmedCats.has(catId)) continue;
     const cat = CATEGORIES[catId];
-    if (discriminatorHits(catId, flagHits) >= cat.minConfirmed) return catId;
+    if (discriminatorHits(catId, flagHits) < cat.minConfirmed) continue;
+    if (!cat.discriminators.some((tag) => scanTags.has(tag))) continue;
+    return catId;
   }
   return null;
 }

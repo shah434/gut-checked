@@ -78,8 +78,9 @@ export const TAG_LIST = [
   // Split from the old single 'root_veg' tag — potato and "everything else
   // root-y" sit at DIFFERENT Jain strictness thresholds (potato is
   // Flexible-only; carrot/beetroot/etc. are Moderate+), which one coarse
-  // tag couldn't express (see profiles.js's legacyOverlay comment — this
-  // was the exact reason Jain stayed off the watchlist engine). Ginger
+  // tag couldn't express. This split (Jain migration Phase 1) is what let
+  // Jain move onto this same watchlist engine in Phase 3, instead of staying
+  // on the old separate strictness/THRESHOLD prose path. Ginger
   // ('ginger root', 'sunth'/dried) is folded into other_root_veg's looser
   // threshold rather than tracked separately — fresh-vs-powder form isn't
   // reliably readable from a label photo the way e.g. hing_compounded's

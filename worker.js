@@ -37,24 +37,23 @@ const CITY_JOURNEY_NAMES = new Set(['sunset', 'restaurant', 'city_update', 'tith
 // ────────────────────────────────────────────────────────────────────────────
 // Helpers
 // ────────────────────────────────────────────────────────────────────────────
-// P1-44 (F4): picking Jain or Swaminarayan from either the diet picklist or
-// a category ask chains the overlay's strictness question immediately,
-// instead of waiting for the reactive MULTILEVEL fallback on their next
-// verdict. "Where applicable" per the PRD — nong/halal have no strictness
-// levels defined (getStrictnessButtons only has real copy for Jain/BAPS),
-// so they're deliberately left out rather than shown the wrong blurbs.
+// P1-44 (F4): picking Swaminarayan from either the diet picklist or a
+// category ask chains BAPS's own strictness question immediately, instead of
+// waiting for the reactive MULTILEVEL fallback on their next verdict. Jain
+// no longer chains here (Jain migration Phase 3) — Jain defaults to the
+// strictest ruleset and customizes contextually via the variance-point ask
+// (P1-46, src/variance-ask.js) instead of an upfront strictness level.
 // Returns the strictness-pending record to fold into the caller's OWN profile
-// write (so a Jain/Swaminarayan pick is a single updateUser, not a
+// write (so a Swaminarayan pick is a single updateUser, not a
 // pending_action:null write immediately overwritten by a second write here),
 // plus the community whose buttons to send. Null when this overlay has no
 // strictness scale. Send the buttons with sendStrictnessButtons AFTER the
 // caller's confirmation message.
 function strictnessChainFor(religiousOverlay) {
-  if (religiousOverlay !== 'jain' && religiousOverlay !== 'swaminarayan') return null;
-  const community = religiousOverlay === 'swaminarayan' ? 'baps' : 'jain';
+  if (religiousOverlay !== 'swaminarayan') return null;
   const rec = serializePending({ need: 'strictness', intent: { journey: 'food', params: {} } });
   if (!rec) return null;
-  return { rec, community };
+  return { rec, community: 'baps' };
 }
 
 async function sendStrictnessButtons(phone, community, env) {

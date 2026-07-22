@@ -96,15 +96,22 @@ export function incrementFlagHits(user, taggedIngredients) {
 // isn't already confirmed or declined. `profile` is effectiveRestrictions(user)
 // for the SAME user — passed in rather than recomputed so callers that
 // already have it don't pay twice.
+//
+// confirmedCats includes every category's ANCESTORS too (ancestorsOf), so a
+// confirmed Jain user (whose restriction entry is just 'jain') also counts
+// 'nong' as covered — Jain extends nong, so a separate onion/garlic ask would
+// be redundant. Generic over the extends graph, not a Jain-specific check
+// (this replaced a hardcoded jainLegacy guard once Jain moved onto the same
+// evaluator as everyone else — Jain migration Phase 3).
 export function findTriggeredCategory(user, flagHits, profile) {
   const declined = Array.isArray(user?.declined_asks) ? user.declined_asks : [];
-  const confirmedCats = new Set((profile?.restrictions || []).map((r) => r.category));
-  const jainLegacy = profile?.legacyOverlay === 'jain';
+  const confirmedCats = new Set(
+    (profile?.restrictions || []).flatMap((r) => ancestorsOf(r.category))
+  );
 
   for (const catId of PRIORITY) {
     if (declined.includes(catId)) continue;
     if (confirmedCats.has(catId)) continue;
-    if (jainLegacy && (catId === 'jain' || catId === 'nong')) continue;
     const cat = CATEGORIES[catId];
     if (discriminatorHits(catId, flagHits) >= cat.minConfirmed) return catId;
   }

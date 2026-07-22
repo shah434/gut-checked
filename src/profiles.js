@@ -11,17 +11,15 @@
 
 import {
   LEVELS, ORDINAL, LABELS, LEVEL_BY_NUMBER, LEVEL_WORD_PATTERN,
-  THRESHOLD, MEMBERS, GATED_INGREDIENTS, RULESET_VERSION,
+  RULESET_VERSION,
   parseStrictnessInput, labelFor, shouldAskStrictness,
-  gatedViolationInLine, renderJainRules,
 } from './strictness.js';
 import { CATEGORIES, TAGS, allTriggersForCategory, ancestorsOf } from './watchlist.js';
 
 export {
   LEVELS, ORDINAL, LABELS, LEVEL_BY_NUMBER, LEVEL_WORD_PATTERN,
-  THRESHOLD, MEMBERS, GATED_INGREDIENTS, RULESET_VERSION,
+  RULESET_VERSION,
   parseStrictnessInput, labelFor, shouldAskStrictness,
-  gatedViolationInLine, renderJainRules,
 };
 
 // base_diet → the watchlist categories it expands to. Vegetarian is the
@@ -41,11 +39,15 @@ const BASE_DIET_CATEGORIES = {
   non_vegetarian: [],
 };
 
-// religious_overlay → the binary watchlist category it maps to. jain is
-// DELIBERATELY absent: it stays on the strictness THRESHOLD engine (see
-// effectiveRestrictions). swaminarayan/satvik have no dedicated category yet,
-// so they map to their common denominator, no-onion-garlic, for Phase 1.
+// religious_overlay → the binary watchlist category it maps to. jain now
+// resolves through the same watchlist evaluator as everyone else (Jain
+// migration Phase 3) — CATEGORIES.jain extends 'nong' and its own
+// variancePoints/discriminators carry the per-ingredient nuance that used to
+// live in strictness.js's THRESHOLD table. swaminarayan/satvik have no
+// dedicated category yet, so they map to their common denominator,
+// no-onion-garlic, for Phase 1.
 const OVERLAY_CATEGORY = {
+  jain: 'jain',
   nong: 'nong',
   halal: 'halal',
   swaminarayan: 'nong',
@@ -55,20 +57,13 @@ const OVERLAY_CATEGORY = {
 // effectiveRestrictions(user) → the `profile` contract consumed by
 // verdict-eval.js evaluateVerdict:
 //   { hasProfile, profileLabel, restrictions:[{category,label,violatingTags}],
-//     overrides:{[tag]:'allow'|'block'}, legacyOverlay, strictness }
-//
-// legacyOverlay: when 'jain', the caller must route the verdict through the
-// existing strictness/THRESHOLD prose engine, NOT the watchlist evaluator —
-// the watchlist's coarse root_veg tag (potato + carrot in one tag) can't
-// express Jain's per-level root-veg rules (potato flex-only, carrot
-// moderate-ok), so forcing it through the evaluator would regress Jain
-// behavior (P1-61). Everyone else uses the evaluator.
+//     overrides:{[tag]:'allow'|'block'}, strictness }
 //
 // Cross-schema: reads the new profile columns, falling back to the old
 // community/strictness (prod hasn't run migration 005), so it's correct in
 // both environments — same approach as the logEvent cross-schema fix.
 export function effectiveRestrictions(user) {
-  const empty = { hasProfile: false, profileLabel: null, restrictions: [], overrides: {}, legacyOverlay: null, strictness: null };
+  const empty = { hasProfile: false, profileLabel: null, restrictions: [], overrides: {}, strictness: null };
   if (!user) return empty;
 
   const overlay = user.religious_overlay
@@ -86,8 +81,6 @@ export function effectiveRestrictions(user) {
   const hasConfirmation =
     confirmed.length > 0 || !!overlay || restrictedIngredients.length > 0 || overrideList.length > 0;
   if (!hasConfirmation) return empty;
-
-  const legacyOverlay = overlay === 'jain' ? 'jain' : null;
 
   const restrictions = [];
   const addCategory = (catId) => {
@@ -117,7 +110,7 @@ export function effectiveRestrictions(user) {
   for (const [tag, action] of Object.entries(overrides)) if (action === 'block') addTag(tag);
 
   const labelParts = [...new Set(restrictions.map((r) => r.label))];
-  const profileLabel = labelParts.length ? labelParts.join(', ') : (legacyOverlay ? 'Jain' : null);
+  const profileLabel = labelParts.length ? labelParts.join(', ') : null;
 
-  return { hasProfile: true, profileLabel, restrictions, overrides, legacyOverlay, strictness };
+  return { hasProfile: true, profileLabel, restrictions, overrides, strictness };
 }

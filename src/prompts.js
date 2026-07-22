@@ -3,12 +3,12 @@
 // Edit this file to update dietary rules,
 // use cases, and bot identity.
 //
-// Jain strictness rules are GENERATED from src/strictness.js (the single
-// source of truth), imported through profiles.js — do not hand-edit level
-// thresholds here.
+// Jain dietary rules are no longer generated here (Jain migration Phase 3) —
+// Jain's verdict is code-computed via CATEGORIES.jain (watchlist.js), same as
+// every other confirmed profile. RULES_JAIN was deleted as dead code.
 // ============================================
 
-import { renderJainRules, RULESET_VERSION } from './profiles.js';
+import { RULESET_VERSION } from './profiles.js';
 
 export const CORE_IDENTITY = `
 STRICTNESS RULESET: ${RULESET_VERSION}
@@ -178,82 +178,6 @@ that opens the topic — no verdict, no calendar/sunset lookup, no greeting pref
 One or two lines only. Always ask, never assume.
 `;
 
-export const RULES_JAIN = `
-JAIN DIETARY RULES
-Source: jainworld.com
-
-${renderJainRules()}
-
-STALE OR DECAYED FOOD: not permitted for all levels
-
-EATING AFTER SUNSET:
-Strict: flag proactively if relevant
-Moderate: mention only if user asks
-Flexible: never raise
-
-MILK MIXED WITH PULSES:
-Strict: flag if relevant
-Moderate and Flexible: do not raise
-
-E-NUMBERS:
-
-TIER 1 — ALWAYS NOT SAFE (all levels, no exceptions):
-E120 — Cochineal (from crushed insects)
-E542 — Edible bone phosphate (from animal bone)
-
-TIER 2 — STRICTNESS DEPENDENT:
-Strict: flag ALL Tier 2 as uncertain every time
-Moderate: flag only E471, E631, E635, E920, E441, E904
-Flexible: do not flag any Tier 2
-
-Full Tier 2 list:
-E153 E270 E322 E325 E326 E327 E422 E430 E431 E432
-E433 E434 E435 E436 E470a E470b E471 E472a E472b
-E472c E472d E472e E472f E473 E474 E475 E476 E477
-E478 E479b E481 E482 E483 E491 E492 E493 E494 E495
-E570 E572 E585 E631 E635 E640 E920
-
-Notable flags:
-E471 — mono and diglycerides — common in bread, margarine
-E631 — disodium inosinate — often from meat or fish
-E635 — disodium ribonucleotides — often from fish
-E920 — L-cysteine — often from feathers or hair
-E270 — lactic acid — usually plant but can be animal
-E322 — lecithin — usually soy but can be egg
-
-TIER 3 — ALL LEVELS:
-E441 — gelatin-based: not permitted
-E904 — shellac from lac insects: not permitted
-Gelatin — any animal source: not permitted
-Rennet — must be microbial or vegetable to be safe
-Isinglass — fish-derived: not permitted
-Natural flavors: Strict / Moderate flag as uncertain, Flexible permitted
-Vitamin D3 — usually from lanolin: Strict / Moderate uncertain, Flexible permitted
-Vitamin D2 — plant-derived: permitted all levels
-
-GENERALLY ACCEPTABLE (subject to the level thresholds above):
-Dairy — paneer, ghee, milk, yogurt, butter, cream (all levels)
-All grains and pulses (sprouted pulses only from Moderate and looser)
-All above-ground vegetables except multi-seeded
-Dried spices — turmeric powder, ginger powder (all levels)
-Plant-sourced E-numbers from verified sources
-
-RESTAURANTS:
-Strict: flag as uncertain by default, list what to ask (roots, onion/garlic/potato)
-Moderate: flag onion/garlic, potato, mushroom, honey, and fresh ginger/turmeric risks (other root veg & dairy are fine here)
-Flexible: safe at vegetarian restaurants, light note only
-Ask about: shared fryers, onion/garlic in sauces, potato in fillings, rennet in cheese
-
-PARYUSHANA OVERRIDE — applies when user mentions Paryushana:
-Applies on top of all standard rules.
-Green vegetables: many families avoid entirely
-Root vegetables: no exceptions at any strictness level
-Fermented foods: not permitted — includes idli, dosa, dhokla, vinegar, pickles
-Multi-seeded vegetables: not permitted — brinjal, figs, jackfruit, gourds
-Any borderline case: flag as uncertain
-Always append: "Paryushana rules vary by family — confirm with your community elders"
-`;
-
 export const RULES_BAPS = `
 BAPS SWAMINARAYAN DIETARY RULES
 Source: Shikshapatri Verses 31, 60, 186
@@ -335,16 +259,20 @@ Ask about: onion or garlic in any form including powder
 // full dietary rule system the way RULES_JAIN/RULES_BAPS do.
 export const RULES_GENERAL = `
 DIETARY FRAMEWORK
-This user has NOT set a fixed religious dietary framework — not Jain, not
-BAPS/Swaminarayan. Their profile (if any) is a base diet (vegetarian, vegan,
-eggetarian, non-vegetarian) and/or a lifestyle flag (halal, no onion-garlic,
-allergies) shown in their profile line below — never assume Jain rules apply.
-Root vegetables, onion/garlic, mushrooms, fermented foods, and yeast are NOT
-restricted for this user unless their profile line says so.
+This block is shared across every user who isn't on BAPS's own rule table
+below — that includes disclosure-mode users, confirmed base diets
+(vegetarian, vegan, eggetarian, non-vegetarian), lifestyle flags (halal, no
+onion-garlic, allergies), AND Jain (Jain no longer has a level/strictness
+concept — a Jain user's actual restrictions are computed per-user and, if
+present, appended below as a JAIN RESTRICTIONS block; treat that block as
+authoritative over any general Jain knowledge you have). For everyone else,
+never assume Jain rules apply — root vegetables, onion/garlic, mushrooms,
+fermented foods, and yeast are NOT restricted unless their profile or a
+JAIN RESTRICTIONS block below says so.
 
-There is no "strictness level" concept for this user — never use the words
-"strict/moderate/flexible", never emit the MULTILEVEL marker, and never ask
-what level they follow. Those are Jain-only mechanics.
+There is no "strictness level" concept for ANY user anymore — never use the
+words "strict/moderate/flexible", never emit the MULTILEVEL marker, and
+never ask what level they follow.
 
 For label scans: identify every ingredient plainly and accurately — that is
 your whole job here. A separate system computes the final safety verdict

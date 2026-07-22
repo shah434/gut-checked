@@ -154,9 +154,13 @@ describe('watchlist — content spot checks', () => {
     expect(TAGS.gelatin.category.sort()).toEqual(['halal', 'vegan', 'vegetarian']);
   });
 
-  it('Jain variance points match BUSINESS_PLAN §4.5 exactly', () => {
+  it('Jain variance points cover the root_veg split (Jain migration Phase 1) plus BUSINESS_PLAN §4.5\'s originals', () => {
+    // root_veg no longer exists as a single tag — split into potato/
+    // other_root_veg (different Jain strictness thresholds, see
+    // watchlist.js's CATEGORIES.jain comment); sprouted_pulses joins them
+    // at the same threshold tier as the pre-existing brinjal_figs/yeast.
     expect(CATEGORIES.jain.variancePoints.sort()).toEqual(
-      ['brinjal_figs', 'honey', 'root_veg', 'yeast_fermented'].sort()
+      ['brinjal_figs', 'honey', 'other_root_veg', 'potato', 'sprouted_pulses', 'yeast_fermented'].sort()
     );
   });
 });
@@ -204,5 +208,58 @@ describe('watchlist — category hierarchy (extends)', () => {
   it('a category with no extends has an identical direct and inherited trigger set', () => {
     expect(allTriggersForCategory('peanut').sort()).toEqual(triggersForCategory('peanut').sort());
     expect(allTriggersForCategory('halal').sort()).toEqual(triggersForCategory('halal').sort());
+  });
+});
+
+describe('watchlist — Jain root_veg split (migration Phase 1)', () => {
+  it('potato and other_root_veg are separate tags — no more single root_veg', () => {
+    expect(TAGS.potato).toBeDefined();
+    expect(TAGS.other_root_veg).toBeDefined();
+    expect(TAGS.root_veg).toBeUndefined();
+  });
+
+  it('sprouted_pulses exists as a tag (previously had zero representation)', () => {
+    expect(TAGS.sprouted_pulses).toBeDefined();
+    expect(TAGS.sprouted_pulses.category).toContain('jain');
+  });
+
+  it('"Potato" and "Aloo" resolve to the potato tag', () => {
+    expect(findTagByAlias('Potato').id).toBe('potato');
+    expect(findTagByAlias('Aloo').id).toBe('potato');
+  });
+
+  it('a compound name containing bare "potato" resolves to potato', () => {
+    expect(findTagByAlias('Potato Starch').id).toBe('potato');
+    expect(findTagByAlias('Dehydrated Potato Flakes').id).toBe('potato');
+  });
+
+  it('"sweet potato" resolves to other_root_veg, NOT potato — the exact ambiguity this split introduced', () => {
+    expect(findTagByAlias('Sweet Potato').id).toBe('other_root_veg');
+    expect(findTagByAlias('Sweet Potato Starch').id).toBe('other_root_veg');
+  });
+
+  it('other_root_veg aliases resolve correctly (carrot, beetroot, ginger, etc.)', () => {
+    expect(findTagByAlias('Carrot').id).toBe('other_root_veg');
+    expect(findTagByAlias('Beetroot Powder').id).toBe('other_root_veg');
+    expect(findTagByAlias('Ginger Root').id).toBe('other_root_veg');
+    expect(findTagByAlias('Sunth').id).toBe('other_root_veg');
+    expect(findTagByAlias('Arbi').id).toBe('other_root_veg');
+  });
+
+  it('sprouted_pulses aliases resolve correctly', () => {
+    expect(findTagByAlias('Sprouted Moong').id).toBe('sprouted_pulses');
+    expect(findTagByAlias('Sprouted Lentils').id).toBe('sprouted_pulses');
+  });
+
+  it('onion/garlic are unaffected by the split (still nong-only, still inherited by jain)', () => {
+    expect(allTriggersForCategory('jain')).toContain('onion');
+    expect(allTriggersForCategory('jain')).toContain('garlic');
+  });
+
+  it('allTriggersForCategory(jain) includes both split tags plus sprouted_pulses', () => {
+    const jainTriggers = allTriggersForCategory('jain');
+    expect(jainTriggers).toContain('potato');
+    expect(jainTriggers).toContain('other_root_veg');
+    expect(jainTriggers).toContain('sprouted_pulses');
   });
 });

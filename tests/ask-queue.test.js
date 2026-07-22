@@ -1,7 +1,7 @@
 // ============================================
-// ask-queue.test.js — pure-logic tests for the ask-queue governor (F3, P1-31).
-// mayAsk/recordAskSent are thin KV wrappers (same convention as
-// verdict-cache.js's get/set) — exercised live, not unit tested here.
+// ask-queue.test.js — pure-logic tests for the shared ask priority ordering
+// (F3, P1-31). The session-budget mechanism this module briefly also held
+// was reverted — see ask-queue.js's header for why.
 // ============================================
 import { describe, it, expect } from 'vitest';
 import { PRIORITY, highestPriority } from '../src/ask-queue.js';

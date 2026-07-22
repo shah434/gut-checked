@@ -9,16 +9,20 @@
 // ============================================
 
 import { readPending, serializePending } from './pending.js';
-import { sendMessage, sendButtons, sendList, sendImage } from './whatsapp.js';
+import { sendMessage, sendButtons, sendList } from './whatsapp.js';
 import { clearReminders, activeReminders, cancelSummary, listRemindersText } from './reminders.js';
 import { getCapabilitiesMenu, getWelcomeMessage, getStrictnessDetails } from './onboarding.js';
 import { updateUser, deleteUser } from './database.js';
 import { evaluateVerdict, explainIngredients } from './verdict-eval.js';
 import { renderWhyExplanation } from './verdict.js';
 
-const VIN_FAMILY_URL = 'https://raw.githubusercontent.com/shah434/whatsapp-religious-friend/ad4ff7ebb697e22a7ba7abac1e0c94e4c7af3987/vin%20family.png';
-const VIN_GOODBYE_URL = 'https://raw.githubusercontent.com/shah434/whatsapp-religious-friend/ad4ff7ebb697e22a7ba7abac1e0c94e4c7af3987/vin%20goodbye.png';
-const VIN_STAY_URL = 'https://raw.githubusercontent.com/shah434/whatsapp-religious-friend/403944f9447d7975e07322f8cdaca25030dc50b0/vin%20stay.png';
+// The vin family/goodbye/stay images used to accompany this flow lived in a
+// now-gone repo — raw.githubusercontent.com can't serve a private repo's
+// files either, so a same-repo link doesn't work without a public host.
+// Text-only until a real public image host is set up (flagged as a
+// follow-up) — the images were silently failing to deliver in prod (the
+// send call succeeds on our side; WhatsApp's own fetch of the dead URL
+// fails invisibly), so no user could complete account deletion.
 
 export function isBareGreeting(text) {
   const t = (text || '').trim();
@@ -52,8 +56,7 @@ export async function armDeleteConfirmation(phone, env) {
       { id: 'YES', title: 'Yes, delete me' },
       { id: 'cancel', title: 'Cancel' },
     ],
-    env,
-    VIN_FAMILY_URL
+    env
   );
 }
 
@@ -74,9 +77,9 @@ export async function handleCommand(phone, text, messageType, user, env, track) 
     await updateUser(phone, { pending_action: null }, env);
     if (messageType === 'text' && text.trim().toUpperCase() === 'YES') {
       await deleteUser(phone, env);
-      await sendImage(phone, VIN_GOODBYE_URL, "You've been removed from the family. Take care. 🙏🏾", env);
+      await sendMessage(phone, "You've been removed from the family. Take care. 🙏🏾", env);
     } else {
-      await sendImage(phone, VIN_STAY_URL, "Deletion cancelled — you're still family. 🙏🏾", env);
+      await sendMessage(phone, "Deletion cancelled — you're still family. 🙏🏾", env);
     }
     return true;
   }

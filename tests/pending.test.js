@@ -89,6 +89,14 @@ describe('pending — round trip', () => {
     expect(back.choices).toEqual(['Gluten-free', 'None — just those ingredients']);
   });
 
+  it('variance_pick round-trips WITH tag (Jain migration Phase 2/4)', () => {
+    const stored = serializePending({ need: 'variance_pick', intent: intent('food'), tag: 'potato' });
+    expect(stored).not.toBeNull();
+    const back = readPending(stored);
+    expect(back.need).toBe('variance_pick');
+    expect(back.tag).toBe('potato');
+  });
+
   it('preserves intent params through the round trip', () => {
     const stored = serializePending({
       need: 'city',
@@ -132,6 +140,14 @@ describe('pending — serialize refuses bad input', () => {
 
   it('category_pick with empty choices array → null', () => {
     expect(serializePending({ need: 'category_pick', intent: intent('food'), categoryId: 'vegan', choices: [] })).toBeNull();
+  });
+
+  it('variance_pick without a tag → null', () => {
+    expect(serializePending({ need: 'variance_pick', intent: intent('food') })).toBeNull();
+  });
+
+  it('variance_pick with a non-string tag → null', () => {
+    expect(serializePending({ need: 'variance_pick', intent: intent('food'), tag: 123 })).toBeNull();
   });
 });
 

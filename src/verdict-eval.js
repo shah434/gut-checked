@@ -167,6 +167,7 @@ function evaluateWithProfile(taggedIngredients, profile) {
       mode: 'verdict', verdict: 'not_safe', profileLabel: profile.profileLabel,
       deciding: {
         name: hardHit.ing.name,
+        tag: hardHit.ing.tag,
         detail: tagDetail(hardHit.ing.tag),
         violates: hardHit.restriction.label,
       },

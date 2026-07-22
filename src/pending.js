@@ -34,12 +34,12 @@ const ALLOWED_JOURNEYS = new Set([
 ]);
 
 // The fields a journey can be waiting on.
-const ALLOWED_NEEDS = new Set(['city', 'strictness', 'city_pick', 'fast_pick', 'tithi_followup', 'tithi_food_followup', 'food_followup', 'upvas_pick', 'delete_confirm', 'reminder_confirm', 'diet_pick', 'category_pick']);
+const ALLOWED_NEEDS = new Set(['city', 'strictness', 'city_pick', 'fast_pick', 'tithi_followup', 'tithi_food_followup', 'food_followup', 'upvas_pick', 'delete_confirm', 'reminder_confirm', 'diet_pick', 'category_pick', 'variance_pick']);
 // ── Serialize ───────────────────────────────────────────────────────────────
 // Build the JSON string to store in users.pending_action.
 // Returns null if the input is structurally invalid — callers should treat a
 // null return as "don't set a pending record" rather than storing garbage.
-export function serializePending({ need, intent, choices, reminder, categoryId }) {
+export function serializePending({ need, intent, choices, reminder, categoryId, tag }) {
   if (!ALLOWED_NEEDS.has(need)) {
     console.log(`[pending] refuse_serialize bad_need=${need}`);
     return null;
@@ -62,6 +62,10 @@ export function serializePending({ need, intent, choices, reminder, categoryId }
     console.log(`[pending] refuse_serialize category_pick_invalid`);
     return null;
   }
+  if (need === 'variance_pick' && (typeof tag !== 'string' || !tag)) {
+    console.log(`[pending] refuse_serialize variance_pick_without_tag`);
+    return null;
+  }
 
   const record = { need, intent, created_at: Date.now() };
   if (need === 'city_pick') record.choices = choices;
@@ -70,6 +74,7 @@ export function serializePending({ need, intent, choices, reminder, categoryId }
     record.categoryId = categoryId;
     record.choices = choices;
   }
+  if (need === 'variance_pick') record.tag = tag;
 
   try {
     return JSON.stringify(record);
@@ -122,6 +127,10 @@ export function readPending(storedValue) {
     console.log(`[pending] event=corrupt reason=category_pick_invalid`);
     return null;
   }
+  if (parsed.need === 'variance_pick' && (typeof parsed.tag !== 'string' || !parsed.tag)) {
+    console.log(`[pending] event=corrupt reason=variance_pick_without_tag`);
+    return null;
+  }
 
   const clean = { need: parsed.need, intent: parsed.intent };
   if (parsed.need === 'city_pick') clean.choices = parsed.choices;
@@ -130,6 +139,7 @@ export function readPending(storedValue) {
     clean.categoryId = parsed.categoryId;
     clean.choices = parsed.choices;
   }
+  if (parsed.need === 'variance_pick') clean.tag = parsed.tag;
 
   // Expire stale records so ghost pending can't intercept unrelated messages.
   const TTL_MS = {
@@ -142,6 +152,7 @@ export function readPending(storedValue) {
     reminder_confirm:    30 * 60 * 1000,         // 30 min — a "yes" must be prompt
     diet_pick:           24 * 60 * 60 * 1000,     // 24h — matches the WhatsApp session window
     category_pick:       24 * 60 * 60 * 1000,     // 24h — same convention as diet_pick
+    variance_pick:       24 * 60 * 60 * 1000,     // 24h — same convention as diet_pick/category_pick
     strictness:          7 * 24 * 60 * 60 * 1000, // 7 days
     city:                7 * 24 * 60 * 60 * 1000,
     city_pick:           7 * 24 * 60 * 60 * 1000,

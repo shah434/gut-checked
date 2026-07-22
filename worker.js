@@ -619,6 +619,34 @@ export default {
           }
         }
 
+        // -- Variance-point ask reply (P1-46, Jain migration Phase 2/4) --------
+        // Fixed buttons ('avoid'/'fine'), no choices array to resolve against —
+        // simpler than category_pick since there's only ever the one tag this
+        // pending record was armed for.
+        if (pending?.need === 'variance_pick') {
+          const norm = trimmed.toLowerCase();
+          if (norm === 'avoid' || norm === 'fine') {
+            const tag = pending.tag;
+            user.pending_action = null;
+            if (norm === 'avoid') {
+              const declined = Array.isArray(user.declined_asks) ? user.declined_asks : [];
+              await updateUser(phone, {
+                pending_action: null,
+                declined_asks: [...new Set([...declined, tag])],
+              }, env);
+              await sendMessage(phone, `Got it — I'll flag that for you 🙏🏾`, env);
+            } else {
+              const existing = Array.isArray(user.ingredient_overrides) ? user.ingredient_overrides : [];
+              await updateUser(phone, {
+                pending_action: null,
+                ingredient_overrides: [...existing.filter((o) => o?.tag !== tag), { tag, action: 'allow' }],
+              }, env);
+              await sendMessage(phone, `Got it — I won't flag that for you anymore. If that ever changes, just tell me 🙏🏾`, env);
+            }
+            return new Response('OK', { status: 200 });
+          }
+        }
+
         // -- Food followup: Claude ended with a question or numbered menu --------
         // Clear pending and fall through — Claude sees its own question/menu in
         // history and responds naturally. Track that we cleared it so the

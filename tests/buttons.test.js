@@ -131,10 +131,8 @@ describe('getCapabilitiesMenu — shape + every row id still routes to its journ
   // clean phrase the app receives — it MUST classify to the intended journey
   // so the current routing logic handles it unchanged. Edit an id and this fails.
   const expectedJourney = {
-    'is today tithi': 'tithi',
     'What time is sunrise': 'sunset',
     'What time is sunset': 'sunset',
-    'Can you give me pachkhan?': 'pachkhan',
     'What veg friendly restaurants are close by?': 'restaurant',
   };
 

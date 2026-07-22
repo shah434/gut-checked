@@ -4,21 +4,18 @@
 
 import { LEVELS, LABELS, ORDINAL } from './profiles.js';
 
-// Default community for new users. Change when BAPS launches.
-export const DEFAULT_DIET = 'jain';
-
 // One clear first action (the label scan is the "magic moment"), then a short
 // "you can also" list. Resist growing this back into a six-bullet menu — a new
 // user should know exactly what to do first.
 export function getWelcomeMessage() {
-  return `Hello 🙏🏾 I'm Samta — your daily Jain helper. You can chat with me like a friend.
+  return `Hello 🙏🏾 I'm Samta — I check ingredient labels so you can eat with confidence. You can chat with me like a friend.
 
 📸 *Try this:* send a photo of any packaged food label, and I'll check every ingredient for you.
 
 You can also ask:
 • What time is sunset in my city?
-• Is today a tithi?
 • Find veg restaurants near me
+• Swap onion, garlic, gelatin & more
 
 Just type in your own words!`;
 }
@@ -37,22 +34,24 @@ Just type in your own words!`;
 // sent message; only the id reaches routing. getWelcomeMessage() is the
 // plain-text fallback if the interactive send fails.
 export function getCapabilitiesMenu() {
-  const body = `Hello 🙏🏾 I'm Samta — your daily Jain helper. You can chat with me like a friend.
+  const body = `Hello 🙏🏾 I'm Samta — I check ingredient labels so you can eat with confidence. You can chat with me like a friend.
 
 📸 Try this: send a photo of any food label and I'll check every ingredient.
 
 You can also ask me to:
 • Swap ingredients — onion, garlic, gelatin & more
 • Check medicines — if they are vegetarian
-• Check tithi, sunset & pachkhan times
+• Find veg-friendly restaurants nearby
 
 Just type what you need or tap below 👇`;
   const buttonLabel = 'See what else to ask';
+  // Tithi/pachkhan are Jain-specific (community-gated elsewhere) — dropped
+  // from this DEFAULT menu since every new user starts in general disclosure
+  // mode now (see worker.js's new-user creation), not the Jain path; a Jain
+  // user can still ask for either directly and gets the same answer as before.
   const rows = [
-    { id: 'is today tithi',                              title: '📅 Tithi',              description: 'Is today tithi?' },
     { id: 'What time is sunrise',                        title: '🌅 Sunrise',            description: 'What time is sunrise today?' },
     { id: 'What time is sunset',                         title: '🌇 Sunset',             description: 'What time is sunset today?' },
-    { id: 'Can you give me pachkhan?',                   title: '🕐 Pachkhan',           description: 'Can you give me pachkhan?' },
     { id: 'What veg friendly restaurants are close by?', title: '🍴 Restaurants nearby', description: 'What veg-friendly restaurants are close by?' },
   ];
   return { body, buttonLabel, rows };

@@ -1,0 +1,74 @@
+// ============================================
+// build-system-prompt.test.js — regression tests for the three-way community
+// rules selection. A confirmed-Vegan (or any non-Jain/BAPS) user's Claude
+// call must NEVER receive Jain-strictness framing — found via a P1-39
+// staging test where buildSystemPrompt defaulted every non-BAPS user to
+// RULES_JAIN, confusing Claude into skipping the INGREDIENTS_JSON
+// instruction for a confirmed-Vegan user's label scan.
+// ============================================
+import { describe, it, expect } from 'vitest';
+import { buildSystemPrompt } from '../src/utils.js';
+
+// buildSystemPrompt returns [staticBlock, dynamicBlock]; helpers to read both.
+const staticText = (blocks) => blocks[0].text;
+const dynamicText = (blocks) => blocks[1].text;
+
+describe('buildSystemPrompt — community rules selection', () => {
+  it('a Jain user gets RULES_JAIN (strictness levels present)', () => {
+    const blocks = buildSystemPrompt({ community: 'jain', strictness: 'moderate' }, '', null);
+    expect(staticText(blocks)).toContain('JAIN DIETARY RESTRICTIONS');
+  });
+
+  it('a BAPS user gets RULES_BAPS, never RULES_JAIN content', () => {
+    const blocks = buildSystemPrompt({ community: 'baps' }, '', null);
+    expect(staticText(blocks)).toContain('BAPS SWAMINARAYAN DIETARY RULES');
+    expect(staticText(blocks)).not.toContain('JAIN DIETARY RESTRICTIONS');
+  });
+
+  it('a user with NO community (disclosure mode / confirmed Vegan etc.) gets RULES_GENERAL, not the Jain/BAPS rule tables', () => {
+    const blocks = buildSystemPrompt({ base_diet: 'vegan', confirmed_profiles: ['vegan'] }, '', null);
+    const text = staticText(blocks);
+    expect(text).toContain('DIETARY FRAMEWORK');
+    expect(text).not.toContain('JAIN DIETARY RESTRICTIONS');
+    expect(text).not.toContain('BAPS SWAMINARAYAN DIETARY RULES');
+    // RULES_GENERAL itself explicitly denies the strictness-level concept.
+    expect(text).toContain('There is no "strictness level" concept for this user');
+  });
+});
+
+describe('buildSystemPrompt — dynamic profile line', () => {
+  it('does NOT default an unset community to "jain" (the exact bug)', () => {
+    const blocks = buildSystemPrompt({ base_diet: 'vegan' }, '', null);
+    expect(dynamicText(blocks)).toContain('Community: general');
+    expect(dynamicText(blocks)).not.toContain('Community: jain');
+  });
+
+  it('shows the real dietary profile label for a confirmed non-Jain user (Vegan expands to its full watchlist label)', () => {
+    const blocks = buildSystemPrompt({ confirmed_profiles: ['vegan'], base_diet: 'vegan' }, '', null);
+    expect(dynamicText(blocks)).toContain('Dietary profile: Vegetarian, Eggless, Vegan');
+  });
+
+  it('a Jain user still shows their strictness label as before', () => {
+    const blocks = buildSystemPrompt({ community: 'jain', strictness: 'strict' }, '', null);
+    expect(dynamicText(blocks)).toContain('Community: jain');
+    expect(dynamicText(blocks)).toContain('Strictness: Strict');
+  });
+});
+
+describe('buildSystemPrompt — strictnessReminder / MULTILEVEL is Jain-only', () => {
+  it('an unset-strictness Jain user gets the MULTILEVEL reminder (unchanged behavior)', () => {
+    const blocks = buildSystemPrompt({ community: 'jain', strictness: null }, '', null);
+    expect(dynamicText(blocks)).toContain('MULTILEVEL:true');
+  });
+
+  it('a non-Jain user (no strictness concept at all) NEVER gets the MULTILEVEL reminder, even with no profile', () => {
+    const blocks = buildSystemPrompt({}, '', null);
+    expect(dynamicText(blocks)).not.toContain('MULTILEVEL');
+    expect(dynamicText(blocks)).toContain('Strictness: not applicable');
+  });
+
+  it('a BAPS user never gets the MULTILEVEL reminder', () => {
+    const blocks = buildSystemPrompt({ community: 'baps', strictness: null }, '', null);
+    expect(dynamicText(blocks)).not.toContain('MULTILEVEL');
+  });
+});

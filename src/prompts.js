@@ -321,6 +321,42 @@ Ask about: onion or garlic in any form including powder
 
 `;
 
+// The pivot's third community bucket — users with NO religious overlay
+// (disclosure mode, or a confirmed base_diet like Vegan/Vegetarian/Halal/
+// No-onion-garlic that isn't Jain or BAPS/Swaminarayan). Bug found P1-39
+// staging test: buildSystemPrompt previously defaulted every non-BAPS user
+// to RULES_JAIN, so a confirmed-Vegan user's Claude call still reasoned in
+// Jain strictness levels — confusing enough that it sometimes skipped the
+// INGREDIENTS_JSON instruction entirely.
+//
+// For label scans, the new verdict engine computes the actual decision from
+// the structured tags (P1-20) — Claude's job here is accurate extraction,
+// NOT a safety verdict, so this block deliberately does not try to teach a
+// full dietary rule system the way RULES_JAIN/RULES_BAPS do.
+export const RULES_GENERAL = `
+DIETARY FRAMEWORK
+This user has NOT set a fixed religious dietary framework — not Jain, not
+BAPS/Swaminarayan. Their profile (if any) is a base diet (vegetarian, vegan,
+eggetarian, non-vegetarian) and/or a lifestyle flag (halal, no onion-garlic,
+allergies) shown in their profile line below — never assume Jain rules apply.
+Root vegetables, onion/garlic, mushrooms, fermented foods, and yeast are NOT
+restricted for this user unless their profile line says so.
+
+There is no "strictness level" concept for this user — never use the words
+"strict/moderate/flexible", never emit the MULTILEVEL marker, and never ask
+what level they follow. Those are Jain-only mechanics.
+
+For label scans: identify every ingredient plainly and accurately — that is
+your whole job here. A separate system computes the final safety verdict
+from your structured ingredient list (see the INGREDIENTS_JSON instruction
+appended to this message); do not also render your own SAFE/NOT SAFE verdict
+for a label scan.
+
+For general food questions with no label (text only): answer directly using
+common dietary knowledge — is it vegetarian, vegan, halal, gluten-free, etc.,
+as relevant to what was actually asked and to their profile line below.
+`;
+
 export const USE_CASE_GENERAL = `
 USE CASE: GENERAL DIETARY QUESTION
 Verdict line first. Then 1-2 short follow-up lines maximum.

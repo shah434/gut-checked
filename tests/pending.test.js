@@ -35,6 +35,14 @@ describe('pending — round trip', () => {
     expect(back.intent.journey).toBe('food');
   });
 
+  it('diet_pick need round-trips (P1-39)', () => {
+    const stored = serializePending({ need: 'diet_pick', intent: intent('food') });
+    expect(stored).not.toBeNull();
+    const back = readPending(stored);
+    expect(back.need).toBe('diet_pick');
+    expect(back.intent.journey).toBe('food');
+  });
+
   it('city_pick round-trips WITH choices', () => {
     const choices = [
       { name: 'London', admin1: 'England', country: 'United Kingdom' },

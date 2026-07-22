@@ -3,7 +3,7 @@
 // (fetch is stubbed — no network).
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { extractInteractiveText } from '../src/utils.js';
-import { getStrictnessButtons, getDietNudgeListPicker, getCapabilitiesMenu } from '../src/onboarding.js';
+import { getStrictnessButtons, getDietNudgeListPicker, getCapabilitiesMenu, DIET_PICKLIST, DIET_PICK_MAP } from '../src/onboarding.js';
 import { sendButtons, sendReaction } from '../src/whatsapp.js';
 import { classify } from '../src/classify.js';
 
@@ -67,6 +67,45 @@ describe('getDietNudgeListPicker — ids match the typed tokens, descriptions fi
       expect(body).toContain('Specify your diet');
     });
   }
+});
+
+describe('DIET_PICKLIST — shape + every non-skip id maps to a real pick (P1-39)', () => {
+  it('fits WhatsApp list limits (<=10 rows, title <=24, button <=20, body <=1024)', () => {
+    expect(DIET_PICKLIST.rows.length).toBeLessThanOrEqual(10);
+    expect(DIET_PICKLIST.buttonLabel.length).toBeLessThanOrEqual(20);
+    expect(DIET_PICKLIST.body.length).toBeLessThanOrEqual(1024);
+    for (const r of DIET_PICKLIST.rows) {
+      expect(r.title.length).toBeLessThanOrEqual(24);
+      expect(r.id.length).toBeGreaterThan(0);
+    }
+    expect(DIET_PICKLIST.fallbackText).toContain(DIET_PICKLIST.body);
+  });
+
+  it('has exactly 9 rows: 8 real picks + Skip for now', () => {
+    expect(DIET_PICKLIST.rows).toHaveLength(9);
+    expect(DIET_PICKLIST.rows.map((r) => r.id)).toEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9']);
+    expect(DIET_PICKLIST.rows[8].title).toBe('Skip for now');
+  });
+
+  it('every row id 1-8 has a DIET_PICK_MAP entry with a base_diet and a label', () => {
+    for (let i = 1; i <= 8; i++) {
+      const pick = DIET_PICK_MAP[i];
+      expect(pick, `no DIET_PICK_MAP entry for id ${i}`).toBeDefined();
+      expect(pick.base_diet).toBeTruthy();
+      expect(pick.label).toBeTruthy();
+      // the map's label must match the row's title exactly (id 9/Skip has no map entry)
+      expect(pick.label).toBe(DIET_PICKLIST.rows[i - 1].title);
+    }
+  });
+
+  it('religious-overlay picks (Jain, No onion-garlic, Halal, Swaminarayan) set religious_overlay', () => {
+    expect(DIET_PICK_MAP[4].religious_overlay).toBe('jain');
+    expect(DIET_PICK_MAP[5].religious_overlay).toBe('nong');
+    expect(DIET_PICK_MAP[6].religious_overlay).toBe('halal');
+    expect(DIET_PICK_MAP[7].religious_overlay).toBe('swaminarayan');
+    // base-diet-only picks must NOT set an overlay
+    for (const id of [1, 2, 3, 8]) expect(DIET_PICK_MAP[id].religious_overlay).toBeUndefined();
+  });
 });
 
 describe('getCapabilitiesMenu — shape + every row id still routes to its journey', () => {

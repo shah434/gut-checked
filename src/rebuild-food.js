@@ -8,7 +8,7 @@ import { updateUser } from './database.js';
 import { buildSystemPrompt, buildHistoryMessages, buildHistoryUpdate, stripTags, stripLevelMenu, stripLeadingFalseVerdict, verdictFooter } from './utils.js';
 import { searchProductIngredients } from './search.js';
 import { serializePending } from './pending.js';
-import { getDietNudgeListPicker } from './onboarding.js';
+import { getDietNudgeListPicker, DIET_PICKLIST } from './onboarding.js';
 import { labelFor, ORDINAL, LEVELS, shouldAskStrictness, gatedViolationInLine, effectiveRestrictions } from './profiles.js';
 import { INGREDIENTS_JSON_INSTRUCTION, PREPARED_FOOD_INSTRUCTION } from './prompts.js';
 import { parseIngredientsJson, retagAgainstWatchlist } from './ingredient-tagging.js';
@@ -364,6 +364,22 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // is footer-free here on purpose — history never sees the forward line.
     const historyQuestion = `[sent a photo${productName ? ` of ${productName}` : ' of a food label'}]`;
     ctx.waitUntil(updateUser(phone, buildHistoryUpdate(user, historyQuestion, verdictMsg), env));
+
+    // -- Post-first-scan diet ask (P1-39, F4) ------------------------------
+    // The primary profiling path: right after the FIRST disclosure-mode
+    // verdict (never before value, per §4.5), spend the one ask on the diet
+    // picklist. Fires once per user, ever — diet_ask_sent_at is the
+    // persistent one-time marker (independent of whether they answer or
+    // skip). A SEPARATE message, appended after the verdict, never instead
+    // of it (P1-28). Only for disclosure-mode users — a confirmed profile
+    // (incl. legacy Jain) never sees this.
+    if (evald.mode === 'disclosure' && !user.diet_ask_sent_at) {
+      const rec = serializePending({ need: 'diet_pick', intent });
+      if (rec) {
+        await updateUser(phone, { pending_action: rec, diet_ask_sent_at: new Date().toISOString() }, env);
+        await sendList(phone, DIET_PICKLIST.body, DIET_PICKLIST.buttonLabel, DIET_PICKLIST.rows, env, DIET_PICKLIST.fallbackText);
+      }
+    }
     return true;
   }
 

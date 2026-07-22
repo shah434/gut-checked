@@ -150,3 +150,41 @@ export function getDietNudgeListPicker(community) {
   return { body, buttonLabel, rows };
 }
 
+// Post-first-scan diet ask (P1-39, F4) — the primary profiling path for the
+// pivot's new (non-Jain) audience. Fires once per user, ever, right after
+// their first successful disclosure-mode verdict. Row ids are the typed
+// tokens the reply handler matches on (same convention as FAST_MENU_LIST).
+export const DIET_PICKLIST = {
+  body: "Want me to check everything against your diet automatically? What do you follow?",
+  buttonLabel: 'Choose your diet',
+  rows: [
+    { id: '1', title: 'Vegetarian' },
+    { id: '2', title: 'Eggetarian' },
+    { id: '3', title: 'Vegan' },
+    { id: '4', title: 'Jain' },
+    { id: '5', title: 'No onion-garlic' },
+    { id: '6', title: 'Halal' },
+    { id: '7', title: 'Swaminarayan' },
+    { id: '8', title: 'Non-vegetarian' },
+    { id: '9', title: 'Skip for now' },
+  ],
+  fallbackText:
+    "Want me to check everything against your diet automatically? What do you follow?\n\n"
+    + '1 — Vegetarian\n2 — Eggetarian\n3 — Vegan\n4 — Jain\n5 — No onion-garlic\n'
+    + '6 — Halal\n7 — Swaminarayan\n8 — Non-vegetarian\n9 — Skip for now',
+};
+
+// id -> { base_diet?, religious_overlay?, label } for the reply handler.
+// Every pick is a template, not a cage — the confirmation always teaches
+// customization in the same breath (BUSINESS_PLAN §4.5).
+export const DIET_PICK_MAP = {
+  1: { base_diet: 'vegetarian', label: 'Vegetarian' },
+  2: { base_diet: 'eggetarian', label: 'Eggetarian' },
+  3: { base_diet: 'vegan', label: 'Vegan' },
+  4: { base_diet: 'vegetarian', religious_overlay: 'jain', label: 'Jain' },
+  5: { base_diet: 'vegetarian', religious_overlay: 'nong', label: 'No onion-garlic' },
+  6: { base_diet: 'vegetarian', religious_overlay: 'halal', label: 'Halal' },
+  7: { base_diet: 'vegetarian', religious_overlay: 'swaminarayan', label: 'Swaminarayan' },
+  8: { base_diet: 'non_vegetarian', label: 'Non-vegetarian' },
+};
+

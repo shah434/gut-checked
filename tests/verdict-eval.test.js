@@ -51,7 +51,7 @@ describe('evaluateVerdict — verdict mode', () => {
       profile('Vegan', [restriction('vegan', 'Vegan', veganTags)])
     );
     expect(out.verdict).toBe('not_safe');
-    expect(out.deciding).toEqual({ name: 'gelatin', detail: 'animal-derived', violates: 'Vegan' });
+    expect(out.deciding).toEqual({ name: 'gelatin', tag: 'gelatin', detail: 'animal-derived', violates: 'Vegan' });
   });
 
   it('milk violates a Vegan profile', () => {

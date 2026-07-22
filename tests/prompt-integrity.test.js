@@ -11,7 +11,6 @@
 import { describe, it, expect } from 'vitest';
 import {
   CORE_IDENTITY,
-  RULES_JAIN,
   RULES_BAPS,
   USE_CASE_FASTING,
   USE_CASE_CALENDAR,
@@ -38,64 +37,6 @@ describe('CORE_IDENTITY — always-banned food override', () => {
 
 });
 
-// ── RULES_JAIN ──────────────────────────────────────────────────────────────
-describe('RULES_JAIN — always-banned E-numbers', () => {
-  it('lists E120 as Tier 1 always not safe', () => {
-    expect(RULES_JAIN).toContain('E120');
-  });
-
-  it('lists E542 as Tier 1 always not safe', () => {
-    expect(RULES_JAIN).toContain('E542');
-  });
-
-  it('lists E441 (gelatin) as Tier 3 not permitted', () => {
-    expect(RULES_JAIN).toContain('E441');
-  });
-
-  it('lists E904 (shellac) as Tier 3 not permitted', () => {
-    expect(RULES_JAIN).toContain('E904');
-  });
-});
-
-describe('RULES_JAIN — onion and garlic strictness (3-level)', () => {
-  it('contains onion & garlic as an ingredient', () => {
-    expect(RULES_JAIN).toContain('Onion & garlic');
-  });
-
-  it('marks onion/garlic as permitted only at Flexible (not Moderate)', () => {
-    expect(RULES_JAIN).toMatch(/PERMITTED ONLY AT Flexible/i);
-    expect(RULES_JAIN).toMatch(/NOT PERMITTED at Moderate and Strict/i);
-  });
-});
-
-describe('RULES_JAIN — root vegetables (3-level)', () => {
-  it('lists potato as an ingredient', () => {
-    expect(RULES_JAIN.toLowerCase()).toContain('potato');
-  });
-
-  it('marks potato as permitted only at Flexible', () => {
-    // Potato is in the "PERMITTED ONLY AT Flexible" block
-    expect(RULES_JAIN).toMatch(/Potato.*Flexible/is);
-  });
-
-  it('marks other root veg as not permitted at Strict [1]', () => {
-    expect(RULES_JAIN).toMatch(/NOT PERMITTED at Strict \[1\]/i);
-  });
-
-  it('marks other root veg as permitted from Moderate [2]', () => {
-    expect(RULES_JAIN).toMatch(/PERMITTED FROM Moderate \[2\]/i);
-  });
-});
-
-describe('RULES_JAIN — Paryushana override', () => {
-  it('contains Paryushana override section', () => {
-    expect(RULES_JAIN).toContain('PARYUSHANA OVERRIDE');
-  });
-
-  it('defers Paryushana edge cases to community elders', () => {
-    expect(RULES_JAIN).toContain('confirm with your community elders');
-  });
-});
 
 // ── RULES_BAPS ──────────────────────────────────────────────────────────────
 describe('RULES_BAPS — key differences from Jain', () => {

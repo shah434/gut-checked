@@ -61,10 +61,10 @@ describe('findTriggeredCategory', () => {
     expect(findTriggeredCategory(user, { wheat: 5 }, profile)).toBeNull();
   });
 
-  it('a Jain (legacy overlay) user is never asked jain or nong again', () => {
+  it('a Jain user is never asked jain or nong again (nong is covered via the extends graph)', () => {
     const user = { religious_overlay: 'jain' };
     const profile = effectiveRestrictions(user);
-    expect(findTriggeredCategory(user, { root_veg: 5, onion: 5, garlic: 5 }, profile)).toBeNull();
+    expect(findTriggeredCategory(user, { potato: 5, onion: 5, garlic: 5 }, profile)).toBeNull();
   });
 
   it('a Jain user CAN still be asked about an allergy category (peanut)', () => {

@@ -109,6 +109,35 @@ describe('evaluateVerdict — verdict mode', () => {
     expect(out.verdict).toBe('uncertain');
   });
 
+  it('uncertain result exposes tag/category/source for the auto-lookup caller (item 2)', () => {
+    const out = evaluateVerdict(
+      [ing('E471', 'emulsifier_471_472')],
+      profile('Vegan', [restriction('vegan', 'Vegan', ['emulsifier_471_472'])])
+    );
+    expect(out.uncertain.tag).toBe('emulsifier_471_472');
+    expect(out.uncertain.category).toBe('vegan');
+    expect(out.uncertain.source).toBe('dictionary');
+  });
+
+  it('opts.resolvedSafe clears a possibly-animal tag from both hard and uncertain consideration (item 2)', () => {
+    const out = evaluateVerdict(
+      [ing('E471', 'emulsifier_471_472')],
+      profile('Vegan', [restriction('vegan', 'Vegan', ['emulsifier_471_472'])]),
+      { resolvedSafe: new Set(['emulsifier_471_472']) }
+    );
+    expect(out.verdict).toBe('safe');
+  });
+
+  it('opts.resolvedSafe on one tag does not suppress a separate hard hit (item 2 upgrade-only)', () => {
+    const out = evaluateVerdict(
+      [ing('E471', 'emulsifier_471_472'), ing('gelatin', 'gelatin')],
+      profile('Vegan', [restriction('vegan', 'Vegan', ['emulsifier_471_472', 'gelatin'])]),
+      { resolvedSafe: new Set(['emulsifier_471_472']) }
+    );
+    expect(out.verdict).toBe('not_safe');
+    expect(out.deciding.name).toBe('gelatin');
+  });
+
   it('a hard hit outranks an uncertain hit for the verdict', () => {
     const out = evaluateVerdict(
       [ing('E471', 'emulsifier_471_472'), ing('pork', 'pork')],

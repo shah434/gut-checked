@@ -18,6 +18,8 @@
 // means discard the OFF result, not trust it).
 // ============================================
 
+import { fetchWithTimeout } from './utils.js';
+
 // Standard UPC-A (12 digit) / EAN-13 (13 digit) check-digit algorithm.
 // Alternating odd/even position weights (3 and 1, from the RIGHT, excluding
 // the check digit itself) must sum to a multiple of 10. Rejects wrong-length
@@ -55,9 +57,26 @@ export function productNamesRoughlyMatch(a, b) {
 }
 
 const OFF_API = 'https://world.openfoodfacts.org/api/v2/product';
+const OFF_SEARCH_API = 'https://world.openfoodfacts.org/cgi/search.pl';
 const CACHE_TTL = 60 * 60 * 24 * 30; // 30 days — community cache; long enough to
 // amortize repeat scans of the same product, short enough that a product a
 // community member later corrects on OFF eventually refreshes here too.
+const NAME_CACHE_TTL = 60 * 60 * 24 * 7; // 7 days — name search is a noisier
+// match than an exact barcode, so a bad match self-corrects sooner.
+const OFF_UA = 'AskSamtaIngredientBot/1.0 (+https://www.isitjain.us)'; // OFF's
+// API usage policy asks for an identifying User-Agent on every request.
+
+// Reduces OFF's ingredients_analysis_tags array (e.g. ["en:vegan",
+// "en:vegetarian", "en:palm-oil-free"]) to a simple yes/no/maybe/unknown per
+// axis. Used to corroborate (never solely decide) an uncertain ❓ verdict —
+// item 2, uncertainty auto-lookup.
+function analysisStatus(tags) {
+  const t = tags || [];
+  const has = (s) => t.includes(s);
+  const vegan = has('en:vegan') ? 'yes' : has('en:non-vegan') ? 'no' : has('en:maybe-vegan') ? 'maybe' : 'unknown';
+  const vegetarian = has('en:vegetarian') ? 'yes' : has('en:non-vegetarian') ? 'no' : has('en:maybe-vegetarian') ? 'maybe' : 'unknown';
+  return { veganStatus: vegan, vegetarianStatus: vegetarian };
+}
 
 // Best-effort, same pattern as search.js's searchProductIngredients: any
 // failure (network, non-200, missing fields) returns null and logs, never
@@ -71,7 +90,10 @@ export async function lookupByUpc(upc, env) {
 
   try {
     console.log('[off] lookupByUpc: querying', upc);
-    const res = await fetch(`${OFF_API}/${upc}.json?fields=product_name,ingredients_text`);
+    const res = await fetch(
+      `${OFF_API}/${upc}.json?fields=product_name,ingredients_text,ingredients_analysis_tags`,
+      { headers: { 'User-Agent': OFF_UA } }
+    );
     if (!res.ok) {
       console.log('[off] http_error status=', res.status);
       return null;
@@ -83,7 +105,7 @@ export async function lookupByUpc(upc, env) {
       console.log('[off] miss upc=', upc, 'status=', data?.status);
       return null;
     }
-    const result = { productName, ingredientsText };
+    const result = { productName, ingredientsText, ...analysisStatus(data?.product?.ingredients_analysis_tags) };
     try {
       await env.KV.put(cacheKey, JSON.stringify(result), { expirationTtl: CACHE_TTL });
     } catch {}
@@ -92,4 +114,64 @@ export async function lookupByUpc(upc, env) {
     console.log('[off] lookupByUpc error:', err.message);
     return null;
   }
+}
+
+// Name-based fallback for item 2 (uncertainty auto-lookup) when there's no
+// barcode to key off — only used for products already flagged CODE-side as
+// having no other hard violation, so this never needs to identify a product
+// with barcode-level certainty; productNamesRoughlyMatch just needs to rule
+// out "the top search hit is a different product entirely". A short 2s
+// budget keeps a slow/unresponsive OFF search from delaying time-to-verdict.
+export async function lookupByName(productName, env) {
+  if (!productName) return null;
+  const cacheKey = `off:name:${productName.toLowerCase().trim()}`;
+  try {
+    const cached = await env.KV.get(cacheKey);
+    if (cached) return JSON.parse(cached);
+  } catch {}
+
+  try {
+    console.log('[off] lookupByName: searching', productName);
+    const query = encodeURIComponent(productName);
+    const res = await fetchWithTimeout(
+      `${OFF_SEARCH_API}?search_terms=${query}&json=1&page_size=5&fields=product_name,ingredients_analysis_tags`,
+      { headers: { 'User-Agent': OFF_UA } },
+      2000
+    );
+    if (!res.ok) {
+      console.log('[off] search_http_error status=', res.status);
+      return null;
+    }
+    const data = await res.json();
+    const products = data?.products || [];
+    const match = products.find((p) => productNamesRoughlyMatch(productName, p.product_name));
+    if (!match) {
+      console.log('[off] search_miss name=', productName, 'candidates=', products.length);
+      return null;
+    }
+    const result = { productName: match.product_name, ...analysisStatus(match.ingredients_analysis_tags) };
+    try {
+      await env.KV.put(cacheKey, JSON.stringify(result), { expirationTtl: NAME_CACHE_TTL });
+    } catch {}
+    return result;
+  } catch (err) {
+    console.log('[off] lookupByName error:', err.message);
+    return null;
+  }
+}
+
+// The single entry point rebuild-food.js calls for item 2. Upgrade-only by
+// design (see the auto-lookup scoping decision): returns 'safe' when OFF
+// corroborates the axis in question, otherwise null — NEVER a stronger
+// signal than that, so a noisy name match can only fail to help, not
+// introduce a false ❌ that wasn't already in our own tagging.
+export async function resolveUncertainVeganStatus({ productName, upc, category, env }) {
+  const axis = category === 'vegan' ? 'veganStatus' : 'vegetarianStatus';
+  let data = null;
+  if (upc) data = await lookupByUpc(upc, env); // cache-hit in practice — same upc already fetched this request
+  if (!data || data[axis] === 'unknown') {
+    const byName = await lookupByName(productName, env);
+    if (byName) data = byName;
+  }
+  return data && data[axis] === 'yes' ? 'safe' : null;
 }

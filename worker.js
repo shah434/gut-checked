@@ -24,6 +24,7 @@ import { hashPhone, extractInteractiveText } from './src/utils.js';
 import { logEvent } from './src/events.js';
 import { handleCommand, isBareGreeting, isHelpRequest, armDeleteConfirmation } from './src/commands.js';
 import { PANTRY_CHECK_INVITE } from './src/pantry-check.js';
+import { deriveAcquiredVia } from './src/acquisition.js';
 // ────────────────────────────────────────────────────────────────────────────
 // Constants
 // ────────────────────────────────────────────────────────────────────────────
@@ -210,9 +211,10 @@ export default {
         // Cross-schema during the pivot: staging has religious_overlay /
         // overlay_strictness (community/strictness dropped), prod still has the
         // old columns (migration 005 not yet run there). Read new first, fall
-        // back to old, so events populate correctly in BOTH environments. F7
-        // (P1-70) does the real rename to `overlay` + the new event dimensions.
-        community: user?.religious_overlay ?? user?.community ?? null,
+        // back to old, so events populate correctly in BOTH environments.
+        overlay: user?.religious_overlay ?? user?.community ?? null,
+        base_diet: user?.base_diet ?? null,
+        acquired_via: user?.acquired_via ?? null,
         strictness_set: user ? !!(user.overlay_strictness ?? user.strictness) : null,
         is_new_user: isNewUser,
       });
@@ -408,8 +410,13 @@ export default {
         // silently routed every new user onto the legacy Jain engine and made
         // the new engine / diet-ask / category-ask unreachable via normal
         // organic signup — found via live prod testing (2026-07-22).
+        // P1-54: a campaign/org slug when the wa.me link's prefilled text
+        // carries one (deriveAcquiredVia); otherwise omit the field
+        // entirely and let the users table default ('organic') apply.
+        const acquiredVia = messageType === 'text' ? deriveAcquiredVia(text) : null;
         user = await createUser(phone, {
-          timezone: defaultTimezoneFromPhone(phone)
+          timezone: defaultTimezoneFromPhone(phone),
+          ...(acquiredVia ? { acquired_via: acquiredVia } : {}),
         }, env);
         if (user) normalizeUserProfile(user);
         const menu = getCapabilitiesMenu();

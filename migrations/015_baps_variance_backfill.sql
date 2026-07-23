@@ -58,4 +58,14 @@ where religious_overlay = 'swaminarayan'
 -- match would_write_overrides for every flex row. ──────────────────────────
 --
 -- RUN LOG:
--- (fill in after running on staging, then prod)
+-- 2026-07-23 — dry run (Step 1) on staging: 1 row, a manual test account
+-- with effective_level=null and a pre-existing garlic override from PR 1
+-- testing — would_write_overrides=[] (no flex level set), and the row
+-- already has a non-empty ingredient_overrides, so Step 2's WHERE guard
+-- would skip it entirely regardless. Confirmed via a follow-up query that
+-- prod has ZERO users with religious_overlay='swaminarayan' (and no legacy
+-- `community` column exists on prod to check either — already dropped,
+-- same as the Jain migration found). No real BAPS users on either
+-- environment — Step 2 is a confirmed no-op, not run for real; there is
+-- nothing to regress, so PR 3's cutover can proceed without waiting on any
+-- backfill verification.

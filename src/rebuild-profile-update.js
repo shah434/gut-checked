@@ -6,7 +6,7 @@ import { sendMessage, sendButtons, sendList } from './whatsapp.js';
 import { updateUser } from './database.js';
 import { parseStrictnessInput, labelFor } from './profiles.js';
 import { getStrictnessButtons, JAIN_NO_LEVELS_EXPLAINER } from './onboarding.js';
-import { buildJainCustomizePicker } from './variance-ask.js';
+import { buildOverlayCustomizePicker } from './variance-ask.js';
 
 // Claims when:
 //   a) fresh profile_update intent (explicit statement)
@@ -60,7 +60,7 @@ export async function handleProfileUpdate(phone, text, user, intent, env) {
   if (intent.params.ask_level) {
     if (isJain) {
       await sendMessage(phone, JAIN_NO_LEVELS_EXPLAINER, env);
-      const { body, buttonLabel, rows, tags } = buildJainCustomizePicker(user);
+      const { body, buttonLabel, rows, tags } = buildOverlayCustomizePicker(user);
       const rec = serializePending({ need: 'jain_customize_pick', intent: { journey: 'food', params: {} }, choices: tags });
       if (rec) {
         await updateUser(phone, { pending_action: rec }, env);

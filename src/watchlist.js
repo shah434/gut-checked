@@ -69,12 +69,17 @@ export const TAG_LIST = [
     category: ['vegan', 'dairy_free'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.ANIMAL },
 
   // ── Jain ─────────────────────────────────────────────────────────────
-  // 'nong' only, not 'jain' — Jain inherits nong's triggers via
+  // 'nong' (not 'jain') — Jain inherits nong's triggers via
   // CATEGORIES.jain.extends (see below), so this doesn't need dual-tagging.
+  // 'baps' IS dual-tagged, though: onion/garlic are CATEGORIES.baps's own
+  // variancePoints (unlike Jain, where they're non-negotiable), and the
+  // variancePoints test requires a variance point to be a DIRECT (not just
+  // inherited) trigger of its category — same convention potato/
+  // other_root_veg already use for 'jain' below.
   { id: 'onion', aliases: ['onion powder', 'dehydrated onion', 'onion salt', 'fried onion'],
-    category: ['nong'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
+    category: ['nong', 'baps'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
   { id: 'garlic', aliases: ['garlic powder', 'garlic oil', 'roasted garlic flavor'],
-    category: ['nong'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
+    category: ['nong', 'baps'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
   // Split from the old single 'root_veg' tag — potato and "everything else
   // root-y" sit at DIFFERENT Jain strictness thresholds (potato is
   // Flexible-only; carrot/beetroot/etc. are Moderate+), which one coarse
@@ -227,6 +232,23 @@ export const CATEGORIES = {
     minConfirmed: 1,
     pickerRows: ['No onion-garlic', 'Jain', 'Both', 'None — just those ingredients'],
     variancePoints: ['allium_family'],
+  },
+  // BAPS strictness removal (extends nong, same pattern as jain). Onion/
+  // garlic are deliberately NOT variance points on `nong` itself — that
+  // would incorrectly make them overridable for plain no-onion-garlic and
+  // satvik users too, who never asked for that flexibility, and Jain's own
+  // variance points deliberately exclude onion/garlic as non-negotiable.
+  // For BAPS specifically, per its own dietary rules ("flexible: onion and
+  // garlic permitted"), onion/garlic ARE the debatable point — this is
+  // the one difference from Jain that justifies BAPS having its own
+  // category instead of just mapping straight to nong.
+  baps: {
+    label: 'BAPS Swaminarayan',
+    discriminators: ['onion', 'garlic'],
+    minConfirmed: 1,
+    pickerRows: ['Swaminarayan', 'No onion-garlic', 'Both', 'None — just those ingredients'],
+    variancePoints: ['onion', 'garlic'],
+    extends: ['nong'],
   },
   halal: {
     label: 'Halal',

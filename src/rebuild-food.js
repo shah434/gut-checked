@@ -488,19 +488,22 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       }
     }
 
-    // -- Variance-point ask trigger (P1-46, Jain migration Phase 3/3) -----
-    // Jain-only, wired here (not inside variance-ask.js) on purpose — the
-    // module's own isJainVariancePoint only checks tag membership, not
-    // whether the USER is Jain, since honey is ALSO a vegan category
-    // discriminator; an ungated check would misfire on a confirmed-Vegan
-    // user whose verdict decides on honey (caught before shipping in Phase
-    // 2's PR, where the module itself shipped inert specifically because this
-    // Jain-only guard didn't exist yet outside the cutover). Reuses
-    // evald.deciding — the tag that JUST decided this verdict — the single
-    // most relevant, timely thing to ask about, not a separate re-scan.
-    // Same precedence family as the diet ask: never two asks in one turn.
+    // -- Variance-point ask trigger (P1-46; BAPS strictness removal) ------
+    // Jain and BAPS only — variance-ask.js's findVariancePointToAsk already
+    // resolves the correct category per-user internally (overlayCategoryFor),
+    // so this outer check is a cheap early-out, not the safety mechanism:
+    // it avoids building/serializing a pending record for every scan of
+    // every other user. Historical note: honey is ALSO a vegan category
+    // discriminator, which is exactly why findVariancePointToAsk resolves
+    // by the user's OWN overlay rather than just checking tag membership
+    // (caught before shipping in the Jain migration's Phase 2 PR — an
+    // ungated tag-only check misfired on confirmed-Vegan users whose
+    // verdict decided on honey). Reuses evald.deciding — the tag that JUST
+    // decided this verdict — the single most relevant, timely thing to ask
+    // about, not a separate re-scan. Same precedence family as the diet
+    // ask: never two asks in one turn.
     let varianceAskFiredThisTurn = false;
-    if (!dietAskFiredThisTurn && profile.restrictions.some((r) => r.category === 'jain')) {
+    if (!dietAskFiredThisTurn && profile.restrictions.some((r) => r.category === 'jain' || r.category === 'baps')) {
       const varianceTag = findVariancePointToAsk(evald, user);
       if (varianceTag) {
         const ask = buildVarianceAsk(varianceTag);

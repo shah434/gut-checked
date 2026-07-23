@@ -39,20 +39,34 @@ const BASE_DIET_CATEGORIES = {
   non_vegetarian: [],
 };
 
-// religious_overlay → the binary watchlist category it maps to. jain now
-// resolves through the same watchlist evaluator as everyone else (Jain
-// migration Phase 3) — CATEGORIES.jain extends 'nong' and its own
-// variancePoints/discriminators carry the per-ingredient nuance that used to
-// live in strictness.js's THRESHOLD table. swaminarayan/satvik have no
-// dedicated category yet, so they map to their common denominator,
-// no-onion-garlic, for Phase 1.
+// religious_overlay → the binary watchlist category it maps to. jain and
+// swaminarayan (BAPS) both resolve through the same watchlist evaluator as
+// everyone else — CATEGORIES.jain/CATEGORIES.baps both extend 'nong' and
+// their own variancePoints/discriminators carry the per-ingredient nuance
+// that used to live in a strictness-level system (Jain: PR #57-#60; BAPS:
+// the strictness-removal migration this comment was updated for). satvik
+// has no dedicated category yet, so it maps to the common denominator,
+// no-onion-garlic.
 const OVERLAY_CATEGORY = {
   jain: 'jain',
   nong: 'nong',
   halal: 'halal',
-  swaminarayan: 'nong',
+  swaminarayan: 'baps',
   satvik: 'nong',
 };
+
+// The watchlist category id a user's overlay resolves to (or null for no
+// overlay/no matching category) — the single source of truth every variance-
+// point-aware module (variance-ask.js, edit-parser.js) resolves through,
+// instead of each hardcoding its own overlay→category logic or, worse,
+// hardcoding 'jain' specifically and missing every other overlay that also
+// carries variance points (BAPS). Mirrors the exact overlay-resolution
+// logic effectiveRestrictions() already uses internally.
+export function overlayCategoryFor(user) {
+  const overlay = user?.religious_overlay
+    ?? (user?.community === 'jain' ? 'jain' : user?.community === 'baps' ? 'swaminarayan' : null);
+  return overlay ? (OVERLAY_CATEGORY[overlay] || null) : null;
+}
 
 // effectiveRestrictions(user) → the `profile` contract consumed by
 // verdict-eval.js evaluateVerdict:

@@ -13,23 +13,26 @@
 
 import { callClaude } from './claude.js';
 import { TAGS, CATEGORIES } from './watchlist.js';
+import { overlayCategoryFor } from './profiles.js';
 
 const VALID_ACTIONS = new Set(['flag', 'unflag', 'unclear']);
 
 // Safety guard, checked HERE (not left to each call site) so a future
 // caller can't accidentally skip it: conversational 'unflag' may only turn
-// off a tag the user could ALREADY turn off some other way — a Jain
-// variance point (the same tags the contextual ask / self-serve picker
-// cover) or a tag the user personally added themselves
-// (restricted_ingredients — an allergy or lifestyle flag THEY set, so
-// THEY can unset it). Everything else (gelatin, meat, egg, onion, garlic,
-// dairy for a confirmed vegan, ...) is core to whatever profile the user
-// confirmed and has no override mechanism ANYWHERE in the app on purpose —
-// this must not be the one path that can quietly disable it. Without this,
-// "I eat gelatin now" would silently turn a hard religious/allergy ❌ into
-// ✅ for every future scan.
+// off a tag the user could ALREADY turn off some other way — one of THIS
+// user's own overlay's variance points (jain or baps — the same tags the
+// contextual ask / self-serve picker cover, resolved via overlayCategoryFor
+// so this isn't hardcoded to Jain) or a tag the user personally added
+// themselves (restricted_ingredients — an allergy or lifestyle flag THEY
+// set, so THEY can unset it). Everything else (gelatin, meat, egg, dairy
+// for a confirmed vegan, onion/garlic for a Jain user, ...) is core to
+// whatever profile the user confirmed and has no override mechanism
+// ANYWHERE in the app on purpose — this must not be the one path that can
+// quietly disable it. Without this, "I eat gelatin now" would silently
+// turn a hard religious/allergy ❌ into ✅ for every future scan.
 function canUnflag(tag, user) {
-  if ((CATEGORIES.jain?.variancePoints || []).includes(tag)) return true;
+  const categoryId = overlayCategoryFor(user);
+  if (categoryId && (CATEGORIES[categoryId]?.variancePoints || []).includes(tag)) return true;
   const restricted = Array.isArray(user?.restricted_ingredients) ? user.restricted_ingredients : [];
   return restricted.some((r) => r?.tag === tag);
 }

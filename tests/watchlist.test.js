@@ -5,7 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   TAG_LIST, TAGS, CATEGORIES, TIERS, VEG_STATUS,
-  triggersForCategory, allTriggersForCategory, ancestorsOf, findTagByAlias,
+  triggersForCategory, allTriggersForCategory, ancestorsOf, findTagByAlias, findTagByExactAlias,
 } from '../src/watchlist.js';
 
 describe('watchlist — tag shape', () => {
@@ -40,6 +40,25 @@ describe('watchlist — tag shape', () => {
     expect(findTagByAlias('Gelatine')?.id).toBe('gelatin');
     expect(findTagByAlias('kombucha')).toBeNull();
     expect(findTagByAlias('')).toBeNull();
+  });
+});
+
+describe('findTagByExactAlias — no containment (cost review, known-ingredient fast path)', () => {
+  it('resolves an exact id or alias, same as findTagByAlias would', () => {
+    expect(findTagByExactAlias('onion')?.id).toBe('onion');
+    expect(findTagByExactAlias('Onion Powder')?.id).toBe('onion');
+    expect(findTagByExactAlias('GELATIN')?.id).toBe('gelatin');
+  });
+
+  it('does NOT match a tag hiding inside a longer phrase — the exact case findTagByAlias would wrongly catch', () => {
+    expect(findTagByExactAlias('onion the same as garlic')).toBeNull();
+    expect(findTagByAlias('onion the same as garlic')).not.toBeNull(); // documents WHY the exact variant exists
+  });
+
+  it('returns null for empty/unknown text without throwing', () => {
+    expect(findTagByExactAlias('')).toBeNull();
+    expect(findTagByExactAlias(null)).toBeNull();
+    expect(findTagByExactAlias('kombucha')).toBeNull();
   });
 });
 

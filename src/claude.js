@@ -9,12 +9,12 @@ import { stripLoneSurrogates } from './utils.js';
 // update PRICES to match the new model's rates.
 export const MODEL_ID = 'claude-haiku-4-5-20251001';
 
-// $ per million tokens. cacheWrite assumes the default 5-min cache TTL set in
-// utils.js buildSystemPrompt (1.25x write premium). If that TTL is ever raised
-// to '1h', the real write cost is 2x — set cacheWrite to 2 to match.
+// $ per million tokens. cacheWrite matches the 1h cache TTL set in utils.js
+// buildSystemPrompt (2x write premium, vs 1.25x for the old 5-min default).
+// Keep these in sync — if the TTL in utils.js ever changes, update this too.
 export const PRICES = {
   input: 1,
-  cacheWrite: 1.25,
+  cacheWrite: 2,
   cacheRead: 0.10,
   output: 5,
 };

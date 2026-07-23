@@ -15,6 +15,7 @@ import { findVariancePointToAsk, buildVarianceAsk } from './variance-ask.js';
 import { effectiveRestrictions } from './profiles.js';
 import { INGREDIENTS_JSON_INSTRUCTION, PREPARED_FOOD_INSTRUCTION } from './prompts.js';
 import { parseIngredientsJson, retagAgainstWatchlist } from './ingredient-tagging.js';
+import { findTagByExactAlias } from './watchlist.js';
 import { evaluateVerdict } from './verdict-eval.js';
 import { renderVerdict, renderPreparedFoodVerdict } from './verdict.js';
 import { logScanHistory } from './scan-history.js';
@@ -77,6 +78,53 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       env
     );
     return true;
+  }
+
+  // -- Known-ingredient fast path, TEXT only (cost review) -------------------
+  // Two engines can currently answer "is X okay for me" — the code-computed
+  // one (image scans) and Claude prose (text questions) — grounded by the
+  // same data but reasoning independently, which is a correctness risk for
+  // a safety product (nothing guarantees they agree) as well as a cost one.
+  // When a bare question resolves to a single KNOWN tag, answer with the
+  // SAME evaluateVerdict/renderVerdict path image scans use — zero model
+  // calls, and it can never disagree with what a scan of that ingredient
+  // would say, because it's the identical computation.
+  //
+  // Deliberately conservative — this only ever SKIPS a call, never changes
+  // what a question Claude would otherwise see gets answered with:
+  //   - classify.js's food_text extraction already only fires for a narrow
+  //     "is X" / "can I eat X" opener shape, so most free-form questions
+  //     (substitutions, "why is X restricted", multi-part asks) never
+  //     produce a food_text at all.
+  //   - findTagByExactAlias requires the extracted phrase to EXACTLY equal
+  //     a known tag id/alias — not "contains" (findTagByAlias's own
+  //     containment step would misread "onion the same as garlic" as a
+  //     bare onion question; exact match can't).
+  //   - short + single-'?' guard catches a bare question tacked onto a
+  //     longer message that happens to also raise something else.
+  //   - falls through to normal Claude routing on ANY non-match.
+  if (messageType === 'text' && intent.params.food_text) {
+    const trimmed = text.trim();
+    const looksBare = trimmed.length <= 50 && (trimmed.match(/\?/g) || []).length <= 1;
+    const found = looksBare ? findTagByExactAlias(intent.params.food_text) : null;
+    if (found) {
+      const taggedIngredients = [{ name: intent.params.food_text.trim(), tag: found.id, confidence: 1, source: 'dictionary' }];
+      const evald = evaluateVerdict(taggedIngredients, profile);
+      const verdictMsg = renderVerdict({ ...evald, productName: null, hint: 'Reply "why" for details' });
+      await sendMessage(phone, verdictMsg, env);
+
+      ctx.waitUntil((async () => {
+        try {
+          await env.KV.put(`why:${phone}`, JSON.stringify({
+            productName: null, taggedIngredients,
+            profile: { hasProfile: profile.hasProfile, profileLabel: profile.profileLabel, restrictions: profile.restrictions, overrides: profile.overrides },
+          }), { expirationTtl: 86400 });
+        } catch {}
+      })());
+      ctx.waitUntil(updateUser(phone, buildHistoryUpdate(user, text, verdictMsg), env));
+      console.log(`[perf] known_ingredient_fast_path tag=${found.id} sent=${Date.now() - t0}ms TOTAL`);
+      return true;
+    }
   }
 
   // -- Build Claude messages --------------------------------------------------
@@ -576,7 +624,14 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // the offer still fires on the next scan through here, still exactly
     // once, just not necessarily at scan #5 in that edge case.
     if (!dietAskFiredThisTurn && !varianceAskFiredThisTurn && !categorySent && !user.kitchen_report_offered_at) {
-      const priorScans = await getLifetimeScanCount(phone, env);
+      // Cost review: skip the count query for users who plainly can't be at
+      // scan 5 yet. Every scan is also a message (message_count increments
+      // on every turn, scans included), so message_count is a strict upper
+      // bound on scan count — if the user has sent fewer than 4 messages
+      // EVER, they cannot have 4+ prior scans, so this scan can't be #5.
+      // Saves a Supabase round-trip on every scan for the first few weeks
+      // of a user's life, which is most of the user base at any given time.
+      const priorScans = (user.message_count || 0) < 4 ? 0 : await getLifetimeScanCount(phone, env);
       if (priorScans + 1 >= 5) {
         const rec = serializePending({ need: 'kitchen_report_offer', intent });
         if (rec) {

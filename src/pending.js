@@ -33,7 +33,14 @@ const ALLOWED_JOURNEYS = new Set([
   'greeting', 'account', 'offtopic', 'city_update', 'profile_update',
 ]);
 
-// The fields a journey can be waiting on.
+// The fields a journey can be waiting on. Not imported from
+// pending-registry.js's REGISTERED_NEEDS (would be circular — that module
+// imports serializePending from here) — but 9 of these needs
+// (delete_confirm, reset_confirm, remove_confirm, rule_remove_pick,
+// kitchen_report_offer, diet_pick, category_pick, variance_pick,
+// jain_customize_pick) are exactly REGISTERED_NEEDS, and their actual
+// resolution logic lives there, not scattered inline. If you add a new
+// need with a real handler, register it there too.
 const ALLOWED_NEEDS = new Set(['city', 'strictness', 'city_pick', 'fast_pick', 'tithi_followup', 'tithi_food_followup', 'food_followup', 'upvas_pick', 'delete_confirm', 'reminder_confirm', 'diet_pick', 'category_pick', 'variance_pick', 'jain_customize_pick', 'reset_confirm', 'remove_confirm', 'kitchen_report_offer', 'rule_remove_pick']);
 // ── Serialize ───────────────────────────────────────────────────────────────
 // Build the JSON string to store in users.pending_action.

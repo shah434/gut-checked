@@ -14,13 +14,15 @@ import { clearReminders, activeReminders, cancelSummary, listRemindersText } fro
 import { getCapabilitiesMenu, getWelcomeMessage, getStrictnessDetails, DIET_PICKLIST, DIET_REPICK_BODY } from './onboarding.js';
 import { getProfileViewText, buildRemovableRulesPicker, PROFILE_EDIT_BUTTONS } from './profile-view.js';
 import { buildKitchenReportText } from './kitchen-report.js';
-import { logAsk } from './ask-events.js';
 import { parseProfileEdit } from './edit-parser.js';
-import { updateUser, deleteUser } from './database.js';
-import { evaluateVerdict, explainIngredients } from './verdict-eval.js';
+import { updateUser } from './database.js';
+import { explainIngredients, evaluateVerdict } from './verdict-eval.js';
 import { renderWhyExplanation, renderVerdict } from './verdict.js';
 import { effectiveRestrictions } from './profiles.js';
 import { TAGS, TIERS } from './watchlist.js';
+import {
+  armDeleteConfirmation, armResetConfirmation, armRemoveConfirmation, applyUnflag,
+} from './pending-registry.js';
 
 // The vin family/goodbye/stay images used to accompany this flow lived in a
 // now-gone repo — raw.githubusercontent.com can't serve a private repo's
@@ -49,199 +51,18 @@ export function isHelpRequest(text) {
   return /^(help|help me|pls help|please help|i need help|need help|can you help( me)?|menu|options|show( me)?( the)? (menu|options))$/.test(t);
 }
 
-// Shared by the "delete me" keyword and the classified `account` journey —
-// both arm the same delete_confirm pending and send the same YES/Cancel
-// buttons, so there is only one confirm mechanism for both entry points.
-export async function armDeleteConfirmation(phone, env) {
-  const rec = serializePending({ need: 'delete_confirm', intent: { journey: 'food', params: {} } });
-  await updateUser(phone, { pending_action: rec }, env);
-  await sendButtons(
-    phone,
-    'Are you sure you want to leave the family? This permanently removes your account and all saved data.',
-    [
-      { id: 'YES', title: 'Yes, delete me' },
-      { id: 'cancel', title: 'Cancel' },
-    ],
-    env
-  );
-}
-
-// P1-52b — "reset my profile" arms a confirmation button ask before
-// clearing anything. Reset ≠ delete: scan_history and the account itself
-// are untouched; only the profile fields that make up "what I know about
-// you" go back to zero (disclosure mode), same as a brand-new user.
-async function armResetConfirmation(phone, env) {
-  const rec = serializePending({ need: 'reset_confirm', intent: { journey: 'food', params: {} } });
-  await updateUser(phone, { pending_action: rec }, env);
-  await sendButtons(
-    phone,
-    'Reset your whole profile? This clears your diet, tradition, and every rule you\'ve set — but keeps your scan history and account. (To delete your account entirely, say "delete me" instead.)',
-    [
-      { id: 'YES', title: 'Yes, reset it' },
-      { id: 'cancel', title: 'Cancel' },
-    ],
-    env
-  );
-}
-
-// P1-52b — removing an allergy-tier restriction is the one place friction
-// is correct (mirrors the override rule in BUSINESS_PLAN §4.5: relaxing a
-// safety warning deserves a deliberate second step, unlike every other
-// edit which applies immediately). Non-allergy unflags never go through
-// this — only this one extra gate, only for this one tier.
-async function armRemoveConfirmation(phone, tag, env) {
-  const rec = serializePending({ need: 'remove_confirm', intent: { journey: 'food', params: {} }, tag });
-  await updateUser(phone, { pending_action: rec }, env);
-  const label = tag.replace(/_/g, ' ');
-  await sendButtons(
-    phone,
-    `Just checking — you want me to stop flagging ${label}? That's an allergy safety warning, so I want to be sure before I turn it off.`,
-    [
-      { id: 'YES', title: 'Yes, remove it' },
-      { id: 'cancel', title: 'Cancel' },
-    ],
-    env
-  );
-}
-
-// Shared by the direct unflag path and the post-confirmation remove_confirm
-// YES path — one place that writes the override, confirms, and re-issues
-// the in-flow verdict (P1-35), so the two entry points can't drift.
-async function applyUnflag(phone, user, tag, env) {
-  const label = tag.replace(/_/g, ' ');
-  const now = new Date().toISOString();
-  const existing = Array.isArray(user.ingredient_overrides) ? user.ingredient_overrides : [];
-  const updatedOverrides = [...existing.filter((o) => o?.tag !== tag), {
-    tag, action: 'allow', source: 'conversational_edit', confirmed_at: now,
-  }];
-  const updatedRestricted = Array.isArray(user.restricted_ingredients) ? user.restricted_ingredients : [];
-  await updateUser(phone, { ingredient_overrides: updatedOverrides }, env);
-  await sendMessage(phone, `Done — ${label} unflagged. ✏️`, env);
-
-  try {
-    const raw = await env.KV.get(`why:${phone}`);
-    const snapshot = raw ? JSON.parse(raw) : null;
-    if (snapshot?.taggedIngredients?.length) {
-      const updatedProfile = effectiveRestrictions({
-        ...user, ingredient_overrides: updatedOverrides, restricted_ingredients: updatedRestricted,
-      });
-      const evald = evaluateVerdict(snapshot.taggedIngredients, updatedProfile);
-      const verdictMsg = renderVerdict({ ...evald, productName: snapshot.productName, hint: 'Reply "why" for details' });
-      await sendMessage(phone, `Updated verdict for your last scan:\n\n${verdictMsg}`, env);
-    }
-  } catch (err) {
-    console.log(`[profile_edit] reissue_verdict_error err=${err.message}`);
-  }
-}
-
+// Pending-reply resolution for delete_confirm/reset_confirm/remove_confirm/
+// rule_remove_pick/kitchen_report_offer now lives in pending-registry.js
+// (architecture review — was hand-written inline here, duplicating the same
+// need-checking pattern worker.js used for its own set of needs, with no
+// single place documenting "what happens when this pending gets a reply").
+// worker.js calls resolvePending() before handleCommand; by the time this
+// function runs, none of those 5 needs can still be pending_action.
+//
 // Tries every keyword command in priority order. Returns true if one handled
 // the message (a reply was already sent — worker.js should return OK), false
 // to fall through to the rest of dispatch (location pin, classify, etc.).
-export async function handleCommand(phone, text, messageType, user, env, track, ctx) {
-  // -- Pending delete confirmation ---------------------------------------
-  // Stored in pending_action (Supabase-backed) so it survives KV eventual
-  // consistency lag. Previously used a separate KV key which could be
-  // invisible to the next request if it landed on a different edge node.
-  const pendingDeleteRecord = readPending(user.pending_action);
-  if (pendingDeleteRecord?.need === 'delete_confirm') {
-    track('delete_confirm');
-    // Any message type cancels unless it's the exact text "YES".
-    // Images and location pins arriving mid-flow are treated as a cancel —
-    // they should never silently leave delete_confirm active to fire later.
-    await updateUser(phone, { pending_action: null }, env);
-    if (messageType === 'text' && text.trim().toUpperCase() === 'YES') {
-      await deleteUser(phone, env);
-      await sendMessage(phone, "You've been removed from the family. Take care. 🙏🏾", env);
-    } else {
-      await sendMessage(phone, "Deletion cancelled — you're still family. 🙏🏾", env);
-    }
-    return true;
-  }
-
-  // -- Pending reset confirmation (P1-52b) --------------------------------
-  const pendingResetRecord = readPending(user.pending_action);
-  if (pendingResetRecord?.need === 'reset_confirm') {
-    track('reset_confirm');
-    await updateUser(phone, { pending_action: null }, env);
-    if (messageType === 'text' && text.trim().toUpperCase() === 'YES') {
-      await updateUser(phone, {
-        base_diet: 'vegetarian',
-        religious_overlay: null,
-        overlay_strictness: null,
-        confirmed_profiles: [],
-        restricted_ingredients: [],
-        ingredient_overrides: [],
-        declined_asks: [],
-        // Back to TRUE disclosure mode — a reset user re-earns the P1-39
-        // diet ask and starts the P1-55 pantry-check mission fresh, same
-        // as a brand-new user, rather than silently carrying over
-        // "already asked"/"already invited" markers from before the reset.
-        diet_ask_sent_at: null,
-        pantry_check_started_at: null,
-        pantry_check_count: 0,
-        pantry_check_flagged_count: 0,
-      }, env);
-      await sendMessage(phone, "Done — your profile is back to a clean slate. Scan a label or tell me what you follow whenever you're ready. 🙏🏾", env);
-    } else {
-      await sendMessage(phone, "Reset cancelled — your profile is unchanged. 🙏🏾", env);
-    }
-    return true;
-  }
-
-  // -- Pending removal confirmation for an allergy-tier restriction (P1-52b) --
-  const pendingRemoveRecord = readPending(user.pending_action);
-  if (pendingRemoveRecord?.need === 'remove_confirm') {
-    track('remove_confirm');
-    await updateUser(phone, { pending_action: null }, env);
-    if (messageType === 'text' && text.trim().toUpperCase() === 'YES') {
-      await applyUnflag(phone, user, pendingRemoveRecord.tag, env);
-    } else {
-      const label = pendingRemoveRecord.tag.replace(/_/g, ' ');
-      await sendMessage(phone, `Okay, still flagging ${label} — nothing changed. 🙏🏾`, env);
-    }
-    return true;
-  }
-
-  // -- Pending "remove a rule" pick (P1-52 path 2) -------------------------
-  // Numbered tap resolves against pending.choices (tag ids in row order),
-  // same discipline as category_pick. Allergy-tier tags route through the
-  // SAME extra-confirmation gate the conversational path uses (P1-52b) —
-  // relaxing a safety warning deserves a deliberate second step no matter
-  // which entry point asked for it.
-  const pendingRulePick = readPending(user.pending_action);
-  if (pendingRulePick?.need === 'rule_remove_pick') {
-    const norm = text.trim().toLowerCase();
-    const idx = /^[1-9]$/.test(norm) ? Number(norm) - 1 : -1;
-    const tag = idx >= 0 ? pendingRulePick.choices[idx] : null;
-    if (tag) {
-      track('rule_remove_pick');
-      await updateUser(phone, { pending_action: null }, env);
-      if (TAGS[tag]?.tier === TIERS.ALLERGY) {
-        await armRemoveConfirmation(phone, tag, env);
-      } else {
-        await applyUnflag(phone, user, tag, env);
-      }
-      return true;
-    }
-    // Unrecognized reply falls through to normal routing — the picker never
-    // blocks the conversation (same rule as every other ask in this codebase).
-  }
-
-  // -- Pending kitchen-report offer (P1-56) --------------------------------
-  const pendingKitchenRecord = readPending(user.pending_action);
-  if (pendingKitchenRecord?.need === 'kitchen_report_offer') {
-    track('kitchen_report_offer');
-    await updateUser(phone, { pending_action: null }, env);
-    if (messageType === 'text' && text.trim() === 'kitchen_yes') {
-      await sendMessage(phone, await buildKitchenReportText(phone, env), env);
-      logAsk(env, ctx, phone, 'kitchen_report_offer', 'accepted');
-    } else {
-      await sendMessage(phone, `No worries — just say "kitchen report" whenever you want to see it. 🙏🏾`, env);
-      logAsk(env, ctx, phone, 'kitchen_report_offer', 'declined');
-    }
-    return true;
-  }
-
+export async function handleCommand(phone, text, messageType, user, env, track) {
   // -- "kitchen report" keyword — reachable anytime after the first offer -
   const RE_KITCHEN_REPORT = /^(?:my )?kitchen report[?.!]*$/i;
   if (messageType === 'text' && RE_KITCHEN_REPORT.test(text.trim())) {
@@ -421,9 +242,7 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
     if (parsed && parsed.action !== 'unclear') {
       const { action, tag } = parsed;
       const label = tag.replace(/_/g, ' ');
-      const now = new Date().toISOString();
-      let updatedOverrides;
-      let updatedRestricted = Array.isArray(user.restricted_ingredients) ? user.restricted_ingredients : [];
+
       if (action === 'unflag') {
         // P1-52b: removing an allergy-tier restriction gets one extra
         // explicit confirmation before it takes effect — the one place
@@ -432,46 +251,43 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
         // still applies immediately, same as before.
         if (TAGS[tag]?.tier === TIERS.ALLERGY) {
           await armRemoveConfirmation(phone, tag, env);
-          track('profile_edit_conversational');
-          return true;
+        } else {
+          // canUnflag (edit-parser.js) already confirmed this tag is a
+          // variance point or a personal restriction, so it's always safe
+          // to override here. Same helper the post-confirmation and
+          // quick-edit-picker paths use (pending-registry.js) — one
+          // implementation of "write the override, confirm, re-issue the
+          // in-flow verdict", three entry points.
+          await applyUnflag(phone, user, tag, env);
         }
-        // Same mechanism as every other override path (variance-ask,
-        // self-serve picker) — an 'allow' override beats ANY restriction on
-        // that tag regardless of source (verdict-eval.js checks it first),
-        // so this doesn't need to know whether the tag was template-driven
-        // or a personal restricted_ingredients entry. canUnflag (edit-parser.js)
-        // already confirmed this tag is a variance point or a personal
-        // restriction, so it's always safe to override once we get here.
-        const existing = Array.isArray(user.ingredient_overrides) ? user.ingredient_overrides : [];
-        updatedOverrides = [...existing.filter((o) => o?.tag !== tag), {
-          tag, action: 'allow', source: 'conversational_edit', confirmed_at: now,
-        }];
-        await updateUser(phone, { ingredient_overrides: updatedOverrides }, env);
-        await sendMessage(phone, `Done — ${label} unflagged. ✏️`, env);
-      } else {
-        // 'flag': clear any earlier 'allow' override for this tag (re-
-        // flagging something previously allowed) AND ensure a personal
-        // restriction exists (flagging something new the template doesn't
-        // already cover) — one write handles both cases without needing to
-        // know which one applies.
-        const existingOverrides = Array.isArray(user.ingredient_overrides) ? user.ingredient_overrides : [];
-        updatedOverrides = existingOverrides.filter((o) => o?.tag !== tag);
-        updatedRestricted = [...updatedRestricted.filter((r) => r?.tag !== tag), {
-          tag, source: 'conversational_edit', confirmed_at: now,
-        }];
-        await updateUser(phone, {
-          ingredient_overrides: updatedOverrides,
-          restricted_ingredients: updatedRestricted,
-        }, env);
-        await sendMessage(phone, `Done — I'll flag ${label} for you now. ✏️`, env);
+        track('profile_edit_conversational');
+        return true;
       }
+
+      // 'flag': clear any earlier 'allow' override for this tag (re-
+      // flagging something previously allowed) AND ensure a personal
+      // restriction exists (flagging something new the template doesn't
+      // already cover) — one write handles both cases without needing to
+      // know which one applies.
+      const now = new Date().toISOString();
+      const existingOverrides = Array.isArray(user.ingredient_overrides) ? user.ingredient_overrides : [];
+      const updatedOverrides = existingOverrides.filter((o) => o?.tag !== tag);
+      const existingRestricted = Array.isArray(user.restricted_ingredients) ? user.restricted_ingredients : [];
+      const updatedRestricted = [...existingRestricted.filter((r) => r?.tag !== tag), {
+        tag, source: 'conversational_edit', confirmed_at: now,
+      }];
+      await updateUser(phone, {
+        ingredient_overrides: updatedOverrides,
+        restricted_ingredients: updatedRestricted,
+      }, env);
+      await sendMessage(phone, `Done — I'll flag ${label} for you now. ✏️`, env);
       track('profile_edit_conversational');
 
       // In-flow correction (P1-35): if this edit was made right after a
       // scan, re-issue that scan's verdict against the JUST-updated
-      // profile, so "but I eat eggs" doesn't just confirm the edit silently
-      // while the verdict the user is actually looking at stays stale and
-      // wrong. Best-effort — a missing/expired snapshot (or Jain's legacy
+      // profile, so "flag peanut for me" doesn't just confirm the edit
+      // silently while the verdict the user is actually looking at stays
+      // stale. Best-effort — a missing/expired snapshot (or Jain's legacy
       // path, which never writes one) just means no follow-up, never an error.
       try {
         const raw = await env.KV.get(`why:${phone}`);

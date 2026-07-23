@@ -38,9 +38,10 @@ const OVERLAY_LABELS = {
 // generic phrase for anything else (defensive — new sources shouldn't
 // need a onboarding.js/commands.js round-trip just to display correctly).
 const SOURCE_LABELS = {
-  variance_ask: 'you tapped "It\'s fine for me"',
-  self_serve:   'you customized it',
-  category_ask: 'you confirmed on a scan',
+  variance_ask:        'you tapped "It\'s fine for me"',
+  self_serve:          'you customized it',
+  category_ask:        'you confirmed on a scan',
+  conversational_edit: 'you told me',
 };
 
 function humanizeTag(tag) {

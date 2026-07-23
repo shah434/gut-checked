@@ -13,6 +13,7 @@ import { sendMessage, sendButtons, sendList } from './whatsapp.js';
 import { clearReminders, activeReminders, cancelSummary, listRemindersText } from './reminders.js';
 import { getCapabilitiesMenu, getWelcomeMessage, getStrictnessDetails } from './onboarding.js';
 import { getProfileViewText } from './profile-view.js';
+import { parseProfileEdit } from './edit-parser.js';
 import { updateUser, deleteUser } from './database.js';
 import { evaluateVerdict, explainIngredients } from './verdict-eval.js';
 import { renderWhyExplanation } from './verdict.js';
@@ -174,6 +175,61 @@ export async function handleCommand(phone, text, messageType, user, env, track) 
     track('profile_view');
     await sendMessage(phone, getProfileViewText(user), env);
     return true;
+  }
+
+  // -- Conversational profile edits (P1-35/P1-52, docs/PRD.md F3/F5) ------
+  // "remove gelatin", "stop flagging MSG", "I eat potatoes now", "flag
+  // peanut for me" — works at any time, any phrasing, via a dedicated Haiku
+  // parser (parseProfileEdit), not a regex (phrasing varies too much for
+  // pattern matching to be reliable). This regex is only a cheap PRE-filter
+  // to decide whether an extra Claude call is worth making — it can false-
+  // positive (wasting one Haiku call that comes back "unclear", then falls
+  // through to normal routing) but must never false-negative on the
+  // examples above. A real food question ("can I eat gelatin?") may match
+  // this gate too — the parser itself is what tells edit intent from a
+  // genuine question, and returns "unclear" for the latter, so it falls
+  // through safely either way.
+  const RE_EDIT_SIGNAL = /\b(?:remove|unflag|stop flagging|don'?t flag|no longer flag)\b|\bflag\b[^.?!]*\bfor me\b|\balso flag\b|\bi (?:eat|can eat|do eat)\b[^.?!]*\b(?:now|again)\b|\bi don'?t eat\b/i;
+  if (messageType === 'text' && RE_EDIT_SIGNAL.test(text)) {
+    const parsed = await parseProfileEdit(text, env);
+    if (parsed && parsed.action !== 'unclear') {
+      const { action, tag } = parsed;
+      const label = tag.replace(/_/g, ' ');
+      const now = new Date().toISOString();
+      if (action === 'unflag') {
+        // Same mechanism as every other override path (variance-ask,
+        // self-serve picker) — an 'allow' override beats ANY restriction on
+        // that tag regardless of source (verdict-eval.js checks it first),
+        // so this doesn't need to know whether the tag was template-driven
+        // or a personal restricted_ingredients entry.
+        const existing = Array.isArray(user.ingredient_overrides) ? user.ingredient_overrides : [];
+        await updateUser(phone, {
+          ingredient_overrides: [...existing.filter((o) => o?.tag !== tag), {
+            tag, action: 'allow', source: 'conversational_edit', confirmed_at: now,
+          }],
+        }, env);
+        await sendMessage(phone, `Done — ${label} unflagged. ✏️`, env);
+      } else {
+        // 'flag': clear any earlier 'allow' override for this tag (re-
+        // flagging something previously allowed) AND ensure a personal
+        // restriction exists (flagging something new the template doesn't
+        // already cover) — one write handles both cases without needing to
+        // know which one applies.
+        const existingOverrides = Array.isArray(user.ingredient_overrides) ? user.ingredient_overrides : [];
+        const existingRestricted = Array.isArray(user.restricted_ingredients) ? user.restricted_ingredients : [];
+        await updateUser(phone, {
+          ingredient_overrides: existingOverrides.filter((o) => o?.tag !== tag),
+          restricted_ingredients: [...existingRestricted.filter((r) => r?.tag !== tag), {
+            tag, source: 'conversational_edit', confirmed_at: now,
+          }],
+        }, env);
+        await sendMessage(phone, `Done — I'll flag ${label} for you now. ✏️`, env);
+      }
+      track('profile_edit_conversational');
+      return true;
+    }
+    // null (API failure) or 'unclear' → fall through to normal routing,
+    // nothing was sent, nothing was written.
   }
 
   // -- "why" keyword — explain the last new-engine verdict (P1-25) --------

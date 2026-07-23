@@ -16,16 +16,13 @@ import { routeFallback } from './src/route-fallback.js';
 import { sendMessage, sendButtons, sendList, sendReaction, getImageAsBase64 } from './src/whatsapp.js';
 import { handleRebuildFood } from './src/rebuild-food.js';
 import { commitReminder, confirmText, dispatchDueReminders } from './src/reminders.js';
-import { getWelcomeMessage, getCapabilitiesMenu, DIET_PICK_MAP } from './src/onboarding.js';
-import { resolveCategoryPick } from './src/category-ask.js';
-import { buildOverlayCustomizePicker } from './src/variance-ask.js';
+import { getWelcomeMessage, getCapabilitiesMenu } from './src/onboarding.js';
 import { getCalendarCached, getTodayAndUpcomingEvents } from './src/calendar.js';
 import { hashPhone, extractInteractiveText } from './src/utils.js';
 import { logEvent } from './src/events.js';
-import { handleCommand, isBareGreeting, isHelpRequest, armDeleteConfirmation } from './src/commands.js';
-import { PANTRY_CHECK_INVITE } from './src/pantry-check.js';
+import { handleCommand, isBareGreeting, isHelpRequest } from './src/commands.js';
+import { resolvePending, armDeleteConfirmation, EARLY_NEEDS, PROFILE_ASK_NEEDS } from './src/pending-registry.js';
 import { deriveAcquiredVia } from './src/acquisition.js';
-import { logAsk } from './src/ask-events.js';
 // ────────────────────────────────────────────────────────────────────────────
 // Constants
 // ────────────────────────────────────────────────────────────────────────────
@@ -415,9 +412,20 @@ export default {
         // Fall through — answer the question too
       }
 
+      // -- Pending replies owned by pending-registry.js (delete_confirm,
+      // reset_confirm, remove_confirm, rule_remove_pick, kitchen_report_offer)
+      // -- resolved BEFORE handleCommand's keyword checks, same position
+      // these 5 needs resolved at before this refactor (commands.js's
+      // handleCommand used to check each inline, at the very top of its own
+      // body, before any keyword matching).
+      const earlyPending = readPending(user.pending_action);
+      if (await resolvePending({ phone, text, messageType, user, env, ctx, track, pending: earlyPending }, EARLY_NEEDS)) {
+        return new Response('OK', { status: 200 });
+      }
+
       // -- Keyword commands: delete flow, reminders keywords, help/greeting,
       // details (src/commands.js) ---------------------------------------
-      if (await handleCommand(phone, text, messageType, user, env, track, ctx)) {
+      if (await handleCommand(phone, text, messageType, user, env, track)) {
         return new Response('OK', { status: 200 });
       }
 
@@ -507,192 +515,16 @@ export default {
           /^(yes|yea|yeah|yep|sure|ok|okay|please|sounds good)\b/i.test(trimmed) &&
           trimmed.length < maxLen;
 
-        // -- Diet picklist reply (P1-39, F4) -----------------------------------
-        // Row ids are the typed tokens ('1'..'9'), same convention as
-        // fast_pick. An unrecognized reply falls through unhandled — the
-        // generic stale-pending clear further down picks it up, and the
-        // message routes normally (the ask never blocks the conversation).
-        if (pending?.need === 'diet_pick') {
-          const norm = trimmed.toLowerCase();
-          if (norm === '9' || /^skip/.test(norm)) {
-            await updateUser(phone, { pending_action: null }, env);
-            user.pending_action = null;
-            await sendMessage(phone, "No worries — I'll keep learning as you scan 🙏🏾", env);
-            logAsk(env, ctx, phone, 'diet_pick', 'declined');
-            return new Response('OK', { status: 200 });
-          }
-          const pick = /^[1-8]$/.test(norm) ? DIET_PICK_MAP[norm] : null;
-          if (pick) {
-            const fields = { pending_action: null, base_diet: pick.base_diet };
-            if (pick.religious_overlay) {
-              fields.religious_overlay = pick.religious_overlay;
-            } else {
-              // Base-diet-only picks (Vegetarian/Eggetarian/Vegan/Non-vegetarian)
-              // set no overlay, and base_diet ALONE never signals confirmation to
-              // effectiveRestrictions (its DB default is 'vegetarian' for every
-              // user, picked or not) -- push into confirmed_profiles so the
-              // hasConfirmation gate actually fires and this user leaves
-              // disclosure mode. Safe to overwrite (not append): this is the
-              // user's first-ever confirmation, so confirmed_profiles is empty
-              // going in. Restriction EXPANSION still comes from base_diet's own
-              // mapping; this array entry is purely the confirmation marker.
-              fields.confirmed_profiles = [pick.base_diet];
-            }
-            await updateUser(phone, fields, env);
-            user.pending_action = null;
-            // Every pick is a template, not a cage — the confirmation teaches
-            // customization in the same breath (BUSINESS_PLAN §4.5). Both Jain
-            // and Swaminarayan default to the strictest ruleset now (no more
-            // strictness-level chain, BAPS strictness removal) and customize
-            // via the same contextual "It's fine for me" ask — only the
-            // example ingredient differs per overlay.
-            const customizeLine = pick.religious_overlay === 'swaminarayan'
-              ? `If your family's practice differs — like being flexible on onion/garlic — just tell me and I'll remember.`
-              : pick.religious_overlay
-              ? `If your family's practice differs — like eating potatoes — just tell me and I'll remember.`
-              : `If anything's different for you, just tell me and I'll remember.`;
-            await sendMessage(
-              phone,
-              `Got it — you're set as ${pick.label}. From now on I'll check labels against that automatically. ${customizeLine}`,
-              env
-            );
-            logAsk(env, ctx, phone, 'diet_pick', 'accepted');
-            // Pantry Check invite (P1-55, F5) — the activation mission,
-            // fired once right after the diet pick. Skippable and silent-
-            // failing: if they never send another photo, nothing chases
-            // them (no reminder, no re-invite — pantry_check_started_at
-            // is a one-time marker, same posture as diet_ask_sent_at).
-            //
-            // Guarded on the marker, not just on reaching this line: this
-            // handler is now reachable a SECOND time via the profile view's
-            // "Change my diet" button, and an unguarded write there would
-            // silently reset a returning user's pantry progress to 0 and
-            // re-invite them to a mission they already finished.
-            if (!user.pantry_check_started_at) {
-              await updateUser(phone, { pantry_check_started_at: new Date().toISOString(), pantry_check_count: 0 }, env);
-              await sendMessage(phone, PANTRY_CHECK_INVITE, env);
-            }
-            return new Response('OK', { status: 200 });
-          }
-        }
-
-        // -- Category ask reply (P1-40/41/43, F4) ------------------------------
-        // Row ids are the typed tokens ('1'..N, matching pending.choices order),
-        // same convention as diet_pick. An unrecognized reply falls through
-        // unhandled — the ask never blocks the conversation.
-        if (pending?.need === 'category_pick') {
-          const norm = trimmed.toLowerCase();
-          const idx = /^[1-9]$/.test(norm) ? Number(norm) - 1 : -1;
-          const label = idx >= 0 ? pending.choices[idx] : null;
-          const action = label ? resolveCategoryPick(pending.categoryId, label) : null;
-          if (action) {
-            user.pending_action = null;
-            if (action.decline) {
-              const declined = Array.isArray(user.declined_asks) ? user.declined_asks : [];
-              await updateUser(phone, {
-                pending_action: null,
-                declined_asks: [...new Set([...declined, pending.categoryId])],
-              }, env);
-              await sendMessage(phone, `Got it — I'll leave that alone and just flag the specific ingredients 🙏🏾`, env);
-              logAsk(env, ctx, phone, 'category_pick', 'declined');
-              return new Response('OK', { status: 200 });
-            }
-            const fields = { pending_action: null };
-            if (action.base_diet) fields.base_diet = action.base_diet;
-            if (action.religious_overlay) fields.religious_overlay = action.religious_overlay;
-            if (action.confirmed_profiles?.length) {
-              const existing = Array.isArray(user.confirmed_profiles) ? user.confirmed_profiles : [];
-              fields.confirmed_profiles = [...new Set([...existing, ...action.confirmed_profiles])];
-            }
-            if (action.restricted_ingredient_tag) {
-              const existing = Array.isArray(user.restricted_ingredients) ? user.restricted_ingredients : [];
-              fields.restricted_ingredients = [
-                ...existing,
-                { tag: action.restricted_ingredient_tag, source: 'category_ask', confirmed_at: new Date().toISOString() },
-              ];
-            }
-            await updateUser(phone, fields, env);
-            await sendMessage(
-              phone,
-              `Got it — I'll check labels for that from now on. If anything's different for you, just tell me and I'll remember.`,
-              env
-            );
-            logAsk(env, ctx, phone, 'category_pick', 'accepted');
-            return new Response('OK', { status: 200 });
-          }
-        }
-
-        // -- Variance-point ask reply (P1-46, Jain migration Phase 2/4) --------
-        // Fixed buttons ('avoid'/'fine'), no choices array to resolve against —
-        // simpler than category_pick since there's only ever the one tag this
-        // pending record was armed for.
-        if (pending?.need === 'variance_pick') {
-          const norm = trimmed.toLowerCase();
-          if (norm === 'avoid' || norm === 'fine') {
-            const tag = pending.tag;
-            user.pending_action = null;
-            if (norm === 'avoid') {
-              const declined = Array.isArray(user.declined_asks) ? user.declined_asks : [];
-              await updateUser(phone, {
-                pending_action: null,
-                declined_asks: [...new Set([...declined, tag])],
-              }, env);
-              await sendMessage(phone, `Got it — I'll flag that for you 🙏🏾`, env);
-            } else {
-              const existing = Array.isArray(user.ingredient_overrides) ? user.ingredient_overrides : [];
-              await updateUser(phone, {
-                pending_action: null,
-                ingredient_overrides: [...existing.filter((o) => o?.tag !== tag), {
-                  tag, action: 'allow', source: 'variance_ask', confirmed_at: new Date().toISOString(),
-                }],
-              }, env);
-              await sendMessage(phone, `Got it — I won't flag that for you anymore. If that ever changes, just tell me 🙏🏾`, env);
-            }
-            return new Response('OK', { status: 200 });
-          }
-        }
-
-        // -- Jain self-serve customize-picker reply (fast-follow) ----------------
-        // Numbered tap resolves against pending.choices (tag ids in row order) —
-        // same discipline as category_pick, not a freshly recomputed list, so a
-        // mid-flight watchlist.js change can't shift what a stale pending record
-        // thinks was offered. Toggles the tapped tag's override and re-shows the
-        // updated picker so multiple ingredients can be changed in one sitting
-        // without re-typing the trigger phrase each time.
-        if (pending?.need === 'jain_customize_pick') {
-          const norm = trimmed.toLowerCase();
-          const idx = /^[1-9]$/.test(norm) ? Number(norm) - 1 : -1;
-          const tag = idx >= 0 ? pending.choices[idx] : null;
-          if (tag) {
-            const existing = Array.isArray(user.ingredient_overrides) ? user.ingredient_overrides : [];
-            const currentlyAllowed = existing.some((o) => o?.tag === tag && o?.action === 'allow');
-            const updatedOverrides = currentlyAllowed
-              ? existing.filter((o) => o?.tag !== tag)
-              : [...existing.filter((o) => o?.tag !== tag), {
-                  tag, action: 'allow', source: 'self_serve', confirmed_at: new Date().toISOString(),
-                }];
-            // Mirrors the row's own action verb ("Tap to allow"/"Tap to
-            // avoid") so the confirmation doesn't switch framing mid-flow —
-            // caught live on staging: "Tap to allow" followed by "I won't
-            // flag that for you anymore" read as mismatched phrasing.
-            const confirmLine = currentlyAllowed
-              ? `Got it — I'll go back to avoiding that for you 🙏🏾`
-              : `Got it — I'll allow that for you from now on 🙏🏾`;
-            // Spread the real user so overlayCategoryFor (inside
-            // buildOverlayCustomizePicker) can still resolve religious_overlay/
-            // community — only ingredient_overrides needs the just-toggled value.
-            const { body, buttonLabel, rows, tags } = buildOverlayCustomizePicker({ ...user, ingredient_overrides: updatedOverrides });
-            const rec = serializePending({ need: 'jain_customize_pick', intent: pending.intent, choices: tags });
-            await updateUser(phone, {
-              ingredient_overrides: updatedOverrides,
-              pending_action: rec || null,
-            }, env);
-            await sendMessage(phone, confirmLine, env);
-            if (rec) {
-              await sendList(phone, body, buttonLabel, rows, env, `${body}\n\n${rows.map((r) => `${r.id} — ${r.title} (${r.description})`).join('\n')}`);
-            }
-            return new Response('OK', { status: 200 });
-          }
+        // -- Profile-building ask replies (diet_pick/category_pick/variance_pick/
+        // jain_customize_pick) — pending-registry.js (architecture review: this
+        // used to be 4 hand-written inline blocks, ~190 lines, each re-deriving
+        // its own norm/idx/tag parsing). Resolved HERE specifically (not
+        // earlier, alongside EARLY_NEEDS) so a fresh classified intent like
+        // "sunset in NYC" can still preempt a stale diet_pick pending exactly
+        // as it could before this refactor — same position in the request,
+        // same precedence, just one shared dispatch instead of four copies.
+        if (await resolvePending({ phone, text, trimmed, messageType, user, env, ctx, track, pending }, PROFILE_ASK_NEEDS)) {
+          return new Response('OK', { status: 200 });
         }
 
         // -- Food followup: Claude ended with a question or numbered menu --------

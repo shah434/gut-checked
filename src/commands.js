@@ -14,6 +14,7 @@ import { clearReminders, activeReminders, cancelSummary, listRemindersText } fro
 import { getCapabilitiesMenu, getWelcomeMessage, getStrictnessDetails } from './onboarding.js';
 import { getProfileViewText } from './profile-view.js';
 import { buildKitchenReportText } from './kitchen-report.js';
+import { logAsk } from './ask-events.js';
 import { parseProfileEdit } from './edit-parser.js';
 import { updateUser, deleteUser } from './database.js';
 import { evaluateVerdict, explainIngredients } from './verdict-eval.js';
@@ -136,7 +137,7 @@ async function applyUnflag(phone, user, tag, env) {
 // Tries every keyword command in priority order. Returns true if one handled
 // the message (a reply was already sent — worker.js should return OK), false
 // to fall through to the rest of dispatch (location pin, classify, etc.).
-export async function handleCommand(phone, text, messageType, user, env, track) {
+export async function handleCommand(phone, text, messageType, user, env, track, ctx) {
   // -- Pending delete confirmation ---------------------------------------
   // Stored in pending_action (Supabase-backed) so it survives KV eventual
   // consistency lag. Previously used a separate KV key which could be
@@ -208,8 +209,10 @@ export async function handleCommand(phone, text, messageType, user, env, track) 
     await updateUser(phone, { pending_action: null }, env);
     if (messageType === 'text' && text.trim() === 'kitchen_yes') {
       await sendMessage(phone, await buildKitchenReportText(phone, env), env);
+      logAsk(env, ctx, phone, 'kitchen_report_offer', 'accepted');
     } else {
       await sendMessage(phone, `No worries — just say "kitchen report" whenever you want to see it. 🙏🏾`, env);
+      logAsk(env, ctx, phone, 'kitchen_report_offer', 'declined');
     }
     return true;
   }

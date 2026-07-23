@@ -4,7 +4,7 @@
 // and tested in isolation before the engine cutover wires it in.
 // ============================================
 import { describe, it, expect } from 'vitest';
-import { findVariancePointToAsk, buildVarianceAsk } from '../src/variance-ask.js';
+import { findVariancePointToAsk, buildVarianceAsk, buildJainCustomizePicker } from '../src/variance-ask.js';
 
 const evald = (tag) => ({
   mode: 'verdict', verdict: 'not_safe',
@@ -80,5 +80,51 @@ describe('buildVarianceAsk', () => {
 
   it('falls back to the raw tag id for an unrecognized tag rather than crashing', () => {
     expect(buildVarianceAsk('not_a_real_tag').body).toContain('not_a_real_tag');
+  });
+});
+
+describe('buildJainCustomizePicker (self-serve fast-follow)', () => {
+  it('lists all 9 Jain variance-point tags, none missing, none extra', () => {
+    const { rows, tags } = buildJainCustomizePicker({});
+    expect(tags).toEqual([
+      'potato', 'other_root_veg', 'sprouted_pulses',
+      'honey', 'yeast_fermented', 'brinjal_figs',
+    ]);
+    expect(rows).toHaveLength(tags.length);
+  });
+
+  it('rows and tags share the same order — row i describes tags[i]', () => {
+    const { rows, tags } = buildJainCustomizePicker({});
+    rows.forEach((row, i) => {
+      expect(row.id).toBe(String(i + 1));
+    });
+    expect(tags[0]).toBe('potato');
+    expect(rows[0].title).toBe('potato');
+  });
+
+  it('a tag with an allow override shows as currently allowed', () => {
+    const user = { ingredient_overrides: [{ tag: 'potato', action: 'allow' }] };
+    const { rows } = buildJainCustomizePicker(user);
+    const potatoRow = rows.find((r) => r.title === 'potato');
+    expect(potatoRow.description).toMatch(/allowed/i);
+  });
+
+  it('a tag with no override shows as currently avoided (the default)', () => {
+    const { rows } = buildJainCustomizePicker({});
+    const potatoRow = rows.find((r) => r.title === 'potato');
+    expect(potatoRow.description).toMatch(/avoided/i);
+  });
+
+  it('handles a user with no ingredient_overrides array at all without throwing', () => {
+    expect(() => buildJainCustomizePicker(null)).not.toThrow();
+    expect(() => buildJainCustomizePicker({})).not.toThrow();
+  });
+
+  it('every row title and description fit WhatsApp list-row limits (title <=24, description <=72)', () => {
+    const { rows } = buildJainCustomizePicker({});
+    for (const row of rows) {
+      expect(row.title.length).toBeLessThanOrEqual(24);
+      expect(row.description.length).toBeLessThanOrEqual(72);
+    }
   });
 });

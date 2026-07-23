@@ -18,6 +18,7 @@ import { handleRebuildFood } from './src/rebuild-food.js';
 import { commitReminder, confirmText, dispatchDueReminders } from './src/reminders.js';
 import { getWelcomeMessage, getCapabilitiesMenu, DIET_PICK_MAP, getStrictnessButtons } from './src/onboarding.js';
 import { resolveCategoryPick } from './src/category-ask.js';
+import { buildJainCustomizePicker } from './src/variance-ask.js';
 import { getCalendarCached, getTodayAndUpcomingEvents } from './src/calendar.js';
 import { hashPhone, extractInteractiveText } from './src/utils.js';
 import { logEvent } from './src/events.js';
@@ -641,6 +642,40 @@ export default {
                 ingredient_overrides: [...existing.filter((o) => o?.tag !== tag), { tag, action: 'allow' }],
               }, env);
               await sendMessage(phone, `Got it — I won't flag that for you anymore. If that ever changes, just tell me 🙏🏾`, env);
+            }
+            return new Response('OK', { status: 200 });
+          }
+        }
+
+        // -- Jain self-serve customize-picker reply (fast-follow) ----------------
+        // Numbered tap resolves against pending.choices (tag ids in row order) —
+        // same discipline as category_pick, not a freshly recomputed list, so a
+        // mid-flight watchlist.js change can't shift what a stale pending record
+        // thinks was offered. Toggles the tapped tag's override and re-shows the
+        // updated picker so multiple ingredients can be changed in one sitting
+        // without re-typing the trigger phrase each time.
+        if (pending?.need === 'jain_customize_pick') {
+          const norm = trimmed.toLowerCase();
+          const idx = /^[1-9]$/.test(norm) ? Number(norm) - 1 : -1;
+          const tag = idx >= 0 ? pending.choices[idx] : null;
+          if (tag) {
+            const existing = Array.isArray(user.ingredient_overrides) ? user.ingredient_overrides : [];
+            const currentlyAllowed = existing.some((o) => o?.tag === tag && o?.action === 'allow');
+            const updatedOverrides = currentlyAllowed
+              ? existing.filter((o) => o?.tag !== tag)
+              : [...existing.filter((o) => o?.tag !== tag), { tag, action: 'allow' }];
+            const confirmLine = currentlyAllowed
+              ? `Got it — I'll go back to flagging that for you 🙏🏾`
+              : `Got it — I won't flag that for you anymore 🙏🏾`;
+            const { body, buttonLabel, rows, tags } = buildJainCustomizePicker({ ingredient_overrides: updatedOverrides });
+            const rec = serializePending({ need: 'jain_customize_pick', intent: pending.intent, choices: tags });
+            await updateUser(phone, {
+              ingredient_overrides: updatedOverrides,
+              pending_action: rec || null,
+            }, env);
+            await sendMessage(phone, confirmLine, env);
+            if (rec) {
+              await sendList(phone, body, buttonLabel, rows, env, `${body}\n\n${rows.map((r) => `${r.id} — ${r.title} (${r.description})`).join('\n')}`);
             }
             return new Response('OK', { status: 200 });
           }

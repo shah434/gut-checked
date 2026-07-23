@@ -97,6 +97,17 @@ describe('pending — round trip', () => {
     expect(back.tag).toBe('potato');
   });
 
+  it('jain_customize_pick round-trips WITH choices (self-serve ingredient picker fast-follow)', () => {
+    const stored = serializePending({
+      need: 'jain_customize_pick', intent: intent('food'),
+      choices: ['potato', 'other_root_veg', 'onion'],
+    });
+    expect(stored).not.toBeNull();
+    const back = readPending(stored);
+    expect(back.need).toBe('jain_customize_pick');
+    expect(back.choices).toEqual(['potato', 'other_root_veg', 'onion']);
+  });
+
   it('preserves intent params through the round trip', () => {
     const stored = serializePending({
       need: 'city',
@@ -148,6 +159,14 @@ describe('pending — serialize refuses bad input', () => {
 
   it('variance_pick with a non-string tag → null', () => {
     expect(serializePending({ need: 'variance_pick', intent: intent('food'), tag: 123 })).toBeNull();
+  });
+
+  it('jain_customize_pick without choices → null', () => {
+    expect(serializePending({ need: 'jain_customize_pick', intent: intent('food') })).toBeNull();
+  });
+
+  it('jain_customize_pick with empty choices array → null', () => {
+    expect(serializePending({ need: 'jain_customize_pick', intent: intent('food'), choices: [] })).toBeNull();
   });
 });
 

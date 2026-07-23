@@ -7,7 +7,7 @@ import { sendMessage, sendList, sendButtons } from './whatsapp.js';
 import { updateUser } from './database.js';
 import { buildSystemPrompt, buildHistoryMessages, buildHistoryUpdate, stripTags, stripLevelMenu, stripLeadingFalseVerdict } from './utils.js';
 import { searchProductIngredients } from './search.js';
-import { validateUpcChecksum, productNamesRoughlyMatch, lookupByUpc } from './off-lookup.js';
+import { validateUpcChecksum, productNamesRoughlyMatch, lookupByUpc, resolveUncertainVeganStatus } from './off-lookup.js';
 import { serializePending } from './pending.js';
 import { DIET_PICKLIST } from './onboarding.js';
 import { incrementFlagHits, findTriggeredCategory, buildCategoryAsk } from './category-ask.js';
@@ -429,6 +429,26 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     const cacheHit = !!evald;
     if (!evald) {
       evald = evaluateVerdict(taggedIngredients, profile);
+      // Item 2, uncertainty auto-lookup: try OFF corroboration BEFORE asking
+      // the user, but only when it's the deciding factor (verdict already
+      // fell all the way to uncertain — a hard hit elsewhere means this
+      // wouldn't change the outcome, so skip the call) and only for the one
+      // axis OFF can actually speak to. Deliberately excludes: allergy-tier
+      // and model-sourced hits (isUncertainOnly's other cases — OFF's
+      // crowd-sourced vegan tag must never be trusted to clear an allergen
+      // or a shaky model guess) and Jain/halal (not a vegan/vegetarian
+      // question, OFF has nothing structured to say). Upgrade-only —
+      // resolveUncertainVeganStatus can only return 'safe' or null, never a
+      // new violation — see off-lookup.js.
+      const u = evald.uncertain;
+      if (u && u.source === 'dictionary' && (u.category === 'vegetarian' || u.category === 'vegan')) {
+        const resolved = await resolveUncertainVeganStatus({
+          productName, upc: upcUsed, category: u.category, env,
+        });
+        if (resolved === 'safe') {
+          evald = evaluateVerdict(taggedIngredients, profile, { resolvedSafe: new Set([u.tag]) });
+        }
+      }
       await setCachedVerdict(env, cacheKey, evald);
     }
     // -- Pantry Check progress (P1-55, F5) ---------------------------------

@@ -138,8 +138,17 @@ function evaluateDisclosure(taggedIngredients) {
 // Worst-case across every effective restriction. ❌ names the specific
 // ingredient AND the restriction it violates. A possibly-animal or model-tagged
 // violator only reaches ❓ (P1-82, P1-24), never ❌.
-function evaluateWithProfile(taggedIngredients, profile) {
+//
+// opts.resolvedSafe (item 2, uncertainty auto-lookup): a Set of tag ids that
+// an external corroborating source (OpenFoodFacts) has cleared as safe for
+// THIS specific verdict. Treated exactly like a user override — skipped
+// entirely, never counted as a hard OR uncertain hit. The caller is
+// responsible for only populating this after a first pass already confirmed
+// the tag was the SOLE uncertain factor (see rebuild-food.js) — this
+// function itself has no opinion on when that's warranted.
+function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
   const overrides = profile.overrides || {};
+  const resolvedSafe = opts.resolvedSafe || new Set();
   const cautions = collectCautions(taggedIngredients);
   const hasAllergyTag = taggedIngredients.some((i) => isAllergyTag(i.tag)) || cautions.length > 0;
 
@@ -151,6 +160,7 @@ function evaluateWithProfile(taggedIngredients, profile) {
     for (const ing of taggedIngredients) {
       if (!ing.tag || !forbidden.has(ing.tag)) continue;
       if (overrides[ing.tag] === 'allow') continue; // user override beats template
+      if (resolvedSafe.has(ing.tag)) continue; // OFF-corroborated, treat like an override
       if (isUncertainOnly(ing)) {
         uncertainHit = uncertainHit || { ing, restriction };
       } else {
@@ -181,6 +191,13 @@ function evaluateWithProfile(taggedIngredients, profile) {
       uncertain: {
         reason: `${uncertainHit.ing.name} — source isn't specified for ${uncertainHit.restriction.label}`,
         nextAction: 'Want me to check the manufacturer, or is the label clearer up close?',
+        // Exposed for the auto-lookup caller (item 2) to decide whether an
+        // OFF corroboration attempt is even applicable — tag/category so it
+        // can build resolvedSafe, source so it can exclude model-guessed
+        // (as opposed to dictionary-confirmed-but-source-ambiguous) hits.
+        tag: uncertainHit.ing.tag,
+        category: uncertainHit.restriction.category,
+        source: uncertainHit.ing.source,
       },
       cautions, hasAllergyTag,
     };
@@ -193,10 +210,10 @@ function evaluateWithProfile(taggedIngredients, profile) {
 }
 
 // Entry point: dispatch on whether the user has a confirmed profile.
-export function evaluateVerdict(taggedIngredients, profile) {
+export function evaluateVerdict(taggedIngredients, profile, opts) {
   const list = taggedIngredients || [];
   if (!profile || !profile.hasProfile) return evaluateDisclosure(list);
-  return evaluateWithProfile(list, profile);
+  return evaluateWithProfile(list, profile, opts);
 }
 
 // Per-ingredient breakdown for the "why" handler (P1-25): every scanned

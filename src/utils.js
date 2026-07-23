@@ -1,17 +1,18 @@
 // ============================================
-// utils.js — Utility and helper functions v2.3
+// utils.js — Utility and helper functions v2.4
 // ============================================
+// Changes in v2.4 (BAPS strictness removal): the static prompt is ONE
+// shared bucket now (RULES_GENERAL for everyone) — RULES_BAPS is gone, same
+// as RULES_JAIN before it. BAPS specifics are dynamic per-user now
+// (buildOverlayNote), same mechanism Jain already used.
 // Changes in v2.3:
 //   - All USE_CASE blocks always included in static (cached) layer.
-//     Two cache buckets total: one for Jain, one for BAPS.
-//     Cache hits shared across all users of the same community.
 //   - classifyQuery removed (dead code — classify.js + prompt_blocks replaced it)
 //   - queryTypes parameter removed from buildSystemPrompt
 // ============================================
 
 import {
   CORE_IDENTITY,
-  RULES_BAPS,
   RULES_GENERAL,
   USE_CASE_GENERAL,
   USE_CASE_LABEL_SCAN,
@@ -156,19 +157,50 @@ export function fetchWithTimeout(url, options, ms) {
     .finally(() => clearTimeout(timer));
 }
 
+// Per-user restrictions note (dynamic, never cached) for an overlay with its
+// own variance points (jain, baps) — RULES_GENERAL is shared across every
+// user including confirmed-Vegan etc, so it can't carry per-overlay
+// specifics in its cached STATIC block. Built from the same
+// restrictions/overrides verdict-eval.js uses, so it can never drift.
+// Replaces the old level-conditional static rule tables (RULES_JAIN,
+// RULES_BAPS) for TEXT-only questions — image scans don't need this,
+// they're code-computed via evaluateVerdict from the same CATEGORIES data.
+function buildOverlayNote(dietProfile, categoryId, label) {
+  const restriction = dietProfile.restrictions.find((r) => r.category === categoryId);
+  if (!restriction) return '';
+  const allowedTags = new Set(
+    Object.entries(dietProfile.overrides).filter(([, action]) => action === 'allow').map(([tag]) => tag)
+  );
+  const avoid = restriction.violatingTags.filter((t) => !allowedTags.has(t));
+  const allowed = restriction.violatingTags.filter((t) => allowedTags.has(t));
+  // A bare tag id ("other_root_veg") is too abstract for Claude to map a
+  // real food onto — it was seen conflating "other_root_veg" (allowed for
+  // this user) with "potato" (still restricted) since both are vaguely
+  // "root vegetables". Naming actual example foods from the tag's own
+  // alias list (same data TAGS/watchlist.js already carries) disambiguates
+  // without hand-maintaining a second list.
+  const describeTag = (t) => {
+    const tagLabel = t.replace(/_/g, ' ');
+    const examples = TAGS[t]?.aliases?.slice(0, 5);
+    return examples?.length ? `${tagLabel} (e.g. ${examples.join(', ')})` : tagLabel;
+  };
+  return `
+${label} RESTRICTIONS FOR THIS USER — authoritative, overrides any general ${label} knowledge you have (this reflects THIS user's own customized settings, which may differ from generic ${label} practice). Match foods to these categories by their ACTUAL identity, not by vague association:
+Avoid: ${avoid.map(describeTag).join('; ') || 'none'}
+${allowed.length ? `Personally allowed for this user (their own override — do NOT flag these even though some ${label} families avoid them): ${allowed.map(describeTag).join('; ')}\n` : ''}For a text-only question, answer using exactly this list, not your own general knowledge of ${label} dietary rules. For a label/image scan, a separate system computes the verdict from this same data — your job there is just to tag ingredients accurately.`;
+}
+
 export function buildSystemPrompt(user, calendarData, sunData, searchSnippets = null) {
-  // Two cache buckets: baps, general (everyone else — disclosure mode or a
-  // confirmed profile, INCLUDING Jain since the Jain migration — Jain no
-  // longer has its own strictness-framed rule block; Claude's job for Jain
-  // is now the same as for any other confirmed profile: tag ingredients,
-  // the verdict itself is code-computed from CATEGORIES.jain).
+  // One shared static bucket for everyone — Jain and BAPS no longer have
+  // their own strictness-framed rule block; Claude's job for both is now
+  // the same as for any other confirmed profile: tag ingredients, the
+  // verdict itself is code-computed from CATEGORIES.jain/CATEGORIES.baps.
   const isJain = user.community === 'jain';
   const isBaps = user.community === 'baps';
-  const rules = isBaps ? RULES_BAPS : RULES_GENERAL;
 
-  // STATIC content — cached by Anthropic.
-  // Always identical for the same community → reliable cache hits.
-  const staticContent = CORE_IDENTITY + rules + ALL_USE_CASES;
+  // STATIC content — cached by Anthropic. Identical for every user now, so
+  // this is effectively one shared cache bucket, not per-community.
+  const staticContent = CORE_IDENTITY + RULES_GENERAL + ALL_USE_CASES;
 
   // DYNAMIC content — changes per message, never cached.
   const userTz = user.timezone || 'America/New_York';
@@ -188,49 +220,15 @@ export function buildSystemPrompt(user, calendarData, sunData, searchSnippets = 
   const profile = `
 CURRENT USER PROFILE:
 Community: ${isJain ? 'jain' : isBaps ? 'baps' : 'general'}
-Dietary profile: ${isBaps ? 'n/a — see community' : (dietProfile.profileLabel || 'not set — first scan, give a plain disclosure')}
+Dietary profile: ${dietProfile.profileLabel || 'not set — first scan, give a plain disclosure'}
 Strictness: not applicable
 Language: ${user.language || 'en'}
 Observance: ${user.observance || 'none'}
 City: ${user.city || 'not set'}
 Today's date: ${today}`;
 
-  // Jain restrictions, per-user (dynamic, never cached) — RULES_GENERAL is
-  // shared across every non-BAPS user including confirmed-Vegan etc, so it
-  // can't carry Jain specifics in its cached STATIC block. This is what
-  // replaces RULES_JAIN's static threshold table for TEXT-only questions
-  // (image scans don't need this — they're code-computed from the same
-  // CATEGORIES.jain data via evaluateVerdict). Built from the same
-  // restrictions/overrides the evaluator uses, so it can never drift.
-  const jainRestriction = isJain ? dietProfile.restrictions.find((r) => r.category === 'jain') : null;
-  const jainNote = jainRestriction
-    ? (() => {
-        const allowedTags = new Set(
-          Object.entries(dietProfile.overrides).filter(([, action]) => action === 'allow').map(([tag]) => tag)
-        );
-        const avoid = jainRestriction.violatingTags.filter((t) => !allowedTags.has(t));
-        const allowed = jainRestriction.violatingTags.filter((t) => allowedTags.has(t));
-        // A bare tag id ("other_root_veg") is too abstract for Claude to map
-        // a real food onto — it was seen conflating "other_root_veg" (allowed
-        // for this user) with "potato" (still restricted) since both are
-        // vaguely "root vegetables". Naming actual example foods from the
-        // tag's own alias list (same data TAGS/watchlist.js already carries)
-        // disambiguates without hand-maintaining a second list.
-        const describeTag = (t) => {
-          const label = t.replace(/_/g, ' ');
-          const examples = TAGS[t]?.aliases?.slice(0, 5);
-          return examples?.length ? `${label} (e.g. ${examples.join(', ')})` : label;
-        };
-        return `
-JAIN RESTRICTIONS FOR THIS USER — authoritative, overrides any general Jain
-knowledge you have (this reflects THIS user's own customized settings, which
-may differ from generic Jain practice). Match foods to these categories by
-their ACTUAL identity, not by vague association ("root vegetable" is not one
-category here — potato and other root vegetables are listed and treated
-separately, on purpose):
-Avoid: ${avoid.map(describeTag).join('; ') || 'none'}
-${allowed.length ? `Personally allowed for this user (their own override — do NOT flag these even though some Jain families avoid them): ${allowed.map(describeTag).join('; ')}\n` : ''}For a text-only question, answer using exactly this list, not your own general knowledge of Jain dietary rules. For a label/image scan, a separate system computes the verdict from this same data — your job there is just to tag ingredients accurately.`;
-      })()
+  const overlayNote = isJain ? buildOverlayNote(dietProfile, 'jain', 'JAIN')
+    : isBaps ? buildOverlayNote(dietProfile, 'baps', 'BAPS')
     : '';
 
   const calendar = calendarData
@@ -242,7 +240,7 @@ HISTORY WARNING: Conversation history may reference tithis from previous days. T
   const sun    = sunData        ? `\n${sunData}`        : '';
   const search = searchSnippets ? `\n${searchSnippets}` : '';
 
-  const dynamicContent = profile + jainNote + calendar + sun + search;
+  const dynamicContent = profile + overlayNote + calendar + sun + search;
 
   return [
     {

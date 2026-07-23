@@ -1,30 +1,14 @@
 // ============================================
-// strictness.test.js — pure-logic tests for the 3-level model.
+// strictness.test.js — pure-logic tests for what's left of strictness.js
+// after the BAPS strictness-removal migration: legacy level-WORD
+// recognition only (parseStrictnessInput/LEVEL_WORD_PATTERN), used so a
+// stray habit phrase gets routed to an explainer instead of falling
+// through to confused generic routing. LEVELS/ORDINAL/LABELS/
+// LEVEL_BY_NUMBER/labelFor/shouldAskStrictness are gone — nothing writes
+// or displays a level anywhere anymore.
 // ============================================
 import { describe, it, expect } from 'vitest';
-import {
-  LEVELS, ORDINAL, LEVEL_BY_NUMBER,
-  parseStrictnessInput, labelFor,
-  shouldAskStrictness,
-} from '../src/strictness.js';
-
-describe('strictness — level table', () => {
-  it('has exactly three nested levels in order', () => {
-    expect(LEVELS).toEqual(['strict', 'moderate', 'flex']);
-    expect(LEVELS.map((k) => ORDINAL[k])).toEqual([1, 2, 3]);
-  });
-
-  it('maps numbers 1–3 to the right keys', () => {
-    expect(LEVEL_BY_NUMBER[1]).toBe('strict');
-    expect(LEVEL_BY_NUMBER[2]).toBe('moderate');
-    expect(LEVEL_BY_NUMBER[3]).toBe('flex');
-  });
-
-  it('does not map numbers 4 or 5', () => {
-    expect(LEVEL_BY_NUMBER[4]).toBeUndefined();
-    expect(LEVEL_BY_NUMBER[5]).toBeUndefined();
-  });
-});
+import { parseStrictnessInput, LEVEL_WORD_PATTERN, RULESET_VERSION } from '../src/strictness.js';
 
 describe('strictness — parseStrictnessInput', () => {
   it('accepts each number 1–3', () => {
@@ -67,45 +51,25 @@ describe('strictness — parseStrictnessInput', () => {
   });
 });
 
-describe('strictness — helpers', () => {
-  it('labelFor returns a human label, "not set" for unknown', () => {
-    expect(labelFor('flex')).toBe('Flexible');
-    expect(labelFor('strict')).toBe('Strict');
-    expect(labelFor('moderate')).toBe('Moderate');
-    expect(labelFor(undefined)).toBe('not set');
-    expect(labelFor('bogus')).toBe('not set');
+describe('strictness — LEVEL_WORD_PATTERN', () => {
+  it('matches every recognized level word/synonym', () => {
+    const re = new RegExp(`^${LEVEL_WORD_PATTERN}$`, 'i');
+    for (const word of ['strict', 'very strict', 'moderate', 'flexible', 'flex', 'relaxed', 'monk', 'maharaj']) {
+      expect(re.test(word), `expected "${word}" to match`).toBe(true);
+    }
+  });
+
+  it('does not match unrelated words', () => {
+    const re = new RegExp(`^${LEVEL_WORD_PATTERN}$`, 'i');
+    for (const word of ['spicy', 'vegan', 'hello']) {
+      expect(re.test(word), `expected "${word}" NOT to match`).toBe(false);
+    }
   });
 });
 
-describe('strictness — shouldAskStrictness', () => {
-  const base = {
-    strictnessSet: false,
-    multiLevelVerdict: true,
-    isFasting: false,
-    isGreeting: false,
-  };
-
-  it('asks on a level-dependent verdict for an unset user', () => {
-    expect(shouldAskStrictness(base)).toBe(true);
-  });
-
-  it('never asks once strictness is set', () => {
-    expect(shouldAskStrictness({ ...base, strictnessSet: true })).toBe(false);
-  });
-
-  it('does NOT ask without the MULTILEVEL signal', () => {
-    expect(shouldAskStrictness({ ...base, multiLevelVerdict: false })).toBe(false);
-  });
-
-  it('keeps asking with no lifetime cap', () => {
-    expect(shouldAskStrictness(base)).toBe(true);
-  });
-
-  it('does not pivot to a strictness ask during a fast', () => {
-    expect(shouldAskStrictness({ ...base, isFasting: true })).toBe(false);
-  });
-
-  it('does not ask on a greeting', () => {
-    expect(shouldAskStrictness({ ...base, isGreeting: true })).toBe(false);
+describe('strictness — RULESET_VERSION', () => {
+  it('is a non-empty string, embedded in the cached prompt to bust cache on content changes', () => {
+    expect(typeof RULESET_VERSION).toBe('string');
+    expect(RULESET_VERSION.length).toBeGreaterThan(0);
   });
 });

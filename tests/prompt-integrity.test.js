@@ -11,7 +11,6 @@
 import { describe, it, expect } from 'vitest';
 import {
   CORE_IDENTITY,
-  RULES_BAPS,
   USE_CASE_FASTING,
   USE_CASE_CALENDAR,
   USE_CASE_LABEL_SCAN,
@@ -38,26 +37,25 @@ describe('CORE_IDENTITY — always-banned food override', () => {
 });
 
 
-// ── RULES_BAPS ──────────────────────────────────────────────────────────────
-describe('RULES_BAPS — key differences from Jain', () => {
-  it('explicitly permits root vegetables for ALL BAPS levels', () => {
-    expect(RULES_BAPS).toContain('PERMITTED for ALL BAPS levels');
+// RULES_BAPS (level-conditional dietary prose) was deleted with the BAPS
+// strictness-removal migration — BAPS's onion/garlic verdict is now
+// code-computed (CATEGORIES.baps, watchlist.js) like every other overlay,
+// same as Jain. Its Ekadashi/farari-food facts weren't lost — they already
+// lived independently in USE_CASE_FASTING's own BAPS FASTING block, which
+// the "USE_CASE_FASTING — Jain/BAPS separation" describe block below
+// exercises. This describe block asserts that content directly, so a future
+// edit can't silently drop it either.
+describe('USE_CASE_FASTING — BAPS Ekadashi/farari facts', () => {
+  it('contains the BAPS FASTING section', () => {
+    expect(USE_CASE_FASTING).toContain('BAPS FASTING');
   });
 
-  it('says never flag root veg for BAPS users', () => {
-    expect(RULES_BAPS).toContain('never flag for BAPS users');
+  it('lists sabudana as permitted on Ekadashi farari', () => {
+    expect(USE_CASE_FASTING.toLowerCase()).toContain('sabudana');
   });
 
-  it('explicitly permits mushrooms for ALL BAPS levels', () => {
-    expect(RULES_BAPS).toContain('Permitted for ALL BAPS levels');
-  });
-
-  it('contains Ekadashi farari section', () => {
-    expect(RULES_BAPS).toContain('EKADASHI FARARI FOODS');
-  });
-
-  it('lists sabudana as permitted on Ekadashi', () => {
-    expect(RULES_BAPS.toLowerCase()).toContain('sabudana');
+  it('notes rennet-free cheese is acceptable on Ekadashi', () => {
+    expect(USE_CASE_FASTING).toContain('Rennet-free cheese acceptable on Ekadashi');
   });
 });
 

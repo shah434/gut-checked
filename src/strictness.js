@@ -1,45 +1,37 @@
 // ============================================
-// strictness.js — Level enum shared by BAPS's 3-tier strictness system.
+// strictness.js — legacy level-word recognition ONLY.
 //
-// Jain moved off this engine onto the structured watchlist evaluator (Jain
-// migration Phase 3) — the THRESHOLD table, gated-ingredient backstop, and
-// Jain rule-text renderer that used to live here are gone. LEVELS/ORDINAL/
-// LABELS and the parsing/copy helpers stay: BAPS still uses this same
-// strict/moderate/flex scale for its own (unrelated) onion-garlic rules.
+// Neither Jain nor BAPS has a strictness-level system anymore (Jain
+// migration, then the BAPS strictness-removal migration) — nothing in this
+// codebase WRITES a level anywhere. What's left here exists purely so a
+// stray habit phrase ("make me strict", "very strict", bare "moderate")
+// still gets RECOGNIZED (by classify.js, via LEVEL_WORD_PATTERN/
+// parseStrictnessInput) and routed to rebuild-profile-update.js's explainer
+// instead of falling through to confused generic routing. LEVELS/ORDINAL/
+// LABELS/LEVEL_BY_NUMBER/labelFor/shouldAskStrictness — everything that
+// used to WRITE or DISPLAY a level — are gone.
 // ============================================
 
-// Bump on any rule change. Embedded in the cached prompt block so a deploy
-// busts the 1h shared cache instead of serving stale rules.
-export const RULESET_VERSION = 'jain-v6';
+// Bump on any prompt-content rule change (not just level-related). Embedded
+// in CORE_IDENTITY so a deploy busts the 1h shared cache instead of serving
+// stale rules.
+export const RULESET_VERSION = 'jain-v7';
 
-// Ordinal order: 1 = strictest … 3 = most relaxed.
-export const LEVELS = ['strict', 'moderate', 'flex'];
+const LEVELS = ['strict', 'moderate', 'flex'];
+const LEVEL_BY_NUMBER = { 1: 'strict', 2: 'moderate', 3: 'flex' };
 
-export const ORDINAL = {
-  strict: 1, moderate: 2, flex: 3,
-};
-
-export const LABELS = {
-  strict:   'Strict',
-  moderate: 'Moderate',
-  flex:     'Flexible',
-};
-
-export const LEVEL_BY_NUMBER = {
-  1: 'strict', 2: 'moderate', 3: 'flex',
-};
-
-// ── Parsing ──────────────────────────────────────────────────────────────
-// Accepts a number 1–3, a canonical key, a label, or a common synonym.
 // Old 5-level synonyms (very strict, monk, maharaj, relaxed) are kept so
-// existing users' language continues to work after the level collapse.
-// Returns a canonical level key, or null.
+// existing users' language continues to work after every level collapse.
 const SYNONYMS = {
   strict:   ['strict', 'very strict', 'verystrict', 'very-strict', 'monk', 'monk-level', 'monk level', 'maharaj'],
   moderate: ['moderate', 'mod'],
   flex:     ['flex', 'flexible', 'relaxed', 'relax', 'relaxed.'],
 };
 
+// Accepts a number 1–3, a canonical key, a label, or a common synonym.
+// Returns a canonical level key, or null. The returned key itself is never
+// written anywhere anymore — its only use is as a truthy "this WAS a level
+// word" signal for classify.js/rebuild-profile-update.js.
 export function parseStrictnessInput(text) {
   let t = (text || '').trim().toLowerCase().replace(/[.!?]+$/, '').replace(/\s+/g, ' ');
   if (!t) return null;
@@ -55,29 +47,3 @@ export function parseStrictnessInput(text) {
 // Longest / multi-word alternatives first so "very strict" wins over "strict".
 export const LEVEL_WORD_PATTERN =
   '(?:very[ -]?strict|monk(?:[ -]level)?|maharaj|strict|moderate|flexible|flex|relaxed|relax)';
-
-// ── Reactive strictness ask ────────────────────────────────────────────────
-// Pure decision: append the "specify your diet" nudge this turn?
-// We nudge ONLY when the level genuinely changes the answer — signalled by
-// the MULTILEVEL marker Claude emits for a level-dependent food/label/
-// medicine verdict. Safe-at-all-levels and never-permitted answers carry no
-// marker, so they never trigger a nudge. No lifetime cap — every MULTILEVEL
-// verdict to an unset user gets the nudge, since it's a low-friction inline
-// button rather than a blocking question.
-export function shouldAskStrictness({
-  strictnessSet,
-  multiLevelVerdict,
-  isFasting = false,
-  isGreeting = false,
-}) {
-  return (
-    !strictnessSet &&
-    !!multiLevelVerdict &&
-    !isFasting &&
-    !isGreeting
-  );
-}
-
-export function labelFor(key) {
-  return LABELS[key] || 'not set';
-}

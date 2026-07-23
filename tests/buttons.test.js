@@ -3,7 +3,7 @@
 // (fetch is stubbed — no network).
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { extractInteractiveText } from '../src/utils.js';
-import { getStrictnessButtons, getDietNudgeListPicker, getCapabilitiesMenu, DIET_PICKLIST, DIET_PICK_MAP } from '../src/onboarding.js';
+import { getCapabilitiesMenu, DIET_PICKLIST, DIET_PICK_MAP } from '../src/onboarding.js';
 import { sendButtons, sendReaction } from '../src/whatsapp.js';
 import { classify } from '../src/classify.js';
 
@@ -39,35 +39,10 @@ describe('extractInteractiveText — taps become typed tokens', () => {
   });
 });
 
-describe('getStrictnessButtons — ids match the typed tokens', () => {
-  for (const community of ['jain', 'baps']) {
-    it(`${community}: 3 buttons, ids 1-3, titles fit the 20-char limit`, () => {
-      const { body, buttons } = getStrictnessButtons(community);
-      expect(buttons).toHaveLength(3);
-      expect(buttons.map(b => b.id)).toEqual(['1', '2', '3']);
-      for (const b of buttons) expect(b.title.length).toBeLessThanOrEqual(20);
-      expect(body).not.toMatch(/details/i);    // the "type details" hint was removed
-      expect(body.length).toBeLessThanOrEqual(1024); // WhatsApp body limit
-    });
-  }
-});
-
-describe('getDietNudgeListPicker — ids match the typed tokens, descriptions fit the list cap', () => {
-  for (const community of ['jain', 'baps']) {
-    it(`${community}: 3 rows, ids 1-3, titles/descriptions fit WhatsApp limits, body fits the 1024 cap`, () => {
-      const { body, buttonLabel, rows } = getDietNudgeListPicker(community);
-      expect(rows).toHaveLength(3);
-      expect(rows.map(r => r.id)).toEqual(['1', '2', '3']);
-      for (const r of rows) {
-        expect(r.title.length).toBeLessThanOrEqual(24);
-        expect(r.description.length).toBeLessThanOrEqual(72);
-      }
-      expect(buttonLabel.length).toBeLessThanOrEqual(20);
-      expect(body.length).toBeLessThanOrEqual(1024);
-      expect(body).toContain('Specify your diet');
-    });
-  }
-});
+// getStrictnessButtons/getDietNudgeListPicker were deleted with the BAPS
+// strictness-removal migration — neither Jain nor BAPS has a strictness-
+// level picker anymore (see onboarding-strictness.test.js for the
+// explainer copy that replaced them).
 
 describe('DIET_PICKLIST — shape + every non-skip id maps to a real pick (P1-39)', () => {
   it('fits WhatsApp list limits (<=10 rows, title <=24, button <=20, body <=1024)', () => {

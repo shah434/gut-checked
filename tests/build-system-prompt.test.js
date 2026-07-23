@@ -21,13 +21,14 @@ describe('buildSystemPrompt — community rules selection', () => {
     expect(text).toContain('There is no "strictness level" concept for ANY user anymore');
   });
 
-  it('a BAPS user gets RULES_BAPS, never RULES_GENERAL\'s "no strictness level" text', () => {
+  it('a BAPS user gets RULES_GENERAL now (BAPS strictness removal — no more strictness rule table)', () => {
     const blocks = buildSystemPrompt({ community: 'baps' }, '', null);
-    expect(staticText(blocks)).toContain('BAPS SWAMINARAYAN DIETARY RULES');
-    expect(staticText(blocks)).not.toContain('JAIN DIETARY RESTRICTIONS');
+    const text = staticText(blocks);
+    expect(text).not.toContain('BAPS SWAMINARAYAN DIETARY RULES');
+    expect(text).toContain('There is no "strictness level" concept for ANY user anymore');
   });
 
-  it('a user with NO community (disclosure mode / confirmed Vegan etc.) gets RULES_GENERAL, not the Jain/BAPS rule tables', () => {
+  it('a user with NO community (disclosure mode / confirmed Vegan etc.) gets RULES_GENERAL, not the old Jain/BAPS rule tables', () => {
     const blocks = buildSystemPrompt({ base_diet: 'vegan', confirmed_profiles: ['vegan'] }, '', null);
     const text = staticText(blocks);
     expect(text).toContain('DIETARY FRAMEWORK');
@@ -87,6 +88,40 @@ describe('buildSystemPrompt — dynamic profile line', () => {
   it('a non-Jain user never gets a JAIN RESTRICTIONS block', () => {
     const blocks = buildSystemPrompt({ base_diet: 'vegan', confirmed_profiles: ['vegan'] }, '', null);
     expect(dynamicText(blocks)).not.toContain('JAIN RESTRICTIONS');
+  });
+
+  it('a BAPS user now shows a real Dietary profile label and "not applicable" strictness (BAPS strictness removal)', () => {
+    const blocks = buildSystemPrompt({ community: 'baps', religious_overlay: 'swaminarayan' }, '', null);
+    expect(dynamicText(blocks)).toContain('Community: baps');
+    expect(dynamicText(blocks)).toContain('Dietary profile: Vegetarian, BAPS Swaminarayan');
+    expect(dynamicText(blocks)).toContain('Strictness: not applicable');
+  });
+
+  it('a BAPS user with a backfilled onion override gets a BAPS RESTRICTIONS block reflecting their real settings', () => {
+    const blocks = buildSystemPrompt({
+      community: 'baps',
+      religious_overlay: 'swaminarayan',
+      ingredient_overrides: [{ tag: 'onion', action: 'allow' }],
+    }, '', null);
+    const text = dynamicText(blocks);
+    expect(text).toContain('BAPS RESTRICTIONS FOR THIS USER');
+    expect(text).toMatch(/Avoid:.*\bgarlic\b/);
+    expect(text).toMatch(/Personally allowed.*\bonion\b/);
+    expect(text).not.toMatch(/Avoid:.*\bonion\b/);
+  });
+
+  it('a BAPS user with NO overrides shows both onion and garlic under Avoid, nothing under allowed', () => {
+    const blocks = buildSystemPrompt({ community: 'baps', religious_overlay: 'swaminarayan' }, '', null);
+    const text = dynamicText(blocks);
+    expect(text).toContain('BAPS RESTRICTIONS FOR THIS USER');
+    expect(text).toMatch(/Avoid:.*\bonion\b/);
+    expect(text).toMatch(/Avoid:.*\bgarlic\b/);
+    expect(text).not.toContain('Personally allowed');
+  });
+
+  it('a non-BAPS user never gets a BAPS RESTRICTIONS block', () => {
+    const blocks = buildSystemPrompt({ base_diet: 'vegan', confirmed_profiles: ['vegan'] }, '', null);
+    expect(dynamicText(blocks)).not.toContain('BAPS RESTRICTIONS');
   });
 });
 

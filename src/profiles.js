@@ -2,25 +2,19 @@
 // profiles.js — profile templates and effective-restriction resolution.
 //
 // Front door for "what does this user's profile restrict" — callers import
-// strictness primitives through here instead of reaching into strictness.js
-// directly. strictness.js remains the Jain template's internals unchanged;
-// this file re-exports its exports as-is (P1-02, docs/PRD.md F0) and adds
-// effectiveRestrictions(user), which will grow to fold in per-user overrides
-// once migration 005 (ingredient_overrides) ships.
+// through here instead of reaching into strictness.js directly.
+// strictness.js is down to legacy level-WORD recognition only now (neither
+// Jain nor BAPS writes a level anywhere); this file re-exports just that
+// (LEVEL_WORD_PATTERN/parseStrictnessInput/RULESET_VERSION) and adds
+// effectiveRestrictions(user), the real profile-resolution logic.
 // ============================================
 
 import {
-  LEVELS, ORDINAL, LABELS, LEVEL_BY_NUMBER, LEVEL_WORD_PATTERN,
-  RULESET_VERSION,
-  parseStrictnessInput, labelFor, shouldAskStrictness,
+  LEVEL_WORD_PATTERN, RULESET_VERSION, parseStrictnessInput,
 } from './strictness.js';
 import { CATEGORIES, TAGS, allTriggersForCategory, ancestorsOf } from './watchlist.js';
 
-export {
-  LEVELS, ORDINAL, LABELS, LEVEL_BY_NUMBER, LEVEL_WORD_PATTERN,
-  RULESET_VERSION,
-  parseStrictnessInput, labelFor, shouldAskStrictness,
-};
+export { LEVEL_WORD_PATTERN, RULESET_VERSION, parseStrictnessInput };
 
 // base_diet → the watchlist categories it expands to. Vegetarian is the
 // default lens (its animal-derived flags); vegan is the superset; eggetarian

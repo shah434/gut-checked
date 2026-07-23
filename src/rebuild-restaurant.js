@@ -15,6 +15,22 @@ export function rebuildRestaurantClaims(user, intent, text) {
   return cityJourneyClaims(user, intent, 'restaurant', text);
 }
 
+// The cuisine search tag used to hard-default every non-BAPS user to "Jain
+// friendly" — so a plain vegetarian or vegan user's "restaurants near me"
+// got searched/labeled against the stricter Jain standard, not their own.
+// Reflects the user's ACTUAL overlay/diet instead: Jain/BAPS get their
+// tradition's tag (still the strictest, most useful search term for them);
+// everyone else gets 'vegan friendly' or 'vegetarian friendly', matching
+// the product's own default lens (BUSINESS_PLAN — vegetarian is the base).
+export function restaurantDietTag(user) {
+  const overlay = user.religious_overlay
+    ?? (user.community === 'baps' ? 'swaminarayan' : user.community === 'jain' ? 'jain' : null);
+  if (overlay === 'swaminarayan') return 'BAPS Swaminarayan friendly';
+  if (overlay === 'jain') return 'Jain friendly';
+  if (user.base_diet === 'vegan') return 'vegan friendly';
+  return 'vegetarian friendly';
+}
+
 function formatPlaces(results) {
   return results.slice(0, 5).map(p => {
     const name = p.displayName?.text || 'Unnamed';
@@ -58,7 +74,7 @@ async function answerRestaurant(phone, user, place, intent, env) {
     }
   } else {
     const cuisine = intent.params?.cuisine || null;
-    const communityTag = user.community === 'baps' ? 'BAPS Swaminarayan friendly' : 'Jain friendly';
+    const communityTag = restaurantDietTag(user);
 
     let results;
     if (cuisine) {

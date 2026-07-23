@@ -20,6 +20,7 @@ import { renderVerdict, renderPreparedFoodVerdict } from './verdict.js';
 import { logScanHistory } from './scan-history.js';
 import { getLifetimeScanCount } from './kitchen-report.js';
 import { nextPantryHint, buildPantryCompletionText } from './pantry-check.js';
+import { nextFooterHint } from './footer-hints.js';
 import { buildCacheKey, getCachedVerdict, setCachedVerdict } from './verdict-cache.js';
 
 const TITHI_CLAIM_PATTERNS = [
@@ -387,7 +388,13 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     const pantryActive = !!user.pantry_check_started_at && priorPantryCount < 3 && !cacheHit;
     const pantryHint = pantryActive ? nextPantryHint(priorPantryCount + 1) : null;
 
-    const verdictMsg = renderVerdict({ ...evald, productName, hint: pantryHint || 'Reply "why" for details' });
+    // -- Rotating footer hint (P1-53, F5) ----------------------------------
+    // Pantry-check progress wins when active (already the more specific,
+    // time-boxed message); otherwise rotate through the general hint pool
+    // instead of always showing the same "why" reminder.
+    const verdictMsg = renderVerdict({
+      ...evald, productName, hint: pantryHint || nextFooterHint(user.message_count),
+    });
     const footer = verdictFooter(true, env.BOT_WA_LINK);
 
     // Two KV writes deferred off the hot path (P1 perf): the re-scan log and

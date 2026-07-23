@@ -31,6 +31,13 @@ const TITHI_CLAIM_PATTERNS = [
   /\btoday\s+is\s+a\s+fast(?:ing)?\s+day\b/i,
 ];
 
+// Scan-failure recovery (UX review). Every failure message in the image
+// path should hand the user a cheaper next action rather than a dead-end
+// apology — typing the product name reaches the same verdict engine via
+// OpenFoodFacts/search grounding, with no vision call at all.
+const SCAN_FAILED_RETRY =
+  `Couldn't read that one clearly 🙏🏾\n\nTry a sharper photo of the *ingredients list* — or just type the product name and I'll look it up instead.`;
+
 // "Is this healthy?" deflection (P1-29d): the nutrition-panel engine is CUT
 // from the product, permanently, not deferred (BUSINESS_PLAN §3). Matched
 // against typed text or an image caption — never against Claude's own prose,
@@ -113,9 +120,13 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       }], system, env, 900, ctx);
       console.log(`[perf] claude_done=${Date.now() - t0}ms`);
 
-      // API failure — apologise and stop. No history write, no strictness ask.
+      // API failure. NOT a bare apology (UX review): the user is usually
+      // standing in a store holding the product, and "try again later"
+      // strands them there. Route to the cheaper paths we already have —
+      // a re-shot photo, or a typed product name, which goes through
+      // OpenFoodFacts/search grounding instead of a vision call.
       if (firstReply === null) {
-        await sendMessage(phone, CLAUDE_UNAVAILABLE, env);
+        await sendMessage(phone, SCAN_FAILED_RETRY, env);
         return true;
       }
 
@@ -145,7 +156,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             console.log(`[image] name_extract_retry success="${retryReply.trim()}"`);
           } else {
             console.log(`[image] name_extract_retry failed response="${(retryReply || '').trim()}" latency=${Date.now() - t0}ms`);
-            await sendMessage(phone, `I can see the front of the package but not the ingredient list. Can you send a photo of the back label? 🙏🏾`, env);
+            await sendMessage(phone, `I can see the front of the package but not the ingredient list 🙏🏾\n\nSend a photo of the back label — or just type the product name and I'll look it up instead.`, env);
             return true;
           }
         }
@@ -288,9 +299,12 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     console.log(`[perf] claude_done=${Date.now() - t0}ms`);
   }
 
-  // API failure — apologise and stop. No verdict correction, no history write.
+  // API failure — stop here. No verdict correction, no history write. An
+  // image scan gets the guided-retry copy (there's a photo to re-shoot and a
+  // typed-name fallback); a pure text question gets the plain apology, since
+  // neither of those next actions applies to it.
   if (response === null) {
-    await sendMessage(phone, CLAUDE_UNAVAILABLE, env);
+    await sendMessage(phone, messageType === 'image' ? SCAN_FAILED_RETRY : CLAUDE_UNAVAILABLE, env);
     return true;
   }
 

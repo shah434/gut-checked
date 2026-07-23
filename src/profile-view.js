@@ -15,7 +15,8 @@
 // conversational-edit parser and reset flow are separate, unbuilt work).
 // ============================================
 
-import { effectiveRestrictions } from './profiles.js';
+import { effectiveRestrictions, overlayCategoryFor } from './profiles.js';
+import { CATEGORIES, TAGS, TIERS } from './watchlist.js';
 
 const BASE_DIET_LABELS = {
   vegetarian: 'Vegetarian',
@@ -114,4 +115,65 @@ Just scan a label or tell me what you follow — "I'm vegan", "I'm Jain" — and
   );
 
   return bodyParts.join('\n\n');
+}
+
+// ── Quick-edit surface (P1-52 path 2, docs/PRD.md F5) ──────────────────────
+// The profile view is supposed to be the edit surface's FRONT DOOR, but it
+// shipped as a window: its only stated edit path was "just tell me" — i.e.
+// typing. That fails the product's own design premise (tap-first; most
+// users never type), so the one screen a non-typer opens to see their
+// profile gave them no way to change it. These two buttons close that loop.
+export const PROFILE_EDIT_BUTTONS = [
+  { id: 'profile_remove_rule', title: 'Remove a rule' },
+  { id: 'profile_change_diet', title: 'Change my diet' },
+];
+
+// The tags this user is allowed to stop flagging, that are CURRENTLY being
+// flagged. Deliberately the same permission set canUnflag() (edit-parser.js)
+// enforces for the conversational path — one rule, three entry points
+// (typed edit, contextual ask, this picker), so a tap can never do something
+// typing wouldn't be allowed to:
+//   - their own restricted_ingredients (they added it, they can remove it)
+//   - their overlay's variance points (jain: potato/root veg/…; baps:
+//     onion/garlic) — the ingredients that tradition genuinely varies on
+// Anything else (gelatin, meat, egg, onion for a Jain user) has no override
+// mechanism anywhere in the app on purpose, so it never appears here.
+export function removableRuleTags(user) {
+  const overrides = Array.isArray(user?.ingredient_overrides) ? user.ingredient_overrides : [];
+  const allowed = new Set(
+    overrides.filter((o) => o?.action === 'allow' && o?.tag).map((o) => o.tag)
+  );
+
+  const categoryId = overlayCategoryFor(user);
+  const variancePoints = categoryId ? (CATEGORIES[categoryId]?.variancePoints || []) : [];
+
+  const restricted = Array.isArray(user?.restricted_ingredients) ? user.restricted_ingredients : [];
+  const personal = restricted.map((r) => (typeof r === 'string' ? r : r?.tag)).filter(Boolean);
+
+  // Currently-flagged only — a tag already overridden to 'allow' isn't a
+  // rule anymore, so offering to "remove" it would be a no-op that reads
+  // like a bug.
+  return [...new Set([...personal, ...variancePoints])]
+    .filter((tag) => TAGS[tag] && !allowed.has(tag));
+}
+
+// List-message payload for the removable rules. Returns `tags` alongside
+// `rows` in the SAME order so the caller stores it as pending.choices and
+// the reply resolves against THIS list, not a recomputed one (same
+// discipline as category_pick / jain_customize_pick).
+export function buildRemovableRulesPicker(user) {
+  const tags = removableRuleTags(user);
+  const rows = tags.map((tag, i) => ({
+    id: String(i + 1),
+    title: humanizeTag(tag),
+    description: TAGS[tag]?.tier === TIERS.ALLERGY
+      ? 'Allergy flag — I\'ll double-check before removing'
+      : 'Tap to stop flagging this for you',
+  }));
+  return {
+    body: 'Which rule should I stop applying for you?',
+    buttonLabel: 'Pick a rule',
+    rows,
+    tags,
+  };
 }

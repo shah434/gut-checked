@@ -29,10 +29,22 @@ const VERDICT_PHRASE = {
   uncertain: "Can't say for sure",
 };
 
-// Non-negotiable, same status as the medicine disclaimer (P1-29b). Appears on
-// ANY verdict touching an allergy-tier tag, including a ✅.
+// Non-negotiable, same status as the medicine disclaimer (P1-29b): SOME
+// allergy self-check line appears on ANY verdict touching an allergy-tier
+// tag, including a ✅. What varies is PROMINENCE, not presence.
+//
+// Design note (UX review): a warning that renders identically on 100% of
+// allergy-relevant scans becomes wallpaper by the third scan — so the one
+// time it genuinely matters (an uncertain read, where we could be wrong)
+// it carries no more weight than the twenty times it didn't. Splitting it
+// preserves the signal: a confident ✅ gets the calm footer variant; an
+// uncertain/negative read gets the ⚠️ variant promoted into the message
+// body alongside the cautions, where the eye actually lands.
 export const ALLERGY_SELFCHECK =
-  'For allergies, always double-check the printed label yourself.';
+  '⚠️ For your allergy, double-check the printed label yourself before eating.';
+
+export const ALLERGY_SELFCHECK_CALM =
+  'For allergies, a quick look at the label never hurts.';
 
 // First-scan disclosure ordering (P1-22): veg status is line 1 (handled
 // separately as the one allowed verdict call), then the rest in this fixed
@@ -104,6 +116,17 @@ function assemble(parts) {
 export function renderVerdict(v) {
   const lines = [];
 
+  // Allergy-line prominence (see ALLERGY_SELFCHECK above). "Confident safe"
+  // = a ✅ verdict, or a disclosure whose veg call came back clean. Anything
+  // else (❌, ❓, or a disclosure that already found an animal-derived
+  // ingredient) is a read where being wrong has consequences, so the line
+  // gets promoted into the body instead of the footer.
+  const confidentSafe = v.mode === 'disclosure'
+    ? v.vegCall?.verdict === 'safe'
+    : v.verdict === 'safe';
+  const allergyProminent = !!v.hasAllergyTag && !confidentSafe;
+  const allergyCalm = !!v.hasAllergyTag && confidentSafe;
+
   if (v.mode === 'disclosure') {
     // Line 1 is the veg call — the only ✅/❌ we make without a profile.
     if (v.vegCall) {
@@ -142,13 +165,17 @@ export function renderVerdict(v) {
     }
   }
 
+  // Promoted allergy line sits WITH the cautions (body), not in the footer —
+  // this is the "we might be wrong and it matters" case.
+  if (allergyProminent) lines.push(ALLERGY_SELFCHECK);
+
   // Receipt line — blank line then the receipt, on every verdict.
   const receipt = receiptLine(v.productName, v.profileLabel);
 
-  // Footer stack: allergy self-check line (non-negotiable when present),
-  // then at most one rotating hint.
+  // Footer stack: the calm allergy variant (confident ✅ only), then at most
+  // one rotating hint.
   const footer = [];
-  if (v.hasAllergyTag) footer.push(ALLERGY_SELFCHECK);
+  if (allergyCalm) footer.push(ALLERGY_SELFCHECK_CALM);
   if (v.hint) footer.push(v.hint);
 
   return assemble([
@@ -226,9 +253,11 @@ export function renderPreparedFoodVerdict({ dishName, typicalConcerns, productNa
   const lines = [`${SYMBOL.uncertain} Can't say for sure — ${dishName} is a prepared dish, not a packaged label`];
   if (concerns.length) lines.push(`Typically contains: ${concerns.join(', ')}`);
   lines.push(`Best to ask the cook, or check the label if it has one 🙏🏾`);
+  // Always the prominent variant here: a prepared dish is uncertain by
+  // construction, which is exactly the case the promoted line exists for.
+  if (hasAllergyTag) lines.push(ALLERGY_SELFCHECK);
 
   const footer = [];
-  if (hasAllergyTag) footer.push(ALLERGY_SELFCHECK);
   if (hint) footer.push(hint);
 
   return assemble([

@@ -11,8 +11,8 @@
 import { readPending, serializePending } from './pending.js';
 import { sendMessage, sendButtons, sendList } from './whatsapp.js';
 import { clearReminders, activeReminders, cancelSummary, listRemindersText } from './reminders.js';
-import { getCapabilitiesMenu, getWelcomeMessage, getStrictnessDetails } from './onboarding.js';
-import { getProfileViewText } from './profile-view.js';
+import { getCapabilitiesMenu, getWelcomeMessage, getStrictnessDetails, DIET_PICKLIST, DIET_REPICK_BODY } from './onboarding.js';
+import { getProfileViewText, buildRemovableRulesPicker, PROFILE_EDIT_BUTTONS } from './profile-view.js';
 import { buildKitchenReportText } from './kitchen-report.js';
 import { logAsk } from './ask-events.js';
 import { parseProfileEdit } from './edit-parser.js';
@@ -202,6 +202,31 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
     return true;
   }
 
+  // -- Pending "remove a rule" pick (P1-52 path 2) -------------------------
+  // Numbered tap resolves against pending.choices (tag ids in row order),
+  // same discipline as category_pick. Allergy-tier tags route through the
+  // SAME extra-confirmation gate the conversational path uses (P1-52b) —
+  // relaxing a safety warning deserves a deliberate second step no matter
+  // which entry point asked for it.
+  const pendingRulePick = readPending(user.pending_action);
+  if (pendingRulePick?.need === 'rule_remove_pick') {
+    const norm = text.trim().toLowerCase();
+    const idx = /^[1-9]$/.test(norm) ? Number(norm) - 1 : -1;
+    const tag = idx >= 0 ? pendingRulePick.choices[idx] : null;
+    if (tag) {
+      track('rule_remove_pick');
+      await updateUser(phone, { pending_action: null }, env);
+      if (TAGS[tag]?.tier === TIERS.ALLERGY) {
+        await armRemoveConfirmation(phone, tag, env);
+      } else {
+        await applyUnflag(phone, user, tag, env);
+      }
+      return true;
+    }
+    // Unrecognized reply falls through to normal routing — the picker never
+    // blocks the conversation (same rule as every other ask in this codebase).
+  }
+
   // -- Pending kitchen-report offer (P1-56) --------------------------------
   const pendingKitchenRecord = readPending(user.pending_action);
   if (pendingKitchenRecord?.need === 'kitchen_report_offer') {
@@ -313,6 +338,50 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
   if (messageType === 'text' && RE_PROFILE_VIEW.test(text.trim())) {
     track('profile_view');
     await sendMessage(phone, getProfileViewText(user), env);
+    // Quick-edit buttons (P1-52 path 2) — the view is the edit surface's
+    // front door, so it must offer a TAP path, not just "type an edit".
+    // "Remove a rule" is only offered when there's actually something
+    // removable; a button that opens an empty list is worse than no button.
+    const buttons = buildRemovableRulesPicker(user).tags.length
+      ? PROFILE_EDIT_BUTTONS
+      : PROFILE_EDIT_BUTTONS.filter((b) => b.id !== 'profile_remove_rule');
+    await sendButtons(phone, 'Want to change something?', buttons, env);
+    return true;
+  }
+
+  // -- Quick-edit button: "Remove a rule" ---------------------------------
+  // Opens the user's own removable rules as a tap-list. Recomputed fresh
+  // here (not cached from the profile view) so a rule changed in between
+  // can't leave a stale row on screen.
+  if (messageType === 'text' && text.trim() === 'profile_remove_rule') {
+    track('profile_remove_rule');
+    const picker = buildRemovableRulesPicker(user);
+    if (!picker.tags.length) {
+      await sendMessage(phone, `You don't have any rules I can turn off right now 🙏🏾`, env);
+      return true;
+    }
+    const rec = serializePending({
+      need: 'rule_remove_pick', intent: { journey: 'food', params: {} }, choices: picker.tags,
+    });
+    if (rec) {
+      await updateUser(phone, { pending_action: rec }, env);
+      await sendList(phone, picker.body, picker.buttonLabel, picker.rows, env,
+        `${picker.body}\n\n${picker.rows.map((r) => `${r.id} — ${r.title}`).join('\n')}`);
+    }
+    return true;
+  }
+
+  // -- Quick-edit button: "Change my diet" ---------------------------------
+  // Re-fires the diet picklist with returning-user copy (DIET_REPICK_BODY);
+  // the reply resolves through worker.js's existing diet_pick handler, so
+  // there's exactly one place that writes a diet pick.
+  if (messageType === 'text' && text.trim() === 'profile_change_diet') {
+    track('profile_change_diet');
+    const rec = serializePending({ need: 'diet_pick', intent: { journey: 'food', params: {} } });
+    if (rec) {
+      await updateUser(phone, { pending_action: rec }, env);
+      await sendList(phone, DIET_REPICK_BODY, DIET_PICKLIST.buttonLabel, DIET_PICKLIST.rows, env, DIET_PICKLIST.fallbackText);
+    }
     return true;
   }
 

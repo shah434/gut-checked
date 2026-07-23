@@ -34,7 +34,7 @@ const ALLOWED_JOURNEYS = new Set([
 ]);
 
 // The fields a journey can be waiting on.
-const ALLOWED_NEEDS = new Set(['city', 'strictness', 'city_pick', 'fast_pick', 'tithi_followup', 'tithi_food_followup', 'food_followup', 'upvas_pick', 'delete_confirm', 'reminder_confirm', 'diet_pick', 'category_pick', 'variance_pick', 'jain_customize_pick', 'reset_confirm', 'remove_confirm', 'kitchen_report_offer']);
+const ALLOWED_NEEDS = new Set(['city', 'strictness', 'city_pick', 'fast_pick', 'tithi_followup', 'tithi_food_followup', 'food_followup', 'upvas_pick', 'delete_confirm', 'reminder_confirm', 'diet_pick', 'category_pick', 'variance_pick', 'jain_customize_pick', 'reset_confirm', 'remove_confirm', 'kitchen_report_offer', 'rule_remove_pick']);
 // ── Serialize ───────────────────────────────────────────────────────────────
 // Build the JSON string to store in users.pending_action.
 // Returns null if the input is structurally invalid — callers should treat a
@@ -74,6 +74,10 @@ export function serializePending({ need, intent, choices, reminder, categoryId, 
     console.log(`[pending] refuse_serialize remove_confirm_without_tag`);
     return null;
   }
+  if (need === 'rule_remove_pick' && !isValidTagChoices(choices)) {
+    console.log(`[pending] refuse_serialize rule_remove_pick_invalid`);
+    return null;
+  }
 
   const record = { need, intent, created_at: Date.now() };
   if (need === 'city_pick') record.choices = choices;
@@ -85,6 +89,7 @@ export function serializePending({ need, intent, choices, reminder, categoryId, 
   if (need === 'variance_pick') record.tag = tag;
   if (need === 'jain_customize_pick') record.choices = choices;
   if (need === 'remove_confirm') record.tag = tag;
+  if (need === 'rule_remove_pick') record.choices = choices;
 
   try {
     return JSON.stringify(record);
@@ -149,6 +154,10 @@ export function readPending(storedValue) {
     console.log(`[pending] event=corrupt reason=remove_confirm_without_tag`);
     return null;
   }
+  if (parsed.need === 'rule_remove_pick' && !isValidTagChoices(parsed.choices)) {
+    console.log(`[pending] event=corrupt reason=rule_remove_pick_invalid`);
+    return null;
+  }
 
   const clean = { need: parsed.need, intent: parsed.intent };
   if (parsed.need === 'city_pick') clean.choices = parsed.choices;
@@ -160,6 +169,7 @@ export function readPending(storedValue) {
   if (parsed.need === 'variance_pick') clean.tag = parsed.tag;
   if (parsed.need === 'jain_customize_pick') clean.choices = parsed.choices;
   if (parsed.need === 'remove_confirm') clean.tag = parsed.tag;
+  if (parsed.need === 'rule_remove_pick') clean.choices = parsed.choices;
 
   // Expire stale records so ghost pending can't intercept unrelated messages.
   const TTL_MS = {
@@ -177,6 +187,7 @@ export function readPending(storedValue) {
     reset_confirm:       10 * 60 * 1000,          // 10 min — high stakes, mirrors delete_confirm
     remove_confirm:      10 * 60 * 1000,          // 10 min — relaxing an allergy warning, a "yes" must be prompt and deliberate
     kitchen_report_offer: 24 * 60 * 60 * 1000,     // 24h — matches diet_pick/category_pick's WhatsApp session convention
+    rule_remove_pick:    30 * 60 * 1000,           // 30 min — a settings-browse session, same as jain_customize_pick
     strictness:          7 * 24 * 60 * 60 * 1000, // 7 days
     city:                7 * 24 * 60 * 60 * 1000,
     city_pick:           7 * 24 * 60 * 60 * 1000,

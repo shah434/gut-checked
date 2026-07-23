@@ -639,7 +639,9 @@ export default {
               const existing = Array.isArray(user.ingredient_overrides) ? user.ingredient_overrides : [];
               await updateUser(phone, {
                 pending_action: null,
-                ingredient_overrides: [...existing.filter((o) => o?.tag !== tag), { tag, action: 'allow' }],
+                ingredient_overrides: [...existing.filter((o) => o?.tag !== tag), {
+                  tag, action: 'allow', source: 'variance_ask', confirmed_at: new Date().toISOString(),
+                }],
               }, env);
               await sendMessage(phone, `Got it — I won't flag that for you anymore. If that ever changes, just tell me 🙏🏾`, env);
             }
@@ -663,7 +665,9 @@ export default {
             const currentlyAllowed = existing.some((o) => o?.tag === tag && o?.action === 'allow');
             const updatedOverrides = currentlyAllowed
               ? existing.filter((o) => o?.tag !== tag)
-              : [...existing.filter((o) => o?.tag !== tag), { tag, action: 'allow' }];
+              : [...existing.filter((o) => o?.tag !== tag), {
+                  tag, action: 'allow', source: 'self_serve', confirmed_at: new Date().toISOString(),
+                }];
             const confirmLine = currentlyAllowed
               ? `Got it — I'll go back to flagging that for you 🙏🏾`
               : `Got it — I won't flag that for you anymore 🙏🏾`;

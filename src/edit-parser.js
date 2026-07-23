@@ -12,9 +12,27 @@
 // ============================================
 
 import { callClaude } from './claude.js';
-import { TAGS } from './watchlist.js';
+import { TAGS, CATEGORIES } from './watchlist.js';
 
 const VALID_ACTIONS = new Set(['flag', 'unflag', 'unclear']);
+
+// Safety guard, checked HERE (not left to each call site) so a future
+// caller can't accidentally skip it: conversational 'unflag' may only turn
+// off a tag the user could ALREADY turn off some other way — a Jain
+// variance point (the same tags the contextual ask / self-serve picker
+// cover) or a tag the user personally added themselves
+// (restricted_ingredients — an allergy or lifestyle flag THEY set, so
+// THEY can unset it). Everything else (gelatin, meat, egg, onion, garlic,
+// dairy for a confirmed vegan, ...) is core to whatever profile the user
+// confirmed and has no override mechanism ANYWHERE in the app on purpose —
+// this must not be the one path that can quietly disable it. Without this,
+// "I eat gelatin now" would silently turn a hard religious/allergy ❌ into
+// ✅ for every future scan.
+function canUnflag(tag, user) {
+  if ((CATEGORIES.jain?.variancePoints || []).includes(tag)) return true;
+  const restricted = Array.isArray(user?.restricted_ingredients) ? user.restricted_ingredients : [];
+  return restricted.some((r) => r?.tag === tag);
+}
 
 function buildParserPrompt() {
   const tagIds = Object.keys(TAGS).join(', ');
@@ -34,8 +52,14 @@ RULES:
 Reply with JSON only.`;
 }
 
-// Returns { action: 'flag'|'unflag', tag } | { action: 'unclear', tag: null } | null (API/parse failure).
-export async function parseProfileEdit(text, env) {
+// Returns one of:
+//   { action: 'flag'|'unflag', tag }          — apply it
+//   { action: 'refused', tag }                — a real edit request, but
+//                                                unflagging this tag isn't
+//                                                allowed by chat (canUnflag)
+//   { action: 'unclear', tag: null }          — not a profile-edit request
+//   null                                      — API/parse failure
+export async function parseProfileEdit(text, env, user) {
   try {
     const raw = await callClaude(
       [{ role: 'user', content: text }],
@@ -50,6 +74,9 @@ export async function parseProfileEdit(text, env) {
     if (!VALID_ACTIONS.has(parsed.action)) return null;
     if (parsed.action === 'unclear') return { action: 'unclear', tag: null };
     if (typeof parsed.tag !== 'string' || !TAGS[parsed.tag]) return null; // hallucinated/unknown tag — refuse, never guess
+    if (parsed.action === 'unflag' && !canUnflag(parsed.tag, user)) {
+      return { action: 'refused', tag: parsed.tag };
+    }
     return { action: parsed.action, tag: parsed.tag };
   } catch (err) {
     console.log(`[edit-parser] fail err=${err.message}`);

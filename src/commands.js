@@ -16,7 +16,8 @@ import { getProfileViewText } from './profile-view.js';
 import { parseProfileEdit } from './edit-parser.js';
 import { updateUser, deleteUser } from './database.js';
 import { evaluateVerdict, explainIngredients } from './verdict-eval.js';
-import { renderWhyExplanation } from './verdict.js';
+import { renderWhyExplanation, renderVerdict } from './verdict.js';
+import { effectiveRestrictions } from './profiles.js';
 
 // The vin family/goodbye/stay images used to accompany this flow lived in a
 // now-gone repo — raw.githubusercontent.com can't serve a private repo's
@@ -189,25 +190,34 @@ export async function handleCommand(phone, text, messageType, user, env, track) 
   // this gate too — the parser itself is what tells edit intent from a
   // genuine question, and returns "unclear" for the latter, so it falls
   // through safely either way.
-  const RE_EDIT_SIGNAL = /\b(?:remove|unflag|stop flagging|don'?t flag|no longer flag)\b|\bflag\b[^.?!]*\bfor me\b|\balso flag\b|\bi (?:eat|can eat|do eat)\b[^.?!]*\b(?:now|again)\b|\bi don'?t eat\b/i;
+  const RE_EDIT_SIGNAL = /\b(?:remove|unflag|stop flagging|don'?t flag|no longer flag)\b|\bflag\b[^.?!]*\bfor me\b|\balso flag\b|\badd\b[^.?!]*\b(?:restrictions?|profile|diet)\b|\bi (?:eat|can eat|do eat)\b|\bi don'?t eat\b|\b(?:is|are) (?:fine|ok|okay) (?:for|with) me\b|\bi(?:'m| am) (?:ok|okay|fine) with\b/i;
   if (messageType === 'text' && RE_EDIT_SIGNAL.test(text)) {
-    const parsed = await parseProfileEdit(text, env);
+    const parsed = await parseProfileEdit(text, env, user);
+    if (parsed?.action === 'refused') {
+      const label = parsed.tag.replace(/_/g, ' ');
+      track('profile_edit_refused');
+      await sendMessage(phone, `I'll keep flagging ${label} — that's a core rule for your profile, not something I can turn off by chat 🙏🏾`, env);
+      return true;
+    }
     if (parsed && parsed.action !== 'unclear') {
       const { action, tag } = parsed;
       const label = tag.replace(/_/g, ' ');
       const now = new Date().toISOString();
+      let updatedOverrides;
+      let updatedRestricted = Array.isArray(user.restricted_ingredients) ? user.restricted_ingredients : [];
       if (action === 'unflag') {
         // Same mechanism as every other override path (variance-ask,
         // self-serve picker) — an 'allow' override beats ANY restriction on
         // that tag regardless of source (verdict-eval.js checks it first),
         // so this doesn't need to know whether the tag was template-driven
-        // or a personal restricted_ingredients entry.
+        // or a personal restricted_ingredients entry. canUnflag (edit-parser.js)
+        // already confirmed this tag is a variance point or a personal
+        // restriction, so it's always safe to override once we get here.
         const existing = Array.isArray(user.ingredient_overrides) ? user.ingredient_overrides : [];
-        await updateUser(phone, {
-          ingredient_overrides: [...existing.filter((o) => o?.tag !== tag), {
-            tag, action: 'allow', source: 'conversational_edit', confirmed_at: now,
-          }],
-        }, env);
+        updatedOverrides = [...existing.filter((o) => o?.tag !== tag), {
+          tag, action: 'allow', source: 'conversational_edit', confirmed_at: now,
+        }];
+        await updateUser(phone, { ingredient_overrides: updatedOverrides }, env);
         await sendMessage(phone, `Done — ${label} unflagged. ✏️`, env);
       } else {
         // 'flag': clear any earlier 'allow' override for this tag (re-
@@ -216,16 +226,39 @@ export async function handleCommand(phone, text, messageType, user, env, track) 
         // already cover) — one write handles both cases without needing to
         // know which one applies.
         const existingOverrides = Array.isArray(user.ingredient_overrides) ? user.ingredient_overrides : [];
-        const existingRestricted = Array.isArray(user.restricted_ingredients) ? user.restricted_ingredients : [];
+        updatedOverrides = existingOverrides.filter((o) => o?.tag !== tag);
+        updatedRestricted = [...updatedRestricted.filter((r) => r?.tag !== tag), {
+          tag, source: 'conversational_edit', confirmed_at: now,
+        }];
         await updateUser(phone, {
-          ingredient_overrides: existingOverrides.filter((o) => o?.tag !== tag),
-          restricted_ingredients: [...existingRestricted.filter((r) => r?.tag !== tag), {
-            tag, source: 'conversational_edit', confirmed_at: now,
-          }],
+          ingredient_overrides: updatedOverrides,
+          restricted_ingredients: updatedRestricted,
         }, env);
         await sendMessage(phone, `Done — I'll flag ${label} for you now. ✏️`, env);
       }
       track('profile_edit_conversational');
+
+      // In-flow correction (P1-35): if this edit was made right after a
+      // scan, re-issue that scan's verdict against the JUST-updated
+      // profile, so "but I eat eggs" doesn't just confirm the edit silently
+      // while the verdict the user is actually looking at stays stale and
+      // wrong. Best-effort — a missing/expired snapshot (or Jain's legacy
+      // path, which never writes one) just means no follow-up, never an error.
+      try {
+        const raw = await env.KV.get(`why:${phone}`);
+        const snapshot = raw ? JSON.parse(raw) : null;
+        if (snapshot?.taggedIngredients?.length) {
+          const updatedProfile = effectiveRestrictions({
+            ...user, ingredient_overrides: updatedOverrides, restricted_ingredients: updatedRestricted,
+          });
+          const evald = evaluateVerdict(snapshot.taggedIngredients, updatedProfile);
+          const verdictMsg = renderVerdict({ ...evald, productName: snapshot.productName, hint: 'Reply "why" for details' });
+          await sendMessage(phone, `Updated verdict for your last scan:\n\n${verdictMsg}`, env);
+        }
+      } catch (err) {
+        console.log(`[profile_edit] reissue_verdict_error err=${err.message}`);
+      }
+
       return true;
     }
     // null (API failure) or 'unclear' → fall through to normal routing,

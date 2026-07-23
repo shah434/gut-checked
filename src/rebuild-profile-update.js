@@ -8,7 +8,7 @@
 import { serializePending } from './pending.js';
 import { sendMessage, sendList } from './whatsapp.js';
 import { updateUser } from './database.js';
-import { JAIN_NO_LEVELS_EXPLAINER, BAPS_NO_LEVELS_EXPLAINER } from './onboarding.js';
+import { JAIN_NO_LEVELS_EXPLAINER, BAPS_NO_LEVELS_EXPLAINER, DIET_PICKLIST, DIET_REPICK_BODY } from './onboarding.js';
 import { buildOverlayCustomizePicker } from './variance-ask.js';
 
 export function profileUpdateClaims(user, intent, text) {
@@ -50,7 +50,22 @@ export async function handleProfileUpdate(phone, text, user, intent, env) {
       }
       return true;
     }
-    // No strictness concept applies to any other community — nothing to show.
+    // No strictness concept applies to any other community — but "change my
+    // diet" still has something real to offer: the same diet re-pick list
+    // the profile-view quick-edit BUTTON already fires (DIET_REPICK_BODY /
+    // DIET_PICKLIST, commands.js's 'profile_change_diet' handler). Without
+    // this, returning false here fell through to Claude's own "Say 'change
+    // my diet'..." fallback text (prompts.js, item 1's fix) — which loops
+    // back on itself verbatim for anyone who typed exactly that phrase, a
+    // real bug this session's live-testing surfaced (unrelated to the
+    // KV-invalidate change on this branch, but caught during its staging
+    // round the same way item 1's strictness-leftovers bug was).
+    const rec = serializePending({ need: 'diet_pick', intent: { journey: 'food', params: {} } });
+    if (rec) {
+      await updateUser(phone, { pending_action: rec }, env);
+      await sendList(phone, DIET_REPICK_BODY, DIET_PICKLIST.buttonLabel, DIET_PICKLIST.rows, env, DIET_PICKLIST.fallbackText);
+      return true;
+    }
     return false;
   }
 

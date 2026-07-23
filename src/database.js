@@ -326,24 +326,36 @@ export async function updateUser(phone, fields, env) {
     console.log(`[db] updateUser_error status=${patchRes.status} fields=${JSON.stringify(Object.keys(fields))} body=${errBody.slice(0,200)}`);
   }
 
-  // 2. KV update — strategy depends on what changed.
-  // Profile fields (strictness, community, city, language) must invalidate KV
-  // entirely so the next getUser re-fetches fresh from Supabase. KV eventual
-  // consistency means a merge at one edge PoP may not be visible at another
-  // PoP for up to 60s, causing stale profile reads.
-  // History/pending fields are low-stakes — a merge is fine and avoids the
-  // extra Supabase read on the next message.
-  const PROFILE_FIELDS = new Set([
-    'strictness', 'community', 'city', 'language',
-    'religious_overlay', 'overlay_strictness', 'base_diet',
-    'confirmed_profiles', 'restricted_ingredients', 'ingredient_overrides',
+  // 2. KV update — invalidate by default (architect review #3), merge is the
+  // explicit opt-in exception. This used to be the other way round (a small
+  // PROFILE_FIELDS allowlist triggered invalidation, everything else merged
+  // by default) — that default is what let history_1..3 go stale in KV
+  // after a direct Supabase edit bypassed the app's own write path (the
+  // merge branch happily re-merged the OLD cached values forever, since
+  // nothing ever told it those specific fields needed a refresh). Inverting
+  // means a NEW field added to any updateUser call site with no updates
+  // here defaults to the SAFE behavior (invalidate, one extra Supabase read
+  // next message) instead of the unsafe one (silently stale merge).
+  // MERGE_ONLY_FIELDS is an exhaustive accounting of every field this
+  // codebase currently writes via updateUser that ISN'T profile identity —
+  // high write frequency (most fire on every message), low staleness risk
+  // (the app is the only writer, so a merge always reflects what THIS
+  // request itself just computed). Grep `updateUser(` across the repo
+  // before removing anything from this set — it exists to keep runtime
+  // behavior/cost identical to before this change, not to add new caching.
+  const MERGE_ONLY_FIELDS = new Set([
+    'pending_action',
+    'history_1_q', 'history_1_a', 'history_2_q', 'history_2_a', 'history_3_q', 'history_3_a',
+    'message_count', 'last_message_at',
+    'flag_hits', 'scheduled_reminders', 'declined_asks',
+    'diet_ask_sent_at', 'pantry_check_started_at', 'pantry_check_count', 'pantry_check_flagged_count',
+    'kitchen_report_offered_at',
   ]);
-  const touchesProfile = Object.keys(fields).some(k => PROFILE_FIELDS.has(k));
+  const keys = Object.keys(fields);
+  const touchesMergeOnly = keys.length > 0 && keys.every(k => MERGE_ONLY_FIELDS.has(k));
 
   try {
-    if (touchesProfile) {
-      await env.KV.delete(`${KV_USER_PREFIX}${phone}`);
-    } else {
+    if (touchesMergeOnly) {
       const cached = await env.KV.get(`${KV_USER_PREFIX}${phone}`);
       if (cached) {
         const user = JSON.parse(cached);
@@ -353,6 +365,8 @@ export async function updateUser(phone, fields, env) {
           { expirationTtl: KV_USER_TTL }
         );
       }
+    } else {
+      await env.KV.delete(`${KV_USER_PREFIX}${phone}`);
     }
   } catch (err) {
     console.log(`[cache] kv_update_error phone=${await hashPhone(phone)} err=${err.message}`);

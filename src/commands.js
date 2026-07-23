@@ -13,6 +13,7 @@ import { sendMessage, sendButtons, sendList } from './whatsapp.js';
 import { clearReminders, activeReminders, cancelSummary, listRemindersText } from './reminders.js';
 import { getCapabilitiesMenu, getWelcomeMessage, getStrictnessDetails } from './onboarding.js';
 import { getProfileViewText } from './profile-view.js';
+import { buildKitchenReportText } from './kitchen-report.js';
 import { parseProfileEdit } from './edit-parser.js';
 import { updateUser, deleteUser } from './database.js';
 import { evaluateVerdict, explainIngredients } from './verdict-eval.js';
@@ -189,6 +190,27 @@ export async function handleCommand(phone, text, messageType, user, env, track) 
       const label = pendingRemoveRecord.tag.replace(/_/g, ' ');
       await sendMessage(phone, `Okay, still flagging ${label} — nothing changed. 🙏🏾`, env);
     }
+    return true;
+  }
+
+  // -- Pending kitchen-report offer (P1-56) --------------------------------
+  const pendingKitchenRecord = readPending(user.pending_action);
+  if (pendingKitchenRecord?.need === 'kitchen_report_offer') {
+    track('kitchen_report_offer');
+    await updateUser(phone, { pending_action: null }, env);
+    if (messageType === 'text' && text.trim() === 'kitchen_yes') {
+      await sendMessage(phone, await buildKitchenReportText(phone, env), env);
+    } else {
+      await sendMessage(phone, `No worries — just say "kitchen report" whenever you want to see it. 🙏🏾`, env);
+    }
+    return true;
+  }
+
+  // -- "kitchen report" keyword — reachable anytime after the first offer -
+  const RE_KITCHEN_REPORT = /^(?:my )?kitchen report[?.!]*$/i;
+  if (messageType === 'text' && RE_KITCHEN_REPORT.test(text.trim())) {
+    track('kitchen_report_command');
+    await sendMessage(phone, await buildKitchenReportText(phone, env), env);
     return true;
   }
 

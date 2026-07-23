@@ -18,6 +18,7 @@ import { parseIngredientsJson, retagAgainstWatchlist } from './ingredient-taggin
 import { evaluateVerdict } from './verdict-eval.js';
 import { renderVerdict, renderPreparedFoodVerdict } from './verdict.js';
 import { logScanHistory } from './scan-history.js';
+import { getLifetimeScanCount } from './kitchen-report.js';
 import { buildCacheKey, getCachedVerdict, setCachedVerdict } from './verdict-cache.js';
 
 const TITHI_CLAIM_PATTERNS = [
@@ -517,6 +518,30 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     if (!categorySent && incremented) {
       ctx.waitUntil(updateUser(phone, { flag_hits: updatedFlagHits }, env));
     }
+
+    // -- Kitchen report offer at 5th lifetime scan (P1-56, F5) -------------
+    // Lowest-priority proactive addition — only offered when nothing else
+    // asked this turn (same "never two asks in one turn" precedence as
+    // above), and only ever once (kitchen_report_offered_at, same pattern
+    // as diet_ask_sent_at). Scoped to this path only (not the prepared-food/
+    // health-deflection/legacy-Jain branches, which don't share this ask
+    // precedence machinery) — if the literal 5th scan lands on one of those,
+    // the offer still fires on the next scan through here, still exactly
+    // once, just not necessarily at scan #5 in that edge case.
+    if (!dietAskFiredThisTurn && !varianceAskFiredThisTurn && !categorySent && !user.kitchen_report_offered_at) {
+      const priorScans = await getLifetimeScanCount(phone, env);
+      if (priorScans + 1 >= 5) {
+        const rec = serializePending({ need: 'kitchen_report_offer', intent });
+        if (rec) {
+          await updateUser(phone, { pending_action: rec, kitchen_report_offered_at: new Date().toISOString() }, env);
+          await sendButtons(phone, `You've checked ${priorScans + 1} products — want your kitchen report?`, [
+            { id: 'kitchen_yes', title: 'Show me' },
+            { id: 'kitchen_no', title: 'No thanks' },
+          ], env);
+        }
+      }
+    }
+
     return true;
   }
 

@@ -1,8 +1,8 @@
 // ============================================
 // verdict.js — the §4.5 message anatomy renderer (F2, PRD P1-21..24, P1-28,
-// P1-29b). Grows out of utils.js verdictFooter — this module owns the verdict
-// grammar for BOTH the code-rendered path and (later, P1-85) the slotted
-// Sonnet-prose path, so the two can never diverge in shape.
+// P1-29b). This module owns the verdict grammar for BOTH the code-rendered
+// path and (later, P1-85) the slotted Sonnet-prose path, so the two can
+// never diverge in shape.
 //
 // renderVerdict() is a PURE ASSEMBLER: it trusts its structured input and
 // only decides wording/layout. The judgment — which ingredient is worst-case,

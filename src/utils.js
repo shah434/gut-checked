@@ -148,15 +148,6 @@ export function extractInteractiveText(message) {
   return null;
 }
 
-// Attribution footer for label-scan verdicts only. A forwarded verdict loses
-// all context — this line survives the forward and carries the way back to the
-// bot. Appended at SEND time only, never stored in history, so Claude never
-// sees it and can't start mimicking it.
-export function verdictFooter(isLabelScan, botLink) {
-  if (!isLabelScan) return '';
-  return `\n\n— Forward this to friends & family${botLink ? ` · ${botLink}` : ''}`;
-}
-
 // Wraps fetch with an AbortController timeout. Throws AbortError if exceeded.
 export function fetchWithTimeout(url, options, ms) {
   const controller = new AbortController();

@@ -5,7 +5,7 @@ import { formatEventsForClaude } from './calendar.js';
 import { callClaude, CLAUDE_UNAVAILABLE } from './claude.js';
 import { sendMessage, sendList, sendButtons } from './whatsapp.js';
 import { updateUser } from './database.js';
-import { buildSystemPrompt, buildHistoryMessages, buildHistoryUpdate, stripTags, stripLevelMenu, stripLeadingFalseVerdict, verdictFooter } from './utils.js';
+import { buildSystemPrompt, buildHistoryMessages, buildHistoryUpdate, stripTags, stripLevelMenu, stripLeadingFalseVerdict } from './utils.js';
 import { searchProductIngredients } from './search.js';
 import { validateUpcChecksum, productNamesRoughlyMatch, lookupByUpc } from './off-lookup.js';
 import { serializePending } from './pending.js';
@@ -20,6 +20,7 @@ import { renderVerdict, renderPreparedFoodVerdict } from './verdict.js';
 import { logScanHistory } from './scan-history.js';
 import { getLifetimeScanCount } from './kitchen-report.js';
 import { nextPantryHint, buildPantryCompletionText } from './pantry-check.js';
+import { nextFooterHint } from './footer-hints.js';
 import { buildCacheKey, getCachedVerdict, setCachedVerdict } from './verdict-cache.js';
 
 const TITHI_CLAIM_PATTERNS = [
@@ -174,7 +175,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         const msg = renderPreparedFoodVerdict({
           dishName, typicalConcerns, productName: null, profileLabel: profile.profileLabel,
         });
-        await sendMessage(phone, msg + verdictFooter(true, env.BOT_WA_LINK), env);
+        await sendMessage(phone, msg, env);
 
         logScanHistory(env, ctx, phone, {
           input_kind: 'prepared_food',
@@ -334,7 +335,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       ...disclosure, productName, profileLabel: profile.profileLabel,
       hint: HEALTH_DEFLECTION_LINE,
     });
-    await sendMessage(phone, msg + verdictFooter(true, env.BOT_WA_LINK), env);
+    await sendMessage(phone, msg, env);
 
     logScanHistory(env, ctx, phone, {
       input_kind: inputKind(),
@@ -387,8 +388,13 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     const pantryActive = !!user.pantry_check_started_at && priorPantryCount < 3 && !cacheHit;
     const pantryHint = pantryActive ? nextPantryHint(priorPantryCount + 1) : null;
 
-    const verdictMsg = renderVerdict({ ...evald, productName, hint: pantryHint || 'Reply "why" for details' });
-    const footer = verdictFooter(true, env.BOT_WA_LINK);
+    // -- Rotating footer hint (P1-53, F5) ----------------------------------
+    // Pantry-check progress wins when active (already the more specific,
+    // time-boxed message); otherwise rotate through the general hint pool
+    // instead of always showing the same "why" reminder.
+    const verdictMsg = renderVerdict({
+      ...evald, productName, hint: pantryHint || nextFooterHint(user.message_count),
+    });
 
     // Two KV writes deferred off the hot path (P1 perf): the re-scan log and
     // the "why" snapshot both tolerate landing a few ms AFTER the reply — a
@@ -424,7 +430,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       } catch {}
     })());
 
-    await sendMessage(phone, verdictMsg + footer, env);
+    await sendMessage(phone, verdictMsg, env);
     console.log(`[perf] sent=${Date.now() - t0}ms TOTAL engine=new verdict=${evald.verdict || evald.vegCall?.verdict} cache=${cacheHit ? 'hit' : 'miss'}`);
 
     // Pantry Check count + completion report — a real, separate follow-up
@@ -741,15 +747,11 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   //     was checked, so "checked with Samta" would be wrong
   if (!cleanResponse) cleanResponse = "Let me know what you'd like to check 🙏🏾";
   const isVerdict = /^(✅|✋|⚠️)/.test(cleanResponse.trimStart());
-  const footer = verdictFooter(
-    messageType === 'image' && isVerdict && !setPendingThisTurn,
-    env.BOT_WA_LINK
-  );
   // No "Today is <tithi>" line on food answers — typed OR scanned. The user
   // asked about food; the day/fast isn't part of that answer. (The tithi
   // journey still shows it, because there the user explicitly asked.) The
   // leading-restatement strip above is the backstop if the model adds it.
-  await sendMessage(phone, cleanResponse + footer, env);
+  await sendMessage(phone, cleanResponse, env);
 
   // scan_history (P1-26) — one row per scan, legacy (Jain) path. Mirrors the
   // new-engine write above; gated on isVerdict so non-verdict replies (e.g.

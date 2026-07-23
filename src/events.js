@@ -7,7 +7,7 @@
 // hashPhone used for logs — raw phone numbers and message text never leave
 // the request.
 //
-// fields: { journey, message_type, community?, strictness_set?, is_new_user? }
+// fields: { journey, message_type, overlay?, base_diet?, acquired_via?, strictness_set?, is_new_user? }
 // ============================================
 
 import { hashPhone } from './utils.js';

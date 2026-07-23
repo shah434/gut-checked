@@ -14,7 +14,7 @@ import { incrementFlagHits, findTriggeredCategory, buildCategoryAsk } from './ca
 import { findVariancePointToAsk, buildVarianceAsk } from './variance-ask.js';
 import { effectiveRestrictions } from './profiles.js';
 import { INGREDIENTS_JSON_INSTRUCTION, PREPARED_FOOD_INSTRUCTION } from './prompts.js';
-import { parseIngredientsJson, retagAgainstWatchlist } from './ingredient-tagging.js';
+import { parseIngredientsJson, parseProductNameLine, retagAgainstWatchlist } from './ingredient-tagging.js';
 import { findTagByExactAlias } from './watchlist.js';
 import { evaluateVerdict } from './verdict-eval.js';
 import { renderVerdict, renderPreparedFoodVerdict } from './verdict.js';
@@ -357,13 +357,20 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   }
 
   // -- Structured ingredient tagging (P1-20) ---------------------------------
-  // On label scans Claude appends INGREDIENTS_JSON after its prose. Parse it
-  // out and STRIP it from `response` BEFORE any verdict-correction regex or
-  // stripTags runs — the block must never leak, and its brackets/digits must
-  // not confuse the numbered-menu / ends-with-"?" heuristics below. A missing
-  // or malformed block is a no-op: prose passes through exactly as today.
-  // Captured for logging now; the renderer consumes it in the next F2 step.
-  const { ingredients: parsedIngredients, stripped: strippedResponse } = parseIngredientsJson(response);
+  // On label scans Claude appends PRODUCT_NAME then INGREDIENTS_JSON after
+  // its prose. PRODUCT_NAME MUST be parsed/stripped first — it's not part of
+  // the JSON array, and leaving it in would either leak into the user-visible
+  // reply or (if left before INGREDIENTS_JSON) get swallowed into that
+  // block's own "capture to end of string" match and break JSON.parse.
+  // Branch B already set productName from its own PRODUCT: reply; this only
+  // fills it in for branch A, which never asked for a product name before
+  // item 4 (in-session running scan list) needed one to display.
+  // Both blocks must never leak, and their brackets/digits must not confuse
+  // the numbered-menu / ends-with-"?" heuristics below. A missing or
+  // malformed block is a no-op: prose passes through exactly as today.
+  const { productName: parsedProductName, stripped: nameStrippedResponse } = parseProductNameLine(response);
+  productName = productName || parsedProductName;
+  const { ingredients: parsedIngredients, stripped: strippedResponse } = parseIngredientsJson(nameStrippedResponse);
   const taggedIngredients = retagAgainstWatchlist(parsedIngredients);
   response = strippedResponse;
   if (taggedIngredients?.length) {

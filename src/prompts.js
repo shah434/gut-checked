@@ -707,13 +707,14 @@ export const LOCATION_SHARE_FOR_RESULTS =
 // what matters: the system re-checks each name against its own watchlist
 // dictionary (dictionary wins), so `tag` is only a best-effort hint.
 export const INGREDIENTS_JSON_INSTRUCTION =
-`\n\nAFTER your normal verdict, on a new line, append the ingredient list as JSON — this is machine-read and removed before the user sees it, so it does NOT replace your verdict:
+`\n\nAFTER your normal verdict, on new lines, append the following — both are machine-read and removed before the user sees them, so neither replaces your verdict:
+PRODUCT_NAME: <the product name and brand as printed on the package, best guess from anything visible in the photo — omit this line entirely if you truly cannot tell>
 INGREDIENTS_JSON: [{"name":"<ingredient exactly as printed>","tag":"<a concern tag, or null>","confidence":<0 to 1>}]
 Rules for this block:
 - Include EVERY ingredient you can read, in label order.
 - "name": the ingredient as printed — keep Indian names as-is (maida, sooji, kaju, khoya, hing…).
 - "tag": your best guess at a dietary-concern label (e.g. gelatin, egg, milk_solids, wheat, peanut, onion), or null if none/unsure. Accurate "name" matters more than "tag".
-- Emit this block ONLY when you actually read an ingredient list. NEVER for a product-front (PRODUCT:) reply or general conversation.`;
+- Emit PRODUCT_NAME and INGREDIENTS_JSON, in that order, ONLY when you actually read an ingredient list. NEVER for a product-front (PRODUCT:) reply or general conversation.`;
 
 // Appended to non-Jain image-scan calls ONLY (F2, P1-29a) — deliberately NOT
 // sent to Jain users, who keep their exact current behavior (a committed

@@ -18,6 +18,7 @@ import { updateUser, deleteUser } from './database.js';
 import { evaluateVerdict, explainIngredients } from './verdict-eval.js';
 import { renderWhyExplanation, renderVerdict } from './verdict.js';
 import { effectiveRestrictions } from './profiles.js';
+import { TAGS, TIERS } from './watchlist.js';
 
 // The vin family/goodbye/stay images used to accompany this flow lived in a
 // now-gone repo — raw.githubusercontent.com can't serve a private repo's
@@ -63,6 +64,74 @@ export async function armDeleteConfirmation(phone, env) {
   );
 }
 
+// P1-52b — "reset my profile" arms a confirmation button ask before
+// clearing anything. Reset ≠ delete: scan_history and the account itself
+// are untouched; only the profile fields that make up "what I know about
+// you" go back to zero (disclosure mode), same as a brand-new user.
+async function armResetConfirmation(phone, env) {
+  const rec = serializePending({ need: 'reset_confirm', intent: { journey: 'food', params: {} } });
+  await updateUser(phone, { pending_action: rec }, env);
+  await sendButtons(
+    phone,
+    'Reset your whole profile? This clears your diet, tradition, and every rule you\'ve set — but keeps your scan history and account. (To delete your account entirely, say "delete me" instead.)',
+    [
+      { id: 'YES', title: 'Yes, reset it' },
+      { id: 'cancel', title: 'Cancel' },
+    ],
+    env
+  );
+}
+
+// P1-52b — removing an allergy-tier restriction is the one place friction
+// is correct (mirrors the override rule in BUSINESS_PLAN §4.5: relaxing a
+// safety warning deserves a deliberate second step, unlike every other
+// edit which applies immediately). Non-allergy unflags never go through
+// this — only this one extra gate, only for this one tier.
+async function armRemoveConfirmation(phone, tag, env) {
+  const rec = serializePending({ need: 'remove_confirm', intent: { journey: 'food', params: {} }, tag });
+  await updateUser(phone, { pending_action: rec }, env);
+  const label = tag.replace(/_/g, ' ');
+  await sendButtons(
+    phone,
+    `Just checking — you want me to stop flagging ${label}? That's an allergy safety warning, so I want to be sure before I turn it off.`,
+    [
+      { id: 'YES', title: 'Yes, remove it' },
+      { id: 'cancel', title: 'Cancel' },
+    ],
+    env
+  );
+}
+
+// Shared by the direct unflag path and the post-confirmation remove_confirm
+// YES path — one place that writes the override, confirms, and re-issues
+// the in-flow verdict (P1-35), so the two entry points can't drift.
+async function applyUnflag(phone, user, tag, env) {
+  const label = tag.replace(/_/g, ' ');
+  const now = new Date().toISOString();
+  const existing = Array.isArray(user.ingredient_overrides) ? user.ingredient_overrides : [];
+  const updatedOverrides = [...existing.filter((o) => o?.tag !== tag), {
+    tag, action: 'allow', source: 'conversational_edit', confirmed_at: now,
+  }];
+  const updatedRestricted = Array.isArray(user.restricted_ingredients) ? user.restricted_ingredients : [];
+  await updateUser(phone, { ingredient_overrides: updatedOverrides }, env);
+  await sendMessage(phone, `Done — ${label} unflagged. ✏️`, env);
+
+  try {
+    const raw = await env.KV.get(`why:${phone}`);
+    const snapshot = raw ? JSON.parse(raw) : null;
+    if (snapshot?.taggedIngredients?.length) {
+      const updatedProfile = effectiveRestrictions({
+        ...user, ingredient_overrides: updatedOverrides, restricted_ingredients: updatedRestricted,
+      });
+      const evald = evaluateVerdict(snapshot.taggedIngredients, updatedProfile);
+      const verdictMsg = renderVerdict({ ...evald, productName: snapshot.productName, hint: 'Reply "why" for details' });
+      await sendMessage(phone, `Updated verdict for your last scan:\n\n${verdictMsg}`, env);
+    }
+  } catch (err) {
+    console.log(`[profile_edit] reissue_verdict_error err=${err.message}`);
+  }
+}
+
 // Tries every keyword command in priority order. Returns true if one handled
 // the message (a reply was already sent — worker.js should return OK), false
 // to fall through to the rest of dispatch (location pin, classify, etc.).
@@ -83,6 +152,42 @@ export async function handleCommand(phone, text, messageType, user, env, track) 
       await sendMessage(phone, "You've been removed from the family. Take care. 🙏🏾", env);
     } else {
       await sendMessage(phone, "Deletion cancelled — you're still family. 🙏🏾", env);
+    }
+    return true;
+  }
+
+  // -- Pending reset confirmation (P1-52b) --------------------------------
+  const pendingResetRecord = readPending(user.pending_action);
+  if (pendingResetRecord?.need === 'reset_confirm') {
+    track('reset_confirm');
+    await updateUser(phone, { pending_action: null }, env);
+    if (messageType === 'text' && text.trim().toUpperCase() === 'YES') {
+      await updateUser(phone, {
+        base_diet: 'vegetarian',
+        religious_overlay: null,
+        overlay_strictness: null,
+        confirmed_profiles: [],
+        restricted_ingredients: [],
+        ingredient_overrides: [],
+        declined_asks: [],
+      }, env);
+      await sendMessage(phone, "Done — your profile is back to a clean slate. Scan a label or tell me what you follow whenever you're ready. 🙏🏾", env);
+    } else {
+      await sendMessage(phone, "Reset cancelled — your profile is unchanged. 🙏🏾", env);
+    }
+    return true;
+  }
+
+  // -- Pending removal confirmation for an allergy-tier restriction (P1-52b) --
+  const pendingRemoveRecord = readPending(user.pending_action);
+  if (pendingRemoveRecord?.need === 'remove_confirm') {
+    track('remove_confirm');
+    await updateUser(phone, { pending_action: null }, env);
+    if (messageType === 'text' && text.trim().toUpperCase() === 'YES') {
+      await applyUnflag(phone, user, pendingRemoveRecord.tag, env);
+    } else {
+      const label = pendingRemoveRecord.tag.replace(/_/g, ' ');
+      await sendMessage(phone, `Okay, still flagging ${label} — nothing changed. 🙏🏾`, env);
     }
     return true;
   }
@@ -178,6 +283,18 @@ export async function handleCommand(phone, text, messageType, user, env, track) 
     return true;
   }
 
+  // -- "reset my profile" keyword — P1-52b --------------------------------
+  // Bare-phrase anchored (same discipline as RE_PROFILE_VIEW) so it can't
+  // swallow an unrelated sentence that happens to contain "reset". Arms a
+  // confirmation ask rather than acting immediately — this clears every
+  // profile field, so it gets the same one-extra-step treatment as delete.
+  const RE_PROFILE_RESET = /^reset (?:my )?(?:profile|diet|restrictions|settings)[?.!]*$/i;
+  if (messageType === 'text' && RE_PROFILE_RESET.test(text.trim())) {
+    track('reset_profile_request');
+    await armResetConfirmation(phone, env);
+    return true;
+  }
+
   // -- Conversational profile edits (P1-35/P1-52, docs/PRD.md F3/F5) ------
   // "remove gelatin", "stop flagging MSG", "I eat potatoes now", "flag
   // peanut for me" — works at any time, any phrasing, via a dedicated Haiku
@@ -206,6 +323,16 @@ export async function handleCommand(phone, text, messageType, user, env, track) 
       let updatedOverrides;
       let updatedRestricted = Array.isArray(user.restricted_ingredients) ? user.restricted_ingredients : [];
       if (action === 'unflag') {
+        // P1-52b: removing an allergy-tier restriction gets one extra
+        // explicit confirmation before it takes effect — the one place
+        // friction is correct (relaxing a safety warning). Every other
+        // unflag (Jain variance points, non-allergy personal restrictions)
+        // still applies immediately, same as before.
+        if (TAGS[tag]?.tier === TIERS.ALLERGY) {
+          await armRemoveConfirmation(phone, tag, env);
+          track('profile_edit_conversational');
+          return true;
+        }
         // Same mechanism as every other override path (variance-ask,
         // self-serve picker) — an 'allow' override beats ANY restriction on
         // that tag regardless of source (verdict-eval.js checks it first),

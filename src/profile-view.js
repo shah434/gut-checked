@@ -110,7 +110,7 @@ Just scan a label or tell me what you follow — "I'm vegan", "I'm Jain" — and
       : `No personal customizations yet — as you scan and answer my asks, I'll remember your preferences here.`
   );
   bodyParts.push(
-    `To change anything, just tell me — e.g. "change my diet". Or tap "It's fine for me" the next time I flag something you're okay with.`
+    `To change anything, just tell me — e.g. "change my diet". Or tap "It's fine for me" the next time I flag something you're okay with. Reply "reset my profile" to start over.`
   );
 
   return bodyParts.join('\n\n');

@@ -108,6 +108,22 @@ describe('pending — round trip', () => {
     expect(back.choices).toEqual(['potato', 'other_root_veg', 'onion']);
   });
 
+  it('reset_confirm round-trips (P1-52b)', () => {
+    const stored = serializePending({ need: 'reset_confirm', intent: intent('food') });
+    expect(stored).not.toBeNull();
+    const back = readPending(stored);
+    expect(back.need).toBe('reset_confirm');
+    expect(back.tag).toBeUndefined();
+  });
+
+  it('remove_confirm round-trips WITH tag (P1-52b allergy extra-confirm)', () => {
+    const stored = serializePending({ need: 'remove_confirm', intent: intent('food'), tag: 'peanut' });
+    expect(stored).not.toBeNull();
+    const back = readPending(stored);
+    expect(back.need).toBe('remove_confirm');
+    expect(back.tag).toBe('peanut');
+  });
+
   it('preserves intent params through the round trip', () => {
     const stored = serializePending({
       need: 'city',
@@ -168,6 +184,14 @@ describe('pending — serialize refuses bad input', () => {
   it('jain_customize_pick with empty choices array → null', () => {
     expect(serializePending({ need: 'jain_customize_pick', intent: intent('food'), choices: [] })).toBeNull();
   });
+
+  it('remove_confirm without a tag → null', () => {
+    expect(serializePending({ need: 'remove_confirm', intent: intent('food') })).toBeNull();
+  });
+
+  it('remove_confirm with a non-string tag → null', () => {
+    expect(serializePending({ need: 'remove_confirm', intent: intent('food'), tag: 123 })).toBeNull();
+  });
 });
 
 // ── READ resets on ANY corruption (returns null, never throws) ──────────────
@@ -206,6 +230,10 @@ describe('pending — read validates and resets', () => {
     expect(readPending(JSON.stringify({
       need: 'city_pick', intent: intent('sunset'), choices: 'oops',
     }))).toBeNull();
+  });
+
+  it('remove_confirm missing tag → null', () => {
+    expect(readPending(JSON.stringify({ need: 'remove_confirm', intent: intent('food') }))).toBeNull();
   });
 
   it('accepts a pre-parsed object (not just a string)', () => {

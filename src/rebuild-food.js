@@ -21,6 +21,7 @@ import { logScanHistory } from './scan-history.js';
 import { getLifetimeScanCount } from './kitchen-report.js';
 import { nextPantryHint, buildPantryCompletionText } from './pantry-check.js';
 import { nextFooterHint } from './footer-hints.js';
+import { logAsk } from './ask-events.js';
 import { buildCacheKey, getCachedVerdict, setCachedVerdict } from './verdict-cache.js';
 
 const TITHI_CLAIM_PATTERNS = [
@@ -482,6 +483,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       if (rec) {
         await updateUser(phone, { pending_action: rec, diet_ask_sent_at: new Date().toISOString() }, env);
         await sendList(phone, DIET_PICKLIST.body, DIET_PICKLIST.buttonLabel, DIET_PICKLIST.rows, env, DIET_PICKLIST.fallbackText);
+        logAsk(env, ctx, phone, 'diet_pick', 'shown');
         dietAskFiredThisTurn = true;
       }
     }
@@ -545,6 +547,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         if (rec) {
           await updateUser(phone, { pending_action: rec, flag_hits: updatedFlagHits }, env);
           await sendList(phone, ask.body, ask.buttonLabel, ask.rows, env, ask.fallbackText);
+          logAsk(env, ctx, phone, 'category_pick', 'shown');
           categorySent = true;
         }
       }
@@ -574,6 +577,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             { id: 'kitchen_yes', title: 'Show me' },
             { id: 'kitchen_no', title: 'No thanks' },
           ], env);
+          logAsk(env, ctx, phone, 'kitchen_report_offer', 'shown');
         }
       }
     }

@@ -25,6 +25,7 @@ import { logEvent } from './src/events.js';
 import { handleCommand, isBareGreeting, isHelpRequest, armDeleteConfirmation } from './src/commands.js';
 import { PANTRY_CHECK_INVITE } from './src/pantry-check.js';
 import { deriveAcquiredVia } from './src/acquisition.js';
+import { logAsk } from './src/ask-events.js';
 // ────────────────────────────────────────────────────────────────────────────
 // Constants
 // ────────────────────────────────────────────────────────────────────────────
@@ -440,7 +441,7 @@ export default {
 
       // -- Keyword commands: delete flow, reminders keywords, help/greeting,
       // details (src/commands.js) ---------------------------------------
-      if (await handleCommand(phone, text, messageType, user, env, track)) {
+      if (await handleCommand(phone, text, messageType, user, env, track, ctx)) {
         return new Response('OK', { status: 200 });
       }
 
@@ -541,6 +542,7 @@ export default {
             await updateUser(phone, { pending_action: null }, env);
             user.pending_action = null;
             await sendMessage(phone, "No worries — I'll keep learning as you scan 🙏🏾", env);
+            logAsk(env, ctx, phone, 'diet_pick', 'declined');
             return new Response('OK', { status: 200 });
           }
           const pick = /^[1-8]$/.test(norm) ? DIET_PICK_MAP[norm] : null;
@@ -577,6 +579,7 @@ export default {
               env
             );
             if (chain) await sendStrictnessButtons(phone, chain.community, env);
+            logAsk(env, ctx, phone, 'diet_pick', 'accepted');
             // Pantry Check invite (P1-55, F5) — the activation mission,
             // fired once right after the diet pick. Skippable and silent-
             // failing: if they never send another photo, nothing chases
@@ -606,6 +609,7 @@ export default {
                 declined_asks: [...new Set([...declined, pending.categoryId])],
               }, env);
               await sendMessage(phone, `Got it — I'll leave that alone and just flag the specific ingredients 🙏🏾`, env);
+              logAsk(env, ctx, phone, 'category_pick', 'declined');
               return new Response('OK', { status: 200 });
             }
             const chain = strictnessChainFor(action.religious_overlay);
@@ -630,6 +634,7 @@ export default {
               env
             );
             if (chain) await sendStrictnessButtons(phone, chain.community, env);
+            logAsk(env, ctx, phone, 'category_pick', 'accepted');
             return new Response('OK', { status: 200 });
           }
         }

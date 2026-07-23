@@ -15,7 +15,7 @@
 // Bump on any prompt-content rule change (not just level-related). Embedded
 // in CORE_IDENTITY so a deploy busts the 1h shared cache instead of serving
 // stale rules.
-export const RULESET_VERSION = 'jain-v7';
+export const RULESET_VERSION = 'jain-v8';
 
 const LEVELS = ['strict', 'moderate', 'flex'];
 const LEVEL_BY_NUMBER = { 1: 'strict', 2: 'moderate', 3: 'flex' };

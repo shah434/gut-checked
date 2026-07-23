@@ -17,14 +17,25 @@ import {
 } from '../src/prompts.js';
 
 // ── CORE_IDENTITY ───────────────────────────────────────────────────────────
-describe('CORE_IDENTITY — always-banned food override', () => {
-  it('contains the always-banned (never-permitted) override step', () => {
+// Rewritten alongside the CORE_IDENTITY audit that found the block still
+// taught the pre-migration strict/moderate/flexible framework independent
+// of RULES_JAIN/RULES_BAPS (both already deleted) — CORE_IDENTITY is the
+// FIRST, most-weighted block, sent to every user regardless of overlay, so
+// it silently outlived both the Jain and BAPS strictness-removal
+// migrations. Live-caught: a non-Jain user got an unprompted "want me to
+// start checking labels for Jain?" suggestion on an unrelated dairy scan,
+// traced to the old "assistant for the Jain community" framing; a stray
+// "change my strictness" message got Claude's own stale scripted reply
+// ("send Strict/Moderate/Flexible") because PROFILE UPDATES still assumed
+// levels existed. Meat/fish/gelatin/alcohol being non-negotiable regardless
+// of profile is a real, still-needed safety instruction — it's restored
+// here level-agnostic instead of as the old multi-level Step 1.
+describe('CORE_IDENTITY — never-negotiable foods (level-agnostic)', () => {
+  it('contains the never-permitted override for hard-banned foods', () => {
     expect(CORE_IDENTITY).toMatch(/never permitted at any level/i);
   });
 
-  it('lists the foods banned at every level (meat, fish, gelatin)', () => {
-    // Under the 5-level model only these are banned at ALL levels.
-    // Egg/honey/alcohol are now level-dependent and must NOT be in this set.
+  it('lists the always-banned foods (meat, fish, gelatin)', () => {
     for (const food of ['meat', 'fish', 'gelatin']) {
       expect(CORE_IDENTITY.toLowerCase()).toContain(food);
     }
@@ -34,6 +45,22 @@ describe('CORE_IDENTITY — always-banned food override', () => {
     expect(CORE_IDENTITY).toMatch(/naming only that food/i);
   });
 
+  it('never frames the bot as Jain-specific — general-audience identity', () => {
+    expect(CORE_IDENTITY).not.toMatch(/assistant for the Jain community/i);
+  });
+
+  it('has no leftover strict/moderate/flexible level-reasoning instructions', () => {
+    // The bare word MULTILEVEL survives as a defensive "never emit it"
+    // instruction — what must be gone is the actual marker SYNTAX Claude
+    // used to be told to output, and the old multi-level reasoning steps.
+    expect(CORE_IDENTITY).not.toMatch(/MULTILEVEL:true/);
+    expect(CORE_IDENTITY).not.toMatch(/STRICTNESS TRAP/);
+    expect(CORE_IDENTITY).not.toMatch(/Step 1 —/);
+  });
+
+  it('does not suggest an unrelated tradition (e.g. Jain) unprompted', () => {
+    expect(CORE_IDENTITY).toMatch(/not suggest, imply, or ask about a tradition/i);
+  });
 });
 
 

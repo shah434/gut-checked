@@ -19,6 +19,7 @@ import { evaluateVerdict } from './verdict-eval.js';
 import { renderVerdict, renderPreparedFoodVerdict } from './verdict.js';
 import { logScanHistory } from './scan-history.js';
 import { getLifetimeScanCount } from './kitchen-report.js';
+import { nextPantryHint, buildPantryCompletionText } from './pantry-check.js';
 import { buildCacheKey, getCachedVerdict, setCachedVerdict } from './verdict-cache.js';
 
 const TITHI_CLAIM_PATTERNS = [
@@ -375,7 +376,18 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       evald = evaluateVerdict(taggedIngredients, profile);
       await setCachedVerdict(env, cacheKey, evald);
     }
-    const verdictMsg = renderVerdict({ ...evald, productName, hint: 'Reply "why" for details' });
+    // -- Pantry Check progress (P1-55, F5) ---------------------------------
+    // Only NEW evidence counts (a cache hit is a re-scan of a product
+    // already seen, same discipline as the category-ask flag_hits counter
+    // below) — a re-scan can't advance the 3-item mission. While the
+    // mission is active, its footer hint REPLACES the standard "why" hint
+    // for this one scan (P1-21: at most one contextual hint) — a short,
+    // deliberate override, not a permanent loss of the "why" reminder.
+    const priorPantryCount = user.pantry_check_count || 0;
+    const pantryActive = !!user.pantry_check_started_at && priorPantryCount < 3 && !cacheHit;
+    const pantryHint = pantryActive ? nextPantryHint(priorPantryCount + 1) : null;
+
+    const verdictMsg = renderVerdict({ ...evald, productName, hint: pantryHint || 'Reply "why" for details' });
     const footer = verdictFooter(true, env.BOT_WA_LINK);
 
     // Two KV writes deferred off the hot path (P1 perf): the re-scan log and
@@ -414,6 +426,24 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
 
     await sendMessage(phone, verdictMsg + footer, env);
     console.log(`[perf] sent=${Date.now() - t0}ms TOTAL engine=new verdict=${evald.verdict || evald.vegCall?.verdict} cache=${cacheHit ? 'hit' : 'miss'}`);
+
+    // Pantry Check count + completion report — a real, separate follow-up
+    // message at count 3 (not just a footer line), same as the kitchen-
+    // report offer. Silent-failing by construction: if pantryActive is
+    // false (never invited, already completed, or this was a cache hit),
+    // nothing below runs and nothing chases the user.
+    if (pantryActive) {
+      const newPantryCount = priorPantryCount + 1;
+      const flaggedThisScan = evald.verdict === 'not_safe' || evald.verdict === 'uncertain' ? 1 : 0;
+      const newPantryFlagged = (user.pantry_check_flagged_count || 0) + flaggedThisScan;
+      await updateUser(phone, {
+        pantry_check_count: newPantryCount,
+        pantry_check_flagged_count: newPantryFlagged,
+      }, env);
+      if (newPantryCount >= 3) {
+        await sendMessage(phone, buildPantryCompletionText(newPantryFlagged), env);
+      }
+    }
 
     // scan_history (P1-26) — one row per scan. Deferred, never blocks the reply.
     logScanHistory(env, ctx, phone, {

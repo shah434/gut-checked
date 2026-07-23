@@ -23,6 +23,7 @@ import { getCalendarCached, getTodayAndUpcomingEvents } from './src/calendar.js'
 import { hashPhone, extractInteractiveText } from './src/utils.js';
 import { logEvent } from './src/events.js';
 import { handleCommand, isBareGreeting, isHelpRequest, armDeleteConfirmation } from './src/commands.js';
+import { PANTRY_CHECK_INVITE } from './src/pantry-check.js';
 // ────────────────────────────────────────────────────────────────────────────
 // Constants
 // ────────────────────────────────────────────────────────────────────────────
@@ -569,6 +570,13 @@ export default {
               env
             );
             if (chain) await sendStrictnessButtons(phone, chain.community, env);
+            // Pantry Check invite (P1-55, F5) — the activation mission,
+            // fired once right after the diet pick. Skippable and silent-
+            // failing: if they never send another photo, nothing chases
+            // them (no reminder, no re-invite — pantry_check_started_at
+            // is a one-time marker, same posture as diet_ask_sent_at).
+            await updateUser(phone, { pantry_check_started_at: new Date().toISOString(), pantry_check_count: 0 }, env);
+            await sendMessage(phone, PANTRY_CHECK_INVITE, env);
             return new Response('OK', { status: 200 });
           }
         }

@@ -171,6 +171,14 @@ export async function handleCommand(phone, text, messageType, user, env, track) 
         restricted_ingredients: [],
         ingredient_overrides: [],
         declined_asks: [],
+        // Back to TRUE disclosure mode — a reset user re-earns the P1-39
+        // diet ask and starts the P1-55 pantry-check mission fresh, same
+        // as a brand-new user, rather than silently carrying over
+        // "already asked"/"already invited" markers from before the reset.
+        diet_ask_sent_at: null,
+        pantry_check_started_at: null,
+        pantry_check_count: 0,
+        pantry_check_flagged_count: 0,
       }, env);
       await sendMessage(phone, "Done — your profile is back to a clean slate. Scan a label or tell me what you follow whenever you're ready. 🙏🏾", env);
     } else {

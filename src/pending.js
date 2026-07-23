@@ -34,7 +34,7 @@ const ALLOWED_JOURNEYS = new Set([
 ]);
 
 // The fields a journey can be waiting on.
-const ALLOWED_NEEDS = new Set(['city', 'strictness', 'city_pick', 'fast_pick', 'tithi_followup', 'tithi_food_followup', 'food_followup', 'upvas_pick', 'delete_confirm', 'reminder_confirm', 'diet_pick', 'category_pick', 'variance_pick', 'jain_customize_pick', 'reset_confirm', 'remove_confirm']);
+const ALLOWED_NEEDS = new Set(['city', 'strictness', 'city_pick', 'fast_pick', 'tithi_followup', 'tithi_food_followup', 'food_followup', 'upvas_pick', 'delete_confirm', 'reminder_confirm', 'diet_pick', 'category_pick', 'variance_pick', 'jain_customize_pick', 'reset_confirm', 'remove_confirm', 'kitchen_report_offer']);
 // ── Serialize ───────────────────────────────────────────────────────────────
 // Build the JSON string to store in users.pending_action.
 // Returns null if the input is structurally invalid — callers should treat a
@@ -176,6 +176,7 @@ export function readPending(storedValue) {
     jain_customize_pick: 30 * 60 * 1000,          // 30 min — a settings-browse session, not a long-lived ask
     reset_confirm:       10 * 60 * 1000,          // 10 min — high stakes, mirrors delete_confirm
     remove_confirm:      10 * 60 * 1000,          // 10 min — relaxing an allergy warning, a "yes" must be prompt and deliberate
+    kitchen_report_offer: 24 * 60 * 60 * 1000,     // 24h — matches diet_pick/category_pick's WhatsApp session convention
     strictness:          7 * 24 * 60 * 60 * 1000, // 7 days
     city:                7 * 24 * 60 * 60 * 1000,
     city_pick:           7 * 24 * 60 * 60 * 1000,

@@ -74,3 +74,32 @@ export function buildVarianceAsk(tag) {
     ],
   };
 }
+
+// Self-serve picker: every Jain variance-point tag with its current status,
+// so a user can browse/edit their whole customization list at once instead
+// of waiting for each ingredient to come up in a scan (the contextual ask
+// above). Same underlying data (ingredient_overrides) and same tags
+// (CATEGORIES.jain.variancePoints) as the contextual path — this is just a
+// different entry point into it, triggered by "change my diet"/"change my
+// strictness" (rebuild-profile-update.js's ask_level branch) instead of a
+// scan. Returns `tags` alongside `rows` in the SAME order, so the caller can
+// store it as pending.choices — the reply handler resolves a numbered tap
+// against THIS exact list, not a freshly recomputed one, so a mid-flight
+// watchlist.js change can't shift what a stale pending record thinks was
+// offered (same discipline as category_pick).
+export function buildJainCustomizePicker(user) {
+  const overrides = Array.isArray(user?.ingredient_overrides) ? user.ingredient_overrides : [];
+  const allowedTags = new Set(overrides.filter((o) => o?.action === 'allow').map((o) => o.tag));
+  const tags = CATEGORIES.jain?.variancePoints || [];
+  const rows = tags.map((tag, i) => ({
+    id: String(i + 1),
+    title: VARIANCE_LABELS[tag] || tag,
+    description: allowedTags.has(tag) ? 'Currently: allowed for you' : 'Currently: avoided (default)',
+  }));
+  return {
+    body: 'Tap an ingredient to toggle it on or off for you:',
+    buttonLabel: 'Customize',
+    rows,
+    tags,
+  };
+}

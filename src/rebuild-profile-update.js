@@ -2,10 +2,11 @@
 // No Claude call — deterministic save + confirm.
 
 import { readPending, serializePending } from './pending.js';
-import { sendMessage, sendButtons } from './whatsapp.js';
+import { sendMessage, sendButtons, sendList } from './whatsapp.js';
 import { updateUser } from './database.js';
 import { parseStrictnessInput, labelFor } from './profiles.js';
 import { getStrictnessButtons, JAIN_NO_LEVELS_EXPLAINER } from './onboarding.js';
+import { buildJainCustomizePicker } from './variance-ask.js';
 
 // Claims when:
 //   a) fresh profile_update intent (explicit statement)
@@ -52,10 +53,19 @@ export async function handleProfileUpdate(phone, text, user, intent, env) {
   // Level-less change request ("change my strictness") → show the picker
   // buttons and arm the strictness pending, so the tap (or typed digit/word)
   // resolves through the exact same path as the reactive ask. Jain gets the
-  // explainer instead — no buttons, no pending, since there's no level to pick.
+  // explainer PLUS the self-serve ingredient picker instead — no level to
+  // pick, but there IS a real list of their current customizations to browse
+  // and toggle (the proactive counterpart to the scan-triggered contextual
+  // ask — same underlying ingredient_overrides data, different entry point).
   if (intent.params.ask_level) {
     if (isJain) {
       await sendMessage(phone, JAIN_NO_LEVELS_EXPLAINER, env);
+      const { body, buttonLabel, rows, tags } = buildJainCustomizePicker(user);
+      const rec = serializePending({ need: 'jain_customize_pick', intent: { journey: 'food', params: {} }, choices: tags });
+      if (rec) {
+        await updateUser(phone, { pending_action: rec }, env);
+        await sendList(phone, body, buttonLabel, rows, env, `${body}\n\n${rows.map((r) => `${r.id} — ${r.title} (${r.description})`).join('\n')}`);
+      }
       return true;
     }
     const rec = serializePending({ need: 'strictness', intent: { journey: 'food', params: {} } });

@@ -12,6 +12,7 @@ import { readPending, serializePending } from './pending.js';
 import { sendMessage, sendButtons, sendList } from './whatsapp.js';
 import { clearReminders, activeReminders, cancelSummary, listRemindersText } from './reminders.js';
 import { getCapabilitiesMenu, getWelcomeMessage, getStrictnessDetails } from './onboarding.js';
+import { getProfileViewText } from './profile-view.js';
 import { updateUser, deleteUser } from './database.js';
 import { evaluateVerdict, explainIngredients } from './verdict-eval.js';
 import { renderWhyExplanation } from './verdict.js';
@@ -161,6 +162,18 @@ export async function handleCommand(phone, text, messageType, user, env, track) 
         return true;
       }
     }
+  }
+
+  // -- "my profile" keyword — profile view (P1-51, docs/PRD.md F5) --------
+  // Anchored to the WHOLE message (bare phrase only), not a substring match
+  // — "does this fit my diet" is a food question, not a profile-view
+  // request, and must reach the food journey normally. Bare-phrase anchoring
+  // is the same discipline RE_BARE_LEVEL uses in classify.js.
+  const RE_PROFILE_VIEW = /^(?:my profile|my restrictions|my diet|show my (?:profile|restrictions|settings)|what do you know about me)[?.!]*$/i;
+  if (messageType === 'text' && RE_PROFILE_VIEW.test(text.trim())) {
+    track('profile_view');
+    await sendMessage(phone, getProfileViewText(user), env);
+    return true;
   }
 
   // -- "why" keyword — explain the last new-engine verdict (P1-25) --------

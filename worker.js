@@ -668,9 +668,13 @@ export default {
               : [...existing.filter((o) => o?.tag !== tag), {
                   tag, action: 'allow', source: 'self_serve', confirmed_at: new Date().toISOString(),
                 }];
+            // Mirrors the row's own action verb ("Tap to allow"/"Tap to
+            // avoid") so the confirmation doesn't switch framing mid-flow —
+            // caught live on staging: "Tap to allow" followed by "I won't
+            // flag that for you anymore" read as mismatched phrasing.
             const confirmLine = currentlyAllowed
-              ? `Got it — I'll go back to flagging that for you 🙏🏾`
-              : `Got it — I won't flag that for you anymore 🙏🏾`;
+              ? `Got it — I'll go back to avoiding that for you 🙏🏾`
+              : `Got it — I'll allow that for you from now on 🙏🏾`;
             const { body, buttonLabel, rows, tags } = buildJainCustomizePicker({ ingredient_overrides: updatedOverrides });
             const rec = serializePending({ need: 'jain_customize_pick', intent: pending.intent, choices: tags });
             await updateUser(phone, {

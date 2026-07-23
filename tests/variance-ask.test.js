@@ -84,7 +84,7 @@ describe('buildVarianceAsk', () => {
 });
 
 describe('buildJainCustomizePicker (self-serve fast-follow)', () => {
-  it('lists all 9 Jain variance-point tags, none missing, none extra', () => {
+  it('lists all 6 Jain variance-point tags, none missing, none extra', () => {
     const { rows, tags } = buildJainCustomizePicker({});
     expect(tags).toEqual([
       'potato', 'other_root_veg', 'sprouted_pulses',
@@ -102,17 +102,23 @@ describe('buildJainCustomizePicker (self-serve fast-follow)', () => {
     expect(rows[0].title).toBe('potato');
   });
 
-  it('a tag with an allow override shows as currently allowed', () => {
+  it('a tag with an allow override describes the ACTION tapping it takes (avoid), not just the passive state', () => {
+    // Regression: a description reading only "Currently: allowed for you"
+    // was misread live as confirming the state rather than describing what
+    // tapping does — a user tapped an "avoided (default)" row expecting it
+    // to REINFORCE avoiding it, and it flipped to allowed instead.
     const user = { ingredient_overrides: [{ tag: 'potato', action: 'allow' }] };
     const { rows } = buildJainCustomizePicker(user);
     const potatoRow = rows.find((r) => r.title === 'potato');
-    expect(potatoRow.description).toMatch(/allowed/i);
+    expect(potatoRow.description).toMatch(/tap to avoid/i);
+    expect(potatoRow.description).toMatch(/currently allowed/i);
   });
 
-  it('a tag with no override shows as currently avoided (the default)', () => {
+  it('a tag with no override describes the action as allow, current state as avoided', () => {
     const { rows } = buildJainCustomizePicker({});
     const potatoRow = rows.find((r) => r.title === 'potato');
-    expect(potatoRow.description).toMatch(/avoided/i);
+    expect(potatoRow.description).toMatch(/tap to allow/i);
+    expect(potatoRow.description).toMatch(/currently avoided/i);
   });
 
   it('handles a user with no ingredient_overrides array at all without throwing', () => {

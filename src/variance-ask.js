@@ -91,10 +91,17 @@ export function buildJainCustomizePicker(user) {
   const overrides = Array.isArray(user?.ingredient_overrides) ? user.ingredient_overrides : [];
   const allowedTags = new Set(overrides.filter((o) => o?.action === 'allow').map((o) => o.tag));
   const tags = CATEGORIES.jain?.variancePoints || [];
+  // Description states the ACTION tapping this row takes, not just the
+  // passive current state — a user tapped a row reading only "Currently:
+  // avoided (default)" expecting that to REINFORCE avoiding it, not flip it
+  // to allowed (caught live on staging testing). Tap is always a toggle;
+  // the wording now says so explicitly on every row.
   const rows = tags.map((tag, i) => ({
     id: String(i + 1),
     title: VARIANCE_LABELS[tag] || tag,
-    description: allowedTags.has(tag) ? 'Currently: allowed for you' : 'Currently: avoided (default)',
+    description: allowedTags.has(tag)
+      ? 'Tap to avoid — currently allowed'
+      : 'Tap to allow — currently avoided',
   }));
   return {
     body: 'Tap an ingredient to toggle it on or off for you:',

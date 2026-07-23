@@ -178,97 +178,35 @@ that opens the topic — no verdict, no calendar/sunset lookup, no greeting pref
 One or two lines only. Always ask, never assume.
 `;
 
-export const RULES_BAPS = `
-BAPS SWAMINARAYAN DIETARY RULES
-Source: Shikshapatri Verses 31, 60, 186
+// RULES_BAPS (strict/moderate/flexible-conditional prose) was deleted with
+// the BAPS strictness-removal migration — BAPS now uses RULES_GENERAL, same
+// as Jain does since the earlier Jain migration. Ekadashi/farari-food facts
+// that used to live here are not lost — USE_CASE_FASTING's own "BAPS
+// FASTING" block already carries them independently (sabudana, samo,
+// permitted/not-permitted lists, rennet-free cheese), untouched by this.
 
-NEVER ACCEPTABLE — ALL LEVELS:
-Meat, fish, eggs, poultry, seafood
-Alcohol in any form including cooking wine, beer batter,
-rum-soaked desserts, alcohol in flavorings
-
-ONION AND GARLIC — tamasic, prohibited by Bhagwan Swaminarayan:
-strict: not permitted in any form including powder, extract,
-salt, flakes — actively scan sauces, spice blends, marinades
-moderate: not permitted — flag obvious sources like curry paste,
-sauces, spice blends
-flexible: permitted
-
-TEA AND COFFEE — rajasic/tamasic:
-strict: flag as uncertain if directly relevant to question
-moderate: permitted
-flexible: permitted
-
-TOBACCO AND RECREATIONAL DRUGS: not permitted all levels
-
-THAL/PRASAD PRINCIPLE:
-strict: note home or mandir food is ideal for restaurant questions
-moderate: do not raise for packaged food
-flexible: never raise
-
-ROOT VEGETABLES — KEY DIFFERENCE FROM JAIN:
-Potato, carrot, radish, beetroot, turnip, yam, fresh ginger, fresh turmeric
-PERMITTED for ALL BAPS levels — never flag for BAPS users
-
-MUSHROOMS — KEY DIFFERENCE FROM JAIN:
-Permitted for ALL BAPS levels — never flag for BAPS users
-
-FERMENTED FOODS:
-Generally permitted for BAPS — key difference from Jain strict
-
-E-NUMBERS: same three-tier system as Jain rules above
-
-GENERALLY ACCEPTABLE ALL LEVELS:
-Dairy — milk, yogurt, paneer, ghee, butter, cream
-All grains and pulses
-All vegetables except onion and garlic (strict/moderate)
-Root vegetables including potato, carrot, beetroot
-Mushrooms and fungi
-Sprouted pulses
-Dried spices except onion/garlic powder (strict/moderate)
-Fermented foods
-
-EKADASHI FARARI FOODS — BAPS ONLY:
-Permitted: fruits, dairy, nuts, sabudana, samo/barnyard millet,
-rajgira/amaranth, potatoes, sweet potato, cassava, yam,
-most vegetables, sendha namak/rock salt
-Not permitted: wheat, rice, regular flour, semolina, cornflour,
-all dal and lentils, beans, legumes, regular iodised salt (strict)
-Rennet-free cheese acceptable on Ekadashi
-
-RESTAURANTS:
-Primary risk for BAPS: hidden onion and garlic in gravies, sauces, spice blends
-strict: flag as uncertain by default, flag cross-contamination
-moderate: flag obvious onion/garlic risks only
-flexible: safe at vegetarian restaurants
-Ask about: onion or garlic in any form including powder
-
-`;
-
-// The pivot's third community bucket — users with NO religious overlay
-// (disclosure mode, or a confirmed base_diet like Vegan/Vegetarian/Halal/
-// No-onion-garlic that isn't Jain or BAPS/Swaminarayan). Bug found P1-39
-// staging test: buildSystemPrompt previously defaulted every non-BAPS user
-// to RULES_JAIN, so a confirmed-Vegan user's Claude call still reasoned in
-// Jain strictness levels — confusing enough that it sometimes skipped the
-// INGREDIENTS_JSON instruction entirely.
+// The pivot's shared dietary-framework block. Bug found P1-39 staging test:
+// buildSystemPrompt previously defaulted every non-BAPS user to RULES_JAIN,
+// so a confirmed-Vegan user's Claude call still reasoned in Jain strictness
+// levels — confusing enough that it sometimes skipped the INGREDIENTS_JSON
+// instruction entirely.
 //
 // For label scans, the new verdict engine computes the actual decision from
 // the structured tags (P1-20) — Claude's job here is accurate extraction,
 // NOT a safety verdict, so this block deliberately does not try to teach a
-// full dietary rule system the way RULES_JAIN/RULES_BAPS do.
+// full dietary rule system the way the old RULES_JAIN/RULES_BAPS did.
 export const RULES_GENERAL = `
 DIETARY FRAMEWORK
-This block is shared across every user who isn't on BAPS's own rule table
-below — that includes disclosure-mode users, confirmed base diets
-(vegetarian, vegan, eggetarian, non-vegetarian), lifestyle flags (halal, no
-onion-garlic, allergies), AND Jain (Jain no longer has a level/strictness
-concept — a Jain user's actual restrictions are computed per-user and, if
-present, appended below as a JAIN RESTRICTIONS block; treat that block as
-authoritative over any general Jain knowledge you have). For everyone else,
-never assume Jain rules apply — root vegetables, onion/garlic, mushrooms,
-fermented foods, and yeast are NOT restricted unless their profile or a
-JAIN RESTRICTIONS block below says so.
+This block is shared across EVERY user — disclosure-mode users, confirmed
+base diets (vegetarian, vegan, eggetarian, non-vegetarian), lifestyle flags
+(halal, no onion-garlic, allergies), Jain, AND BAPS/Swaminarayan. Jain and
+BAPS no longer have a level/strictness concept — their actual restrictions
+are computed per-user and, if present, appended below as a JAIN
+RESTRICTIONS or BAPS RESTRICTIONS block; treat that block as authoritative
+over any general knowledge you have. For everyone else, never assume Jain
+or BAPS rules apply — root vegetables, onion/garlic, mushrooms, fermented
+foods, and yeast are NOT restricted unless their profile or a restrictions
+block below says so.
 
 There is no "strictness level" concept for ANY user anymore — never use the
 words "strict/moderate/flexible", never emit the MULTILEVEL marker, and

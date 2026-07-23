@@ -9,10 +9,10 @@ import { buildSystemPrompt, buildHistoryMessages, buildHistoryUpdate, stripTags,
 import { searchProductIngredients } from './search.js';
 import { validateUpcChecksum, productNamesRoughlyMatch, lookupByUpc } from './off-lookup.js';
 import { serializePending } from './pending.js';
-import { getDietNudgeListPicker, DIET_PICKLIST } from './onboarding.js';
+import { DIET_PICKLIST } from './onboarding.js';
 import { incrementFlagHits, findTriggeredCategory, buildCategoryAsk } from './category-ask.js';
 import { findVariancePointToAsk, buildVarianceAsk } from './variance-ask.js';
-import { shouldAskStrictness, effectiveRestrictions } from './profiles.js';
+import { effectiveRestrictions } from './profiles.js';
 import { INGREDIENTS_JSON_INSTRUCTION, PREPARED_FOOD_INSTRUCTION } from './prompts.js';
 import { parseIngredientsJson, retagAgainstWatchlist } from './ingredient-tagging.js';
 import { evaluateVerdict } from './verdict-eval.js';
@@ -30,15 +30,6 @@ const TITHI_CLAIM_PATTERNS = [
   /\bno food (?:should be eaten )?until tomorrow\b/i,
   /\btoday\s+is\s+a\s+fast(?:ing)?\s+day\b/i,
 ];
-
-// Bare greeting ONLY — anchored at both ends so a real question that happens
-// to open with "Hello" ("Hello can I eat potato?") still counts as a genuine
-// food ask and doesn't suppress the strictness question. True bare greetings
-// never reach this handler anyway (worker.js's isBareGreeting intercepts them
-// earlier), so this is a backstop, not the primary guard.
-function isLikelyGreeting(text) {
-  return /^(hi|hello|hey|jai jinendra|namaste|hola)\b\s*[!.?]?$/i.test((text || '').trim());
-}
 
 // "Is this healthy?" deflection (P1-29d): the nutrition-panel engine is CUT
 // from the product, permanently, not deferred (BUSINESS_PLAN §3). Matched
@@ -701,57 +692,12 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     ).trim();
   }
 
-  // -- Strictness nudge -------------------------------------------------------
-  // Nudge the unset user to specify their diet ONLY when this answer was
-  // level-dependent — Claude signals that with the MULTILEVEL marker (a food/
-  // label/medicine verdict that changes with level). Safe-at-all-levels and
-  // never-permitted answers carry no marker, so casual chatter ("thanks",
-  // "who are you") that falls through classify's default `general` bucket
-  // never triggers a nudge. No lifetime cap — this fires on every MULTILEVEL
-  // verdict, since it's a single inline button rather than a blocking ask.
-  // Gap 3: if the final verdict is ✋ NOT SAFE (always-banned), suppress the
-  // nudge even if Claude wrongly emitted MULTILEVEL:true — gelatin fails at
-  // every level, so the level is irrelevant.
-  const responseIsAlwaysBanned = /^✋\s*NOT SAFE/i.test(cleanResponse.trimStart());
-
-  // Backstop: an UNSET user getting "your <Level> level" (a stale level pulled
-  // from conversation history) OR bare "your level" (e.g. "your level isn't
-  // set yet" — Claude misapplying the STRICTNESS TRAP template, meant for
-  // strictness-SET users, to an unset one) both mean the response didn't
-  // follow the unset-user threshold-line format. Treat it as level-dependent
-  // so the nudge still goes out and the user can set a real level — even when
-  // the malformed verdict opens with NOT SAFE (that came from the bad
-  // template, not an always-banned food).
-  const claimsLevelWhileUnset = !user.strictness &&
-    /\byour\s+(?:strict|moderate|flex\w*|strictness)?\s*level\b/i.test(cleanResponse);
-  if (claimsLevelWhileUnset) console.log('[verdict] unset_user_level_claim — history contamination, forcing strictness ask');
-
-  // Jain has no strictness-level concept anymore (Jain migration Phase 3) —
-  // RULES_GENERAL (which Jain now uses) never emits MULTILEVEL, so this
-  // already shouldn't fire in practice; guarded explicitly anyway so a
-  // history-contamination false-positive (claimsLevelWhileUnset) can never
-  // resurrect the old level-picker nudge for a Jain user.
-  const needsStrictnessAsk = user.community !== 'jain' && shouldAskStrictness({
-    strictnessSet: !!user.strictness,
-    multiLevelVerdict: (multiLevelVerdict && !responseIsAlwaysBanned) || claimsLevelWhileUnset,
-    isFasting: intent.prompt_blocks.includes('fasting'),
-    isGreeting: isLikelyGreeting(text),
-  });
-
-  const setPendingThisTurn = needsStrictnessAsk;
-  if (setPendingThisTurn) {
-    const rec = serializePending({ need: 'strictness', intent });
-    if (rec) await updateUser(phone, { pending_action: rec }, env);
-  }
-
   // -- Send ------------------------------------------------------------------
-  // Footer goes on label scans only, and only at send time — cleanResponse
-  // itself stays footer-free so the followup-pending check and history never
-  // see it. Two suppressions:
-  //   - strictness nudge appended this turn: the footer would sit between the
-  //     verdict and the picker (a second "close")
-  //   - non-verdict replies ("send a clearer photo", fallback text): nothing
-  //     was checked, so "checked with Samta" would be wrong
+  // No more strictness nudge here (removed with the BAPS strictness-removal
+  // migration — jain and baps were the only two communities whose prompts
+  // ever emitted MULTILEVEL, and both are on RULES_GENERAL now, which never
+  // does). shouldAskStrictness/getDietNudgeListPicker/the whole reactive
+  // "specify your diet" picker are gone with strictness.js.
   if (!cleanResponse) cleanResponse = "Let me know what you'd like to check 🙏🏾";
   const isVerdict = /^(✅|✋|⚠️)/.test(cleanResponse.trimStart());
   // No "Today is <tithi>" line on food answers — typed OR scanned. The user
@@ -779,29 +725,13 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     });
   }
 
-  // The nudge is a SEPARATE, short message — never appended to the verdict.
-  // WhatsApp caps interactive message bodies at 1024 chars, and label-scan
-  // verdicts (full ingredient lists) routinely blow past that; bundling the
-  // picker into that body made the send fail silently and fall back to a
-  // plain numbered list. Kept short here, it always stays well under the cap.
-  // A single "Choose your diet" opener (not 3 buttons shown up front) — the
-  // blurbs are in the body, read before tapping. The sheet rows carry NO
-  // description: WhatsApp echoes a tapped row's title AND description back
-  // into the chat as "what the user sent", so a description-less row keeps
-  // that echo to just the level name. ids '1'..'3' = the typed tokens, so a
-  // tap resolves through the exact same pending path as a typed digit.
-  if (setPendingThisTurn) {
-    const { body, buttonLabel, rows } = getDietNudgeListPicker(user.community);
-    await sendList(phone, body, buttonLabel, rows, env);
-  }
-
   // -- Food follow-up pending ------------------------------------------------
   // Set when Claude ended with a question OR generated a numbered menu.
   // Numbered menus (e.g. "1 — X\n2 — Y") need the same pending so the user's
   // "2" reply falls through to Claude (which sees the menu in history) instead
   // of hitting the orphaned-bare-number trap.
   const hasNumberedMenu = /^[1-9][\s.—–-]/m.test(cleanResponse);
-  if (!setPendingThisTurn && (cleanResponse.trimEnd().endsWith('?') || hasNumberedMenu)) {
+  if (cleanResponse.trimEnd().endsWith('?') || hasNumberedMenu) {
     const rec = serializePending({ need: 'food_followup', intent });
     if (rec) await updateUser(phone, { pending_action: rec }, env);
   }

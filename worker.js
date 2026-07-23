@@ -16,7 +16,7 @@ import { routeFallback } from './src/route-fallback.js';
 import { sendMessage, sendButtons, sendList, sendReaction, getImageAsBase64 } from './src/whatsapp.js';
 import { handleRebuildFood } from './src/rebuild-food.js';
 import { commitReminder, confirmText, dispatchDueReminders } from './src/reminders.js';
-import { getWelcomeMessage, getCapabilitiesMenu, DIET_PICK_MAP, getStrictnessButtons } from './src/onboarding.js';
+import { getWelcomeMessage, getCapabilitiesMenu, DIET_PICK_MAP } from './src/onboarding.js';
 import { resolveCategoryPick } from './src/category-ask.js';
 import { buildOverlayCustomizePicker } from './src/variance-ask.js';
 import { getCalendarCached, getTodayAndUpcomingEvents } from './src/calendar.js';
@@ -41,30 +41,6 @@ const CITY_JOURNEY_NAMES = new Set(['sunset', 'restaurant', 'city_update', 'tith
 // ────────────────────────────────────────────────────────────────────────────
 // Helpers
 // ────────────────────────────────────────────────────────────────────────────
-// P1-44 (F4): picking Swaminarayan from either the diet picklist or a
-// category ask chains BAPS's own strictness question immediately, instead of
-// waiting for the reactive MULTILEVEL fallback on their next verdict. Jain
-// no longer chains here (Jain migration Phase 3) — Jain defaults to the
-// strictest ruleset and customizes contextually via the variance-point ask
-// (P1-46, src/variance-ask.js) instead of an upfront strictness level.
-// Returns the strictness-pending record to fold into the caller's OWN profile
-// write (so a Swaminarayan pick is a single updateUser, not a
-// pending_action:null write immediately overwritten by a second write here),
-// plus the community whose buttons to send. Null when this overlay has no
-// strictness scale. Send the buttons with sendStrictnessButtons AFTER the
-// caller's confirmation message.
-function strictnessChainFor(religiousOverlay) {
-  if (religiousOverlay !== 'swaminarayan') return null;
-  const rec = serializePending({ need: 'strictness', intent: { journey: 'food', params: {} } });
-  if (!rec) return null;
-  return { rec, community: 'baps' };
-}
-
-async function sendStrictnessButtons(phone, community, env) {
-  const { body, buttons } = getStrictnessButtons(community);
-  await sendButtons(phone, body, buttons, env);
-}
-
 function defaultTimezoneFromPhone(phone) {
   if (phone.startsWith('91')) return 'Asia/Kolkata';
   if (phone.startsWith('44')) return 'Europe/London';
@@ -547,11 +523,7 @@ export default {
           }
           const pick = /^[1-8]$/.test(norm) ? DIET_PICK_MAP[norm] : null;
           if (pick) {
-            // Fold the strictness-chain pending (if any) into THIS write, so a
-            // Jain/Swaminarayan pick is one updateUser, not a pending:null write
-            // immediately overwritten by a second one.
-            const chain = strictnessChainFor(pick.religious_overlay);
-            const fields = { pending_action: chain ? chain.rec : null, base_diet: pick.base_diet };
+            const fields = { pending_action: null, base_diet: pick.base_diet };
             if (pick.religious_overlay) {
               fields.religious_overlay = pick.religious_overlay;
             } else {
@@ -567,10 +539,16 @@ export default {
               fields.confirmed_profiles = [pick.base_diet];
             }
             await updateUser(phone, fields, env);
-            user.pending_action = chain ? chain.rec : null;
+            user.pending_action = null;
             // Every pick is a template, not a cage — the confirmation teaches
-            // customization in the same breath (BUSINESS_PLAN §4.5).
-            const customizeLine = pick.religious_overlay
+            // customization in the same breath (BUSINESS_PLAN §4.5). Both Jain
+            // and Swaminarayan default to the strictest ruleset now (no more
+            // strictness-level chain, BAPS strictness removal) and customize
+            // via the same contextual "It's fine for me" ask — only the
+            // example ingredient differs per overlay.
+            const customizeLine = pick.religious_overlay === 'swaminarayan'
+              ? `If your family's practice differs — like being flexible on onion/garlic — just tell me and I'll remember.`
+              : pick.religious_overlay
               ? `If your family's practice differs — like eating potatoes — just tell me and I'll remember.`
               : `If anything's different for you, just tell me and I'll remember.`;
             await sendMessage(
@@ -578,7 +556,6 @@ export default {
               `Got it — you're set as ${pick.label}. From now on I'll check labels against that automatically. ${customizeLine}`,
               env
             );
-            if (chain) await sendStrictnessButtons(phone, chain.community, env);
             logAsk(env, ctx, phone, 'diet_pick', 'accepted');
             // Pantry Check invite (P1-55, F5) — the activation mission,
             // fired once right after the diet pick. Skippable and silent-
@@ -612,8 +589,7 @@ export default {
               logAsk(env, ctx, phone, 'category_pick', 'declined');
               return new Response('OK', { status: 200 });
             }
-            const chain = strictnessChainFor(action.religious_overlay);
-            const fields = { pending_action: chain ? chain.rec : null };
+            const fields = { pending_action: null };
             if (action.base_diet) fields.base_diet = action.base_diet;
             if (action.religious_overlay) fields.religious_overlay = action.religious_overlay;
             if (action.confirmed_profiles?.length) {
@@ -633,7 +609,6 @@ export default {
               `Got it — I'll check labels for that from now on. If anything's different for you, just tell me and I'll remember.`,
               env
             );
-            if (chain) await sendStrictnessButtons(phone, chain.community, env);
             logAsk(env, ctx, phone, 'category_pick', 'accepted');
             return new Response('OK', { status: 200 });
           }

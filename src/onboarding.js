@@ -2,8 +2,6 @@
 // onboarding.js — Welcome message + strictness question text
 // ============================================
 
-import { LEVELS, LABELS, ORDINAL } from './profiles.js';
-
 // One clear first action (the label scan is the "magic moment"), then a short
 // "you can also" list. Resist growing this back into a six-bullet menu — a new
 // user should know exactly what to do first.
@@ -58,81 +56,30 @@ Just type what you need or tap below 👇`;
   return { body, buttonLabel, rows };
 }
 
-// Jain no longer has a strictness-level concept (Jain migration Phase 3) —
-// it defaults to the strictest ruleset and customizes contextually via the
-// per-scan "Avoid it always / It's fine for me" ask (variance-ask.js) as
-// specific ingredients come up, not an upfront level pick. This is the one
-// piece of copy that explains that model when a user asks about it directly
-// (the "details" command, or "change my strictness"/"what level am I" for a
-// Jain user). BAPS is unaffected — it keeps its own separate 3-tier scale
-// below, untouched by the Jain migration.
+// Neither Jain nor BAPS has a strictness-level concept anymore (Jain
+// migration first, then the BAPS strictness-removal migration completed the
+// same treatment) — both default to the strictest ruleset and customize
+// contextually via the per-scan "Avoid it always / It's fine for me" ask
+// (variance-ask.js) as specific ingredients come up, not an upfront level
+// pick. These are the two pieces of copy that explain that model when a
+// user asks about it directly (the "details" command, or "change my
+// strictness"/"what level am I").
 export const JAIN_NO_LEVELS_EXPLAINER =
   `Jain profiles don't use a fixed strictness level anymore 🙏🏾 I check every scan against the strictest Jain rules by default — no onion, garlic, potato, mushroom, honey, and a few others.
 
 If something's fine for your family (like other root vegetables or sprouted pulses), just tell me when I flag it — tap *It's fine for me* and I'll remember for every scan after that.`;
 
+export const BAPS_NO_LEVELS_EXPLAINER =
+  `BAPS profiles don't use a fixed strictness level anymore 🙏🏾 I check every scan against the strictest BAPS rules by default — no onion or garlic in any form.
+
+If that's not how your family practices, just tell me when I flag it — tap *It's fine for me* and I'll remember for every scan after that.`;
+
 export function getStrictnessDetails(community) {
-  if (community === 'baps') {
-    return `Here's what each level means for BAPS:
-
-*Strict* — No onion or garlic in any form (powder, extract, flakes, sauces). No meat, fish, eggs, poultry, seafood, or alcohol in any form including cooking wine.
-
-*Moderate* — No onion or garlic in obvious forms (curry paste, gravies, spice blends). Core rules apply: no meat, fish, eggs, or alcohol.
-
-*Flexible* — Basic vegetarian rules. Onion and garlic are permitted. Only meat, fish, eggs, seafood, and alcohol are avoided.`;
-  }
   if (community === 'jain') return JAIN_NO_LEVELS_EXPLAINER;
+  if (community === 'baps') return BAPS_NO_LEVELS_EXPLAINER;
   // No strictness concept applies to any other community — the caller
   // should not have intercepted "details" for them in the first place.
   return null;
-}
-
-// One source for BAPS's per-level one-liners — used by both the typed
-// question and the button body so the two can never drift.
-const BAPS_BLURBS = {
-  strict:   'no onion/garlic in any form',
-  moderate: 'core rules, flexible on edge cases',
-  flex:     'basic vegetarian rules',
-};
-
-// Button form of the strictness question — BAPS only now. IDs are '1'..'3'
-// — the exact tokens the typed pending flow already parses, so a tap and a
-// typed digit take the identical code path. Used with sendButtons(); typed
-// replies keep working. Callers must not invoke this for Jain (or anyone
-// else) — check community first and use JAIN_NO_LEVELS_EXPLAINER instead.
-export function getStrictnessButtons(community) {
-  const body = `So I can tailor future answers — which fits you?
-
-*${LABELS.strict}* — ${BAPS_BLURBS.strict}
-
-*${LABELS.moderate}* — ${BAPS_BLURBS.moderate}
-
-*${LABELS.flex}* — ${BAPS_BLURBS.flex}
-
-Tap one below.`;
-  const buttons = LEVELS.map(k => ({ id: String(ORDINAL[k]), title: LABELS[k] }));
-  return { body, buttons };
-}
-
-// List-picker form of the reactive "specify your diet" nudge sent after a
-// MULTILEVEL verdict (rebuild-food.js) — BAPS only now (RULES_GENERAL, which
-// Jain also uses since the migration, never emits MULTILEVEL, so this path
-// is already unreachable for Jain; rebuild-food.js still guards it
-// explicitly for clarity). Uses sendList with a single "Choose your diet"
-// opener — a compact one-line reveal instead of showing all 3 options up
-// front. Body stays short; blurbs live in the sheet row descriptions
-// instead. NOTE: tapping a row echoes its title AND description back into
-// the chat as "what the user sent" (WhatsApp's own list-reply rendering) —
-// accepted trade-off for showing the blurbs where the user actually picks.
-// IDs are '1'..'3' — the exact tokens the typed pending flow already
-// parses, so a tap and a typed digit take the identical code path.
-// Descriptions share BAPS_BLURBS with the buttons above so wording never
-// drifts, capped at WhatsApp's 72-char list-row description limit.
-export function getDietNudgeListPicker(community) {
-  const body = 'Specify your diet, so we can customize further.';
-  const buttonLabel = 'Choose your diet';
-  const rows = LEVELS.map(k => ({ id: String(ORDINAL[k]), title: LABELS[k], description: BAPS_BLURBS[k] }));
-  return { body, buttonLabel, rows };
 }
 
 // Post-first-scan diet ask (P1-39, F4) — the primary profiling path for the

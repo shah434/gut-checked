@@ -386,6 +386,23 @@ function aliasPresent(alias, text) {
   return false;
 }
 
+// EXACT match only (id or alias, case-insensitive) — no whole-word
+// containment. Deliberately stricter than findTagByAlias(): safe to use for
+// interpreting a short standalone PHRASE out of context (e.g. "onion" as
+// the entire subject of a typed question), where containment's "is this
+// substring anywhere in a longer string" logic would false-positive on
+// something like "onion the same as garlic" and misread a comparison
+// question as a bare "is onion safe" one. findTagByAlias itself starts with
+// this exact check before falling through to containment; this just stops
+// there instead of falling through.
+export function findTagByExactAlias(text) {
+  const norm = (text || '').trim().toLowerCase();
+  if (!norm) return null;
+  return TAG_LIST.find(
+    (t) => t.id.toLowerCase() === norm || t.aliases.some((a) => a.toLowerCase() === norm)
+  ) || null;
+}
+
 export function findTagByAlias(text) {
   const norm = (text || '').trim().toLowerCase();
   if (!norm) return null;

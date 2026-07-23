@@ -86,8 +86,14 @@ export function getStrictnessDetails(community) {
 // pivot's new (non-Jain) audience. Fires once per user, ever, right after
 // their first successful disclosure-mode verdict. Row ids are the typed
 // tokens the reply handler matches on (same convention as FAST_MENU_LIST).
+// Body copy names the mode boundary out loud (UX review): a first-time user
+// gets a DISCLOSURE (what's in it), not a verdict (what's safe for them),
+// because we don't know their diet yet — but nothing in the product ever
+// said so, and from their side the first scan read as a dodged question.
+// This connects the two causally, in the message that immediately follows
+// that first disclosure.
 export const DIET_PICKLIST = {
-  body: "Want me to check everything against your diet automatically? What do you follow?",
+  body: "That's what's *in* it — but I can do better. Tell me your diet and I'll tell you what's actually *safe for you*, on every scan from here. What do you follow?",
   buttonLabel: 'Choose your diet',
   rows: [
     { id: '1', title: 'Vegetarian' },
@@ -101,10 +107,16 @@ export const DIET_PICKLIST = {
     { id: '9', title: 'Skip for now' },
   ],
   fallbackText:
-    "Want me to check everything against your diet automatically? What do you follow?\n\n"
+    "That's what's *in* it — but I can do better. Tell me your diet and I'll tell you what's actually *safe for you*, on every scan from here. What do you follow?\n\n"
     + '1 — Vegetarian\n2 — Eggetarian\n3 — Vegan\n4 — Jain\n5 — No onion-garlic\n'
     + '6 — Halal\n7 — Swaminarayan\n8 — Non-vegetarian\n9 — Skip for now',
 };
+
+// Re-pick body ("change my diet" from the profile view) — same rows, but a
+// returning user already HAS a diet, so the first-run disclosure framing
+// above would read as nonsense to them.
+export const DIET_REPICK_BODY =
+  "What do you follow? I'll check every scan against it from here.";
 
 // id -> { base_diet?, religious_overlay?, label } for the reply handler.
 // Every pick is a template, not a cage — the confirmation always teaches

@@ -178,10 +178,13 @@ function buildOverlayNote(dietProfile, categoryId, label) {
   // this user) with "potato" (still restricted) since both are vaguely
   // "root vegetables". Naming actual example foods from the tag's own
   // alias list (same data TAGS/watchlist.js already carries) disambiguates
-  // without hand-maintaining a second list.
+  // without hand-maintaining a second list. Capped at 2 (was 5, cost
+  // review) — this block is the ONE uncached, per-message part of the
+  // prompt; disambiguation needs one or two concrete examples to break
+  // the "root vegetable" ambiguity, not five.
   const describeTag = (t) => {
     const tagLabel = t.replace(/_/g, ' ');
-    const examples = TAGS[t]?.aliases?.slice(0, 5);
+    const examples = TAGS[t]?.aliases?.slice(0, 2);
     return examples?.length ? `${tagLabel} (e.g. ${examples.join(', ')})` : tagLabel;
   };
   return `
@@ -246,11 +249,16 @@ HISTORY WARNING: Conversation history may reference tithis from previous days. T
     {
       type: 'text',
       text: staticContent,
-      // 5-min TTL (the default — no ttl key). Write premium is 1.25x vs 2x for
-      // '1h'. Traffic is bursty (a few messages, then quiet for hours), so the
-      // 1h window rarely amortised its higher write cost. If you ever raise this
-      // back to '1h', also bump the cache_creation multiplier in claude.js to 2.
-      cache_control: { type: 'ephemeral' },
+      // 1h TTL (cost-review decision, was 5-min). Two things changed since
+      // the 5-min choice: the BAPS strictness-removal migration collapsed
+      // what used to be per-community cache buckets (baps, general) into
+      // ONE shared static block for every user — a single write now serves
+      // the entire user base, not one community, so the 2x write premium
+      // amortizes over far more reads. And Pantry Check/Kitchen Report are
+      // explicitly designed to create multi-scan sessions, which is exactly
+      // the traffic shape a longer TTL rewards. cacheWrite in claude.js is
+      // bumped to 2 to match — keep them in sync if this ever changes back.
+      cache_control: { type: 'ephemeral', ttl: '1h' },
     },
     {
       type: 'text',

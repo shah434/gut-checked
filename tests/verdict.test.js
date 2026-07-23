@@ -5,7 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   renderVerdict, receiptLine, orderNotable, renderWhyExplanation, renderPreparedFoodVerdict,
-  SYMBOL, ALLERGY_SELFCHECK, DISCLOSURE_ORDER,
+  SYMBOL, ALLERGY_SELFCHECK, ALLERGY_SELFCHECK_CALM, DISCLOSURE_ORDER,
 } from '../src/verdict.js';
 
 describe('receiptLine', () => {
@@ -75,14 +75,50 @@ describe('renderVerdict — verdict mode', () => {
     expect(msg).toContain('Amul Cheese · checked against: Vegetarian');
   });
 
-  it('adds the allergy self-check line even on a ✅ (P1-29b)', () => {
+  it('still carries an allergy self-check line on a ✅ (P1-29b) — but the CALM variant', () => {
     const msg = renderVerdict({
       mode: 'verdict', verdict: 'safe',
       productName: 'Safe Snack', profileLabel: 'Peanut allergy',
       deciding: null, hasAllergyTag: true,
     });
     expect(msg.startsWith('✅')).toBe(true);
+    expect(msg).toContain(ALLERGY_SELFCHECK_CALM);
+    // The loud ⚠️ variant is reserved for reads where we might be wrong.
+    expect(msg).not.toContain(ALLERGY_SELFCHECK);
+  });
+
+  it('promotes the allergy line into the BODY on a ❓ uncertain read (the case where being wrong matters)', () => {
+    const msg = renderVerdict({
+      mode: 'verdict', verdict: 'uncertain',
+      productName: 'Mystery Mix', profileLabel: 'Peanut allergy',
+      uncertain: { reason: 'natural flavors — source unclear', nextAction: 'Want me to check the maker?' },
+      hasAllergyTag: true,
+      hint: 'Reply "why" for details',
+    });
     expect(msg).toContain(ALLERGY_SELFCHECK);
+    expect(msg).not.toContain(ALLERGY_SELFCHECK_CALM);
+    // "In the body" = above the receipt line, not trailing after it.
+    expect(msg.indexOf(ALLERGY_SELFCHECK)).toBeLessThan(msg.indexOf('checked against:'));
+  });
+
+  it('promotes the allergy line on a ❌ too — a negative read is not a confident-safe read', () => {
+    const msg = renderVerdict({
+      mode: 'verdict', verdict: 'not_safe',
+      productName: 'Nutty Bar', profileLabel: 'Peanut allergy',
+      deciding: { name: 'peanut', detail: null, violates: 'Peanut allergy' },
+      hasAllergyTag: true,
+    });
+    expect(msg).toContain(ALLERGY_SELFCHECK);
+    expect(msg.indexOf(ALLERGY_SELFCHECK)).toBeLessThan(msg.indexOf('checked against:'));
+  });
+
+  it('never shows an allergy line at all when no allergy tag is present, in either variant', () => {
+    const msg = renderVerdict({
+      mode: 'verdict', verdict: 'safe',
+      productName: 'Plain Rice', profileLabel: 'Vegetarian', deciding: null,
+    });
+    expect(msg).not.toContain(ALLERGY_SELFCHECK);
+    expect(msg).not.toContain(ALLERGY_SELFCHECK_CALM);
   });
 
   it('❓ uncertain names its reason and one next action (P1-24)', () => {

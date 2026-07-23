@@ -124,6 +124,21 @@ describe('pending — round trip', () => {
     expect(back.tag).toBe('peanut');
   });
 
+  it('rule_remove_pick round-trips WITH choices (P1-52 quick-edit picker)', () => {
+    const stored = serializePending({
+      need: 'rule_remove_pick', intent: intent('food'), choices: ['peanut', 'potato'],
+    });
+    expect(stored).not.toBeNull();
+    const back = readPending(stored);
+    expect(back.need).toBe('rule_remove_pick');
+    expect(back.choices).toEqual(['peanut', 'potato']);
+  });
+
+  it('refuses rule_remove_pick with no choices', () => {
+    expect(serializePending({ need: 'rule_remove_pick', intent: intent('food') })).toBeNull();
+    expect(serializePending({ need: 'rule_remove_pick', intent: intent('food'), choices: [] })).toBeNull();
+  });
+
   it('kitchen_report_offer round-trips (P1-56)', () => {
     const stored = serializePending({ need: 'kitchen_report_offer', intent: intent('food') });
     expect(stored).not.toBeNull();

@@ -562,8 +562,16 @@ export default {
             // failing: if they never send another photo, nothing chases
             // them (no reminder, no re-invite — pantry_check_started_at
             // is a one-time marker, same posture as diet_ask_sent_at).
-            await updateUser(phone, { pantry_check_started_at: new Date().toISOString(), pantry_check_count: 0 }, env);
-            await sendMessage(phone, PANTRY_CHECK_INVITE, env);
+            //
+            // Guarded on the marker, not just on reaching this line: this
+            // handler is now reachable a SECOND time via the profile view's
+            // "Change my diet" button, and an unguarded write there would
+            // silently reset a returning user's pantry progress to 0 and
+            // re-invite them to a mission they already finished.
+            if (!user.pantry_check_started_at) {
+              await updateUser(phone, { pantry_check_started_at: new Date().toISOString(), pantry_check_count: 0 }, env);
+              await sendMessage(phone, PANTRY_CHECK_INVITE, env);
+            }
             return new Response('OK', { status: 200 });
           }
         }

@@ -36,11 +36,22 @@ describe('buildRecentScansText', () => {
     expect(out).not.toContain('undefined');
   });
 
-  it('a row with no product_name falls back to a placeholder rather than showing blank', async () => {
+  it('a row with no product_name (pre-fix data gap) is filtered out client-side too, not shown as a placeholder', async () => {
+    const rows = [
+      { product_name: null, verdict: 'safe', scanned_at: '2026-07-23T10:00:00Z' },
+      { product_name: 'Real Product', verdict: 'safe', scanned_at: '2026-07-23T09:00:00Z' },
+    ];
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => rows }));
+    const out = await buildRecentScansText('15551234567', env);
+    expect(out).not.toContain('Unnamed product');
+    expect(out).toContain('✅ Real Product');
+  });
+
+  it('rows with no name at all leave the list empty even if the fetch itself succeeded', async () => {
     const rows = [{ product_name: null, verdict: 'safe', scanned_at: '2026-07-23T10:00:00Z' }];
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => rows }));
     const out = await buildRecentScansText('15551234567', env);
-    expect(out).toContain('✅ Unnamed product');
+    expect(out).toContain("haven't checked anything");
   });
 
   it('returns the empty-state message on HTTP error, never throws', async () => {

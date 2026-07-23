@@ -20,10 +20,18 @@ const RECENT_SCANS_LIMIT = 10;
 // a smaller page and product_name added — kept separate rather than widen
 // the shared query, since kitchen-report.js's 200-row page exists for a
 // different purpose (computeTopConcern needs volume, this needs recency).
+//
+// product_name=not.is.null server-side: rows logged before this feature's
+// own PRODUCT_NAME fix (branch A never asked Claude for a name at all
+// until then) have a null product_name — those aren't a real "what did I
+// scan" answer, they're a data gap, and showing them as "Unnamed product"
+// just clutters the list with junk. Filtering server-side also means the
+// LIMIT actually caps at real, nameable scans instead of being partly
+// eaten by placeholders.
 async function fetchRecentScans(phone, env) {
   try {
     const res = await fetch(
-      `${env.SUPABASE_URL}/rest/v1/scan_history?phone=eq.${encodeURIComponent(phone)}&select=product_name,verdict,scanned_at&order=scanned_at.desc&limit=${RECENT_SCANS_LIMIT}`,
+      `${env.SUPABASE_URL}/rest/v1/scan_history?phone=eq.${encodeURIComponent(phone)}&product_name=not.is.null&select=product_name,verdict,scanned_at&order=scanned_at.desc&limit=${RECENT_SCANS_LIMIT}`,
       {
         headers: {
           apikey: env.SUPABASE_KEY,
@@ -36,7 +44,9 @@ async function fetchRecentScans(phone, env) {
       return [];
     }
     const rows = await res.json();
-    return Array.isArray(rows) ? rows : [];
+    // Belt-and-suspenders: an empty string isn't null but is just as
+    // unusable as a scan label, so it gets the same treatment client-side.
+    return (Array.isArray(rows) ? rows : []).filter((r) => r.product_name);
   } catch (err) {
     console.log(`[scan_list] fetch_error err=${err.message}`);
     return [];
@@ -59,8 +69,7 @@ export async function buildRecentScansText(phone, env) {
 
   const lines = [`Your recent scans 📋`, ''];
   for (const row of rows) {
-    const name = row.product_name || 'Unnamed product';
-    lines.push(`${symbolFor(row.verdict)} ${name}`);
+    lines.push(`${symbolFor(row.verdict)} ${row.product_name}`);
   }
   lines.push('');
   lines.push(`Say "why" after any fresh scan for details, or "kitchen report" for the bigger picture.`);

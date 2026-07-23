@@ -16,9 +16,9 @@ function mockClaudeReply(text) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('parseProfileEdit — flag/unflag/unclear', () => {
-  it('parses an unflag action for a Jain variance-point tag (always allowed)', async () => {
+  it('parses an unflag action for a Jain variance-point tag (always allowed for a Jain user)', async () => {
     mockClaudeReply('{"action":"unflag","tag":"potato"}');
-    expect(await parseProfileEdit('I eat potatoes now', env, {})).toEqual({ action: 'unflag', tag: 'potato' });
+    expect(await parseProfileEdit('I eat potatoes now', env, { religious_overlay: 'jain' })).toEqual({ action: 'unflag', tag: 'potato' });
   });
 
   it('parses a flag action with a known tag', async () => {
@@ -77,9 +77,19 @@ describe('parseProfileEdit — canUnflag safety guard (the actual safety fix)', 
     expect(await parseProfileEdit('should I remove gelatin from my diet?', env, {})).toEqual({ action: 'refused', tag: 'gelatin' });
   });
 
-  it('allows unflagging a Jain variance-point tag even with an empty profile', async () => {
+  it('allows unflagging a Jain variance-point tag for a Jain user with no other personal restrictions', async () => {
     mockClaudeReply('{"action":"unflag","tag":"honey"}');
-    expect(await parseProfileEdit('honey is fine for me', env, {})).toEqual({ action: 'unflag', tag: 'honey' });
+    expect(await parseProfileEdit('honey is fine for me', env, { religious_overlay: 'jain' })).toEqual({ action: 'unflag', tag: 'honey' });
+  });
+
+  it('allows unflagging onion/garlic for a BAPS user (BAPS-specific variance point, unlike Jain)', async () => {
+    mockClaudeReply('{"action":"unflag","tag":"onion"}');
+    expect(await parseProfileEdit('onion is fine for me', env, { religious_overlay: 'swaminarayan' })).toEqual({ action: 'unflag', tag: 'onion' });
+  });
+
+  it('refuses onion/garlic for a Jain user — non-negotiable, unlike BAPS', async () => {
+    mockClaudeReply('{"action":"unflag","tag":"onion"}');
+    expect(await parseProfileEdit('onion is fine for me', env, { religious_overlay: 'jain' })).toEqual({ action: 'refused', tag: 'onion' });
   });
 
   it('allows unflagging a tag the user personally added to restricted_ingredients (their own allergy flag, their own to unset)', async () => {

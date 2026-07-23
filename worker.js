@@ -18,7 +18,7 @@ import { handleRebuildFood } from './src/rebuild-food.js';
 import { commitReminder, confirmText, dispatchDueReminders } from './src/reminders.js';
 import { getWelcomeMessage, getCapabilitiesMenu, DIET_PICK_MAP, getStrictnessButtons } from './src/onboarding.js';
 import { resolveCategoryPick } from './src/category-ask.js';
-import { buildJainCustomizePicker } from './src/variance-ask.js';
+import { buildOverlayCustomizePicker } from './src/variance-ask.js';
 import { getCalendarCached, getTodayAndUpcomingEvents } from './src/calendar.js';
 import { hashPhone, extractInteractiveText } from './src/utils.js';
 import { logEvent } from './src/events.js';
@@ -695,7 +695,10 @@ export default {
             const confirmLine = currentlyAllowed
               ? `Got it — I'll go back to avoiding that for you 🙏🏾`
               : `Got it — I'll allow that for you from now on 🙏🏾`;
-            const { body, buttonLabel, rows, tags } = buildJainCustomizePicker({ ingredient_overrides: updatedOverrides });
+            // Spread the real user so overlayCategoryFor (inside
+            // buildOverlayCustomizePicker) can still resolve religious_overlay/
+            // community — only ingredient_overrides needs the just-toggled value.
+            const { body, buttonLabel, rows, tags } = buildOverlayCustomizePicker({ ...user, ingredient_overrides: updatedOverrides });
             const rec = serializePending({ need: 'jain_customize_pick', intent: pending.intent, choices: tags });
             await updateUser(phone, {
               ingredient_overrides: updatedOverrides,

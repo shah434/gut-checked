@@ -17,6 +17,7 @@
 // ============================================
 
 import { CATEGORIES } from './watchlist.js';
+import { overlayCategoryFor } from './profiles.js';
 
 // Human-readable phrasing for each variance-point tag — short, generic
 // concept names (not the specific ingredient text as scanned), matching
@@ -35,10 +36,15 @@ const VARIANCE_LABELS = {
   sprouted_pulses: 'sprouted pulses',
 };
 
-// Is this tag one of Jain's documented variance points? Derived from
-// CATEGORIES.jain.variancePoints — never hand-duplicated here.
-function isJainVariancePoint(tag) {
-  return !!tag && (CATEGORIES.jain?.variancePoints || []).includes(tag);
+// Is this tag one of THIS user's own overlay's documented variance points?
+// Resolved via overlayCategoryFor (profiles.js) — jain and baps each carry
+// their own variancePoints list (deliberately different sets — see
+// watchlist.js's CATEGORIES.baps comment for why onion/garlic are a variance
+// point for BAPS but not Jain), never hand-duplicated here.
+function isOverlayVariancePoint(tag, user) {
+  if (!tag) return false;
+  const categoryId = overlayCategoryFor(user);
+  return !!categoryId && (CATEGORIES[categoryId]?.variancePoints || []).includes(tag);
 }
 
 // Given a JUST-COMPUTED verdict (verdict-eval.js's evaluateVerdict output)
@@ -50,7 +56,7 @@ function isJainVariancePoint(tag) {
 // override or previously declined this exact tag).
 export function findVariancePointToAsk(evald, user) {
   const tag = evald?.deciding?.tag;
-  if (!isJainVariancePoint(tag)) return null;
+  if (!isOverlayVariancePoint(tag, user)) return null;
 
   const overrides = Array.isArray(user?.ingredient_overrides) ? user.ingredient_overrides : [];
   if (overrides.some((o) => o?.tag === tag)) return null; // already has an override, either direction
@@ -75,22 +81,25 @@ export function buildVarianceAsk(tag) {
   };
 }
 
-// Self-serve picker: every Jain variance-point tag with its current status,
-// so a user can browse/edit their whole customization list at once instead
-// of waiting for each ingredient to come up in a scan (the contextual ask
-// above). Same underlying data (ingredient_overrides) and same tags
-// (CATEGORIES.jain.variancePoints) as the contextual path — this is just a
-// different entry point into it, triggered by "change my diet"/"change my
-// strictness" (rebuild-profile-update.js's ask_level branch) instead of a
-// scan. Returns `tags` alongside `rows` in the SAME order, so the caller can
-// store it as pending.choices — the reply handler resolves a numbered tap
-// against THIS exact list, not a freshly recomputed one, so a mid-flight
-// watchlist.js change can't shift what a stale pending record thinks was
-// offered (same discipline as category_pick).
-export function buildJainCustomizePicker(user) {
+// Self-serve picker: every variance-point tag THIS user's overlay carries,
+// with its current status, so a user can browse/edit their whole
+// customization list at once instead of waiting for each ingredient to come
+// up in a scan (the contextual ask above). Same underlying data
+// (ingredient_overrides) and same tags (CATEGORIES[overlay].variancePoints)
+// as the contextual path — this is just a different entry point into it,
+// triggered by "change my diet" (rebuild-profile-update.js's ask_level
+// branch) instead of a scan. Works for any overlay with variance points
+// (jain, baps) via overlayCategoryFor — not hardcoded to Jain. Returns
+// `tags` alongside `rows` in the SAME order, so the caller can store it as
+// pending.choices — the reply handler resolves a numbered tap against THIS
+// exact list, not a freshly recomputed one, so a mid-flight watchlist.js
+// change can't shift what a stale pending record thinks was offered (same
+// discipline as category_pick).
+export function buildOverlayCustomizePicker(user) {
   const overrides = Array.isArray(user?.ingredient_overrides) ? user.ingredient_overrides : [];
   const allowedTags = new Set(overrides.filter((o) => o?.action === 'allow').map((o) => o.tag));
-  const tags = CATEGORIES.jain?.variancePoints || [];
+  const categoryId = overlayCategoryFor(user);
+  const tags = CATEGORIES[categoryId]?.variancePoints || [];
   // Description states the ACTION tapping this row takes, not just the
   // passive current state — a user tapped a row reading only "Currently:
   // avoided (default)" expecting that to REINFORCE avoiding it, not flip it

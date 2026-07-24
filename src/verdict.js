@@ -73,11 +73,19 @@ export const DISCLOSURE_ORDER = ['gluten_free', 'peanut', 'onion_garlic_potato',
 // ── helpers ────────────────────────────────────────────────────────────────
 
 // The receipt line present on EVERY verdict (P1-21). With a confirmed profile
-// it names it; with none it states the disclosure framing verbatim.
+// it names it; with none it states the disclosure framing AND, as of
+// 2026-07-24, a permanent, zero-cost affordance — every disclosure-mode scan
+// carries its own escape hatch, forever, at no interruption cost, instead of
+// relying on a one-time onboarding ask the user may have skipped or never
+// seen. Points at "change my diet" specifically, NOT "my diet" — "my diet"
+// only opens the read-only profile view (commands.js's RE_PROFILE_VIEW);
+// "change my diet" is what actually triggers the picker (classify.js's
+// RE_STRICTNESS_MENU → ask_level). Wording here must stay in sync with that
+// trigger phrase, not the other one.
 export function receiptLine(productName, profileLabel) {
   const against = profileLabel
     ? `checked against: ${profileLabel}`
-    : 'checked against: no diet set — showing everything notable';
+    : 'checked against: no diet set — say "change my diet" anytime';
   return productName ? `${productName} · ${against}` : against;
 }
 

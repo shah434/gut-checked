@@ -207,7 +207,7 @@ describe('evaluate → renderVerdict pipeline', () => {
     const msg = renderVerdict({ ...evald, productName: 'Mystery Snack' });
     expect(msg.split('\n')[0]).toBe('Mystery Snack is ❌ Not vegetarian — contains gelatin (animal-derived)');
     expect(msg).toContain('• Gluten: contains maida');
-    expect(msg).toContain('checked against: no diet set — showing everything notable');
+    expect(msg).toContain('checked against: no diet set — say "change my diet" anytime');
   });
 });
 

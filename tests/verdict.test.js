@@ -15,7 +15,7 @@ describe('receiptLine', () => {
   });
   it('uses the no-diet framing verbatim when no profile (P1-21)', () => {
     expect(receiptLine('Parle-G Gold', null))
-      .toBe('Parle-G Gold · checked against: no diet set — showing everything notable');
+      .toBe('Parle-G Gold · checked against: no diet set — say "change my diet" anytime');
   });
   it('omits the product prefix when the product is unknown', () => {
     expect(receiptLine(null, 'Vegan')).toBe('checked against: Vegan');
@@ -153,7 +153,7 @@ describe('renderVerdict — disclosure mode (no diet)', () => {
     });
     expect(msg.split('\n')[0]).toBe('Parle-G Gold is ❌ Not vegetarian — contains gelatin (animal-derived)');
     expect(msg).toContain('• Gluten: contains wheat (maida)');
-    expect(msg).toContain('checked against: no diet set — showing everything notable');
+    expect(msg).toContain('checked against: no diet set — say "change my diet" anytime');
   });
 
   it('a plain vegetarian product discloses without a false NOT-SAFE (P1-22)', () => {
@@ -203,7 +203,7 @@ describe('renderVerdict — personalized receipt (diet set + own customizations)
       mode: 'disclosure', productName: 'Lay\'s Classic', profileLabel: null,
       customizedCount: 3, vegCall: { verdict: 'safe' },
     });
-    expect(msg).toContain('checked against: no diet set — showing everything notable');
+    expect(msg).toContain('checked against: no diet set — say "change my diet" anytime');
     expect(msg).not.toContain('customized to you');
   });
 });
@@ -290,7 +290,7 @@ describe('renderWhyExplanation (P1-25)', () => {
     const evald = { mode: 'disclosure', vegCall: { verdict: 'not_safe', deciding: { name: 'gelatin', detail: 'animal-derived' } } };
     const msg = renderWhyExplanation({ evald, explained: [], productName: 'Mystery Snack', profileLabel: null });
     expect(msg.split('\n')[0]).toBe("gelatin is animal-derived, so this isn't vegetarian.");
-    expect(msg).toContain('checked against: no diet set — showing everything notable');
+    expect(msg).toContain('checked against: no diet set — say "change my diet" anytime');
   });
 });
 

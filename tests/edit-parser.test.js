@@ -28,7 +28,35 @@ describe('parseProfileEdit — flag/unflag/unclear', () => {
 
   it('parses unclear with a null tag', async () => {
     mockClaudeReply('{"action":"unclear","tag":""}');
-    expect(await parseProfileEdit('is this vegan?', env, {})).toEqual({ action: 'unclear', tag: null });
+    expect(await parseProfileEdit('is this vegan?', env, {}))
+      .toEqual({ action: 'unclear', tag: null, reason: 'not_an_edit', term: null });
+  });
+
+  // A real edit request naming a food we have no tag for must be
+  // DISTINGUISHABLE from "not an edit at all" — otherwise the caller stays
+  // silent and the user believes an allergy was recorded that wasn't
+  // (profiling audit, 2026-07-24).
+  it('flags an untrackable food as no_matching_tag and carries the term back', async () => {
+    mockClaudeReply('{"action":"unclear","tag":"","reason":"no_matching_tag","term":"shellfish"}');
+    expect(await parseProfileEdit("I'm allergic to shellfish", env, {}))
+      .toEqual({ action: 'unclear', tag: null, reason: 'no_matching_tag', term: 'shellfish' });
+  });
+
+  it('treats an ambiguous term as untrackable rather than guessing one of the candidates', async () => {
+    mockClaudeReply('{"action":"unclear","tag":"","reason":"no_matching_tag","term":"nuts"}');
+    const out = await parseProfileEdit('allergic to nuts', env, {});
+    expect(out.reason).toBe('no_matching_tag');
+    expect(out.tag).toBeNull();
+  });
+
+  it('defaults a missing reason to not_an_edit — never silently claims untrackable', async () => {
+    mockClaudeReply('{"action":"unclear","tag":""}');
+    expect((await parseProfileEdit('hello', env, {})).reason).toBe('not_an_edit');
+  });
+
+  it('caps an over-long term (display text only, never a lookup key)', async () => {
+    mockClaudeReply(`{"action":"unclear","tag":"","reason":"no_matching_tag","term":"${'x'.repeat(200)}"}`);
+    expect((await parseProfileEdit('allergic to x', env, {})).term.length).toBe(40);
   });
 
   it('refuses a hallucinated/unknown tag rather than guessing — returns null', async () => {

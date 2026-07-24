@@ -373,8 +373,17 @@ export default {
           timezone: defaultTimezoneFromPhone(phone),
           ...(acquiredVia ? { acquired_via: acquiredVia } : {}),
         }, env);
-        const menu = getCapabilitiesMenu();
-        await sendList(phone, menu.body, menu.buttonLabel, menu.rows, env, getWelcomeMessage());
+
+        // A fresh number's first message being a photo already IS the "magic
+        // moment" (see onboarding.js) — sending the full capabilities list
+        // ahead of the scan they just took is redundant and reads as clunky
+        // (title text this is fixing, 2026-07-23). Skip the menu here; a
+        // short identity line gets folded into the verdict itself
+        // (handleRebuildFood, via context.isNewUser) instead.
+        if (messageType !== 'image') {
+          const menu = getCapabilitiesMenu();
+          await sendList(phone, menu.body, menu.buttonLabel, menu.rows, env, getWelcomeMessage());
+        }
 
         const isJustGreeting = messageType === 'text' && (
           isBareGreeting(text) || isHelpRequest(text)
@@ -719,7 +728,7 @@ export default {
 
       // -- Food / image catch-all --------------------------------------------
       await handleRebuildFood(phone, text, user, rbIntent, env, {
-        messageType, imagePromise, calendarEvents, t0, ctx,
+        messageType, imagePromise, calendarEvents, t0, ctx, isNewUser,
       });
       return new Response('OK', { status: 200 });
 

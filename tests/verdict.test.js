@@ -23,13 +23,13 @@ describe('receiptLine', () => {
 });
 
 describe('orderNotable (P1-22 disclosure order)', () => {
-  it('sorts into veg-then gluten→peanut→onion/garlic→egg→dairy', () => {
+  it('sorts into gluten→peanut→onion/garlic/potato→egg→dairy', () => {
     const input = [
       { category: 'dairy_free', text: 'd' },
       { category: 'peanut', text: 'p' },
       { category: 'gluten_free', text: 'g' },
       { category: 'eggless', text: 'e' },
-      { category: 'nong', text: 'o' },
+      { category: 'onion_garlic_potato', text: 'o' },
     ];
     expect(orderNotable(input).map((n) => n.text)).toEqual(['g', 'p', 'o', 'e', 'd']);
   });
@@ -41,8 +41,11 @@ describe('orderNotable (P1-22 disclosure order)', () => {
     ];
     expect(orderNotable(input).map((n) => n.text)).toEqual(['g', 'm1', 'm2']);
   });
+  // 'onion_garlic_potato' replaces the old 'nong' entry (2026-07-23, NONG
+  // retirement) — same disclosure bullet, now driven by tag.notableGroup
+  // instead of tag.category, and expanded to also cover potato.
   it('exposes the canonical order for reuse', () => {
-    expect(DISCLOSURE_ORDER).toEqual(['gluten_free', 'peanut', 'nong', 'eggless', 'dairy_free']);
+    expect(DISCLOSURE_ORDER).toEqual(['gluten_free', 'peanut', 'onion_garlic_potato', 'eggless', 'dairy_free']);
   });
 });
 
@@ -160,6 +163,44 @@ describe('renderVerdict — disclosure mode (no diet)', () => {
     });
     expect(msg.split('\n')[0]).toBe('✅ Vegetarian');
     expect(msg).toContain('• Dairy: contains milk solids');
+  });
+});
+
+describe('renderVerdict — personalized receipt (diet set + own customizations)', () => {
+  it('uses the personalized line when a diet is set AND the user has customizations', () => {
+    const msg = renderVerdict({
+      mode: 'verdict', verdict: 'safe',
+      productName: 'Tillamook Creamery Cheese Blend', profileLabel: 'Vegetarian',
+      customizedCount: 2, deciding: null,
+    });
+    expect(msg).toContain('Tillamook Creamery Cheese Blend · I checked against your Vegetarian diet and 2 ingredients customized to you');
+    expect(msg).not.toContain('checked against: Vegetarian');
+  });
+
+  it('singularizes "ingredient" for a count of 1', () => {
+    const msg = renderVerdict({
+      mode: 'verdict', verdict: 'safe',
+      productName: null, profileLabel: 'Vegan', customizedCount: 1, deciding: null,
+    });
+    expect(msg).toContain('I checked against your Vegan diet and 1 ingredient customized to you');
+  });
+
+  it('falls back to the standard receipt when a diet is set but nothing is customized', () => {
+    const msg = renderVerdict({
+      mode: 'verdict', verdict: 'safe',
+      productName: 'Amul Cheese', profileLabel: 'Vegetarian', customizedCount: 0, deciding: null,
+    });
+    expect(msg).toContain('Amul Cheese · checked against: Vegetarian');
+    expect(msg).not.toContain('customized to you');
+  });
+
+  it('falls back to the standard receipt in disclosure mode (no diet set) regardless of customizedCount', () => {
+    const msg = renderVerdict({
+      mode: 'disclosure', productName: 'Lay\'s Classic', profileLabel: null,
+      customizedCount: 3, vegCall: { verdict: 'safe' },
+    });
+    expect(msg).toContain('checked against: no diet set — showing everything notable');
+    expect(msg).not.toContain('customized to you');
   });
 });
 

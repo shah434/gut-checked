@@ -69,17 +69,22 @@ export const TAG_LIST = [
     category: ['vegan', 'dairy_free'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.ANIMAL },
 
   // ── Jain ─────────────────────────────────────────────────────────────
-  // 'nong' (not 'jain') — Jain inherits nong's triggers via
-  // CATEGORIES.jain.extends (see below), so this doesn't need dual-tagging.
-  // 'baps' IS dual-tagged, though: onion/garlic are CATEGORIES.baps's own
-  // variancePoints (unlike Jain, where they're non-negotiable), and the
-  // variancePoints test requires a variance point to be a DIRECT (not just
-  // inherited) trigger of its category — same convention potato/
-  // other_root_veg already use for 'jain' below.
+  // Onion/garlic are dual-tagged directly onto BOTH 'jain' and 'baps' —
+  // there is no standalone "no onion no garlic" identity anymore (product
+  // decision 2026-07-23: every onion/garlic-avoiding user is either Jain
+  // or BAPS, never a separate NONG identity). Previously these were tagged
+  // 'nong' only and inherited by jain/baps via CATEGORIES.*.extends; that
+  // extends relationship is gone too (see CATEGORIES.jain/baps below), so
+  // each religion now carries its own direct triggers instead of inheriting
+  // a shared parent category.
+  // notableGroup: 'onion_garlic_potato' — a disclosure-only grouping
+  // (verdict-eval.js), separate from `category`. It restores the shared
+  // "Onion/Garlic/Potato" bullet a no-diet-set user sees, WITHOUT making
+  // this a real selectable CATEGORIES entry the way 'nong' used to be.
   { id: 'onion', aliases: ['onion powder', 'dehydrated onion', 'onion salt', 'fried onion'],
-    category: ['nong', 'baps'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
+    category: ['jain', 'baps'], notableGroup: 'onion_garlic_potato', tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
   { id: 'garlic', aliases: ['garlic powder', 'garlic oil', 'roasted garlic flavor'],
-    category: ['nong', 'baps'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
+    category: ['jain', 'baps'], notableGroup: 'onion_garlic_potato', tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
   // Split from the old single 'root_veg' tag — potato and "everything else
   // root-y" sit at DIFFERENT Jain strictness thresholds (potato is
   // Flexible-only; carrot/beetroot/etc. are Moderate+), which one coarse
@@ -92,7 +97,7 @@ export const TAG_LIST = [
   // compounded-vs-pure distinction is, so this is a deliberate
   // simplification, not an oversight (Jain migration Phase 1).
   { id: 'potato', aliases: ['aloo'],
-    category: ['jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
+    category: ['jain'], notableGroup: 'onion_garlic_potato', tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
   { id: 'other_root_veg', aliases: ['carrot', 'beetroot', 'radish', 'mooli', 'turnip', 'yam', 'suran', 'sweet potato', 'taro', 'arbi', 'ginger root', 'sunth', 'lotus root', 'water chestnut'],
     category: ['jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
   // No prior representation at all — strictness.js's THRESHOLD table has
@@ -110,11 +115,13 @@ export const TAG_LIST = [
   { id: 'brinjal_figs', aliases: ['eggplant', 'aubergine', 'figs', 'anjeer'],
     category: ['jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
 
-  // ── No Onion No Garlic (standalone; onion/garlic shared with Jain) ─────
+  // ── Onion/garlic ambiguity tags (shared by Jain + BAPS) ─────────────────
+  // Previously 'nong'-only, inherited by jain/baps via extends; now tagged
+  // directly onto both, same treatment as onion/garlic above.
   { id: 'natural_flavors_opaque', aliases: ['natural flavors', 'spices (unspecified)'],
-    category: ['nong'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
+    category: ['jain', 'baps'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
   { id: 'allium_family', aliases: ['chives', 'leeks', 'shallots', 'scallions'],
-    category: ['nong'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
+    category: ['jain', 'baps'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
 
   // ── Halal ────────────────────────────────────────────────────────────
   { id: 'pork', aliases: ['bacon', 'bacon bits', 'pork gelatin', 'ham'],
@@ -159,6 +166,13 @@ export const TAG_LIST = [
     category: ['sesame'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
   { id: 'soy', aliases: ['soy lecithin', 'e322', 'soy protein', 'tvp', 'edamame', 'miso', 'tamari', 'soybean oil'],
     category: ['soy'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
+  // Shellfish had NO representation at all before (profiling audit,
+  // 2026-07-24) — a top-tier allergen with nothing to match on, so "allergic
+  // to shrimp" resolved to no tag and silently wrote nothing. It is also
+  // animal-derived, so it carries 'vegetarian'/'vegan' too: before this,
+  // shrimp/crab in an ingredient list did not even fail the vegetarian call.
+  { id: 'shellfish', aliases: ['shrimp', 'prawn', 'crab', 'lobster', 'crawfish', 'krill', 'oyster', 'mussel', 'clam', 'scallop', 'squid', 'calamari', 'shellfish extract'],
+    category: ['shellfish', 'vegetarian', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
 
   // ── Cross-contamination (P1-13) ─────────────────────────────────────
   // Distinct tags, not a property of the allergen tag itself — always
@@ -171,6 +185,8 @@ export const TAG_LIST = [
     category: ['sesame'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT, alwaysWarn: true },
   { id: 'cross_contamination:soy', aliases: ['may contain soy'],
     category: ['soy'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT, alwaysWarn: true },
+  { id: 'cross_contamination:shellfish', aliases: ['may contain shellfish', 'processed in a facility with shellfish'],
+    category: ['shellfish'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL, alwaysWarn: true },
 ];
 
 // id -> tag lookup, derived from TAG_LIST.
@@ -184,13 +200,15 @@ export const TAGS = TAG_LIST.reduce((acc, tag) => {
 // (how many discriminator hits before the category ask fires), pickerRows
 // (cluster→rows table for the picklist ask, P1-41, max 4 rows), variancePoints
 // (the tags real families genuinely diverge on — content-team owned,
-// BUSINESS_PLAN §4.5; only Jain and NONG have documented variance points
+// BUSINESS_PLAN §4.5; only Jain and BAPS have documented variance points
 // today, so the rest are empty rather than invented), and extends (the
 // category/categories this one is a strict SUPERSET of — declared once here
 // so nothing else has to hand-restate the relationship; see
 // allTriggersForCategory below). Vegan extends vegetarian+eggless (a vegan
-// is also vegetarian and eggless); Jain extends nong (Jain bans onion/garlic
-// too, on top of its own root-veg/mushroom/fermented rules).
+// is also vegetarian and eggless). Jain and BAPS do NOT extend each other or
+// a shared parent — onion/garlic/allium_family/natural_flavors_opaque are
+// tagged directly onto both in TAG_LIST instead (2026-07-23: NONG retired
+// as a standalone category — see the TAG_LIST comment above 'onion').
 export const CATEGORIES = {
   vegetarian: {
     label: 'Vegetarian',
@@ -218,37 +236,29 @@ export const CATEGORIES = {
     label: 'Jain',
     discriminators: ['potato', 'other_root_veg', 'onion', 'garlic', 'mushroom', 'hing_compounded'],
     minConfirmed: 2,
-    pickerRows: ['Jain', 'No onion-garlic', 'Both', 'None — just those ingredients'],
+    pickerRows: ['Jain', 'None — just those ingredients'],
     // potato/other_root_veg replace the old single 'root_veg' variance point
     // (Jain migration Phase 1) — families genuinely diverge on these at
     // different strictness thresholds (potato Flexible-only, other roots
-    // Moderate+), which is exactly why they needed separate tags.
+    // Moderate+), which is exactly why they needed separate tags. Onion/
+    // garlic are deliberately NOT variance points here — non-negotiable for
+    // Jain, unlike BAPS below.
     variancePoints: ['potato', 'other_root_veg', 'sprouted_pulses', 'honey', 'yeast_fermented', 'brinjal_figs'],
-    extends: ['nong'],
   },
-  nong: {
-    label: 'No onion no garlic',
-    discriminators: ['onion', 'garlic'],
-    minConfirmed: 1,
-    pickerRows: ['No onion-garlic', 'Jain', 'Both', 'None — just those ingredients'],
-    variancePoints: ['allium_family'],
-  },
-  // BAPS strictness removal (extends nong, same pattern as jain). Onion/
-  // garlic are deliberately NOT variance points on `nong` itself — that
-  // would incorrectly make them overridable for plain no-onion-garlic and
-  // satvik users too, who never asked for that flexibility, and Jain's own
-  // variance points deliberately exclude onion/garlic as non-negotiable.
-  // For BAPS specifically, per its own dietary rules ("flexible: onion and
-  // garlic permitted"), onion/garlic ARE the debatable point — this is
-  // the one difference from Jain that justifies BAPS having its own
-  // category instead of just mapping straight to nong.
+  // No standalone "no onion no garlic" category anymore (product decision
+  // 2026-07-23: retired NONG as a user identity — every onion/garlic-
+  // avoiding user is Jain or BAPS, never a separate third option). BAPS no
+  // longer extends a shared parent; onion/garlic/allium_family/
+  // natural_flavors_opaque are tagged directly onto 'jain' and 'baps' in
+  // TAG_LIST instead. Onion/garlic ARE variance points here (BAPS's own
+  // dietary rules describe them as "flexible: permitted") — the one
+  // difference from Jain, where they're non-negotiable.
   baps: {
     label: 'BAPS Swaminarayan',
     discriminators: ['onion', 'garlic'],
     minConfirmed: 1,
-    pickerRows: ['Swaminarayan', 'No onion-garlic', 'Both', 'None — just those ingredients'],
+    pickerRows: ['Swaminarayan', 'None — just those ingredients'],
     variancePoints: ['onion', 'garlic'],
-    extends: ['nong'],
   },
   halal: {
     label: 'Halal',
@@ -297,6 +307,13 @@ export const CATEGORIES = {
     discriminators: ['soy'],
     minConfirmed: 1,
     pickerRows: ['Soy allergy', 'None — just this ingredient'],
+    variancePoints: [],
+  },
+  shellfish: {
+    label: 'Shellfish allergy',
+    discriminators: ['shellfish'],
+    minConfirmed: 1,
+    pickerRows: ['Shellfish allergy', 'None — just this ingredient'],
     variancePoints: [],
   },
 };

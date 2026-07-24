@@ -47,8 +47,35 @@ const RE_HEALTH_QUESTION = /\b(?:is (?:this|it) (?:healthy|nutritious|unhealthy|
 const HEALTH_DEFLECTION_LINE = 'I check ingredients, not nutrition.';
 
 // context = { messageType, imagePromise, calendarEvents, t0, ctx }
+// -- Post-first-scan diet ask (P1-39, F4) ---------------------------------
+// The primary profiling path: right after a user's FIRST disclosure-mode
+// verdict (never before value, per §4.5), spend the one ask on the diet
+// picklist. Fires once per user, ever — diet_ask_sent_at is the persistent
+// one-time marker (independent of whether they answer or skip). A SEPARATE
+// message, appended after the verdict, never instead of it (P1-28). Only for
+// disclosure-mode users — a confirmed profile (incl. legacy Jain) never sees
+// this. Returns true when it actually sent (the caller's
+// "never two asks in one turn" flag).
+//
+// Extracted from the packaged-label path so the PREPARED-FOOD branch can
+// call it too: that branch returns before the label path's ask ever ran, so
+// a user whose first-ever scan was a plate of food got a verdict and no
+// profiling prompt at all, and (because the ask is gated on the first
+// disclosure verdict) might not see one until they happened to scan a
+// packaged label — an onboarding blackhole found in the profiling audit,
+// 2026-07-24.
+async function maybeSendFirstScanDietAsk({ phone, user, intent, env, ctx, isDisclosure }) {
+  if (!isDisclosure || user.diet_ask_sent_at) return false;
+  const rec = serializePending({ need: 'diet_pick', intent });
+  if (!rec) return false;
+  await updateUser(phone, { pending_action: rec, diet_ask_sent_at: new Date().toISOString() }, env);
+  await sendList(phone, DIET_PICKLIST.body, DIET_PICKLIST.buttonLabel, DIET_PICKLIST.rows, env, DIET_PICKLIST.fallbackText);
+  logAsk(env, ctx, phone, 'diet_pick', 'shown');
+  return true;
+}
+
 export async function handleRebuildFood(phone, text, user, intent, env, context) {
-  const { messageType, imagePromise, calendarEvents, t0, ctx } = context;
+  const { messageType, imagePromise, calendarEvents, t0, ctx, isNewUser } = context;
 
   // -- Calendar data ---------------------------------------------------------
   // Only Jain users need it, and only when the query touches fasting/tithi/today.
@@ -238,6 +265,15 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
 
         const historyQuestion = `[sent a photo of ${dishName}]`;
         ctx.waitUntil(updateUser(phone, buildHistoryUpdate(user, historyQuestion, msg), env));
+
+        // A prepared-food photo is still a first scan — it must be able to
+        // start onboarding, or a user whose first photo is a plate of food
+        // never gets asked their diet at all. `profile.hasProfile` is the
+        // disclosure test here (this branch never computes an evald).
+        await maybeSendFirstScanDietAsk({
+          phone, user, intent, env, ctx, isDisclosure: !profile.hasProfile,
+        });
+
         console.log(`[perf] sent=${Date.now() - t0}ms TOTAL branch=C`);
         return true;
       }
@@ -473,7 +509,15 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // Pantry-check progress wins when active (already the more specific,
     // time-boxed message); otherwise rotate through the general hint pool
     // instead of always showing the same "why" reminder.
-    const verdictMsg = renderVerdict({
+    // A fresh number whose very first message is a photo skips the full
+    // capabilities menu (worker.js) — their scan IS the intro. A one-line
+    // identity prefix on this first verdict replaces it, so "who is Samta"
+    // still gets answered without a second, separate message ahead of the
+    // result they're actually waiting for.
+    const imageIntro = (isNewUser && messageType === 'image')
+      ? `Hi, I'm Samta 😄 I help check your ingredients so you can eat healthy.\n\n`
+      : '';
+    const verdictMsg = imageIntro + renderVerdict({
       ...evald, productName, hint: pantryHint || nextFooterHint(user.message_count),
     });
 
@@ -568,16 +612,9 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // skip). A SEPARATE message, appended after the verdict, never instead
     // of it (P1-28). Only for disclosure-mode users — a confirmed profile
     // (incl. legacy Jain) never sees this.
-    let dietAskFiredThisTurn = false;
-    if (evald.mode === 'disclosure' && !user.diet_ask_sent_at) {
-      const rec = serializePending({ need: 'diet_pick', intent });
-      if (rec) {
-        await updateUser(phone, { pending_action: rec, diet_ask_sent_at: new Date().toISOString() }, env);
-        await sendList(phone, DIET_PICKLIST.body, DIET_PICKLIST.buttonLabel, DIET_PICKLIST.rows, env, DIET_PICKLIST.fallbackText);
-        logAsk(env, ctx, phone, 'diet_pick', 'shown');
-        dietAskFiredThisTurn = true;
-      }
-    }
+    const dietAskFiredThisTurn = await maybeSendFirstScanDietAsk({
+      phone, user, intent, env, ctx, isDisclosure: evald.mode === 'disclosure',
+    });
 
     // -- Variance-point ask trigger (P1-46; BAPS strictness removal) ------
     // Jain and BAPS only — variance-ask.js's findVariancePointToAsk already

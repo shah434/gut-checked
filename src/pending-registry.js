@@ -224,14 +224,14 @@ async function resolveKitchenReportOffer({ phone, text, messageType, user, env, 
 
 async function resolveDietPick({ phone, trimmed, user, env, ctx: waitCtx, track }) {
   const norm = trimmed.toLowerCase();
-  if (norm === '9' || /^skip/.test(norm)) {
+  if (norm === '8' || /^skip/.test(norm)) {
     await updateUser(phone, { pending_action: null }, env);
     user.pending_action = null;
     await sendMessage(phone, "No worries — I'll keep learning as you scan 🙏🏾", env);
     logAsk(env, waitCtx, phone, 'diet_pick', 'declined');
     return true;
   }
-  const pick = /^[1-8]$/.test(norm) ? DIET_PICK_MAP[norm] : null;
+  const pick = /^[1-7]$/.test(norm) ? DIET_PICK_MAP[norm] : null;
   if (!pick) return false;
 
   const fields = { pending_action: null, base_diet: pick.base_diet };

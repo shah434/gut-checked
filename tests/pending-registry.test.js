@@ -87,13 +87,13 @@ describe('resolvePending — dispatch/routing', () => {
   it('allowedNeeds filters out a real registered need not in the given group', async () => {
     mockFetch();
     const pending = { need: 'diet_pick', intent: intent() }; // a PROFILE_ASK_NEEDS need
-    expect(await resolvePending(baseParams({ pending, text: '9' }), EARLY_NEEDS)).toBe(false);
+    expect(await resolvePending(baseParams({ pending, text: '8' }), EARLY_NEEDS)).toBe(false);
   });
 
   it('allowedNeeds lets a matching need through', async () => {
     mockFetch();
     const pending = { need: 'diet_pick', intent: intent() };
-    expect(await resolvePending(baseParams({ pending, text: '9' }), PROFILE_ASK_NEEDS)).toBe(true);
+    expect(await resolvePending(baseParams({ pending, text: '8' }), PROFILE_ASK_NEEDS)).toBe(true);
   });
 });
 

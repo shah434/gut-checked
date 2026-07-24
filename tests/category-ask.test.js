@@ -61,10 +61,31 @@ describe('findTriggeredCategory', () => {
     expect(findTriggeredCategory(user, { wheat: 5 }, profile, ['wheat'])).toBeNull();
   });
 
-  it('a Jain user is never asked jain or nong again (nong is covered via the extends graph)', () => {
+  it('a Jain user is never re-asked about jain itself', () => {
     const user = { religious_overlay: 'jain' };
     const profile = effectiveRestrictions(user);
-    expect(findTriggeredCategory(user, { potato: 5, onion: 5, garlic: 5 }, profile, ['potato', 'onion', 'garlic'])).toBeNull();
+    expect(findTriggeredCategory(user, { potato: 5 }, profile, ['potato'])).toBeNull();
+  });
+
+  // Onion/garlic are now direct discriminators of BOTH jain and baps
+  // (NONG retirement, 2026-07-23) — without the religious_overlay guard, a
+  // confirmed Jain user scanning onion would get asked "are you also BAPS?"
+  it('a confirmed Jain user is never asked about baps either, even on a shared onion/garlic discriminator', () => {
+    const user = { religious_overlay: 'jain' };
+    const profile = effectiveRestrictions(user);
+    expect(findTriggeredCategory(user, { onion: 5, garlic: 5 }, profile, ['onion', 'garlic'])).toBeNull();
+  });
+
+  it('a confirmed BAPS user is never asked about jain either', () => {
+    const user = { religious_overlay: 'swaminarayan' };
+    const profile = effectiveRestrictions(user);
+    expect(findTriggeredCategory(user, { onion: 5, garlic: 5, potato: 5 }, profile, ['onion', 'garlic', 'potato'])).toBeNull();
+  });
+
+  it('an onion/garlic hit DOES fire a baps ask for a user with no overlay set at all', () => {
+    const user = {};
+    const profile = effectiveRestrictions(user);
+    expect(findTriggeredCategory(user, { onion: 1 }, profile, ['onion'])).toBe('baps');
   });
 
   it('a Jain user CAN still be asked about an allergy category (peanut)', () => {
@@ -132,13 +153,10 @@ describe('resolveCategoryPick', () => {
       .toEqual({ restricted_ingredient_tag: 'lactose' });
   });
 
-  it('"Both" on jain/nong merges to religious_overlay jain (the legacy superset)', () => {
-    expect(resolveCategoryPick('jain', 'Both')).toEqual(
-      expect.objectContaining({ religious_overlay: 'jain' })
-    );
-    expect(resolveCategoryPick('nong', 'Both')).toEqual(
-      expect.objectContaining({ religious_overlay: 'jain' })
-    );
+  // Jain and BAPS no longer have a 'Both'/'No onion-garlic' row (NONG
+  // retirement, 2026-07-23) — each picker is just its own identity vs None.
+  it('the baps picker resolves Swaminarayan to religious_overlay swaminarayan', () => {
+    expect(resolveCategoryPick('baps', 'Swaminarayan')).toEqual({ religious_overlay: 'swaminarayan' });
   });
 
   it('"Both" on vegan merges to the full vegan expansion', () => {

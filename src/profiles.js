@@ -35,18 +35,18 @@ const BASE_DIET_CATEGORIES = {
 
 // religious_overlay → the binary watchlist category it maps to. jain and
 // swaminarayan (BAPS) both resolve through the same watchlist evaluator as
-// everyone else — CATEGORIES.jain/CATEGORIES.baps both extend 'nong' and
-// their own variancePoints/discriminators carry the per-ingredient nuance
-// that used to live in a strictness-level system (Jain: PR #57-#60; BAPS:
-// the strictness-removal migration this comment was updated for). satvik
-// has no dedicated category yet, so it maps to the common denominator,
-// no-onion-garlic.
+// everyone else — CATEGORIES.jain/CATEGORIES.baps each carry their own
+// variancePoints/discriminators/triggers directly now (no shared 'nong'
+// parent — retired 2026-07-23, see watchlist.js). 'nong' and 'satvik' are
+// LEGACY overlay values only — no picker or ask can produce them anymore,
+// but existing users already stored with either value must keep resolving
+// (no DB migration for this), so both remap to 'baps' here.
 const OVERLAY_CATEGORY = {
   jain: 'jain',
-  nong: 'nong',
   halal: 'halal',
   swaminarayan: 'baps',
-  satvik: 'nong',
+  nong: 'baps',
+  satvik: 'baps',
 };
 
 // The watchlist category id a user's overlay resolves to (or null for no
@@ -70,7 +70,7 @@ export function overlayCategoryFor(user) {
 // legacy community/strictness columns from BOTH staging and prod (verified
 // 2026-07-24), so there's no cross-schema fallback to carry here anymore.
 export function effectiveRestrictions(user) {
-  const empty = { hasProfile: false, profileLabel: null, restrictions: [], overrides: {}, strictness: null };
+  const empty = { hasProfile: false, profileLabel: null, restrictions: [], overrides: {}, strictness: null, customizedCount: 0 };
   if (!user) return empty;
 
   const overlay = user.religious_overlay;
@@ -79,6 +79,12 @@ export function effectiveRestrictions(user) {
   const confirmed = Array.isArray(user.confirmed_profiles) ? user.confirmed_profiles : [];
   const restrictedIngredients = Array.isArray(user.restricted_ingredients) ? user.restricted_ingredients : [];
   const overrideList = Array.isArray(user.ingredient_overrides) ? user.ingredient_overrides : [];
+  // Count of the user's OWN personal customizations — ingredients they added
+  // beyond their base diet/overlay template (restricted_ingredients) plus
+  // any allow/block override — as distinct from restrictions inherited from
+  // the diet/overlay template itself. Drives the "N ingredients customized
+  // to you" receipt line (verdict.js) — only meaningful once hasProfile.
+  const customizedCount = restrictedIngredients.length + overrideList.length;
 
   // No active confirmation of ANY kind → disclosure mode. base_diet defaults
   // to 'vegetarian' in the DB for everyone, so it is NOT a confirmation signal
@@ -93,10 +99,11 @@ export function effectiveRestrictions(user) {
     const cat = CATEGORIES[catId];
     if (!cat || restrictions.some((r) => r.category === catId)) return;
     // allTriggersForCategory (not the direct triggersForCategory) so a
-    // single-category confirm — e.g. a future 'jain' entry in
-    // confirmed_profiles — correctly inherits everything its ancestor
-    // (nong) restricts too, without needing its own ancestor-array
-    // expansion the way BASE_DIET_CATEGORIES gets above.
+    // single-category confirm correctly inherits everything any ANCESTOR
+    // category restricts too (e.g. a future 'vegan' entry in
+    // confirmed_profiles inheriting vegetarian+eggless's triggers),
+    // without needing its own ancestor-array expansion the way
+    // BASE_DIET_CATEGORIES gets above.
     restrictions.push({ category: catId, label: cat.label, violatingTags: allTriggersForCategory(catId) });
   };
   const addTag = (tag) => {
@@ -118,5 +125,5 @@ export function effectiveRestrictions(user) {
   const labelParts = [...new Set(restrictions.map((r) => r.label))];
   const profileLabel = labelParts.length ? labelParts.join(', ') : null;
 
-  return { hasProfile: true, profileLabel, restrictions, overrides, strictness };
+  return { hasProfile: true, profileLabel, restrictions, overrides, strictness, customizedCount };
 }

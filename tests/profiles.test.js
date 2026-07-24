@@ -65,12 +65,15 @@ describe('effectiveRestrictions — overlays', () => {
     expect(catOf(r, 'halal').violatingTags).toContain('pork');
   });
 
-  it('nong overlay adds the no-onion-garlic category', () => {
+  // 'nong' is a legacy overlay value only (no picker/ask can produce it
+  // anymore) — remapped to baps's category so existing stored rows keep
+  // working (NONG retirement, 2026-07-23).
+  it('a legacy nong overlay resolves through baps\'s category', () => {
     const r = effectiveRestrictions({ religious_overlay: 'nong' });
-    expect(catOf(r, 'nong').violatingTags).toEqual(expect.arrayContaining(['onion', 'garlic']));
+    expect(catOf(r, 'baps').violatingTags).toEqual(expect.arrayContaining(['onion', 'garlic']));
   });
 
-  it('swaminarayan maps to baps (BAPS strictness removal — baps extends nong, so onion/garlic are still inherited)', () => {
+  it('swaminarayan maps to baps, which carries onion/garlic directly (no shared parent category anymore)', () => {
     const r = effectiveRestrictions({ religious_overlay: 'swaminarayan' });
     expect(catOf(r, 'baps')).toBeDefined();
     expect(catOf(r, 'baps').violatingTags).toEqual(expect.arrayContaining(['onion', 'garlic']));
@@ -80,7 +83,7 @@ describe('effectiveRestrictions — overlays', () => {
     const r = effectiveRestrictions({ religious_overlay: 'jain', overlay_strictness: 'moderate' });
     expect(r.strictness).toBe('moderate');
     expect(catOf(r, 'jain')).toBeDefined();
-    // Jain extends nong — onion/garlic inherited without a second entry.
+    // onion/garlic are tagged directly onto 'jain' now (no shared 'nong' parent).
     expect(catOf(r, 'jain').violatingTags).toEqual(expect.arrayContaining(['onion', 'garlic', 'potato']));
     expect(r.hasProfile).toBe(true);
     // base_diet defaults to 'vegetarian', so the label picks up both.
@@ -135,9 +138,9 @@ describe('overlayCategoryFor', () => {
     expect(overlayCategoryFor({ religious_overlay: 'swaminarayan' })).toBe('baps');
   });
 
-  it('resolves nong/satvik to nong, halal to halal', () => {
-    expect(overlayCategoryFor({ religious_overlay: 'nong' })).toBe('nong');
-    expect(overlayCategoryFor({ religious_overlay: 'satvik' })).toBe('nong');
+  it('resolves legacy nong/satvik to baps, halal to halal', () => {
+    expect(overlayCategoryFor({ religious_overlay: 'nong' })).toBe('baps');
+    expect(overlayCategoryFor({ religious_overlay: 'satvik' })).toBe('baps');
     expect(overlayCategoryFor({ religious_overlay: 'halal' })).toBe('halal');
   });
 

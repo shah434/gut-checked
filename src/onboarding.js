@@ -6,9 +6,11 @@
 // "you can also" list. Resist growing this back into a six-bullet menu — a new
 // user should know exactly what to do first.
 export function getWelcomeMessage() {
-  return `Hello 🙏🏾 I'm Samta — I check ingredient labels so you can eat with confidence. You can chat with me like a friend.
+  return `Hello 🙏🏾 I'm Samta 😄 — I help check your ingredients so you can eat healthy.
 
-📸 *Try this:* send a photo of any packaged food label, and I'll check every ingredient for you.
+📸 *Try this:* send a photo of any food label and I'll check every ingredient and flag what I think might be high risk.
+
+As you scan, tell me what you'd like flagged every time — I'll build that into your profile.
 
 You can also ask:
 • What time is sunset in my city?
@@ -32,18 +34,18 @@ Just type in your own words!`;
 // sent message; only the id reaches routing. getWelcomeMessage() is the
 // plain-text fallback if the interactive send fails.
 export function getCapabilitiesMenu() {
-  const body = `Hello 🙏🏾 I'm Samta — I check ingredient labels so you can eat with confidence. You can chat with me like a friend.
+  const body = `Hello 🙏🏾 I'm Samta 😄 — I help check your ingredients so you can eat healthy.
 
-📸 Try this: send a photo of any food label and I'll check every ingredient.
+📸 Try this: send a photo of any food label and I'll check every ingredient and flag what I think might be high risk.
+
+As you scan, tell me what you'd like flagged every time — I'll build that into your profile.
 
 You can also ask me to:
 • Swap ingredients — onion, garlic, gelatin & more
 • Check medicines — if they are vegetarian
 • Find veg-friendly restaurants nearby
 • Show "my scans" — a quick list of what you've checked recently
-• Show your "kitchen report" — a summary of what you've scanned
-
-Just type what you need or tap below 👇`;
+• Show your "kitchen report" — a summary of what you've scanned`;
   const buttonLabel = 'See what else to ask';
   // Tithi/pachkhan are Jain-specific (community-gated elsewhere) — dropped
   // from this DEFAULT menu since every new user starts in general disclosure
@@ -101,16 +103,18 @@ export const DIET_PICKLIST = {
     { id: '2', title: 'Eggetarian' },
     { id: '3', title: 'Vegan' },
     { id: '4', title: 'Jain' },
-    { id: '5', title: 'No onion-garlic' },
-    { id: '6', title: 'Halal' },
-    { id: '7', title: 'Swaminarayan' },
-    { id: '8', title: 'Non-vegetarian' },
-    { id: '9', title: 'Skip for now' },
+    { id: '5', title: 'Halal' },
+    { id: '6', title: 'Swaminarayan' },
+    { id: '7', title: 'Non-vegetarian' },
+    { id: '8', title: 'Skip for now' },
   ],
+  // No standalone "No onion-garlic" row (2026-07-23, NONG retirement — see
+  // watchlist.js): every onion/garlic-avoiding user picks Jain or
+  // Swaminarayan now, never a separate third option.
   fallbackText:
     "That's what's *in* it — but I can do better. Tell me your diet and I'll tell you what's actually *safe for you*, on every scan from here. What do you follow?\n\n"
-    + '1 — Vegetarian\n2 — Eggetarian\n3 — Vegan\n4 — Jain\n5 — No onion-garlic\n'
-    + '6 — Halal\n7 — Swaminarayan\n8 — Non-vegetarian\n9 — Skip for now',
+    + '1 — Vegetarian\n2 — Eggetarian\n3 — Vegan\n4 — Jain\n'
+    + '5 — Halal\n6 — Swaminarayan\n7 — Non-vegetarian\n8 — Skip for now',
 };
 
 // Re-pick body ("change my diet" from the profile view) — same rows, but a
@@ -127,9 +131,8 @@ export const DIET_PICK_MAP = {
   2: { base_diet: 'eggetarian', label: 'Eggetarian' },
   3: { base_diet: 'vegan', label: 'Vegan' },
   4: { base_diet: 'vegetarian', religious_overlay: 'jain', label: 'Jain' },
-  5: { base_diet: 'vegetarian', religious_overlay: 'nong', label: 'No onion-garlic' },
-  6: { base_diet: 'vegetarian', religious_overlay: 'halal', label: 'Halal' },
-  7: { base_diet: 'vegetarian', religious_overlay: 'swaminarayan', label: 'Swaminarayan' },
-  8: { base_diet: 'non_vegetarian', label: 'Non-vegetarian' },
+  5: { base_diet: 'vegetarian', religious_overlay: 'halal', label: 'Halal' },
+  6: { base_diet: 'vegetarian', religious_overlay: 'swaminarayan', label: 'Swaminarayan' },
+  7: { base_diet: 'non_vegetarian', label: 'Non-vegetarian' },
 };
 

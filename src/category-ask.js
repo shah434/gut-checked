@@ -26,7 +26,7 @@ const ROW_ACTIONS = {
   'Eggetarian': { confirmed_profiles: ['vegetarian'], base_diet: 'eggetarian' },
   'Vegan': { confirmed_profiles: ['vegetarian', 'eggless', 'vegan'], base_diet: 'vegan' },
   'Jain': { religious_overlay: 'jain' },
-  'No onion-garlic': { religious_overlay: 'nong' },
+  'Swaminarayan': { religious_overlay: 'swaminarayan' },
   'Halal': { religious_overlay: 'halal' },
   'Dairy-free': { confirmed_profiles: ['dairy_free'] },
   // "Certified dairy OK" means only the filler ingredient (lactose) is
@@ -46,14 +46,12 @@ function isNoneRow(label) {
 
 // Whichever religious_overlay is the more SPECIFIC one wins a merge —
 // generic over CATEGORIES' extends graph (watchlist.js), not a hardcoded
-// pair. `extends` points child → parent (jain extends nong, like a subclass
-// extends a superclass): ancestorsOf('jain') = ['nong', 'jain']. The child
-// (jain) already covers everything the parent (nong) restricts PLUS its own
-// rules, so it's the correct single value to store. Today's only case is
-// jain/nong ("Both" always resolves to jain), but this needs no new branch
-// if another overlapping overlay is added later. Incomparable overlays
-// (neither extends the other) fall back to whichever is present, preferring
-// `a`.
+// pair. `extends` points child → parent, e.g. vegan extends vegetarian.
+// Neither jain nor baps extends anything today (NONG retirement,
+// 2026-07-23), so this currently always falls to the "incomparable" case
+// below — kept generic rather than deleted, since a future overlapping
+// overlay would need it again. Incomparable overlays (neither extends the
+// other) fall back to whichever is present, preferring `a`.
 function widerOverlay(a, b) {
   if (!a) return b || undefined;
   if (!b) return a;
@@ -107,22 +105,34 @@ export function incrementFlagHits(user, taggedIngredients) {
 // about, but only a scan that itself contains one of that category's
 // discriminators may be the one that actually asks.
 //
-// confirmedCats includes every category's ANCESTORS too (ancestorsOf), so a
-// confirmed Jain user (whose restriction entry is just 'jain') also counts
-// 'nong' as covered — Jain extends nong, so a separate onion/garlic ask would
-// be redundant. Generic over the extends graph, not a Jain-specific check
-// (this replaced a hardcoded jainLegacy guard once Jain moved onto the same
-// evaluator as everyone else — Jain migration Phase 3).
+// confirmedCats includes every category's ANCESTORS too (ancestorsOf) —
+// still generic over the extends graph for any future overlapping category,
+// though today (post-NONG-retirement) neither jain nor baps extends
+// anything, so this only ever adds the category itself.
+//
+// RELIGIOUS_OVERLAY_CATS: jain/baps/halal are mutually exclusive — a user
+// can only ever have ONE religious_overlay stored. Once any one of them is
+// set, none of the others should ever be asked about, regardless of shared
+// discriminators. This matters now specifically because onion/garlic are
+// direct discriminators of BOTH jain and baps (2026-07-23, NONG retirement
+// — see watchlist.js): without this guard, a confirmed Jain user scanning
+// any onion-containing product would get asked "are you also BAPS
+// Swaminarayan?" on every such scan, since jain's own minConfirmed(2)
+// threshold and baps's minConfirmed(1) threshold are independent checks.
+const RELIGIOUS_OVERLAY_CATS = ['jain', 'baps', 'halal'];
+
 export function findTriggeredCategory(user, flagHits, profile, currentScanTags) {
   const declined = Array.isArray(user?.declined_asks) ? user.declined_asks : [];
   const confirmedCats = new Set(
     (profile?.restrictions || []).flatMap((r) => ancestorsOf(r.category))
   );
+  const overlayAlreadySet = !!user?.religious_overlay;
   const scanTags = currentScanTags instanceof Set ? currentScanTags : new Set(currentScanTags || []);
 
   for (const catId of PRIORITY) {
     if (declined.includes(catId)) continue;
     if (confirmedCats.has(catId)) continue;
+    if (overlayAlreadySet && RELIGIOUS_OVERLAY_CATS.includes(catId)) continue;
     const cat = CATEGORIES[catId];
     if (discriminatorHits(catId, flagHits) < cat.minConfirmed) continue;
     if (!cat.discriminators.some((tag) => scanTags.has(tag))) continue;

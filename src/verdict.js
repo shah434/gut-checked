@@ -63,7 +63,12 @@ export const ALLERGY_SELFCHECK_CALM =
 // separately as the one allowed verdict call), then the rest in this fixed
 // order. Categories from watchlist.js. `orderNotable` sorts a caller's notable
 // list into this sequence; anything unlisted sorts last, stably.
-export const DISCLOSURE_ORDER = ['gluten_free', 'peanut', 'nong', 'eggless', 'dairy_free'];
+// 'onion_garlic_potato' replaces the old 'nong' entry (2026-07-23, NONG
+// retirement — see watchlist.js): onion/garlic/potato still get their own
+// disclosure bullet for a no-diet-set user, now via tag.notableGroup
+// (verdict-eval.js) rather than tag.category — decoupled from the
+// jain/baps selectable-identity machinery.
+export const DISCLOSURE_ORDER = ['gluten_free', 'peanut', 'onion_garlic_potato', 'eggless', 'dairy_free'];
 
 // ── helpers ────────────────────────────────────────────────────────────────
 
@@ -74,6 +79,17 @@ export function receiptLine(productName, profileLabel) {
     ? `checked against: ${profileLabel}`
     : 'checked against: no diet set — showing everything notable';
   return productName ? `${productName} · ${against}` : against;
+}
+
+// Personalized variant: only when a diet IS set AND the user has at least
+// one of their own customizations on top of it (restricted_ingredients or
+// an override — see profiles.js effectiveRestrictions' customizedCount).
+// Callers with zero customizations keep the standard receiptLine() above —
+// "customized to you" would be misleading for someone on the stock template.
+function personalizedReceiptLine(productName, profileLabel, customizedCount) {
+  const n = customizedCount || 0;
+  const body = `I checked against your ${profileLabel} diet and ${n} ingredient${n === 1 ? '' : 's'} customized to you`;
+  return productName ? `${productName} · ${body}` : body;
 }
 
 // Order a caller's notable-ingredient list into the P1-22 disclosure sequence.
@@ -182,8 +198,13 @@ export function renderVerdict(v) {
   // this is the "we might be wrong and it matters" case.
   if (allergyProminent) lines.push(ALLERGY_SELFCHECK);
 
-  // Receipt line — blank line then the receipt, on every verdict.
-  const receipt = receiptLine(v.productName, v.profileLabel);
+  // Receipt line — blank line then the receipt, on every verdict. Diet set +
+  // at least one personal customization gets the personalized phrasing;
+  // everyone else (no diet, or diet with zero customizations) gets the
+  // standard receipt.
+  const receipt = (v.profileLabel && v.customizedCount > 0)
+    ? personalizedReceiptLine(v.productName, v.profileLabel, v.customizedCount)
+    : receiptLine(v.productName, v.profileLabel);
 
   // Footer stack: the calm allergy variant (confident ✅ only), then at most
   // one rotating hint.

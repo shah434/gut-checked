@@ -55,6 +55,27 @@ export function parseIngredientsJson(raw) {
   return { ingredients, stripped };
 }
 
+// The optional PRODUCT_NAME line (item 4, in-session running scan list)
+// Claude emits on its OWN line, BEFORE the INGREDIENTS_JSON block — branch A
+// (full ingredient list visible) never asked for a product name at all before
+// this, so scan_history.product_name was null for the majority of scans,
+// which only became visible once something actually displayed it back to
+// the user (buildRecentScansText). Must be parsed and stripped BEFORE
+// parseIngredientsJson runs — putting it after would get swallowed into
+// INGREDIENTS_JSON's own "capture to end of string" match and break JSON.parse.
+const PRODUCT_NAME_RE = /^PRODUCT_NAME:\s*(.+?)\s*$/im;
+
+// Returns { productName, stripped }: productName is null when the line is
+// absent (Claude genuinely couldn't tell, or this is branch B/text where the
+// instruction doesn't apply) — same null-means-fall-back-gracefully contract
+// as parseIngredientsJson, never a lookup miss the caller has to guard against.
+export function parseProductNameLine(raw) {
+  if (!raw || typeof raw !== 'string') return { productName: null, stripped: raw || '' };
+  const m = raw.match(PRODUCT_NAME_RE);
+  if (!m) return { productName: null, stripped: raw };
+  return { productName: m[1].trim() || null, stripped: raw.replace(PRODUCT_NAME_RE, '').trim() };
+}
+
 // Dictionary-first retagging (P1-20): the watchlist is the tagging authority;
 // Claude's tag is only trusted for ingredients the dictionary doesn't know.
 // Returns [{ name, tag, confidence, source, conflict }]:

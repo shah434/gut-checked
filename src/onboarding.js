@@ -40,6 +40,7 @@ You can also ask me to:
 • Swap ingredients — onion, garlic, gelatin & more
 • Check medicines — if they are vegetarian
 • Find veg-friendly restaurants nearby
+• Show "my scans" — a quick list of what you've checked recently
 • Show your "kitchen report" — a summary of what you've scanned
 
 Just type what you need or tap below 👇`;

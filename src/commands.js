@@ -14,6 +14,7 @@ import { clearReminders, activeReminders, cancelSummary, listRemindersText } fro
 import { getCapabilitiesMenu, getWelcomeMessage, getStrictnessDetails, DIET_PICKLIST, DIET_REPICK_BODY } from './onboarding.js';
 import { getProfileViewText, buildRemovableRulesPicker, PROFILE_EDIT_BUTTONS } from './profile-view.js';
 import { buildKitchenReportText } from './kitchen-report.js';
+import { buildRecentScansText } from './scan-list.js';
 import { parseProfileEdit } from './edit-parser.js';
 import { updateUser } from './database.js';
 import { explainIngredients, evaluateVerdict } from './verdict-eval.js';
@@ -68,6 +69,17 @@ export async function handleCommand(phone, text, messageType, user, env, track) 
   if (messageType === 'text' && RE_KITCHEN_REPORT.test(text.trim())) {
     track('kitchen_report_command');
     await sendMessage(phone, await buildKitchenReportText(phone, env), env);
+    return true;
+  }
+
+  // -- "my scans" keyword (item 4, UX review #6) — a mid-session view,
+  // reachable any time, not tied to a mission or a milestone the way
+  // Pantry Check/Kitchen Report are. Same anchored-phrase discipline as
+  // RE_PROFILE_VIEW below so it can't swallow an unrelated sentence.
+  const RE_RECENT_SCANS = /^(?:my scans|recent scans|scan history|what have i (?:scanned|checked)|show my scans)[?.!]*$/i;
+  if (messageType === 'text' && RE_RECENT_SCANS.test(text.trim())) {
+    track('recent_scans_command');
+    await sendMessage(phone, await buildRecentScansText(phone, env), env);
     return true;
   }
 

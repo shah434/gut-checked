@@ -3,7 +3,45 @@
 // parser + dictionary-first retagger (PRD P1-20, P1-82).
 // ============================================
 import { describe, it, expect } from 'vitest';
-import { parseIngredientsJson, retagAgainstWatchlist } from '../src/ingredient-tagging.js';
+import { parseIngredientsJson, parseProductNameLine, retagAgainstWatchlist } from '../src/ingredient-tagging.js';
+
+describe('parseProductNameLine (item 4 — in-session running scan list)', () => {
+  it('extracts the name and strips the line, leaving the rest untouched', () => {
+    const raw = [
+      '❌ Better skip this — contains gelatin',
+      '',
+      'PRODUCT_NAME: Haldiram\'s Bhujia',
+      'INGREDIENTS_JSON: [{"name":"gelatin","tag":"gelatin","confidence":0.98}]',
+    ].join('\n');
+    const { productName, stripped } = parseProductNameLine(raw);
+    expect(productName).toBe("Haldiram's Bhujia");
+    expect(stripped).not.toContain('PRODUCT_NAME');
+    // The blank line the PRODUCT_NAME line leaves behind doesn't matter —
+    // parseIngredientsJson's own BLOCK_RE eats leading whitespace/newlines
+    // before INGREDIENTS_JSON, so nothing extra reaches the user either way.
+    const { ingredients } = parseIngredientsJson(stripped);
+    expect(ingredients).toEqual([{ name: 'gelatin', tag: 'gelatin', confidence: 0.98 }]);
+  });
+
+  it('returns productName=null and the original text when the line is absent', () => {
+    const raw = '❌ Better skip this — contains gelatin\n\nINGREDIENTS_JSON: []';
+    const { productName, stripped } = parseProductNameLine(raw);
+    expect(productName).toBeNull();
+    expect(stripped).toBe(raw);
+  });
+
+  it('does not consume the INGREDIENTS_JSON block that follows it', () => {
+    const raw = 'PRODUCT_NAME: Test Snack\nINGREDIENTS_JSON: [{"name":"sugar","tag":null,"confidence":0.9}]';
+    const { stripped } = parseProductNameLine(raw);
+    const { ingredients } = parseIngredientsJson(stripped);
+    expect(ingredients).toEqual([{ name: 'sugar', tag: null, confidence: 0.9 }]);
+  });
+
+  it('returns null for empty/non-string input rather than throwing', () => {
+    expect(parseProductNameLine(null)).toEqual({ productName: null, stripped: '' });
+    expect(parseProductNameLine('')).toEqual({ productName: null, stripped: '' });
+  });
+});
 
 describe('parseIngredientsJson', () => {
   it('extracts a valid block and strips it from the prose', () => {

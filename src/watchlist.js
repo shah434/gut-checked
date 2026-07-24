@@ -178,7 +178,12 @@ export const TAG_LIST = [
   // ── Allergy tiers: peanut / tree nut / sesame / soy — zero false negatives
   { id: 'peanut', aliases: ['groundnut', 'arachis oil', 'peanut flour', 'moongphali'],
     category: ['peanut'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
-  { id: 'tree_nut', aliases: ['almond', 'badam', 'cashew', 'kaju', 'pistachio', 'pista', 'walnut', 'akhrot', 'hazelnut', 'marzipan', 'praline'],
+  // 'tree nut'/'tree nuts' added (found while building the free-text
+  // allergy parser, 2026-07-24) — the aliases only ever listed specific
+  // nuts; the plain-English CATEGORY name a real person would type
+  // ("allergic to tree nuts") had no alias at all and would have silently
+  // failed to resolve.
+  { id: 'tree_nut', aliases: ['almond', 'badam', 'cashew', 'kaju', 'pistachio', 'pista', 'walnut', 'akhrot', 'hazelnut', 'marzipan', 'praline', 'tree nut', 'tree nuts'],
     category: ['tree_nut'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
   { id: 'sesame', aliases: ['til', 'tahini', 'gingelly oil', 'til ka tel'],
     category: ['sesame'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },

@@ -87,13 +87,128 @@ describe('resolvePending — dispatch/routing', () => {
   it('allowedNeeds filters out a real registered need not in the given group', async () => {
     mockFetch();
     const pending = { need: 'diet_pick', intent: intent() }; // a PROFILE_ASK_NEEDS need
-    expect(await resolvePending(baseParams({ pending, text: '9' }), EARLY_NEEDS)).toBe(false);
+    expect(await resolvePending(baseParams({ pending, text: '8' }), EARLY_NEEDS)).toBe(false);
   });
 
   it('allowedNeeds lets a matching need through', async () => {
     mockFetch();
     const pending = { need: 'diet_pick', intent: intent() };
-    expect(await resolvePending(baseParams({ pending, text: '9' }), PROFILE_ASK_NEEDS)).toBe(true);
+    expect(await resolvePending(baseParams({ pending, text: '8' }), PROFILE_ASK_NEEDS)).toBe(true);
+  });
+});
+
+// mockFetch()'s generic (non-WhatsApp, non-anthropic) branch already
+// degrades any Claude call to a safe "API failure" — this adds a route for
+// api.anthropic.com specifically, for tests that need the residue parser to
+// actually resolve something.
+function mockFetchWithClaude(claudeReplyText) {
+  vi.stubGlobal('fetch', vi.fn(async (url) => {
+    const u = String(url);
+    if (u.includes('graph.facebook.com')) return { ok: true, json: async () => ({}) };
+    if (u.includes('api.anthropic.com')) {
+      return { status: 200, json: async () => ({ content: [{ text: claudeReplyText }] }) };
+    }
+    return { ok: true, json: async () => ([{}]), text: async () => '', headers: { get: () => '0-0/0' } };
+  }));
+}
+
+describe('resolvePending — diet_pick (PROFILE_ASK_NEEDS group), the button/list path', () => {
+  it('a photo mid-flow is never treated as an answer to this pending — falls through', async () => {
+    mockFetch();
+    const pending = { need: 'diet_pick', intent: intent() };
+    const params = baseParams({ pending, text: '', messageType: 'image', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(false);
+    expect(params.user.pending_action).toEqual(pending); // untouched
+  });
+
+  it('the merged message\'s CTA button token reveals the real picker and keeps the pending open', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'diet_pick', intent: intent() };
+    const params = baseParams({ pending, text: 'diet_pick_show', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.pending_action).toEqual(pending); // NOT cleared — same ask, not resolved yet
+    expect(calls.some((c) => c.url.includes('graph.facebook.com'))).toBe(true); // the list actually sent
+  });
+
+  it('a bare digit pick still works exactly as before', async () => {
+    mockFetch();
+    const pending = { need: 'diet_pick', intent: intent() };
+    const params = baseParams({ pending, text: '1', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.pending_action).toBeNull();
+  });
+});
+
+describe('resolvePending — diet_pick, the typed free-text path (onboarding redesign item 2+3)', () => {
+  it('resolves a diet-only reply, no allergy clause present', async () => {
+    mockFetch();
+    const pending = { need: 'diet_pick', intent: intent() };
+    const params = baseParams({ pending, text: 'vegetarian' });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.pending_action).toBeNull();
+  });
+
+  it('resolves a dictionary-known allergy with no diet word — writes restricted_ingredients, no base_diet write, no pantry invite', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'diet_pick', intent: intent() };
+    const params = baseParams({
+      pending, text: 'allergic to peanuts and sesame',
+      user: { pending_action: pending, restricted_ingredients: [] },
+    });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.pending_action).toBeNull();
+    // No pantry invite text among the WhatsApp sends — that's diet-only reward.
+    const waBodies = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts?.body || '');
+    expect(waBodies.some((b) => b.includes('pantry'))).toBe(false);
+  });
+
+  it('resolves diet + allergies together in one message (the motivating example)', async () => {
+    mockFetch();
+    const pending = { need: 'diet_pick', intent: intent() };
+    const params = baseParams({
+      pending, text: 'vegetarian, allergic to peanuts and sesame',
+      user: { pending_action: pending },
+    });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.pending_action).toBeNull();
+  });
+
+  it('a completely unrelated reply is not treated as an answer — falls through so normal routing can handle it', async () => {
+    mockFetch();
+    const pending = { need: 'diet_pick', intent: intent() };
+    const params = baseParams({ pending, text: 'what time is sunset', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(false);
+    expect(params.user.pending_action).toEqual(pending); // untouched, still waiting
+  });
+
+  it('an allergy Claude confidently resolves via the residue pass gets applied like a dictionary hit', async () => {
+    mockFetchWithClaude('[{"term":"prawns","tag":"shellfish"}]');
+    const pending = { need: 'diet_pick', intent: intent() };
+    const params = baseParams({
+      pending, text: 'allergic to prawns',
+      user: { pending_action: pending, restricted_ingredients: [] },
+    });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.pending_action).toBeNull();
+  });
+
+  it('a term unresolved even after the Claude residue pass gets named back, never silently dropped, pending still clears', async () => {
+    mockFetchWithClaude('[{"term":"durian","tag":null}]');
+    const pending = { need: 'diet_pick', intent: intent() };
+    const params = baseParams({ pending, text: 'allergic to durian', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.pending_action).toBeNull();
+  });
+
+  it('mixes a resolved diet with an unresolved allergy in the same message — both outcomes named', async () => {
+    mockFetchWithClaude('[{"term":"durian","tag":null}]');
+    const pending = { need: 'diet_pick', intent: intent() };
+    const params = baseParams({
+      pending, text: 'jain, allergic to durian',
+      user: { pending_action: pending },
+    });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.pending_action).toBeNull();
   });
 });
 

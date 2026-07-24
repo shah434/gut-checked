@@ -1,0 +1,186 @@
+// ============================================
+// diet-allergy-parser.test.js — the typed onboarding path's parser
+// (2026-07-24). parseDietAndAllergiesLocally is pure; resolveUnresolvedAllergyTerms
+// is I/O (fetch stubbed, mirrors edit-parser.test.js's pattern).
+// ============================================
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { parseDietAndAllergiesLocally, resolveUnresolvedAllergyTerms } from '../src/diet-allergy-parser.js';
+
+describe('parseDietAndAllergiesLocally — diet only', () => {
+  it('resolves a plain diet word to the matching DIET_PICK_MAP entry', () => {
+    const out = parseDietAndAllergiesLocally('vegetarian');
+    expect(out.diet).toEqual({ base_diet: 'vegetarian', label: 'Vegetarian' });
+    expect(out.resolvedAllergyTags).toEqual([]);
+    expect(out.unresolvedAllergyTerms).toEqual([]);
+  });
+
+  it('resolves a religious overlay word to base_diet + religious_overlay together', () => {
+    const out = parseDietAndAllergiesLocally('Jain');
+    expect(out.diet).toEqual({ base_diet: 'vegetarian', religious_overlay: 'jain', label: 'Jain' });
+  });
+
+  it('is case-insensitive and tolerates surrounding text', () => {
+    expect(parseDietAndAllergiesLocally('VEGAN').diet.base_diet).toBe('vegan');
+    expect(parseDietAndAllergiesLocally("I'm vegan please").diet.base_diet).toBe('vegan');
+  });
+
+  it('recognizes common non-vegetarian spellings', () => {
+    for (const phrase of ['non-vegetarian', 'non vegetarian', 'nonveg', 'non-veg']) {
+      expect(parseDietAndAllergiesLocally(phrase).diet.base_diet).toBe('non_vegetarian');
+    }
+  });
+
+  it('recognizes baps as a synonym for swaminarayan', () => {
+    expect(parseDietAndAllergiesLocally('baps').diet.religious_overlay).toBe('swaminarayan');
+  });
+
+  it('does NOT resolve "no onion garlic" — NONG was retired, this must fall through unresolved rather than guess jain or baps', () => {
+    expect(parseDietAndAllergiesLocally('no onion garlic').diet).toBeNull();
+  });
+
+  it('returns null diet when no diet word is present at all', () => {
+    expect(parseDietAndAllergiesLocally('hello there').diet).toBeNull();
+  });
+
+  it("doesn't false-positive 'veg' inside an unrelated word", () => {
+    // "vegetable" contains "veg" — must not resolve as a bare diet word.
+    expect(parseDietAndAllergiesLocally('I like vegetables').diet).toBeNull();
+  });
+});
+
+describe('parseDietAndAllergiesLocally — allergies only', () => {
+  it('requires an explicit "allergic"/"allergy" signal — bare ingredient words are never assumed to be allergies', () => {
+    const out = parseDietAndAllergiesLocally('peanuts and tree nuts');
+    expect(out.resolvedAllergyTags).toEqual([]);
+    expect(out.unresolvedAllergyTerms).toEqual([]);
+  });
+
+  it('resolves a single allergy after the signal word', () => {
+    const out = parseDietAndAllergiesLocally('allergic to peanuts');
+    expect(out.resolvedAllergyTags).toEqual(['peanut']);
+  });
+
+  it('resolves multiple allergies split on "and"', () => {
+    const out = parseDietAndAllergiesLocally('allergic to peanuts and sesame');
+    expect(out.resolvedAllergyTags.sort()).toEqual(['peanut', 'sesame']);
+  });
+
+  it('resolves multiple allergies split on commas', () => {
+    const out = parseDietAndAllergiesLocally('I have allergies: peanuts, tree nuts, shellfish');
+    expect(out.resolvedAllergyTags.sort()).toEqual(['peanut', 'shellfish', 'tree_nut']);
+  });
+
+  it('dedupes a repeated allergy mention', () => {
+    const out = parseDietAndAllergiesLocally('allergic to peanuts and peanut butter');
+    expect(out.resolvedAllergyTags).toEqual(['peanut']);
+  });
+
+  it('reports a genuinely unknown term as unresolved, not dropped', () => {
+    const out = parseDietAndAllergiesLocally('allergic to durian');
+    expect(out.resolvedAllergyTags).toEqual([]);
+    expect(out.unresolvedAllergyTerms).toEqual(['durian']);
+  });
+
+  it('a term matching a non-allergy-tier tag (onion is RELIGIOUS, not ALLERGY) is unresolved, not silently accepted', () => {
+    const out = parseDietAndAllergiesLocally('allergic to onion');
+    expect(out.resolvedAllergyTags).toEqual([]);
+    expect(out.unresolvedAllergyTerms).toEqual(['onion']);
+  });
+
+  it('mixes resolved and unresolved terms in one message', () => {
+    const out = parseDietAndAllergiesLocally('allergic to peanuts and durian');
+    expect(out.resolvedAllergyTags).toEqual(['peanut']);
+    expect(out.unresolvedAllergyTerms).toEqual(['durian']);
+  });
+});
+
+describe('parseDietAndAllergiesLocally — diet and allergies together', () => {
+  it('resolves the exact motivating example', () => {
+    const out = parseDietAndAllergiesLocally('vegetarian, allergic to peanuts and sesame');
+    expect(out.diet.base_diet).toBe('vegetarian');
+    expect(out.resolvedAllergyTags.sort()).toEqual(['peanut', 'sesame']);
+    expect(out.unresolvedAllergyTerms).toEqual([]);
+  });
+
+  it('does not report a diet word that leaked into the allergy clause as an unresolved allergy term', () => {
+    const out = parseDietAndAllergiesLocally('allergic to peanuts, vegetarian');
+    expect(out.diet.base_diet).toBe('vegetarian');
+    expect(out.resolvedAllergyTags).toEqual(['peanut']);
+    expect(out.unresolvedAllergyTerms).toEqual([]);
+  });
+
+  it('handles diet + allergy in either order', () => {
+    const out = parseDietAndAllergiesLocally('halal, allergic to shellfish');
+    expect(out.diet.religious_overlay).toBe('halal');
+    expect(out.resolvedAllergyTags).toEqual(['shellfish']);
+  });
+});
+
+const env = { ANTHROPIC_KEY: 'test' };
+function mockClaudeReply(text) {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+    status: 200,
+    json: async () => ({ content: [{ text }] }),
+  }));
+}
+afterEach(() => vi.unstubAllGlobals());
+
+describe('resolveUnresolvedAllergyTerms — the residue Claude call', () => {
+  it('returns an empty array without calling Claude when there is nothing to resolve', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    expect(await resolveUnresolvedAllergyTerms([], env)).toEqual([]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('maps a term Claude confidently resolves', async () => {
+    mockClaudeReply('[{"term":"prawns","tag":"shellfish"}]');
+    expect(await resolveUnresolvedAllergyTerms(['prawns'], env))
+      .toEqual([{ term: 'prawns', tag: 'shellfish' }]);
+  });
+
+  it('keeps an ambiguous term as null rather than guessing', async () => {
+    mockClaudeReply('[{"term":"nuts","tag":null}]');
+    expect(await resolveUnresolvedAllergyTerms(['nuts'], env))
+      .toEqual([{ term: 'nuts', tag: null }]);
+  });
+
+  it('rejects a hallucinated tag id not in the real vocabulary', async () => {
+    mockClaudeReply('[{"term":"weird thing","tag":"not_a_real_tag"}]');
+    expect(await resolveUnresolvedAllergyTerms(['weird thing'], env))
+      .toEqual([{ term: 'weird thing', tag: null }]);
+  });
+
+  it('rejects a hallucinated tag that IS real but not allergy-tier (e.g. onion)', async () => {
+    mockClaudeReply('[{"term":"onions","tag":"onion"}]');
+    expect(await resolveUnresolvedAllergyTerms(['onions'], env))
+      .toEqual([{ term: 'onions', tag: null }]);
+  });
+
+  it('re-keys by term rather than trusting array position — a dropped entry does not misattribute to the wrong term', async () => {
+    // Model only returned ONE of the two requested terms.
+    mockClaudeReply('[{"term":"prawns","tag":"shellfish"}]');
+    const out = await resolveUnresolvedAllergyTerms(['prawns', 'durian'], env);
+    expect(out).toEqual([
+      { term: 'prawns', tag: 'shellfish' },
+      { term: 'durian', tag: null },
+    ]);
+  });
+
+  it('falls back to all-null on malformed JSON, never throws', async () => {
+    mockClaudeReply('not json at all');
+    expect(await resolveUnresolvedAllergyTerms(['durian', 'jackfruit'], env))
+      .toEqual([{ term: 'durian', tag: null }, { term: 'jackfruit', tag: null }]);
+  });
+
+  it('falls back to all-null on an API failure, never throws', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ status: 529, json: async () => ({}) }));
+    expect(await resolveUnresolvedAllergyTerms(['durian'], env))
+      .toEqual([{ term: 'durian', tag: null }]);
+  });
+
+  it('falls back to all-null on a network error, never throws', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('boom')));
+    expect(await resolveUnresolvedAllergyTerms(['durian'], env))
+      .toEqual([{ term: 'durian', tag: null }]);
+  });
+});

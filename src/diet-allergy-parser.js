@@ -1,0 +1,205 @@
+// ============================================
+// diet-allergy-parser.js — free-text "vegetarian, allergic to peanuts and
+// sesame" parsing for the onboarding redesign's typed path (item 2 of the
+// sequencing plan, 2026-07-24).
+//
+// Two-tier, matching the two agreed approaches:
+//   1. Dictionary-first — reuses the SAME sources of truth as everywhere
+//      else in the app (DIET_PICK_MAP for diet words, TAGS/findTagByAlias
+//      for allergy words). Zero Claude calls, zero hallucination risk, for
+//      the (expected-common) case where the user's phrasing matches known
+//      vocabulary. parseDietAndAllergiesLocally is pure — no I/O, always
+//      safe to call, always instant.
+//   2. Ask, don't guess — whatever the dictionary can't resolve gets ONE
+//      Claude call (resolveUnresolvedAllergyTerms), constrained to the same
+//      known-tag vocabulary and the same "never invent a tag, null beats a
+//      wrong guess" discipline as edit-parser.js. Whatever is STILL
+//      unresolved after that must become a targeted clarifying question —
+//      this module never silently drops a term and never guesses one, on
+//      either tier. Building that question is the caller's job (it depends
+//      on message-flow context this module doesn't have); this module's
+//      contract is just to always tell the caller exactly which raw terms,
+//      if any, still need a human answer.
+//
+// NOT wired into worker.js/rebuild-food.js yet — the merged verdict+button
+// message this typed path lives inside hasn't been built. This is the
+// derisking piece: get the parsing contract right and well-tested in
+// isolation first.
+// ============================================
+
+import { TAG_LIST, TAGS, TIERS, findTagByAlias } from './watchlist.js';
+import { DIET_PICK_MAP } from './onboarding.js';
+import { callClaude } from './claude.js';
+
+// word/phrase -> DIET_PICK_MAP key. Derived references, not a hand-typed
+// duplicate of the picks themselves (DIET_PICK_MAP stays the single source
+// of truth for what base_diet/religious_overlay a pick actually writes) —
+// this only adds the free-text SPELLINGS a picker row doesn't need. No
+// synonym for "no onion garlic": NONG was retired as a standalone identity
+// (2026-07-24) — that phrasing should fall through unresolved, not silently
+// resolve to Jain or BAPS on our own guess.
+const DIET_WORD_TO_PICK_KEY = {
+  vegetarian: '1', veg: '1',
+  eggetarian: '2',
+  vegan: '3',
+  jain: '4',
+  halal: '5',
+  swaminarayan: '6', baps: '6',
+  'non-vegetarian': '7', 'non vegetarian': '7', nonveg: '7', 'non-veg': '7', nonvegetarian: '7',
+};
+
+const RE_ESC = /[.*+?^${}()|[\]\\]/g;
+const esc = (s) => s.replace(RE_ESC, '\\$&');
+
+// Longest phrase first so "non-vegetarian" wins over a bare "veg" appearing
+// inside it, same convention watchlist.js's alias matching already uses.
+const DIET_WORDS_BY_LENGTH = Object.keys(DIET_WORD_TO_PICK_KEY).sort((a, b) => b.length - a.length);
+
+function findDietWord(text) {
+  const norm = (text || '').toLowerCase();
+  for (const word of DIET_WORDS_BY_LENGTH) {
+    if (new RegExp(`\\b${esc(word)}\\b`, 'i').test(norm)) return word;
+  }
+  return null;
+}
+
+// Requires an explicit signal word ("allergic"/"allergy"/"allergies") before
+// treating anything as an allergy claim — deliberately conservative. Without
+// this, "halal, peanuts and tree nuts" would have to GUESS whether "peanuts"
+// means "I have a peanut allergy" or "this product has peanuts in it,
+// unrelated to me" — on a safety-critical field, that ambiguity has to
+// resolve to "ask," not "assume," and requiring the signal word is the
+// cheapest way to avoid ever needing to ask about the common case at all.
+const ALLERGY_CLAUSE_RE = /\ballerg(?:ic|y|ies)\w*\b\s*(?:to|:)?\s*(.+)/i;
+
+// Splits the captured allergy clause into candidate terms. ","/"and"/"&"/"+"
+// all commonly join a list in this shape of sentence.
+function splitAllergyClause(clause) {
+  return clause
+    .split(/,|\band\b|&|\+/i)
+    .map((s) => s.trim().replace(/[.!?]+$/, ''))
+    .filter(Boolean);
+}
+
+// Only ALLERGY-tier tags are accepted here — a term resolving to a
+// RELIGIOUS/LIFESTYLE-tier tag (e.g. someone typing "allergic to onion" by
+// mistake) is treated as unresolved, not silently written as an allergy.
+function resolveAllergyTerm(term) {
+  const tag = findTagByAlias(term);
+  if (tag && tag.tier === TIERS.ALLERGY) return tag.id;
+  return null;
+}
+
+// Pure, no I/O. Given raw free text, resolves whatever the dictionary can
+// on its own and reports back exactly what's left over.
+//
+// Returns:
+//   diet                  — DIET_PICK_MAP entry (has base_diet, optionally
+//                            religious_overlay, and label) | null if no diet
+//                            word was found in the text at all
+//   resolvedAllergyTags   — [tagId, ...] — dictionary-confirmed allergy tags
+//   unresolvedAllergyTerms — [rawTerm, ...] — text that followed an
+//                            "allergic to"-style signal but didn't match any
+//                            known allergy tag. Empty array (not null) when
+//                            no allergy clause was found at all — that's a
+//                            valid "diet only, no allergies mentioned" input,
+//                            not a parse failure.
+export function parseDietAndAllergiesLocally(text) {
+  const raw = (text || '').trim();
+  const dietWord = findDietWord(raw);
+  const diet = dietWord ? DIET_PICK_MAP[DIET_WORD_TO_PICK_KEY[dietWord]] : null;
+
+  const clauseMatch = raw.match(ALLERGY_CLAUSE_RE);
+  const resolvedAllergyTags = [];
+  const unresolvedAllergyTerms = [];
+
+  if (clauseMatch) {
+    for (const term of splitAllergyClause(clauseMatch[1])) {
+      // A diet word leaking into the tail via comma-splitting ("allergic to
+      // peanuts, vegetarian") is diet info, not a missed allergy — it was
+      // already captured above; drop it here rather than reporting it as
+      // an unresolved allergy term.
+      if (findDietWord(term)) continue;
+      const tag = resolveAllergyTerm(term);
+      if (tag) {
+        if (!resolvedAllergyTags.includes(tag)) resolvedAllergyTags.push(tag);
+      } else {
+        unresolvedAllergyTerms.push(term);
+      }
+    }
+  }
+
+  return { diet, resolvedAllergyTags, unresolvedAllergyTerms };
+}
+
+// The vocabulary offered to the residue parser — allergy-tier tags only,
+// cross-contamination ids excluded (a user states an allergy, never a
+// cross-contamination warning).
+function allergyTagIdList() {
+  return TAG_LIST
+    .filter((t) => t.tier === TIERS.ALLERGY && !t.id.startsWith('cross_contamination:'))
+    .map((t) => t.id)
+    .join(', ');
+}
+
+function buildResidueParserPrompt(terms) {
+  return `A user is telling a food-safety bot about their food allergies in free text. For each of the UNRECOGNIZED terms below, decide whether it names one of the KNOWN ALLERGY TAG IDS, or genuinely matches none of them. Reply ONLY with a compact JSON array, same order as the terms, no other text:
+[{"term":"<the term exactly as given>","tag":"<one tag id from the list below, or null>"}]
+
+KNOWN ALLERGY TAG IDS: ${allergyTagIdList()}
+
+TERMS: ${JSON.stringify(terms)}
+
+RULES:
+- Never invent a tag id that isn't in the list above.
+- Match by MEANING, not spelling — "prawns" -> shellfish, "gluten intolerant" -> gluten_free, "lactose intolerant" -> lactose... but only if "lactose" is itself in the list; otherwise use the closest listed tag or null.
+- If a term is genuinely AMBIGUOUS between two tags (e.g. "nuts" could mean peanut or tree_nut), use null — never guess between them.
+- If nothing in the list matches, use null. null is always safer than a wrong tag.
+
+Reply with JSON only.`;
+}
+
+// I/O — one Claude call for whatever parseDietAndAllergiesLocally couldn't
+// resolve on its own. Only ever called with the LEFTOVER terms, never the
+// whole message — keeps the prompt small and keeps this call skippable
+// entirely when the dictionary already resolved everything.
+//
+// Returns [{ term, tag }] in the SAME order as `terms`, tag is a real tag id
+// or null (never invented, never a guess between two candidates — matches
+// edit-parser.js's discipline). Returns `terms.map(term => ({term, tag:
+// null}))` on any API/parse failure — same null-means-fall-back-gracefully
+// contract as callClaude itself, just shaped as "nothing resolved" rather
+// than a bare null, since the caller needs to know WHICH terms to ask about
+// even when this call fails outright.
+export async function resolveUnresolvedAllergyTerms(terms, env) {
+  const fallback = () => terms.map((term) => ({ term, tag: null }));
+  if (!terms.length) return [];
+  try {
+    const raw = await callClaude(
+      [{ role: 'user', content: 'Parse the terms.' }],
+      buildResidueParserPrompt(terms),
+      env,
+      200
+    );
+    if (raw === null) return fallback();
+    const m = raw.match(/\[[\s\S]*\]/);
+    if (!m) return fallback();
+    const parsed = JSON.parse(m[0]);
+    if (!Array.isArray(parsed)) return fallback();
+
+    // Re-key by term rather than trusting array order/length from the
+    // model — a dropped or reordered entry must not silently misattribute
+    // one term's resolution to a different term.
+    const byTerm = new Map();
+    for (const entry of parsed) {
+      if (!entry || typeof entry.term !== 'string') continue;
+      const tagId = typeof entry.tag === 'string' ? entry.tag : null;
+      const valid = tagId && TAGS[tagId] && TAGS[tagId].tier === TIERS.ALLERGY;
+      byTerm.set(entry.term, valid ? tagId : null);
+    }
+    return terms.map((term) => ({ term, tag: byTerm.has(term) ? byTerm.get(term) : null }));
+  } catch (err) {
+    console.log(`[diet-allergy-parser] residue_parse_fail err=${err.message}`);
+    return fallback();
+  }
+}

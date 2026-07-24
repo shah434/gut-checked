@@ -28,13 +28,20 @@ import { TAGS, TIERS, VEG_STATUS } from './watchlist.js';
 // Categories a disclosure-mode scan surfaces, and how each notable line reads.
 // Order itself is applied by verdict.js orderNotable(); this only maps a hit
 // category → its human label for the "• Gluten: contains wheat" line.
+// 'onion_garlic_potato' is keyed off tag.notableGroup (below), not
+// tag.category — a disclosure-only grouping, decoupled from the
+// jain/baps category graph (2026-07-23, NONG retirement): onion/garlic/
+// potato still get ONE shared disclosure bullet, but that grouping no
+// longer implies a selectable "no onion-garlic" identity or feeds
+// allTriggersForCategory/discriminators the way tag.category does.
 const NOTABLE_LABEL = {
   gluten_free: 'Gluten',
   peanut: 'Peanut',
   tree_nut: 'Tree nut',
   sesame: 'Sesame',
   soy: 'Soy',
-  nong: 'Onion/garlic',
+  shellfish: 'Shellfish',
+  onion_garlic_potato: 'Onion/Garlic/Potato',
   eggless: 'Egg',
   dairy_free: 'Dairy',
 };
@@ -123,7 +130,11 @@ function evaluateDisclosure(taggedIngredients) {
   for (const ing of taggedIngredients) {
     const t = TAGS[ing.tag];
     if (!t) continue;
-    for (const cat of t.category) {
+    // notableGroup is a disclosure-only grouping (e.g. onion/garlic/potato
+    // sharing one bullet) on top of the regular category list — see
+    // NOTABLE_LABEL comment above.
+    const cats = t.notableGroup ? [...t.category, t.notableGroup] : t.category;
+    for (const cat of cats) {
       if (!NOTABLE_LABEL[cat] || seen.has(cat)) continue;
       if (ing === vegViolator) continue;
       seen.add(cat);
@@ -175,6 +186,7 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
   if (hardHit) {
     return {
       mode: 'verdict', verdict: 'not_safe', profileLabel: profile.profileLabel,
+      customizedCount: profile.customizedCount,
       deciding: {
         name: hardHit.ing.name,
         tag: hardHit.ing.tag,
@@ -188,6 +200,7 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
   if (uncertainHit) {
     return {
       mode: 'verdict', verdict: 'uncertain', profileLabel: profile.profileLabel,
+      customizedCount: profile.customizedCount,
       uncertain: {
         reason: `${uncertainHit.ing.name} — source isn't specified for ${uncertainHit.restriction.label}`,
         nextAction: 'Want me to check the manufacturer, or is the label clearer up close?',
@@ -205,6 +218,7 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
 
   return {
     mode: 'verdict', verdict: 'safe', profileLabel: profile.profileLabel,
+    customizedCount: profile.customizedCount,
     deciding: null, cautions, hasAllergyTag,
   };
 }

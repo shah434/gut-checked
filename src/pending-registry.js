@@ -48,7 +48,8 @@
 import { serializePending } from './pending.js';
 import { sendMessage, sendButtons, sendList } from './whatsapp.js';
 import { updateUser, deleteUser } from './database.js';
-import { DIET_PICK_MAP } from './onboarding.js';
+import { DIET_PICK_MAP, DIET_PICKLIST } from './onboarding.js';
+import { parseDietAndAllergiesLocally, resolveUnresolvedAllergyTerms } from './diet-allergy-parser.js';
 import { resolveCategoryPick } from './category-ask.js';
 import { buildOverlayCustomizePicker } from './variance-ask.js';
 import { buildKitchenReportText } from './kitchen-report.js';
@@ -222,17 +223,123 @@ async function resolveKitchenReportOffer({ phone, text, messageType, user, env, 
   return true;
 }
 
-async function resolveDietPick({ phone, trimmed, user, env, ctx: waitCtx, track }) {
+// The typed reply to the merged verdict message's diet ask (onboarding
+// redesign item 2+3, 2026-07-24) — "vegetarian, allergic to peanuts and
+// sesame" in one message, no picker tap required. Dictionary-first via
+// parseDietAndAllergiesLocally (free, instant, zero hallucination risk),
+// Claude only for whatever's left over (resolveUnresolvedAllergyTerms), and
+// whatever's STILL unresolved after both gets named back to the user rather
+// than silently dropped or guessed — the exact failure shape this session's
+// profiling audit found and fixed elsewhere, not reintroduced here.
+async function resolveDietPickFreeText({ phone, trimmed, user, env, waitCtx }) {
+  const { diet, resolvedAllergyTags, unresolvedAllergyTerms } = parseDietAndAllergiesLocally(trimmed);
+
+  // Nothing in this message matched a diet word OR an "allergic to..."
+  // signal at all — not a reply to this pending, let it fall through to
+  // normal routing (it might be an unrelated question).
+  if (!diet && resolvedAllergyTags.length === 0 && unresolvedAllergyTerms.length === 0) {
+    return false;
+  }
+
+  let residueTags = [];
+  let finalUnresolved = unresolvedAllergyTerms;
+  if (unresolvedAllergyTerms.length > 0) {
+    const residue = await resolveUnresolvedAllergyTerms(unresolvedAllergyTerms, env);
+    residueTags = residue.filter((r) => r.tag).map((r) => r.tag);
+    finalUnresolved = residue.filter((r) => !r.tag).map((r) => r.term);
+  }
+  const allAllergyTags = [...new Set([...resolvedAllergyTags, ...residueTags])];
+
+  const fields = { pending_action: null };
+  if (diet) {
+    fields.base_diet = diet.base_diet;
+    if (diet.religious_overlay) {
+      fields.religious_overlay = diet.religious_overlay;
+    } else {
+      // Same reasoning as the bare-digit path: base_diet alone never
+      // signals confirmation to effectiveRestrictions (its DB default is
+      // 'vegetarian' regardless), so a base-diet-only pick also needs
+      // confirmed_profiles written to actually leave disclosure mode.
+      fields.confirmed_profiles = [diet.base_diet];
+    }
+  }
+  if (allAllergyTags.length > 0) {
+    const now = new Date().toISOString();
+    const existing = Array.isArray(user.restricted_ingredients) ? user.restricted_ingredients : [];
+    const existingTags = new Set(existing.map((r) => r?.tag));
+    const additions = allAllergyTags
+      .filter((t) => !existingTags.has(t))
+      .map((tag) => ({ tag, source: 'diet_pick_freetext', confirmed_at: now }));
+    fields.restricted_ingredients = [...existing, ...additions];
+  }
+  await updateUser(phone, fields, env);
+  user.pending_action = null;
+
+  const parts = [];
+  if (diet) parts.push(`you're set as ${diet.label}`);
+  if (allAllergyTags.length > 0) {
+    const labels = allAllergyTags.map((t) => (TAGS[t]?.id || t).replace(/_/g, ' '));
+    parts.push(`I'll flag ${labels.join(', ')}`);
+  }
+
+  let confirmMsg;
+  if (parts.length > 0) {
+    confirmMsg = `Got it — ${parts.join(' and ')}. 🙏🏾`;
+    if (finalUnresolved.length > 0) {
+      const named = finalUnresolved.map((t) => `"${t}"`).join(', ');
+      confirmMsg += `\n\nDidn't catch ${named} though — if that's something to avoid, just tell me again, like "also flag ${finalUnresolved[0]}".`;
+    }
+  } else {
+    // Something was clearly attempted (an "allergic to..." signal fired)
+    // but nothing — not even with Claude's help — could be placed. Say so
+    // plainly rather than a "Got it" for something that wasn't gotten.
+    const named = finalUnresolved.map((t) => `"${t}"`).join(', ');
+    confirmMsg = `I didn't recognize ${named} — if that's something to avoid, just tell me again, like "flag ${finalUnresolved[0]} for me", and I'll try to place it. 🙏🏾`;
+  }
+  await sendMessage(phone, confirmMsg, env);
+  logAsk(env, waitCtx, phone, 'diet_pick', 'accepted');
+
+  // Pantry Check invite — gated on an actual diet being set, matching the
+  // bare-digit path's own semantics: this is the reward for completing the
+  // diet ask specifically, not for an allergy-only reply.
+  if (diet && !user.pantry_check_started_at) {
+    await updateUser(phone, { pantry_check_started_at: new Date().toISOString(), pantry_check_count: 0 }, env);
+    await sendMessage(phone, PANTRY_CHECK_INVITE, env);
+  }
+  return true;
+}
+
+async function resolveDietPick({ phone, trimmed, messageType, user, env, ctx: waitCtx, track }) {
+  // A photo isn't an answer to this pending — fall through to the normal
+  // image-scan path. Button/list taps normalize to messageType 'text'
+  // upstream (worker.js), so this only excludes genuine photos.
+  if (messageType !== 'text') return false;
+
   const norm = trimmed.toLowerCase();
-  if (norm === '9' || /^skip/.test(norm)) {
+  if (norm === '8' || /^skip/.test(norm)) {
     await updateUser(phone, { pending_action: null }, env);
     user.pending_action = null;
     await sendMessage(phone, "No worries — I'll keep learning as you scan 🙏🏾", env);
     logAsk(env, waitCtx, phone, 'diet_pick', 'declined');
     return true;
   }
-  const pick = /^[1-8]$/.test(norm) ? DIET_PICK_MAP[norm] : null;
-  if (!pick) return false;
+
+  // Tapped the merged verdict message's single "Set my diet" CTA button
+  // (onboarding redesign item 3, 2026-07-24) — open the real 8-row picker
+  // as its own message. Pending stays diet_pick (not re-logged as a fresh
+  // 'shown' — it's a reveal of the same ask, not a new one), so a numeric
+  // reply to THIS list still resolves via the branch below.
+  if (norm === 'diet_pick_show') {
+    await sendList(phone, DIET_PICKLIST.body, DIET_PICKLIST.buttonLabel, DIET_PICKLIST.rows, env, DIET_PICKLIST.fallbackText);
+    return true;
+  }
+
+  const pick = /^[1-7]$/.test(norm) ? DIET_PICK_MAP[norm] : null;
+  if (!pick) {
+    // Not a recognized digit/skip/button token — try the typed path
+    // ("vegetarian, allergic to peanuts and sesame") before giving up.
+    return resolveDietPickFreeText({ phone, trimmed, user, env, waitCtx });
+  }
 
   const fields = { pending_action: null, base_diet: pick.base_diet };
   if (pick.religious_overlay) {

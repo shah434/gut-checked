@@ -16,8 +16,8 @@ export function profileUpdateClaims(user, intent, text) {
 }
 
 export async function handleProfileUpdate(phone, text, user, intent, env) {
-  const isJain = user.community === 'jain';
-  const isBaps = user.community === 'baps';
+  const isJain = user.religious_overlay === 'jain';
+  const isBaps = user.religious_overlay === 'swaminarayan';
 
   // A stray level word ("very strict", "moderate", "flex") — classify.js
   // still recognizes these as habit/muscle-memory from before either

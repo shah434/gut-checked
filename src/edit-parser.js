@@ -40,7 +40,7 @@ function canUnflag(tag, user) {
 function buildParserPrompt() {
   const tagIds = Object.keys(TAGS).join(', ');
   return `You parse ONE WhatsApp message as a request to edit a dietary profile, for a Jain/vegetarian food-safety bot. Reply ONLY with compact JSON, no other text:
-{"action":"flag"|"unflag"|"unclear","tag":"<one tag id from the list below, or empty>"}
+{"action":"flag"|"unflag"|"unclear","tag":"<one tag id from the list below, or empty>","reason":"<only when action is unclear: no_matching_tag | not_an_edit>","term":"<only when reason is no_matching_tag: the food/ingredient word the user actually used>"}
 
 KNOWN TAG IDS (use ONLY these — never invent one, never use a synonym as the tag value):
 ${tagIds}
@@ -48,7 +48,9 @@ ${tagIds}
 RULES:
 - "unflag": the user wants an ingredient to STOP being flagged going forward — "remove gelatin", "stop flagging MSG", "I eat potatoes now", "but I eat eggs", "unflag onion", "don't flag garlic".
 - "flag": the user wants an ingredient to START being flagged — "flag peanut for me", "also flag soy", "I don't eat mushrooms", "add dairy to my restrictions".
-- "unclear": the message isn't a profile-edit request at all, OR it names something with no matching tag id in the list above. Never guess a close-but-wrong tag — "unclear" with an empty tag is always safer than a wrong tag.
+- "unclear": the message isn't a profile-edit request at all, OR it names something with no matching tag id in the list above. Never guess a close-but-wrong tag — "unclear" with an empty tag is always safer than a wrong tag. ALWAYS set "reason" when action is "unclear":
+    - "no_matching_tag" — the user IS asking to flag/avoid a food, but nothing in the tag list matches it ("allergic to shellfish", "flag mustard for me", "I can't eat celery"). Also set "term" to the food word they used, lowercase, singular. This includes AMBIGUOUS words that could map to more than one tag ("nuts" — could be peanut or tree_nut): set term to that word rather than picking one.
+    - "not_an_edit" — the message isn't a profile-edit request at all (a question, a greeting, a scan comment).
 - Map the food/ingredient NAME the user used to the closest matching tag id's CONCEPT (e.g. "onion powder" → onion tag id if one exists in the list, "eggs" → the egg tag id). If genuinely nothing in the list matches, use "unclear".
 - This is about the dietary/religious/allergy PROFILE only. A question ("is this vegan?", "can I eat gelatin?") is NOT an edit request — that's "unclear".
 
@@ -60,7 +62,14 @@ Reply with JSON only.`;
 //   { action: 'refused', tag }                — a real edit request, but
 //                                                unflagging this tag isn't
 //                                                allowed by chat (canUnflag)
-//   { action: 'unclear', tag: null }          — not a profile-edit request
+//   { action: 'unclear', tag: null,
+//     reason: 'no_matching_tag'|'not_an_edit',
+//     term }                                  — 'no_matching_tag' means the
+//                                                user DID ask to flag a food
+//                                                we have no tag for (term =
+//                                                what they called it); the
+//                                                caller must say so out loud
+//                                                rather than stay silent
 //   null                                      — API/parse failure
 export async function parseProfileEdit(text, env, user) {
   try {
@@ -75,7 +84,17 @@ export async function parseProfileEdit(text, env, user) {
     if (!m) return null;
     const parsed = JSON.parse(m[0]);
     if (!VALID_ACTIONS.has(parsed.action)) return null;
-    if (parsed.action === 'unclear') return { action: 'unclear', tag: null };
+    if (parsed.action === 'unclear') {
+      // `reason` separates "this wasn't an edit request" (fall through to
+      // normal routing, as always) from "this WAS an edit request naming a
+      // food we can't track" — the latter used to be indistinguishable, so
+      // "allergic to shellfish" silently wrote nothing and the user was
+      // never told (profiling audit, 2026-07-24). `term` is only trusted as
+      // display text, never as a lookup key.
+      const reason = parsed.reason === 'no_matching_tag' ? 'no_matching_tag' : 'not_an_edit';
+      const term = typeof parsed.term === 'string' ? parsed.term.trim().slice(0, 40) : '';
+      return { action: 'unclear', tag: null, reason, term: term || null };
+    }
     if (typeof parsed.tag !== 'string' || !TAGS[parsed.tag]) return null; // hallucinated/unknown tag — refuse, never guess
     if (parsed.action === 'unflag' && !canUnflag(parsed.tag, user)) {
       return { action: 'refused', tag: parsed.tag };

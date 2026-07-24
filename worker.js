@@ -11,7 +11,7 @@ import { handleRebuildRestaurant, rebuildRestaurantClaims } from './src/rebuild-
 import { handleCityUpdate, cityUpdateClaims } from './src/rebuild-city-update.js';
 import { handleProfileUpdate, profileUpdateClaims } from './src/rebuild-profile-update.js';
 import { handleRebuildTithi, tithiClaims } from './src/rebuild-tithi.js';
-import { getUser, createUser, updateUser, fetchPendingAction, fetchProfile, normalizeUserProfile } from './src/database.js';
+import { getUser, createUser, updateUser, fetchPendingAction, fetchProfile } from './src/database.js';
 import { routeFallback } from './src/route-fallback.js';
 import { sendMessage, sendButtons, sendList, sendReaction, getImageAsBase64 } from './src/whatsapp.js';
 import { handleRebuildFood } from './src/rebuild-food.js';
@@ -182,14 +182,10 @@ export default {
       const track = (journey) => logEvent(env, ctx, phone, {
         journey,
         message_type: rawMessageType,
-        // Cross-schema during the pivot: staging has religious_overlay /
-        // overlay_strictness (community/strictness dropped), prod still has the
-        // old columns (migration 005 not yet run there). Read new first, fall
-        // back to old, so events populate correctly in BOTH environments.
-        overlay: user?.religious_overlay ?? user?.community ?? null,
+        overlay: user?.religious_overlay ?? null,
         base_diet: user?.base_diet ?? null,
         acquired_via: user?.acquired_via ?? null,
-        strictness_set: user ? !!(user.overlay_strictness ?? user.strictness) : null,
+        strictness_set: user ? !!user.overlay_strictness : null,
         is_new_user: isNewUser,
       });
 
@@ -321,36 +317,21 @@ export default {
       }
 
       // Always overwrite KV profile fields with fresh Supabase values.
-      // KV eventual consistency means profile changes (strictness, city, etc.)
+      // KV eventual consistency means profile changes (city, overlay, etc.)
       // can take up to 60s to propagate across edge PoPs — this guarantees
-      // freshness. Applies both legacy and pivot profile fields (whichever the
-      // env's schema has); each is only set when actually present so a missing
-      // column never clobbers a live in-memory value with undefined.
+      // freshness. Each field is only set when actually present in the fresh
+      // row, so a genuinely missing column never clobbers a live in-memory
+      // value with undefined.
       if (freshProfile && freshProfile.exists && user) {
         const PROFILE_FIELDS = [
-          'strictness', 'community', 'city', 'language',
+          'city', 'language',
           'religious_overlay', 'overlay_strictness', 'base_diet',
           'confirmed_profiles', 'restricted_ingredients', 'ingredient_overrides',
         ];
         for (const f of PROFILE_FIELDS) {
           if (freshProfile[f] !== undefined) user[f] = freshProfile[f];
         }
-        // When the legacy columns are GONE from the schema (staging dropped
-        // community/strictness in migration 007) but the pivot columns exist,
-        // a select=* refresh can't overwrite a STALE cached community/strictness
-        // (there's no column to return) — so it would poison effectiveRestrictions
-        // via its legacy fallback. Detect the drop by key ABSENCE in the fresh
-        // row and clear the stale copies; normalizeUserProfile re-derives them
-        // from the pivot columns. On prod (columns present) this never fires.
-        if (!('community' in freshProfile) && ('religious_overlay' in freshProfile)) {
-          delete user.community;
-          delete user.strictness;
-        }
       }
-
-      // Back-fill legacy community/strictness from the pivot columns when the
-      // old ones were dropped (staging), so every legacy read site keeps working.
-      normalizeUserProfile(user);
 
       console.log(`[perf] phase1_parallel=${Date.now() - t0}ms type=${messageType}`);
 
@@ -392,9 +373,17 @@ export default {
           timezone: defaultTimezoneFromPhone(phone),
           ...(acquiredVia ? { acquired_via: acquiredVia } : {}),
         }, env);
-        if (user) normalizeUserProfile(user);
-        const menu = getCapabilitiesMenu();
-        await sendList(phone, menu.body, menu.buttonLabel, menu.rows, env, getWelcomeMessage());
+
+        // A fresh number's first message being a photo already IS the "magic
+        // moment" (see onboarding.js) — sending the full capabilities list
+        // ahead of the scan they just took is redundant and reads as clunky
+        // (title text this is fixing, 2026-07-23). Skip the menu here; a
+        // short identity line gets folded into the verdict itself
+        // (handleRebuildFood, via context.isNewUser) instead.
+        if (messageType !== 'image') {
+          const menu = getCapabilitiesMenu();
+          await sendList(phone, menu.body, menu.buttonLabel, menu.rows, env, getWelcomeMessage());
+        }
 
         const isJustGreeting = messageType === 'text' && (
           isBareGreeting(text) || isHelpRequest(text)
@@ -739,7 +728,7 @@ export default {
 
       // -- Food / image catch-all --------------------------------------------
       await handleRebuildFood(phone, text, user, rbIntent, env, {
-        messageType, imagePromise, calendarEvents, t0, ctx,
+        messageType, imagePromise, calendarEvents, t0, ctx, isNewUser,
       });
       return new Response('OK', { status: 200 });
 

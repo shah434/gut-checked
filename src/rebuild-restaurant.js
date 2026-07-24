@@ -10,6 +10,7 @@ import { sendMessage } from './whatsapp.js';
 import { updateUser } from './database.js';
 import { serializePending } from './pending.js';
 import { LOCATION_SHARE_FOR_RESULTS } from './prompts.js';
+import { overlayCategoryFor } from './profiles.js';
 
 export function rebuildRestaurantClaims(user, intent, text) {
   return cityJourneyClaims(user, intent, 'restaurant', text);
@@ -23,8 +24,7 @@ export function rebuildRestaurantClaims(user, intent, text) {
 // everyone else gets 'vegan friendly' or 'vegetarian friendly', matching
 // the product's own default lens (BUSINESS_PLAN — vegetarian is the base).
 export function restaurantDietTag(user) {
-  const overlay = user.religious_overlay
-    ?? (user.community === 'baps' ? 'swaminarayan' : user.community === 'jain' ? 'jain' : null);
+  const overlay = user.religious_overlay;
   if (overlay === 'swaminarayan') return 'BAPS Swaminarayan friendly';
   if (overlay === 'jain') return 'Jain friendly';
   if (user.base_diet === 'vegan') return 'vegan friendly';
@@ -65,11 +65,16 @@ async function answerRestaurant(phone, user, place, intent, env) {
   const locationOffer = locationCameFromText ? LOCATION_SHARE_FOR_RESULTS : '';
 
   if (isTemple) {
-    const results = await searchTemples(user.community, loc, env, coords);
+    // searchTemples/label both key off the SAME resolved overlay category as
+    // restaurantDietTag above (via overlayCategoryFor, profiles.js's single
+    // source of truth) — not the dropped `community` column, which migration
+    // 007 removed from the DB entirely (Phase 2 cleanup).
+    const isBaps = overlayCategoryFor(user) === 'baps';
+    const results = await searchTemples(isBaps ? 'baps' : null, loc, env, coords);
     if (!results.length) {
       await sendMessage(phone, `I couldn't find any temples in ${loc} right now. Try searching "Jain center ${loc}" on Google Maps, or check jainworld.com 🙏🏾${locationOffer}`, env);
     } else {
-      const label = user.community === 'baps' ? 'BAPS mandirs' : 'Jain temples';
+      const label = isBaps ? 'BAPS mandirs' : 'Jain temples';
       await sendMessage(phone, `Here are some ${label} near ${loc}:\n\n${formatPlaces(results)}\n\nCall ahead to confirm timings 🙏🏾${locationOffer}`, env);
     }
   } else {

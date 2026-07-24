@@ -14,8 +14,9 @@ describe('PRIORITY ordering', () => {
     expect(Math.max(...allergyIdx)).toBeLessThan(Math.min(...otherIdx));
   });
 
-  it('religious categories (jain/nong/halal) outrank lifestyle categories', () => {
-    const religiousIdx = ['jain', 'nong', 'halal'].map((c) => PRIORITY.indexOf(c));
+  it('religious categories (jain/baps/halal) outrank lifestyle categories', () => {
+    const religiousIdx = ['jain', 'baps', 'halal'].map((c) => PRIORITY.indexOf(c));
+    expect(religiousIdx.every((i) => i >= 0)).toBe(true); // every category is actually present
     const lifestyleIdx = ['vegetarian', 'eggless', 'vegan', 'dairy_free', 'gluten_free']
       .map((c) => PRIORITY.indexOf(c));
     expect(Math.max(...religiousIdx)).toBeLessThan(Math.min(...lifestyleIdx));

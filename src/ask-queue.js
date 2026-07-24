@@ -23,9 +23,15 @@
 
 // Priority when more than one ask is eligible in the same turn — allergy-tier
 // confirms outrank religious, which outrank lifestyle.
+//
+// 'baps' replaces 'nong' here (2026-07-23, NONG retirement — see
+// watchlist.js): previously 'nong' had minConfirmed:1 so a single onion/
+// garlic hit could still trigger AN ask even before Jain's own minConfirmed:2
+// threshold; 'baps' now fills that same immediate-responsiveness role
+// (also minConfirmed:1) instead of a bare onion/garlic hit going un-asked.
 export const PRIORITY = [
-  'peanut', 'tree_nut', 'sesame', 'soy',
-  'jain', 'nong', 'halal',
+  'peanut', 'tree_nut', 'sesame', 'soy', 'shellfish',
+  'jain', 'baps', 'halal',
   'vegetarian', 'eggless', 'vegan', 'dairy_free', 'gluten_free',
 ];
 

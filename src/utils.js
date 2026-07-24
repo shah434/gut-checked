@@ -198,8 +198,8 @@ export function buildSystemPrompt(user, calendarData, sunData, searchSnippets = 
   // their own strictness-framed rule block; Claude's job for both is now
   // the same as for any other confirmed profile: tag ingredients, the
   // verdict itself is code-computed from CATEGORIES.jain/CATEGORIES.baps.
-  const isJain = user.community === 'jain';
-  const isBaps = user.community === 'baps';
+  const isJain = user.religious_overlay === 'jain';
+  const isBaps = user.religious_overlay === 'swaminarayan';
 
   // STATIC content — cached by Anthropic. Identical for every user now, so
   // this is effectively one shared cache bucket, not per-community.
@@ -226,7 +226,6 @@ Community: ${isJain ? 'jain' : isBaps ? 'baps' : 'general'}
 Dietary profile: ${dietProfile.profileLabel || 'not set — first scan, give a plain disclosure'}
 Strictness: not applicable
 Language: ${user.language || 'en'}
-Observance: ${user.observance || 'none'}
 City: ${user.city || 'not set'}
 Today's date: ${today}`;
 

@@ -19,7 +19,7 @@ import { parseProfileEdit } from './edit-parser.js';
 import { updateUser } from './database.js';
 import { explainIngredients, evaluateVerdict } from './verdict-eval.js';
 import { renderWhyExplanation, renderVerdict } from './verdict.js';
-import { effectiveRestrictions } from './profiles.js';
+import { effectiveRestrictions, overlayCategoryFor } from './profiles.js';
 import { TAGS, TIERS } from './watchlist.js';
 import {
   armDeleteConfirmation, armResetConfirmation, armRemoveConfirmation, applyUnflag,
@@ -150,7 +150,7 @@ export async function handleCommand(phone, text, messageType, user, env, track) 
   if (messageType === 'text' && text.trim().toLowerCase() === 'details') {
     const detailsPending = readPending(user.pending_action);
     if (detailsPending?.need === 'strictness' || !detailsPending) {
-      const details = getStrictnessDetails(user.community);
+      const details = getStrictnessDetails(overlayCategoryFor(user));
       // null for anyone without a strictness concept at all (general/vegan/
       // etc — never had one; nong/halal — never had one either) — fall
       // through to normal routing instead of a confusing non-answer.
@@ -242,13 +242,35 @@ export async function handleCommand(phone, text, messageType, user, env, track) 
   // this gate too — the parser itself is what tells edit intent from a
   // genuine question, and returns "unclear" for the latter, so it falls
   // through safely either way.
-  const RE_EDIT_SIGNAL = /\b(?:remove|unflag|stop flagging|don'?t flag|no longer flag)\b|\bflag\b[^.?!]*\bfor me\b|\balso flag\b|\badd\b[^.?!]*\b(?:restrictions?|profile|diet)\b|\bi (?:eat|can eat|do eat)\b|\bi don'?t eat\b|\b(?:is|are) (?:fine|ok|okay) (?:for|with) me\b|\bi(?:'m| am) (?:ok|okay|fine) with\b/i;
+  // The allergy alternatives ("allergic to X", "I have a X allergy") were
+  // MISSING until the profiling audit (2026-07-24): the single most likely
+  // way a user states a restriction never matched this pre-filter at all,
+  // so it never reached the parser, fell through to the food journey, and
+  // Claude answered conversationally while NOTHING was written to the
+  // profile. Silent no-op on a safety-critical input — the exact failure
+  // this gate exists to prevent.
+  const RE_EDIT_SIGNAL = /\b(?:remove|unflag|stop flagging|don'?t flag|no longer flag)\b|\bflag\b[^.?!]*\bfor me\b|\balso flag\b|\badd\b[^.?!]*\b(?:restrictions?|profile|diet)\b|\bi (?:eat|can eat|do eat)\b|\bi don'?t eat\b|\b(?:is|are) (?:fine|ok|okay) (?:for|with) me\b|\bi(?:'m| am) (?:ok|okay|fine) with\b|\ballergic\b|\ballerg(?:y|ies)\b|\bi can'?t (?:eat|have)\b|\bintolerant\b|\bintolerance\b/i;
   if (messageType === 'text' && RE_EDIT_SIGNAL.test(text)) {
     const parsed = await parseProfileEdit(text, env, user);
     if (parsed?.action === 'refused') {
       const label = parsed.tag.replace(/_/g, ' ');
       track('profile_edit_refused');
       await sendMessage(phone, `I'll keep flagging ${label} — that's a core rule for your profile, not something I can turn off by chat 🙏🏾`, env);
+      return true;
+    }
+    // An edit request naming a food we have no tag for (shellfish, mustard,
+    // celery — or an ambiguous "nuts") must SAY SO. Staying silent here
+    // meant the user believed they'd told us about an allergy we had in
+    // fact discarded (profiling audit, 2026-07-24). 'not_an_edit' still
+    // falls through to normal routing exactly as before.
+    if (parsed?.action === 'unclear' && parsed.reason === 'no_matching_tag') {
+      const what = parsed.term ? `"${parsed.term}"` : 'that one';
+      track('profile_edit_untrackable');
+      await sendMessage(
+        phone,
+        `I can't track ${what} yet — so I don't want to promise I'll catch it 🙏🏾\n\nRight now I can flag peanuts, tree nuts, sesame, soy, shellfish, gluten, dairy and egg. Tell me any of those and I'll watch for them on every scan.`,
+        env
+      );
       return true;
     }
     if (parsed && parsed.action !== 'unclear') {
@@ -285,6 +307,20 @@ export async function handleCommand(phone, text, messageType, user, env, track) 
       const existingOverrides = Array.isArray(user.ingredient_overrides) ? user.ingredient_overrides : [];
       const updatedOverrides = existingOverrides.filter((o) => o?.tag !== tag);
       const existingRestricted = Array.isArray(user.restricted_ingredients) ? user.restricted_ingredients : [];
+
+      // Already flagging it? Say so instead of writing a duplicate and
+      // reporting it as new. Only when there's no 'allow' override to clear
+      // — re-flagging something the user previously allowed IS a real edit,
+      // so that case must fall through to the write below.
+      const hadAllowOverride = existingOverrides.some((o) => o?.tag === tag && o.action === 'allow');
+      const alreadyRestricted = existingRestricted.some((r) => r?.tag === tag);
+      const coveredByProfile = effectiveRestrictions(user).restrictions
+        .some((r) => r.violatingTags.includes(tag));
+      if (!hadAllowOverride && (alreadyRestricted || coveredByProfile)) {
+        track('profile_edit_noop');
+        await sendMessage(phone, `Already flagging ${label} for you — nothing to change 🙏🏾`, env);
+        return true;
+      }
       const updatedRestricted = [...existingRestricted.filter((r) => r?.tag !== tag), {
         tag, source: 'conversational_edit', confirmed_at: now,
       }];

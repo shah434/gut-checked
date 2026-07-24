@@ -65,9 +65,15 @@ export function getProfileViewText(user) {
   const profile = effectiveRestrictions(user);
 
   if (!profile.hasProfile) {
+    // Was "tell me what you follow — 'I'm vegan', 'I'm Jain'" — a promise
+    // nothing in the app keeps. base_diet/religious_overlay are only ever
+    // written by the picker taps and the "change my diet" repick flow
+    // (rebuild-profile-update.js) — no free-text parser sets them (found
+    // while wiring the receipt-line affordance, 2026-07-24). Points at
+    // "change my diet" instead, which genuinely opens the picker.
     return `You haven't set a diet yet 📋
 
-Just scan a label or tell me what you follow — "I'm vegan", "I'm Jain" — and I'll remember it for every check after that.`;
+Just scan a label, or say "change my diet" to pick one — and I'll remember it for every check after that.`;
   }
 
   const baseDietLabel = BASE_DIET_LABELS[user?.base_diet] || null;

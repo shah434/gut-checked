@@ -6,7 +6,7 @@ describe('getWelcomeMessage — single magic-moment CTA', () => {
   const msg = getWelcomeMessage();
 
   it('leads with the label-photo call to action', () => {
-    expect(msg).toMatch(/photo of any packaged food label/i);
+    expect(msg).toMatch(/photo of any food label/i);
     // CTA must appear before the "you can also" list
     expect(msg.indexOf('photo')).toBeLessThan(msg.indexOf('You can also'));
   });

@@ -38,7 +38,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe('handleProfileUpdate — ask_level (bare "change my diet"/"change my strictness")', () => {
   it('a non-Jain/BAPS user gets the diet re-pick list, not a fallthrough (the bug this fixes)', async () => {
     const calls = mockFetch();
-    const user = { community: null, pending_action: null };
+    const user = { religious_overlay: null, pending_action: null };
     const intent = { journey: 'profile_update', params: { ask_level: true } };
     const handled = await handleProfileUpdate('15551234567', 'change my diet', user, intent, { ...env, KV: makeKV() });
     expect(handled).toBe(true);
@@ -53,7 +53,7 @@ describe('handleProfileUpdate — ask_level (bare "change my diet"/"change my st
 
   it('a Jain user still gets the overlay customize picker, unaffected by the fix', async () => {
     mockFetch();
-    const user = { community: 'jain', pending_action: null };
+    const user = { religious_overlay: 'jain', pending_action: null };
     const intent = { journey: 'profile_update', params: { ask_level: true } };
     const handled = await handleProfileUpdate('15551234567', 'change my strictness', user, intent, { ...env, KV: makeKV() });
     expect(handled).toBe(true);

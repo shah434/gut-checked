@@ -35,18 +35,18 @@ const BASE_DIET_CATEGORIES = {
 
 // religious_overlay → the binary watchlist category it maps to. jain and
 // swaminarayan (BAPS) both resolve through the same watchlist evaluator as
-// everyone else — CATEGORIES.jain/CATEGORIES.baps both extend 'nong' and
-// their own variancePoints/discriminators carry the per-ingredient nuance
-// that used to live in a strictness-level system (Jain: PR #57-#60; BAPS:
-// the strictness-removal migration this comment was updated for). satvik
-// has no dedicated category yet, so it maps to the common denominator,
-// no-onion-garlic.
+// everyone else — CATEGORIES.jain/CATEGORIES.baps each carry their own
+// variancePoints/discriminators/triggers directly now (no shared 'nong'
+// parent — retired 2026-07-23, see watchlist.js). 'nong' and 'satvik' are
+// LEGACY overlay values only — no picker or ask can produce them anymore,
+// but existing users already stored with either value must keep resolving
+// (no DB migration for this), so both remap to 'baps' here.
 const OVERLAY_CATEGORY = {
   jain: 'jain',
-  nong: 'nong',
   halal: 'halal',
   swaminarayan: 'baps',
-  satvik: 'nong',
+  nong: 'baps',
+  satvik: 'baps',
 };
 
 // The watchlist category id a user's overlay resolves to (or null for no
@@ -57,8 +57,7 @@ const OVERLAY_CATEGORY = {
 // carries variance points (BAPS). Mirrors the exact overlay-resolution
 // logic effectiveRestrictions() already uses internally.
 export function overlayCategoryFor(user) {
-  const overlay = user?.religious_overlay
-    ?? (user?.community === 'jain' ? 'jain' : user?.community === 'baps' ? 'swaminarayan' : null);
+  const overlay = user?.religious_overlay;
   return overlay ? (OVERLAY_CATEGORY[overlay] || null) : null;
 }
 
@@ -67,20 +66,25 @@ export function overlayCategoryFor(user) {
 //   { hasProfile, profileLabel, restrictions:[{category,label,violatingTags}],
 //     overrides:{[tag]:'allow'|'block'}, strictness }
 //
-// Cross-schema: reads the new profile columns, falling back to the old
-// community/strictness (prod hasn't run migration 005), so it's correct in
-// both environments — same approach as the logEvent cross-schema fix.
+// Reads the pivot profile columns directly — migration 007 dropped the
+// legacy community/strictness columns from BOTH staging and prod (verified
+// 2026-07-24), so there's no cross-schema fallback to carry here anymore.
 export function effectiveRestrictions(user) {
-  const empty = { hasProfile: false, profileLabel: null, restrictions: [], overrides: {}, strictness: null };
+  const empty = { hasProfile: false, profileLabel: null, restrictions: [], overrides: {}, strictness: null, customizedCount: 0 };
   if (!user) return empty;
 
-  const overlay = user.religious_overlay
-    ?? (user.community === 'jain' ? 'jain' : user.community === 'baps' ? 'swaminarayan' : null);
-  const strictness = user.overlay_strictness ?? user.strictness ?? null;
+  const overlay = user.religious_overlay;
+  const strictness = user.overlay_strictness ?? null;
   const baseDiet = user.base_diet ?? 'vegetarian';
   const confirmed = Array.isArray(user.confirmed_profiles) ? user.confirmed_profiles : [];
   const restrictedIngredients = Array.isArray(user.restricted_ingredients) ? user.restricted_ingredients : [];
   const overrideList = Array.isArray(user.ingredient_overrides) ? user.ingredient_overrides : [];
+  // Count of the user's OWN personal customizations — ingredients they added
+  // beyond their base diet/overlay template (restricted_ingredients) plus
+  // any allow/block override — as distinct from restrictions inherited from
+  // the diet/overlay template itself. Drives the "N ingredients customized
+  // to you" receipt line (verdict.js) — only meaningful once hasProfile.
+  const customizedCount = restrictedIngredients.length + overrideList.length;
 
   // No active confirmation of ANY kind → disclosure mode. base_diet defaults
   // to 'vegetarian' in the DB for everyone, so it is NOT a confirmation signal
@@ -95,10 +99,11 @@ export function effectiveRestrictions(user) {
     const cat = CATEGORIES[catId];
     if (!cat || restrictions.some((r) => r.category === catId)) return;
     // allTriggersForCategory (not the direct triggersForCategory) so a
-    // single-category confirm — e.g. a future 'jain' entry in
-    // confirmed_profiles — correctly inherits everything its ancestor
-    // (nong) restricts too, without needing its own ancestor-array
-    // expansion the way BASE_DIET_CATEGORIES gets above.
+    // single-category confirm correctly inherits everything any ANCESTOR
+    // category restricts too (e.g. a future 'vegan' entry in
+    // confirmed_profiles inheriting vegetarian+eggless's triggers),
+    // without needing its own ancestor-array expansion the way
+    // BASE_DIET_CATEGORIES gets above.
     restrictions.push({ category: catId, label: cat.label, violatingTags: allTriggersForCategory(catId) });
   };
   const addTag = (tag) => {
@@ -120,5 +125,36 @@ export function effectiveRestrictions(user) {
   const labelParts = [...new Set(restrictions.map((r) => r.label))];
   const profileLabel = labelParts.length ? labelParts.join(', ') : null;
 
-  return { hasProfile: true, profileLabel, restrictions, overrides, strictness };
+  return { hasProfile: true, profileLabel, restrictions, overrides, strictness, customizedCount };
+}
+
+// The categories that can ONLY ever mean "the user confirmed a real
+// allergy" — never a side-effect of picking a base diet or overlay. Egg
+// (2026-07-24) reclassified eggless/dairy_free's underlying TAGS to
+// TIERS.ALLERGY, which means a vegan's ordinary restriction chain now
+// carries allergy-tier tags too (egg, milk_solids, ...) even though they
+// never confirmed an actual egg/dairy allergy — so this deliberately does
+// NOT check "any allergy-tier tag in profile.restrictions" (that would
+// wrongly count every vegan as already covered). It checks the categories
+// themselves: peanut/tree_nut/sesame/soy/shellfish/gluten_free are never
+// silently pulled in by BASE_DIET_CATEGORIES or any overlay — they only
+// ever land in confirmed_profiles/restricted_ingredients via an explicit
+// allergy ask or edit, so their presence is an unambiguous signal.
+const ALLERGY_ONLY_CATEGORIES = ['peanut', 'tree_nut', 'sesame', 'soy', 'shellfish', 'gluten_free'];
+
+// Has this user EVER explicitly confirmed a real allergy (as opposed to a
+// lifestyle/religious diet whose restrictions happen to overlap allergy-tier
+// ingredients)? Drives the one-time "got allergies?" receipt hint
+// (rebuild-food.js) — must stay false for a vegan/vegetarian with zero
+// confirmed allergies, or they'd never see the invite.
+export function hasConfirmedAllergy(user) {
+  const confirmed = Array.isArray(user?.confirmed_profiles) ? user.confirmed_profiles : [];
+  if (confirmed.some((c) => ALLERGY_ONLY_CATEGORIES.includes(c))) return true;
+
+  const restricted = Array.isArray(user?.restricted_ingredients) ? user.restricted_ingredients : [];
+  return restricted.some((r) => {
+    const tag = typeof r === 'string' ? r : r?.tag;
+    const t = TAGS[tag];
+    return !!t && t.category.some((c) => ALLERGY_ONLY_CATEGORIES.includes(c));
+  });
 }

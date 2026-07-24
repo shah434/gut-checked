@@ -40,6 +40,27 @@ describe('evaluateVerdict — disclosure mode (no diet)', () => {
     expect(out.cautions).toEqual([{ name: 'may contain tree nuts', detail: 'shared facility' }]);
     expect(out.hasAllergyTag).toBe(true);
   });
+
+  // notableGroup (tag.notableGroup, not tag.category) restores a shared
+  // "Onion/Garlic/Potato" disclosure bullet for a no-diet-set user, without
+  // making onion/garlic/potato a real selectable CATEGORIES entry the way
+  // 'nong' used to be (2026-07-23, NONG retirement).
+  it('onion surfaces under the shared Onion/Garlic/Potato disclosure bullet', () => {
+    const out = evaluateVerdict([ing('onion powder', 'onion')], null);
+    expect(out.notable).toContainEqual({ category: 'onion_garlic_potato', text: 'Onion/Garlic/Potato: contains onion powder' });
+  });
+
+  it('potato surfaces under the same shared bullet as onion/garlic', () => {
+    const out = evaluateVerdict([ing('aloo', 'potato')], null);
+    expect(out.notable).toContainEqual({ category: 'onion_garlic_potato', text: 'Onion/Garlic/Potato: contains aloo' });
+  });
+
+  it('onion and potato in the same scan only produce ONE bullet (deduped by group, first hit wins)', () => {
+    const out = evaluateVerdict([ing('onion powder', 'onion'), ing('aloo', 'potato')], null);
+    const hits = out.notable.filter((n) => n.category === 'onion_garlic_potato');
+    expect(hits).toHaveLength(1);
+    expect(hits[0].text).toBe('Onion/Garlic/Potato: contains onion powder');
+  });
 });
 
 describe('evaluateVerdict — verdict mode', () => {
@@ -174,8 +195,8 @@ describe('evaluate → renderVerdict pipeline', () => {
       profile('Vegan', [restriction('vegan', 'Vegan', ['gelatin'])])
     );
     const msg = renderVerdict({ ...evald, productName: 'Gummy Bears', hint: 'Reply "why" for details' });
-    expect(msg.split('\n')[0]).toBe('❌ Better skip this — contains gelatin (animal-derived), which isn\'t Vegan');
-    expect(msg).toContain('Gummy Bears · checked against: Vegan');
+    expect(msg.split('\n')[0]).toBe('Gummy Bears is ❌ Better skip this — contains gelatin (animal-derived), which isn\'t Vegan');
+    expect(msg).toContain('checked against: Vegan');
   });
 
   it('fresh user + gelatin+wheat renders the disclosure message (F2 acceptance)', () => {
@@ -184,9 +205,9 @@ describe('evaluate → renderVerdict pipeline', () => {
       null
     );
     const msg = renderVerdict({ ...evald, productName: 'Mystery Snack' });
-    expect(msg.split('\n')[0]).toBe('❌ Not vegetarian — contains gelatin (animal-derived)');
+    expect(msg.split('\n')[0]).toBe('Mystery Snack is ❌ Not vegetarian — contains gelatin (animal-derived)');
     expect(msg).toContain('• Gluten: contains maida');
-    expect(msg).toContain('checked against: no diet set — showing everything notable');
+    expect(msg).toContain('checked against: no diet set — say "change my diet" anytime');
   });
 });
 

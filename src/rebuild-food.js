@@ -12,7 +12,7 @@ import { serializePending } from './pending.js';
 import { DIET_PICKLIST, getCapabilitiesMenu, getWelcomeMessage } from './onboarding.js';
 import { incrementFlagHits, findTriggeredCategory, buildCategoryAsk } from './category-ask.js';
 import { findVariancePointToAsk, buildVarianceAsk } from './variance-ask.js';
-import { effectiveRestrictions } from './profiles.js';
+import { effectiveRestrictions, hasConfirmedAllergy } from './profiles.js';
 import { INGREDIENTS_JSON_INSTRUCTION, PREPARED_FOOD_INSTRUCTION } from './prompts.js';
 import { parseIngredientsJson, parseProductNameLine, retagAgainstWatchlist } from './ingredient-tagging.js';
 import { findTagByExactAlias } from './watchlist.js';
@@ -47,8 +47,85 @@ const RE_HEALTH_QUESTION = /\b(?:is (?:this|it) (?:healthy|nutritious|unhealthy|
 const HEALTH_DEFLECTION_LINE = 'I check ingredients, not nutrition.';
 
 // context = { messageType, imagePromise, calendarEvents, t0, ctx }
+// -- Post-first-scan diet ask (P1-39, F4) ---------------------------------
+// The primary profiling path: right after a user's FIRST disclosure-mode
+// verdict (never before value, per §4.5), spend the one ask on the diet
+// picklist. Fires once per user, ever — diet_ask_sent_at is the persistent
+// one-time marker (independent of whether they answer or skip). A SEPARATE
+// message, appended after the verdict, never instead of it (P1-28). Only for
+// disclosure-mode users — a confirmed profile (incl. legacy Jain) never sees
+// this. Returns true when it actually sent (the caller's
+// "never two asks in one turn" flag).
+//
+// Extracted from the packaged-label path so the PREPARED-FOOD branch can
+// call it too: that branch returns before the label path's ask ever ran, so
+// a user whose first-ever scan was a plate of food got a verdict and no
+// profiling prompt at all, and (because the ask is gated on the first
+// disclosure verdict) might not see one until they happened to scan a
+// packaged label — an onboarding blackhole found in the profiling audit,
+// 2026-07-24.
+async function maybeSendFirstScanDietAsk({ phone, user, intent, env, ctx, isDisclosure }) {
+  if (!isDisclosure || user.diet_ask_sent_at) return false;
+  const rec = serializePending({ need: 'diet_pick', intent });
+  if (!rec) return false;
+  await updateUser(phone, { pending_action: rec, diet_ask_sent_at: new Date().toISOString() }, env);
+  await sendList(phone, DIET_PICKLIST.body, DIET_PICKLIST.buttonLabel, DIET_PICKLIST.rows, env, DIET_PICKLIST.fallbackText);
+  logAsk(env, ctx, phone, 'diet_pick', 'shown');
+  return true;
+}
+
+// WhatsApp's hard cap on an interactive message's body — button and list
+// types share the same limit. sendButtons already degrades a failed send to
+// plain text on ANY failure reason, but that's a blind fallback; checking
+// here catches the ONE known, deterministic reason (a long verdict) before
+// spending the round-trip, and keeps "why did this look different" mapped
+// to "the message was long," not "something failed."
+const MERGED_BODY_LIMIT = 1024;
+
+// -- Merged verdict + diet-ask (onboarding redesign item 3, 2026-07-24) ---
+// Rides the diet ask on the verdict's own message instead of a separate
+// follow-up send — one notification, not two, for a user's first-ever
+// disclosure verdict. A single "Set my diet" BUTTON, not the full 8-row
+// list, keeps the merged body short; tapping it reveals the real
+// DIET_PICKLIST as its own message (resolveDietPick's 'diet_pick_show'
+// branch). Typing works too — "Or just type it" points straight at
+// diet-allergy-parser.js's typed path.
+//
+// Falls back to the OLD two-message shape (verdict alone, then
+// maybeSendFirstScanDietAsk's separate list) whenever the merged body would
+// exceed MERGED_BODY_LIMIT — a disclosure verdict with several notable
+// bullets, a promoted allergy line, and a long product name can genuinely
+// get there. Returns whatever maybeSendFirstScanDietAsk or the merged send
+// returns — true only when an ask actually fired (the caller's own "never
+// two asks in one turn" flag).
+async function sendVerdictWithOptionalDietAsk({ phone, verdictMsg, user, intent, env, ctx, isDisclosure }) {
+  if (!isDisclosure || user.diet_ask_sent_at) {
+    await sendMessage(phone, verdictMsg, env);
+    return false;
+  }
+
+  const cta = '\n\nTell me your diet and I\'ll check every scan against it.\nOr just type it — like "vegetarian, allergic to peanuts and sesame"';
+  const merged = verdictMsg + cta;
+  if (merged.length > MERGED_BODY_LIMIT) {
+    await sendMessage(phone, verdictMsg, env);
+    return maybeSendFirstScanDietAsk({ phone, user, intent, env, ctx, isDisclosure });
+  }
+
+  const rec = serializePending({ need: 'diet_pick', intent });
+  if (!rec) {
+    // Same defensive shape as maybeSendFirstScanDietAsk — an unserializable
+    // pending must never block the verdict itself.
+    await sendMessage(phone, verdictMsg, env);
+    return false;
+  }
+  await updateUser(phone, { pending_action: rec, diet_ask_sent_at: new Date().toISOString() }, env);
+  await sendButtons(phone, merged, [{ id: 'diet_pick_show', title: 'Set my diet' }], env);
+  logAsk(env, ctx, phone, 'diet_pick', 'shown');
+  return true;
+}
+
 export async function handleRebuildFood(phone, text, user, intent, env, context) {
-  const { messageType, imagePromise, calendarEvents, t0, ctx } = context;
+  const { messageType, imagePromise, calendarEvents, t0, ctx, isNewUser } = context;
 
   // -- Calendar data ---------------------------------------------------------
   // Only Jain users need it, and only when the query touches fasting/tithi/today.
@@ -56,7 +133,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // tokens in the dynamic prompt block (the only block that isn't prompt-cached).
   // Always include calendar for Jain users — even plain food questions need
   // today's tithi status so Claude doesn't hallucinate yesterday's fast from history.
-  const needsCalendar = user.community === 'jain';
+  const needsCalendar = user.religious_overlay === 'jain';
   const calendarData = needsCalendar
     ? formatEventsForClaude(calendarEvents, user.timezone, 3)
     : '';
@@ -226,7 +303,6 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         const msg = renderPreparedFoodVerdict({
           dishName, typicalConcerns, productName: null, profileLabel: profile.profileLabel,
         });
-        await sendMessage(phone, msg, env);
 
         logScanHistory(env, ctx, phone, {
           input_kind: 'prepared_food',
@@ -238,6 +314,19 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
 
         const historyQuestion = `[sent a photo of ${dishName}]`;
         ctx.waitUntil(updateUser(phone, buildHistoryUpdate(user, historyQuestion, msg), env));
+
+        // A prepared-food photo is still a first scan — it must be able to
+        // start onboarding, or a user whose first photo is a plate of food
+        // never gets asked their diet at all. `profile.hasProfile` is the
+        // disclosure test here (this branch never computes an evald). Merges
+        // the diet ask onto this same send (item 3), same as the packaged-
+        // label path — must run BEFORE any other send in this branch, but
+        // nothing else here sends anything, so this can just replace the
+        // plain sendMessage directly.
+        await sendVerdictWithOptionalDietAsk({
+          phone, verdictMsg: msg, user, intent, env, ctx, isDisclosure: !profile.hasProfile,
+        });
+
         console.log(`[perf] sent=${Date.now() - t0}ms TOTAL branch=C`);
         return true;
       }
@@ -469,12 +558,43 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     const pantryActive = !!user.pantry_check_started_at && priorPantryCount < 3 && !cacheHit;
     const pantryHint = pantryActive ? nextPantryHint(priorPantryCount + 1) : null;
 
+    // -- One-time "got allergies?" hint (profiling audit, 2026-07-24) ------
+    // The lazy category-ask only catches an allergy the moment it actually
+    // shows up in a scan — anyone who never happens to scan that exact
+    // allergen never gets asked at all, including every EXISTING user (they
+    // predate this entirely; diet_ask_sent_at being set doesn't mean they
+    // were ever offered an allergy path). This is a passive nudge, not a
+    // proactive send: it only rides a reply the user's own message already
+    // triggered, so it can't be a bulk/outside-session broadcast. Shown at
+    // most once, ever, only to a confirmed-diet user with zero confirmed
+    // allergies (hasConfirmedAllergy excludes vegans/vegetarians whose
+    // restriction chain now incidentally carries allergy-tier egg/dairy
+    // tags — see its own comment in profiles.js). Disclosure-mode (no diet
+    // yet) users are out of scope here; they're still served by
+    // sendVerdictWithOptionalDietAsk above.
+    const allergyHintActive = profile.hasProfile && !user.allergy_hint_shown_at && !hasConfirmedAllergy(user);
+    const allergyHint = allergyHintActive
+      ? 'Got allergies? Just tell me — like "peanut and sesame" — and I\'ll watch for them'
+      : null;
+    if (allergyHintActive) {
+      ctx.waitUntil(updateUser(phone, { allergy_hint_shown_at: new Date().toISOString() }, env));
+    }
+
     // -- Rotating footer hint (P1-53, F5) ----------------------------------
     // Pantry-check progress wins when active (already the more specific,
-    // time-boxed message); otherwise rotate through the general hint pool
-    // instead of always showing the same "why" reminder.
-    const verdictMsg = renderVerdict({
-      ...evald, productName, hint: pantryHint || nextFooterHint(user.message_count),
+    // time-boxed message); the one-time allergy hint is next; otherwise
+    // rotate through the general hint pool instead of always showing the
+    // same "why" reminder.
+    // A fresh number whose very first message is a photo skips the full
+    // capabilities menu (worker.js) — their scan IS the intro. A one-line
+    // identity prefix on this first verdict replaces it, so "who is Samta"
+    // still gets answered without a second, separate message ahead of the
+    // result they're actually waiting for.
+    const imageIntro = (isNewUser && messageType === 'image')
+      ? `Hi, I'm Samta 😄 I help check your ingredients so you can eat healthy.\n\n`
+      : '';
+    const verdictMsg = imageIntro + renderVerdict({
+      ...evald, productName, hint: pantryHint || allergyHint || nextFooterHint(user.message_count),
     });
 
     // Two KV writes deferred off the hot path (P1 perf): the re-scan log and
@@ -511,7 +631,16 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       } catch {}
     })());
 
-    await sendMessage(phone, verdictMsg, env);
+    // Merges the diet ask onto this same send for a user's first-ever
+    // disclosure verdict (item 3, 2026-07-24), falling back to a plain send
+    // otherwise. MUST stay here, before the pantry-completion messages
+    // below — moving it after them would let a pantry-completion message
+    // jump ahead of the verdict itself (P1-28: the verdict is always the
+    // first thing sent this turn). evald is already fully computed above,
+    // so isDisclosure is safe to evaluate at this point.
+    const dietAskFiredThisTurn = await sendVerdictWithOptionalDietAsk({
+      phone, verdictMsg, user, intent, env, ctx, isDisclosure: evald.mode === 'disclosure',
+    });
     console.log(`[perf] sent=${Date.now() - t0}ms TOTAL engine=new verdict=${evald.verdict || evald.vegCall?.verdict} cache=${cacheHit ? 'hit' : 'miss'}`);
 
     // Pantry Check count + completion report — a real, separate follow-up
@@ -559,25 +688,6 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // is footer-free here on purpose — history never sees the forward line.
     const historyQuestion = `[sent a photo${productName ? ` of ${productName}` : ' of a food label'}]`;
     ctx.waitUntil(updateUser(phone, buildHistoryUpdate(user, historyQuestion, verdictMsg), env));
-
-    // -- Post-first-scan diet ask (P1-39, F4) ------------------------------
-    // The primary profiling path: right after the FIRST disclosure-mode
-    // verdict (never before value, per §4.5), spend the one ask on the diet
-    // picklist. Fires once per user, ever — diet_ask_sent_at is the
-    // persistent one-time marker (independent of whether they answer or
-    // skip). A SEPARATE message, appended after the verdict, never instead
-    // of it (P1-28). Only for disclosure-mode users — a confirmed profile
-    // (incl. legacy Jain) never sees this.
-    let dietAskFiredThisTurn = false;
-    if (evald.mode === 'disclosure' && !user.diet_ask_sent_at) {
-      const rec = serializePending({ need: 'diet_pick', intent });
-      if (rec) {
-        await updateUser(phone, { pending_action: rec, diet_ask_sent_at: new Date().toISOString() }, env);
-        await sendList(phone, DIET_PICKLIST.body, DIET_PICKLIST.buttonLabel, DIET_PICKLIST.rows, env, DIET_PICKLIST.fallbackText);
-        logAsk(env, ctx, phone, 'diet_pick', 'shown');
-        dietAskFiredThisTurn = true;
-      }
-    }
 
     // -- Variance-point ask trigger (P1-46; BAPS strictness removal) ------
     // Jain and BAPS only — variance-ask.js's findVariancePointToAsk already
@@ -699,7 +809,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // For unset users: Claude sometimes leads with ✋ NOT SAFE (wrong — treating
   // a level-dependent food like alcohol as always-banned) then self-corrects to
   // the proper threshold line. Strip the false opening, keep the threshold.
-  if (!user.strictness) {
+  if (!user.overlay_strictness) {
     // Leading false NOT SAFE followed by a threshold line (e.g. alcohol bug).
     cleanResponse = stripLeadingFalseVerdict(cleanResponse);
     // Transition phrases Claude adds when it knows strictness is unset:
@@ -743,7 +853,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       console.log('[verdict] upgraded UNCERTAIN→NOT SAFE: always-banned ✗ ingredient present');
     }
 
-    if (!user.strictness && /^✅\s*SAFE/i.test(cleanResponse.trimStart())) {
+    if (!user.overlay_strictness && /^✅\s*SAFE/i.test(cleanResponse.trimStart())) {
       if (/^✗/m.test(cleanResponse)) {
         cleanResponse = cleanResponse.replace(/^✅\s*SAFE/, '✋ NOT SAFE');
         console.log('[verdict] upgraded SAFE→NOT SAFE (unset): ✗ ingredient present');

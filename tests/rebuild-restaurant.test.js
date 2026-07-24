@@ -7,12 +7,10 @@ import { restaurantDietTag } from '../src/rebuild-restaurant.js';
 describe('restaurantDietTag', () => {
   it('BAPS/swaminarayan overlay → BAPS tag', () => {
     expect(restaurantDietTag({ religious_overlay: 'swaminarayan' })).toBe('BAPS Swaminarayan friendly');
-    expect(restaurantDietTag({ community: 'baps' })).toBe('BAPS Swaminarayan friendly'); // legacy field fallback
   });
 
   it('Jain overlay → Jain tag', () => {
     expect(restaurantDietTag({ religious_overlay: 'jain' })).toBe('Jain friendly');
-    expect(restaurantDietTag({ community: 'jain' })).toBe('Jain friendly'); // legacy field fallback
   });
 
   it('vegan base_diet with no overlay → vegan tag, NOT Jain', () => {

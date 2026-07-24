@@ -63,17 +63,41 @@ export const ALLERGY_SELFCHECK_CALM =
 // separately as the one allowed verdict call), then the rest in this fixed
 // order. Categories from watchlist.js. `orderNotable` sorts a caller's notable
 // list into this sequence; anything unlisted sorts last, stably.
-export const DISCLOSURE_ORDER = ['gluten_free', 'peanut', 'nong', 'eggless', 'dairy_free'];
+// 'onion_garlic_potato' replaces the old 'nong' entry (2026-07-23, NONG
+// retirement — see watchlist.js): onion/garlic/potato still get their own
+// disclosure bullet for a no-diet-set user, now via tag.notableGroup
+// (verdict-eval.js) rather than tag.category — decoupled from the
+// jain/baps selectable-identity machinery.
+export const DISCLOSURE_ORDER = ['gluten_free', 'peanut', 'onion_garlic_potato', 'eggless', 'dairy_free'];
 
 // ── helpers ────────────────────────────────────────────────────────────────
 
 // The receipt line present on EVERY verdict (P1-21). With a confirmed profile
-// it names it; with none it states the disclosure framing verbatim.
+// it names it; with none it states the disclosure framing AND, as of
+// 2026-07-24, a permanent, zero-cost affordance — every disclosure-mode scan
+// carries its own escape hatch, forever, at no interruption cost, instead of
+// relying on a one-time onboarding ask the user may have skipped or never
+// seen. Points at "change my diet" specifically, NOT "my diet" — "my diet"
+// only opens the read-only profile view (commands.js's RE_PROFILE_VIEW);
+// "change my diet" is what actually triggers the picker (classify.js's
+// RE_STRICTNESS_MENU → ask_level). Wording here must stay in sync with that
+// trigger phrase, not the other one.
 export function receiptLine(productName, profileLabel) {
   const against = profileLabel
     ? `checked against: ${profileLabel}`
-    : 'checked against: no diet set — showing everything notable';
+    : 'checked against: no diet set — say "change my diet" anytime';
   return productName ? `${productName} · ${against}` : against;
+}
+
+// Personalized variant: only when a diet IS set AND the user has at least
+// one of their own customizations on top of it (restricted_ingredients or
+// an override — see profiles.js effectiveRestrictions' customizedCount).
+// Callers with zero customizations keep the standard receiptLine() above —
+// "customized to you" would be misleading for someone on the stock template.
+function personalizedReceiptLine(productName, profileLabel, customizedCount) {
+  const n = customizedCount || 0;
+  const body = `I checked against your ${profileLabel} diet and ${n} ingredient${n === 1 ? '' : 's'} customized to you`;
+  return productName ? `${productName} · ${body}` : body;
 }
 
 // Order a caller's notable-ingredient list into the P1-22 disclosure sequence.
@@ -140,13 +164,19 @@ export function renderVerdict(v) {
   const allergyProminent = !!v.hasAllergyTag && !confidentSafe;
   const allergyCalm = !!v.hasAllergyTag && confidentSafe;
 
+  // Subject for line 1 — the product name when known, folded straight into
+  // the verdict sentence ("Tillamook is ✅ Vegetarian") instead of living
+  // only in the receipt line (2026-07-24, product decision). Falls back to
+  // "This is" when productName is null (a bare food question, no label).
+  const subject = v.productName ? `${v.productName} is` : 'This is';
+
   if (v.mode === 'disclosure') {
     // Line 1 is the veg call — the only ✅/❌ we make without a profile.
     if (v.vegCall) {
       const sym = SYMBOL[v.vegCall.verdict];
       const clause = decidingClause(v.vegCall.deciding);
       const label = v.vegCall.verdict === 'not_safe' ? 'Not vegetarian' : 'Vegetarian';
-      lines.push(clause ? `${sym} ${label} — contains ${clause}` : `${sym} ${label}`);
+      lines.push(clause ? `${subject} ${sym} ${label} — contains ${clause}` : `${subject} ${sym} ${label}`);
     }
     // The rest is disclosure only — no verdict symbols (P1-22).
     for (const n of (v.notable || [])) {
@@ -160,14 +190,14 @@ export function renderVerdict(v) {
     if (v.verdict === 'uncertain') {
       // ❓ always names its reason + one next action (P1-24).
       const reason = v.uncertain?.reason ? ` — ${v.uncertain.reason}` : '';
-      lines.push(`${sym} ${phrase}${reason}`);
+      lines.push(`${subject} ${sym} ${phrase}${reason}`);
       if (v.uncertain?.nextAction) lines.push(v.uncertain.nextAction);
     } else {
       const clause = decidingClause(v.deciding);
       if (v.verdict === 'not_safe') {
-        lines.push(clause ? `${sym} ${phrase} — contains ${clause}` : `${sym} ${phrase}`);
+        lines.push(clause ? `${subject} ${sym} ${phrase} — contains ${clause}` : `${subject} ${sym} ${phrase}`);
       } else {
-        lines.push(clause ? `${sym} ${phrase} — ${clause}` : `${sym} ${phrase} — nothing flagged`);
+        lines.push(clause ? `${subject} ${sym} ${phrase} — ${clause}` : `${subject} ${sym} ${phrase} — nothing flagged`);
       }
     }
 
@@ -182,8 +212,14 @@ export function renderVerdict(v) {
   // this is the "we might be wrong and it matters" case.
   if (allergyProminent) lines.push(ALLERGY_SELFCHECK);
 
-  // Receipt line — blank line then the receipt, on every verdict.
-  const receipt = receiptLine(v.productName, v.profileLabel);
+  // Receipt line — blank line then the receipt, on every verdict. productName
+  // is NEVER passed here — it's already in line 1's subject above, and
+  // repeating it would be redundant. Diet set + at least one personal
+  // customization gets the personalized phrasing; everyone else (no diet, or
+  // diet with zero customizations) gets the standard receipt.
+  const receipt = (v.profileLabel && v.customizedCount > 0)
+    ? personalizedReceiptLine(null, v.profileLabel, v.customizedCount)
+    : receiptLine(null, v.profileLabel);
 
   // Footer stack: the calm allergy variant (confident ✅ only), then at most
   // one rotating hint.

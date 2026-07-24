@@ -116,9 +116,10 @@ describe('watchlist — category shape', () => {
   it('every category has discriminators that reference real tags in its (own or inherited) trigger set', () => {
     // allTriggersForCategory, not the direct triggersForCategory — a
     // discriminator may legitimately come from an ancestor's trigger set
-    // (jain's onion/garlic discriminators are inherited evidence from nong,
-    // via CATEGORIES.jain.extends; onion/garlic are tagged category:['nong']
-    // only, not duplicated onto 'jain' in TAG_LIST).
+    // (e.g. vegan's discriminators are inherited evidence from vegetarian/
+    // eggless via CATEGORIES.vegan.extends). Jain/baps have no ancestors
+    // today (NONG retirement, 2026-07-23) — their discriminators are all
+    // direct triggers now.
     for (const [catId, cat] of Object.entries(CATEGORIES)) {
       const triggers = allTriggersForCategory(catId);
       expect(triggers.length, `category "${catId}" has no triggers`).toBeGreaterThan(0);
@@ -162,15 +163,54 @@ describe('watchlist — content spot checks', () => {
 
   it('allergy cross-contamination tags always warn and are never a plain trigger', () => {
     const ccTags = TAG_LIST.filter(t => t.id.startsWith('cross_contamination:'));
-    expect(ccTags.length).toBe(4);
+    expect(ccTags.length).toBe(7);
     for (const tag of ccTags) {
       expect(tag.alwaysWarn).toBe(true);
       expect(tag.tier).toBe(TIERS.ALLERGY);
     }
   });
 
+  // Shellfish had no representation at all before the profiling audit
+  // (2026-07-24) — a top-tier allergen that matched nothing, so it could
+  // neither be flagged nor fail the vegetarian call.
+  it('shellfish resolves from its common names', () => {
+    expect(findTagByAlias('Shrimp').id).toBe('shellfish');
+    expect(findTagByAlias('Prawn Powder').id).toBe('shellfish');
+    expect(findTagByAlias('Crab Extract').id).toBe('shellfish');
+  });
+
+  it('shellfish is allergy-tier AND animal-derived, so it also breaks the vegetarian call', () => {
+    expect(TAGS.shellfish.tier).toBe(TIERS.ALLERGY);
+    expect(TAGS.shellfish.category).toContain('shellfish');
+    expect(TAGS.shellfish.category).toContain('vegetarian');
+    expect(TAGS.shellfish.category).toContain('vegan');
+  });
+
   it('gelatin triggers vegetarian, vegan, and halal (cross-cutting tag)', () => {
     expect(TAGS.gelatin.category.sort()).toEqual(['halal', 'vegan', 'vegetarian']);
+  });
+
+  // Egg and dairy reclassified to ALLERGY tier (profiling audit,
+  // 2026-07-24) — both are recognized major food allergens; leaving them
+  // RELIGIOUS/LIFESTYLE meant a genuine egg or dairy allergy never got the
+  // ALLERGY_SELFCHECK line any other real allergen already carries.
+  it('every egg tag is ALLERGY tier now, including hidden forms', () => {
+    for (const id of ['egg', 'lysozyme', 'egg_lecithin', 'egg_binders', 'mayonnaise', 'albumen_glaze']) {
+      expect(TAGS[id].tier, `${id} should be ALLERGY tier`).toBe(TIERS.ALLERGY);
+    }
+  });
+
+  it('every dairy tag is ALLERGY tier now, including hidden forms', () => {
+    for (const id of ['milk_solids', 'lactose', 'ghee_butter_cream', 'paneer_khoya_curd', 'buttermilk_milk_fat', 'whey_casein']) {
+      expect(TAGS[id].tier, `${id} should be ALLERGY tier`).toBe(TIERS.ALLERGY);
+    }
+  });
+
+  it('egg and dairy cross-contamination tags exist and always warn', () => {
+    expect(TAGS['cross_contamination:egg'].alwaysWarn).toBe(true);
+    expect(TAGS['cross_contamination:egg'].tier).toBe(TIERS.ALLERGY);
+    expect(TAGS['cross_contamination:dairy'].alwaysWarn).toBe(true);
+    expect(TAGS['cross_contamination:dairy'].tier).toBe(TIERS.ALLERGY);
   });
 
   it('Jain variance points cover the root_veg split (Jain migration Phase 1) plus BUSINESS_PLAN §4.5\'s originals', () => {
@@ -185,36 +225,42 @@ describe('watchlist — content spot checks', () => {
 });
 
 describe('watchlist — category hierarchy (extends)', () => {
+  // NONG retired 2026-07-23 — jain and baps no longer extend a shared
+  // parent category; onion/garlic/allium_family/natural_flavors_opaque are
+  // tagged directly onto both in TAG_LIST instead. Both are now root
+  // categories in the extends graph, same as any category with no extends.
   it('ancestorsOf a root category (no extends) is just itself', () => {
-    expect(ancestorsOf('nong')).toEqual(['nong']);
+    expect(ancestorsOf('jain')).toEqual(['jain']);
+    expect(ancestorsOf('baps')).toEqual(['baps']);
     expect(ancestorsOf('vegetarian')).toEqual(['vegetarian']);
-  });
-
-  it('ancestorsOf jain includes nong, ancestors first', () => {
-    expect(ancestorsOf('jain')).toEqual(['nong', 'jain']);
   });
 
   it('ancestorsOf vegan includes vegetarian and eggless', () => {
     expect(ancestorsOf('vegan').sort()).toEqual(['eggless', 'vegan', 'vegetarian'].sort());
   });
 
-  it('allTriggersForCategory(jain) inherits onion/garlic from nong even though they are only tagged nong in TAG_LIST', () => {
+  it('jain and baps both directly carry onion/garlic (no inheritance involved)', () => {
     const jainTriggers = allTriggersForCategory('jain');
-    expect(jainTriggers).toContain('onion');
-    expect(jainTriggers).toContain('garlic');
-    // Direct (non-inherited) triggers do NOT include them — proves this is
-    // inheritance via extends, not a lingering dual-tag in TAG_LIST.
-    expect(triggersForCategory('jain')).not.toContain('onion');
+    const bapsTriggers = allTriggersForCategory('baps');
+    for (const t of [jainTriggers, bapsTriggers]) {
+      expect(t).toContain('onion');
+      expect(t).toContain('garlic');
+    }
+    // DIRECT (not just inherited) triggers include them too now — proves
+    // this is dual-tagging in TAG_LIST, not extends-based inheritance.
+    expect(triggersForCategory('jain')).toContain('onion');
+    expect(triggersForCategory('baps')).toContain('onion');
   });
 
-  it('allTriggersForCategory(jain) closes the coverage gap onion/garlic dual-tagging used to miss: NONG-only ambiguity tags', () => {
-    // natural_flavors_opaque and allium_family are tagged category:['nong']
-    // only — before this refactor, Jain's trigger set (hand-tagged per-tag)
-    // never included them even though a Jain follower should reasonably
-    // care about the same onion/garlic ambiguity a NONG follower does.
-    const jainTriggers = allTriggersForCategory('jain');
-    expect(jainTriggers).toContain('natural_flavors_opaque');
-    expect(jainTriggers).toContain('allium_family');
+  it('jain and baps both carry the onion/garlic ambiguity tags directly', () => {
+    // natural_flavors_opaque and allium_family are tagged category:
+    // ['jain', 'baps'] directly now (previously 'nong'-only, inherited via
+    // extends) — both religions care about the same onion/garlic ambiguity.
+    for (const catId of ['jain', 'baps']) {
+      const triggers = allTriggersForCategory(catId);
+      expect(triggers).toContain('natural_flavors_opaque');
+      expect(triggers).toContain('allium_family');
+    }
   });
 
   it('allTriggersForCategory(vegan) includes vegetarian and eggless triggers', () => {
@@ -227,6 +273,8 @@ describe('watchlist — category hierarchy (extends)', () => {
   it('a category with no extends has an identical direct and inherited trigger set', () => {
     expect(allTriggersForCategory('peanut').sort()).toEqual(triggersForCategory('peanut').sort());
     expect(allTriggersForCategory('halal').sort()).toEqual(triggersForCategory('halal').sort());
+    expect(allTriggersForCategory('jain').sort()).toEqual(triggersForCategory('jain').sort());
+    expect(allTriggersForCategory('baps').sort()).toEqual(triggersForCategory('baps').sort());
   });
 });
 
@@ -270,7 +318,7 @@ describe('watchlist — Jain root_veg split (migration Phase 1)', () => {
     expect(findTagByAlias('Sprouted Lentils').id).toBe('sprouted_pulses');
   });
 
-  it('onion/garlic are unaffected by the split (still nong-only, still inherited by jain)', () => {
+  it('onion/garlic are unaffected by the root_veg split — still direct jain triggers', () => {
     expect(allTriggersForCategory('jain')).toContain('onion');
     expect(allTriggersForCategory('jain')).toContain('garlic');
   });

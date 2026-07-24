@@ -15,7 +15,7 @@ describe('receiptLine', () => {
   });
   it('uses the no-diet framing verbatim when no profile (P1-21)', () => {
     expect(receiptLine('Parle-G Gold', null))
-      .toBe('Parle-G Gold · checked against: no diet set — showing everything notable');
+      .toBe('Parle-G Gold · checked against: no diet set — say "change my diet" anytime');
   });
   it('omits the product prefix when the product is unknown', () => {
     expect(receiptLine(null, 'Vegan')).toBe('checked against: Vegan');
@@ -23,13 +23,13 @@ describe('receiptLine', () => {
 });
 
 describe('orderNotable (P1-22 disclosure order)', () => {
-  it('sorts into veg-then gluten→peanut→onion/garlic→egg→dairy', () => {
+  it('sorts into gluten→peanut→onion/garlic/potato→egg→dairy', () => {
     const input = [
       { category: 'dairy_free', text: 'd' },
       { category: 'peanut', text: 'p' },
       { category: 'gluten_free', text: 'g' },
       { category: 'eggless', text: 'e' },
-      { category: 'nong', text: 'o' },
+      { category: 'onion_garlic_potato', text: 'o' },
     ];
     expect(orderNotable(input).map((n) => n.text)).toEqual(['g', 'p', 'o', 'e', 'd']);
   });
@@ -41,8 +41,11 @@ describe('orderNotable (P1-22 disclosure order)', () => {
     ];
     expect(orderNotable(input).map((n) => n.text)).toEqual(['g', 'm1', 'm2']);
   });
+  // 'onion_garlic_potato' replaces the old 'nong' entry (2026-07-23, NONG
+  // retirement) — same disclosure bullet, now driven by tag.notableGroup
+  // instead of tag.category, and expanded to also cover potato.
   it('exposes the canonical order for reuse', () => {
-    expect(DISCLOSURE_ORDER).toEqual(['gluten_free', 'peanut', 'nong', 'eggless', 'dairy_free']);
+    expect(DISCLOSURE_ORDER).toEqual(['gluten_free', 'peanut', 'onion_garlic_potato', 'eggless', 'dairy_free']);
   });
 });
 
@@ -58,9 +61,10 @@ describe('renderVerdict — verdict mode', () => {
       hasAllergyTag: true,
       hint: 'Reply "why" for details',
     });
-    expect(msg).toContain('❌ Better skip this — contains gelatin (animal-derived), which isn\'t Vegan');
+    expect(msg).toContain('Parle-G Gold is ❌ Better skip this — contains gelatin (animal-derived), which isn\'t Vegan');
     expect(msg).toContain('⚠️ Heads up: may contain tree nuts (shared facility)');
-    expect(msg).toContain('Parle-G Gold · checked against: Vegan, Nut allergy');
+    expect(msg).toContain('checked against: Vegan, Nut allergy');
+    expect(msg).not.toContain('Parle-G Gold · checked against'); // name lives in line 1 now, not the receipt
     expect(msg).toContain(ALLERGY_SELFCHECK);
     expect(msg).toContain('Reply "why" for details');
   });
@@ -71,8 +75,8 @@ describe('renderVerdict — verdict mode', () => {
       productName: 'Amul Cheese', profileLabel: 'Vegetarian',
       deciding: null, hint: 'Reply "menu" for options',
     });
-    expect(msg.split('\n')[0]).toBe('✅ Safe for you — nothing flagged');
-    expect(msg).toContain('Amul Cheese · checked against: Vegetarian');
+    expect(msg.split('\n')[0]).toBe('Amul Cheese is ✅ Safe for you — nothing flagged');
+    expect(msg).toContain('checked against: Vegetarian');
   });
 
   it('still carries an allergy self-check line on a ✅ (P1-29b) — but the CALM variant', () => {
@@ -81,7 +85,7 @@ describe('renderVerdict — verdict mode', () => {
       productName: 'Safe Snack', profileLabel: 'Peanut allergy',
       deciding: null, hasAllergyTag: true,
     });
-    expect(msg.startsWith('✅')).toBe(true);
+    expect(msg.startsWith('Safe Snack is ✅')).toBe(true);
     expect(msg).toContain(ALLERGY_SELFCHECK_CALM);
     // The loud ⚠️ variant is reserved for reads where we might be wrong.
     expect(msg).not.toContain(ALLERGY_SELFCHECK);
@@ -130,9 +134,9 @@ describe('renderVerdict — verdict mode', () => {
         nextAction: 'Want me to check the manufacturer\'s site?',
       },
     });
-    expect(msg.split('\n')[0]).toBe('❓ Can\'t say for sure — "natural flavors" isn\'t specified');
+    expect(msg.split('\n')[0]).toBe('Mystery Mix is ❓ Can\'t say for sure — "natural flavors" isn\'t specified');
     expect(msg).toContain('Want me to check the manufacturer\'s site?');
-    expect(msg).toContain('Mystery Mix · checked against: Vegan');
+    expect(msg).toContain('checked against: Vegan');
   });
 });
 
@@ -147,9 +151,9 @@ describe('renderVerdict — disclosure mode (no diet)', () => {
         { category: 'gluten_free', text: 'Gluten: contains wheat (maida)' },
       ]),
     });
-    expect(msg.split('\n')[0]).toBe('❌ Not vegetarian — contains gelatin (animal-derived)');
+    expect(msg.split('\n')[0]).toBe('Parle-G Gold is ❌ Not vegetarian — contains gelatin (animal-derived)');
     expect(msg).toContain('• Gluten: contains wheat (maida)');
-    expect(msg).toContain('checked against: no diet set — showing everything notable');
+    expect(msg).toContain('checked against: no diet set — say "change my diet" anytime');
   });
 
   it('a plain vegetarian product discloses without a false NOT-SAFE (P1-22)', () => {
@@ -158,8 +162,49 @@ describe('renderVerdict — disclosure mode (no diet)', () => {
       vegCall: { verdict: 'safe' },
       notable: [{ category: 'dairy_free', text: 'Dairy: contains milk solids' }],
     });
-    expect(msg.split('\n')[0]).toBe('✅ Vegetarian');
+    expect(msg.split('\n')[0]).toBe('Lay\'s Classic is ✅ Vegetarian');
     expect(msg).toContain('• Dairy: contains milk solids');
+  });
+});
+
+describe('renderVerdict — personalized receipt (diet set + own customizations)', () => {
+  it('uses the personalized line when a diet is set AND the user has customizations', () => {
+    const msg = renderVerdict({
+      mode: 'verdict', verdict: 'safe',
+      productName: 'Tillamook Creamery Cheese Blend', profileLabel: 'Vegetarian',
+      customizedCount: 2, deciding: null,
+    });
+    expect(msg.split('\n')[0]).toBe('Tillamook Creamery Cheese Blend is ✅ Safe for you — nothing flagged');
+    expect(msg).toContain('I checked against your Vegetarian diet and 2 ingredients customized to you');
+    expect(msg).not.toContain('checked against: Vegetarian'); // the OLD, non-personalized phrasing
+    expect(msg).not.toContain('Tillamook Creamery Cheese Blend · I checked'); // name isn't repeated in the receipt
+  });
+
+  it('singularizes "ingredient" for a count of 1', () => {
+    const msg = renderVerdict({
+      mode: 'verdict', verdict: 'safe',
+      productName: null, profileLabel: 'Vegan', customizedCount: 1, deciding: null,
+    });
+    expect(msg).toContain('I checked against your Vegan diet and 1 ingredient customized to you');
+  });
+
+  it('falls back to the standard receipt when a diet is set but nothing is customized', () => {
+    const msg = renderVerdict({
+      mode: 'verdict', verdict: 'safe',
+      productName: 'Amul Cheese', profileLabel: 'Vegetarian', customizedCount: 0, deciding: null,
+    });
+    expect(msg.split('\n')[0]).toBe('Amul Cheese is ✅ Safe for you — nothing flagged');
+    expect(msg).toContain('checked against: Vegetarian');
+    expect(msg).not.toContain('customized to you');
+  });
+
+  it('falls back to the standard receipt in disclosure mode (no diet set) regardless of customizedCount', () => {
+    const msg = renderVerdict({
+      mode: 'disclosure', productName: 'Lay\'s Classic', profileLabel: null,
+      customizedCount: 3, vegCall: { verdict: 'safe' },
+    });
+    expect(msg).toContain('checked against: no diet set — say "change my diet" anytime');
+    expect(msg).not.toContain('customized to you');
   });
 });
 
@@ -245,7 +290,7 @@ describe('renderWhyExplanation (P1-25)', () => {
     const evald = { mode: 'disclosure', vegCall: { verdict: 'not_safe', deciding: { name: 'gelatin', detail: 'animal-derived' } } };
     const msg = renderWhyExplanation({ evald, explained: [], productName: 'Mystery Snack', profileLabel: null });
     expect(msg.split('\n')[0]).toBe("gelatin is animal-derived, so this isn't vegetarian.");
-    expect(msg).toContain('checked against: no diet set — showing everything notable');
+    expect(msg).toContain('checked against: no diet set — say "change my diet" anytime');
   });
 });
 
@@ -268,11 +313,23 @@ describe('renderPreparedFoodVerdict (P1-29a)', () => {
     expect(msg).toContain(ALLERGY_SELFCHECK);
   });
 
+  // Ghee is dairy, and dairy is ALLERGY tier now (profiling audit,
+  // 2026-07-24) — it correctly DOES show the self-check line, so this case
+  // moved to the test above. Onion/garlic/potato stays RELIGIOUS tier
+  // (Jain/BAPS identity, not a recognized allergen), so it's the case that
+  // still proves "nothing allergy-tier" suppresses the line.
   it('does NOT show the allergy self-check line when nothing typical is allergy-tier', () => {
+    const msg = renderPreparedFoodVerdict({
+      dishName: 'Jain Thali', typicalConcerns: ['onion', 'potato'], productName: null, profileLabel: null,
+    });
+    expect(msg).not.toContain(ALLERGY_SELFCHECK);
+  });
+
+  it('ghee (dairy) now flags the allergy self-check line too', () => {
     const msg = renderPreparedFoodVerdict({
       dishName: 'Aloo Gobi', typicalConcerns: ['ghee'], productName: null, profileLabel: null,
     });
-    expect(msg).not.toContain(ALLERGY_SELFCHECK);
+    expect(msg).toContain(ALLERGY_SELFCHECK);
   });
 
   it('works with no typical concerns at all (Claude gave a bare dish name)', () => {

@@ -12,7 +12,7 @@ import { serializePending } from './pending.js';
 import { DIET_PICKLIST, getCapabilitiesMenu, getWelcomeMessage } from './onboarding.js';
 import { incrementFlagHits, findTriggeredCategory, buildCategoryAsk } from './category-ask.js';
 import { findVariancePointToAsk, buildVarianceAsk } from './variance-ask.js';
-import { effectiveRestrictions } from './profiles.js';
+import { effectiveRestrictions, hasConfirmedAllergy } from './profiles.js';
 import { INGREDIENTS_JSON_INSTRUCTION, PREPARED_FOOD_INSTRUCTION } from './prompts.js';
 import { parseIngredientsJson, parseProductNameLine, retagAgainstWatchlist } from './ingredient-tagging.js';
 import { findTagByExactAlias } from './watchlist.js';
@@ -505,10 +505,33 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     const pantryActive = !!user.pantry_check_started_at && priorPantryCount < 3 && !cacheHit;
     const pantryHint = pantryActive ? nextPantryHint(priorPantryCount + 1) : null;
 
+    // -- One-time "got allergies?" hint (profiling audit, 2026-07-24) ------
+    // The lazy category-ask only catches an allergy the moment it actually
+    // shows up in a scan — anyone who never happens to scan that exact
+    // allergen never gets asked at all, including every EXISTING user (they
+    // predate this entirely; diet_ask_sent_at being set doesn't mean they
+    // were ever offered an allergy path). This is a passive nudge, not a
+    // proactive send: it only rides a reply the user's own message already
+    // triggered, so it can't be a bulk/outside-session broadcast. Shown at
+    // most once, ever, only to a confirmed-diet user with zero confirmed
+    // allergies (hasConfirmedAllergy excludes vegans/vegetarians whose
+    // restriction chain now incidentally carries allergy-tier egg/dairy
+    // tags — see its own comment in profiles.js). Disclosure-mode (no diet
+    // yet) users are out of scope here; they're still served by
+    // maybeSendFirstScanDietAsk above.
+    const allergyHintActive = profile.hasProfile && !user.allergy_hint_shown_at && !hasConfirmedAllergy(user);
+    const allergyHint = allergyHintActive
+      ? 'Got allergies? Just tell me — like "peanut and sesame" — and I\'ll watch for them'
+      : null;
+    if (allergyHintActive) {
+      ctx.waitUntil(updateUser(phone, { allergy_hint_shown_at: new Date().toISOString() }, env));
+    }
+
     // -- Rotating footer hint (P1-53, F5) ----------------------------------
     // Pantry-check progress wins when active (already the more specific,
-    // time-boxed message); otherwise rotate through the general hint pool
-    // instead of always showing the same "why" reminder.
+    // time-boxed message); the one-time allergy hint is next; otherwise
+    // rotate through the general hint pool instead of always showing the
+    // same "why" reminder.
     // A fresh number whose very first message is a photo skips the full
     // capabilities menu (worker.js) — their scan IS the intro. A one-line
     // identity prefix on this first verdict replaces it, so "who is Samta"
@@ -518,7 +541,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       ? `Hi, I'm Samta 😄 I help check your ingredients so you can eat healthy.\n\n`
       : '';
     const verdictMsg = imageIntro + renderVerdict({
-      ...evald, productName, hint: pantryHint || nextFooterHint(user.message_count),
+      ...evald, productName, hint: pantryHint || allergyHint || nextFooterHint(user.message_count),
     });
 
     // Two KV writes deferred off the hot path (P1 perf): the re-scan log and

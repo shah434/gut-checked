@@ -127,3 +127,34 @@ export function effectiveRestrictions(user) {
 
   return { hasProfile: true, profileLabel, restrictions, overrides, strictness, customizedCount };
 }
+
+// The categories that can ONLY ever mean "the user confirmed a real
+// allergy" — never a side-effect of picking a base diet or overlay. Egg
+// (2026-07-24) reclassified eggless/dairy_free's underlying TAGS to
+// TIERS.ALLERGY, which means a vegan's ordinary restriction chain now
+// carries allergy-tier tags too (egg, milk_solids, ...) even though they
+// never confirmed an actual egg/dairy allergy — so this deliberately does
+// NOT check "any allergy-tier tag in profile.restrictions" (that would
+// wrongly count every vegan as already covered). It checks the categories
+// themselves: peanut/tree_nut/sesame/soy/shellfish/gluten_free are never
+// silently pulled in by BASE_DIET_CATEGORIES or any overlay — they only
+// ever land in confirmed_profiles/restricted_ingredients via an explicit
+// allergy ask or edit, so their presence is an unambiguous signal.
+const ALLERGY_ONLY_CATEGORIES = ['peanut', 'tree_nut', 'sesame', 'soy', 'shellfish', 'gluten_free'];
+
+// Has this user EVER explicitly confirmed a real allergy (as opposed to a
+// lifestyle/religious diet whose restrictions happen to overlap allergy-tier
+// ingredients)? Drives the one-time "got allergies?" receipt hint
+// (rebuild-food.js) — must stay false for a vegan/vegetarian with zero
+// confirmed allergies, or they'd never see the invite.
+export function hasConfirmedAllergy(user) {
+  const confirmed = Array.isArray(user?.confirmed_profiles) ? user.confirmed_profiles : [];
+  if (confirmed.some((c) => ALLERGY_ONLY_CATEGORIES.includes(c))) return true;
+
+  const restricted = Array.isArray(user?.restricted_ingredients) ? user.restricted_ingredients : [];
+  return restricted.some((r) => {
+    const tag = typeof r === 'string' ? r : r?.tag;
+    const t = TAGS[tag];
+    return !!t && t.category.some((c) => ALLERGY_ONLY_CATEGORIES.includes(c));
+  });
+}

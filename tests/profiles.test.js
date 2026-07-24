@@ -3,7 +3,7 @@
 // (F2 #3b). Also verifies the cross-schema (new/old column) fallback.
 // ============================================
 import { describe, it, expect } from 'vitest';
-import { effectiveRestrictions, overlayCategoryFor } from '../src/profiles.js';
+import { effectiveRestrictions, overlayCategoryFor, hasConfirmedAllergy } from '../src/profiles.js';
 
 const catOf = (r, category) => r.restrictions.find((x) => x.category === category);
 
@@ -129,6 +129,39 @@ describe('effectiveRestrictions — confirmed profiles, restricted ingredients, 
   it('an unknown tag in restricted_ingredients is ignored, never invented', () => {
     const r = effectiveRestrictions({ restricted_ingredients: [{ tag: 'not_a_real_tag' }], confirmed_profiles: ['peanut'] });
     expect(r.restrictions.some((x) => x.category === 'tag:not_a_real_tag')).toBe(false);
+  });
+});
+
+describe('hasConfirmedAllergy — one-time "got allergies?" hint gate (profiling audit, 2026-07-24)', () => {
+  it('false for a brand-new user', () => {
+    expect(hasConfirmedAllergy({})).toBe(false);
+    expect(hasConfirmedAllergy(null)).toBe(false);
+  });
+
+  it('true once a real allergy category is confirmed', () => {
+    expect(hasConfirmedAllergy({ confirmed_profiles: ['peanut'] })).toBe(true);
+    expect(hasConfirmedAllergy({ confirmed_profiles: ['shellfish'] })).toBe(true);
+    expect(hasConfirmedAllergy({ confirmed_profiles: ['gluten_free'] })).toBe(true);
+  });
+
+  it('true when a real allergy tag was added as a personal restriction, not just a confirmed category', () => {
+    expect(hasConfirmedAllergy({ restricted_ingredients: [{ tag: 'sesame' }] })).toBe(true);
+  });
+
+  // The trap this function exists to avoid: egg/dairy tags are ALLERGY
+  // tier now, so a vegan's ordinary restriction chain (eggless + dairy_free
+  // + vegan) carries allergy-tier tags too — but that user never confirmed
+  // an actual egg/dairy allergy. A naive "any allergy-tier tag in
+  // profile.restrictions" check would wrongly mark every vegan as already
+  // covered and silently suppress their allergy invite forever.
+  it('false for a vegan whose restriction chain incidentally carries allergy-tier egg/dairy tags', () => {
+    const r = effectiveRestrictions({ base_diet: 'vegan', confirmed_profiles: ['vegan'] });
+    expect(r.restrictions.some((x) => x.violatingTags.includes('egg'))).toBe(true); // proves the trap is real
+    expect(hasConfirmedAllergy({ base_diet: 'vegan', confirmed_profiles: ['vegan'] })).toBe(false);
+  });
+
+  it('false for a Jain user (religious restriction, not an allergy)', () => {
+    expect(hasConfirmedAllergy({ religious_overlay: 'jain' })).toBe(false);
   });
 });
 

@@ -163,7 +163,7 @@ describe('watchlist — content spot checks', () => {
 
   it('allergy cross-contamination tags always warn and are never a plain trigger', () => {
     const ccTags = TAG_LIST.filter(t => t.id.startsWith('cross_contamination:'));
-    expect(ccTags.length).toBe(5);
+    expect(ccTags.length).toBe(7);
     for (const tag of ccTags) {
       expect(tag.alwaysWarn).toBe(true);
       expect(tag.tier).toBe(TIERS.ALLERGY);
@@ -188,6 +188,29 @@ describe('watchlist — content spot checks', () => {
 
   it('gelatin triggers vegetarian, vegan, and halal (cross-cutting tag)', () => {
     expect(TAGS.gelatin.category.sort()).toEqual(['halal', 'vegan', 'vegetarian']);
+  });
+
+  // Egg and dairy reclassified to ALLERGY tier (profiling audit,
+  // 2026-07-24) — both are recognized major food allergens; leaving them
+  // RELIGIOUS/LIFESTYLE meant a genuine egg or dairy allergy never got the
+  // ALLERGY_SELFCHECK line any other real allergen already carries.
+  it('every egg tag is ALLERGY tier now, including hidden forms', () => {
+    for (const id of ['egg', 'lysozyme', 'egg_lecithin', 'egg_binders', 'mayonnaise', 'albumen_glaze']) {
+      expect(TAGS[id].tier, `${id} should be ALLERGY tier`).toBe(TIERS.ALLERGY);
+    }
+  });
+
+  it('every dairy tag is ALLERGY tier now, including hidden forms', () => {
+    for (const id of ['milk_solids', 'lactose', 'ghee_butter_cream', 'paneer_khoya_curd', 'buttermilk_milk_fat', 'whey_casein']) {
+      expect(TAGS[id].tier, `${id} should be ALLERGY tier`).toBe(TIERS.ALLERGY);
+    }
+  });
+
+  it('egg and dairy cross-contamination tags exist and always warn', () => {
+    expect(TAGS['cross_contamination:egg'].alwaysWarn).toBe(true);
+    expect(TAGS['cross_contamination:egg'].tier).toBe(TIERS.ALLERGY);
+    expect(TAGS['cross_contamination:dairy'].alwaysWarn).toBe(true);
+    expect(TAGS['cross_contamination:dairy'].tier).toBe(TIERS.ALLERGY);
   });
 
   it('Jain variance points cover the root_veg split (Jain migration Phase 1) plus BUSINESS_PLAN §4.5\'s originals', () => {

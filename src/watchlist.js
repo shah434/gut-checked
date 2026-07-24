@@ -47,18 +47,29 @@ export const TAG_LIST = [
     category: ['vegan'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
 
   // ── Eggless ──────────────────────────────────────────────────────────
+  // tier: ALLERGY (profiling audit, 2026-07-24 — was RELIGIOUS). Egg is a
+  // recognized major food allergen; leaving it RELIGIOUS meant a genuine
+  // egg allergy never got ALLERGY_SELFCHECK on ANY verdict, confident or
+  // not, the same self-check every other real allergen already carries.
+  // Consequence worth knowing: hasAllergyTag (verdict-eval.js) fires on ANY
+  // tagged ingredient touching an allergy-tier tag, not just ones the user
+  // personally confirmed — so this line now also appears for vegans/
+  // vegetarians scanning egg, same generic-reminder rule peanut/gluten
+  // already use. Also caps a MODEL-sourced (non-dictionary) egg tag at ❓
+  // rather than a hard verdict (isUncertainOnly) — correct for a real
+  // allergen, per the zero-false-negative stance (P1-82).
   { id: 'egg', aliases: ['egg white', 'egg yolk', 'albumin', 'ovalbumin', 'meringue'],
-    category: ['eggless', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+    category: ['eggless', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'lysozyme', aliases: ['e1105'],
-    category: ['eggless', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+    category: ['eggless', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'egg_lecithin', aliases: ['lecithin (egg)'],
-    category: ['eggless', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+    category: ['eggless', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'egg_binders', aliases: ['globulin', 'livetin', 'vitellin'],
-    category: ['eggless', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+    category: ['eggless', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'mayonnaise', aliases: ['aioli'],
-    category: ['eggless', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+    category: ['eggless', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'albumen_glaze', aliases: ['egg wash', 'pastry glaze (egg)'],
-    category: ['eggless', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+    category: ['eggless', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
 
   // ── Vegan-only additions ────────────────────────────────────────────
   { id: 'honey', aliases: ['honey powder', 'mel'],
@@ -66,7 +77,7 @@ export const TAG_LIST = [
   { id: 'beeswax', aliases: ['e901'],
     category: ['vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'whey_casein', aliases: ['whey', 'casein', 'caseinate', 'non-dairy creamer (casein)'],
-    category: ['vegan', 'dairy_free'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.ANIMAL },
+    category: ['vegan', 'dairy_free'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
 
   // ── Jain ─────────────────────────────────────────────────────────────
   // Onion/garlic are dual-tagged directly onto BOTH 'jain' and 'baps' —
@@ -134,16 +145,23 @@ export const TAG_LIST = [
     category: ['halal'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
 
   // ── Dairy-free / Lactose-free ──────────────────────────────────────
+  // tier: ALLERGY (profiling audit, 2026-07-24 — was LIFESTYLE). Milk is a
+  // recognized major food allergen, same reasoning as egg above. Known,
+  // accepted cost: dairy appears in a large share of scans here, so the
+  // CALM self-check line ("a quick look at the label never hurts") will now
+  // show up far more often than it did for peanut/tree_nut/sesame/soy/
+  // shellfish/gluten — a deliberate scope call (both egg AND dairy), not an
+  // oversight. Whey/casein was already LIFESTYLE-but-dairy; moved to match.
   { id: 'milk_solids', aliases: ['milk', 'milk solids', 'skimmed milk powder', 'whole milk powder', 'milk powder', 'cultured milk', 'cheese', 'cheddar', 'cheddar cheese', 'mozzarella', 'milk protein'],
-    category: ['dairy_free', 'vegan'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.ANIMAL },
+    category: ['dairy_free', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'lactose', aliases: ['lactose (filler)'],
-    category: ['dairy_free', 'vegan'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.ANIMAL },
+    category: ['dairy_free', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'ghee_butter_cream', aliases: ['ghee', 'butter', 'cream', 'malai'],
-    category: ['dairy_free', 'vegan'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.ANIMAL },
+    category: ['dairy_free', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'paneer_khoya_curd', aliases: ['paneer', 'khoya', 'curd', 'dahi'],
-    category: ['dairy_free', 'vegan'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.ANIMAL },
+    category: ['dairy_free', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'buttermilk_milk_fat', aliases: ['buttermilk', 'milk fat'],
-    category: ['dairy_free', 'vegan'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.ANIMAL },
+    category: ['dairy_free', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
 
   // ── Gluten-free ──────────────────────────────────────────────────────
   { id: 'wheat', aliases: ['atta', 'maida', 'sooji', 'semolina', 'rava', 'daliya', 'seitan', 'vermicelli', 'sevai', 'couscous'],
@@ -187,6 +205,13 @@ export const TAG_LIST = [
     category: ['soy'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT, alwaysWarn: true },
   { id: 'cross_contamination:shellfish', aliases: ['may contain shellfish', 'processed in a facility with shellfish'],
     category: ['shellfish'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL, alwaysWarn: true },
+  // Added alongside the egg/dairy ALLERGY tier reclassification above —
+  // "may contain egg"/"may contain milk" is routine on real packaging, same
+  // treatment every other allergy already gets.
+  { id: 'cross_contamination:egg', aliases: ['may contain egg', 'processed in a facility with egg'],
+    category: ['eggless'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL, alwaysWarn: true },
+  { id: 'cross_contamination:dairy', aliases: ['may contain milk', 'may contain dairy', 'processed in a facility with milk'],
+    category: ['dairy_free'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL, alwaysWarn: true },
 ];
 
 // id -> tag lookup, derived from TAG_LIST.

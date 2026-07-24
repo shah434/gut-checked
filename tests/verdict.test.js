@@ -309,11 +309,23 @@ describe('renderPreparedFoodVerdict (P1-29a)', () => {
     expect(msg).toContain(ALLERGY_SELFCHECK);
   });
 
+  // Ghee is dairy, and dairy is ALLERGY tier now (profiling audit,
+  // 2026-07-24) — it correctly DOES show the self-check line, so this case
+  // moved to the test above. Onion/garlic/potato stays RELIGIOUS tier
+  // (Jain/BAPS identity, not a recognized allergen), so it's the case that
+  // still proves "nothing allergy-tier" suppresses the line.
   it('does NOT show the allergy self-check line when nothing typical is allergy-tier', () => {
+    const msg = renderPreparedFoodVerdict({
+      dishName: 'Jain Thali', typicalConcerns: ['onion', 'potato'], productName: null, profileLabel: null,
+    });
+    expect(msg).not.toContain(ALLERGY_SELFCHECK);
+  });
+
+  it('ghee (dairy) now flags the allergy self-check line too', () => {
     const msg = renderPreparedFoodVerdict({
       dishName: 'Aloo Gobi', typicalConcerns: ['ghee'], productName: null, profileLabel: null,
     });
-    expect(msg).not.toContain(ALLERGY_SELFCHECK);
+    expect(msg).toContain(ALLERGY_SELFCHECK);
   });
 
   it('works with no typical concerns at all (Claude gave a bare dish name)', () => {

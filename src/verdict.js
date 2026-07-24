@@ -156,13 +156,19 @@ export function renderVerdict(v) {
   const allergyProminent = !!v.hasAllergyTag && !confidentSafe;
   const allergyCalm = !!v.hasAllergyTag && confidentSafe;
 
+  // Subject for line 1 — the product name when known, folded straight into
+  // the verdict sentence ("Tillamook is ✅ Vegetarian") instead of living
+  // only in the receipt line (2026-07-24, product decision). Falls back to
+  // "This is" when productName is null (a bare food question, no label).
+  const subject = v.productName ? `${v.productName} is` : 'This is';
+
   if (v.mode === 'disclosure') {
     // Line 1 is the veg call — the only ✅/❌ we make without a profile.
     if (v.vegCall) {
       const sym = SYMBOL[v.vegCall.verdict];
       const clause = decidingClause(v.vegCall.deciding);
       const label = v.vegCall.verdict === 'not_safe' ? 'Not vegetarian' : 'Vegetarian';
-      lines.push(clause ? `${sym} ${label} — contains ${clause}` : `${sym} ${label}`);
+      lines.push(clause ? `${subject} ${sym} ${label} — contains ${clause}` : `${subject} ${sym} ${label}`);
     }
     // The rest is disclosure only — no verdict symbols (P1-22).
     for (const n of (v.notable || [])) {
@@ -176,14 +182,14 @@ export function renderVerdict(v) {
     if (v.verdict === 'uncertain') {
       // ❓ always names its reason + one next action (P1-24).
       const reason = v.uncertain?.reason ? ` — ${v.uncertain.reason}` : '';
-      lines.push(`${sym} ${phrase}${reason}`);
+      lines.push(`${subject} ${sym} ${phrase}${reason}`);
       if (v.uncertain?.nextAction) lines.push(v.uncertain.nextAction);
     } else {
       const clause = decidingClause(v.deciding);
       if (v.verdict === 'not_safe') {
-        lines.push(clause ? `${sym} ${phrase} — contains ${clause}` : `${sym} ${phrase}`);
+        lines.push(clause ? `${subject} ${sym} ${phrase} — contains ${clause}` : `${subject} ${sym} ${phrase}`);
       } else {
-        lines.push(clause ? `${sym} ${phrase} — ${clause}` : `${sym} ${phrase} — nothing flagged`);
+        lines.push(clause ? `${subject} ${sym} ${phrase} — ${clause}` : `${subject} ${sym} ${phrase} — nothing flagged`);
       }
     }
 
@@ -198,13 +204,14 @@ export function renderVerdict(v) {
   // this is the "we might be wrong and it matters" case.
   if (allergyProminent) lines.push(ALLERGY_SELFCHECK);
 
-  // Receipt line — blank line then the receipt, on every verdict. Diet set +
-  // at least one personal customization gets the personalized phrasing;
-  // everyone else (no diet, or diet with zero customizations) gets the
-  // standard receipt.
+  // Receipt line — blank line then the receipt, on every verdict. productName
+  // is NEVER passed here — it's already in line 1's subject above, and
+  // repeating it would be redundant. Diet set + at least one personal
+  // customization gets the personalized phrasing; everyone else (no diet, or
+  // diet with zero customizations) gets the standard receipt.
   const receipt = (v.profileLabel && v.customizedCount > 0)
-    ? personalizedReceiptLine(v.productName, v.profileLabel, v.customizedCount)
-    : receiptLine(v.productName, v.profileLabel);
+    ? personalizedReceiptLine(null, v.profileLabel, v.customizedCount)
+    : receiptLine(null, v.profileLabel);
 
   // Footer stack: the calm allergy variant (confident ✅ only), then at most
   // one rotating hint.

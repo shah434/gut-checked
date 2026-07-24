@@ -195,8 +195,8 @@ describe('evaluate → renderVerdict pipeline', () => {
       profile('Vegan', [restriction('vegan', 'Vegan', ['gelatin'])])
     );
     const msg = renderVerdict({ ...evald, productName: 'Gummy Bears', hint: 'Reply "why" for details' });
-    expect(msg.split('\n')[0]).toBe('❌ Better skip this — contains gelatin (animal-derived), which isn\'t Vegan');
-    expect(msg).toContain('Gummy Bears · checked against: Vegan');
+    expect(msg.split('\n')[0]).toBe('Gummy Bears is ❌ Better skip this — contains gelatin (animal-derived), which isn\'t Vegan');
+    expect(msg).toContain('checked against: Vegan');
   });
 
   it('fresh user + gelatin+wheat renders the disclosure message (F2 acceptance)', () => {
@@ -205,7 +205,7 @@ describe('evaluate → renderVerdict pipeline', () => {
       null
     );
     const msg = renderVerdict({ ...evald, productName: 'Mystery Snack' });
-    expect(msg.split('\n')[0]).toBe('❌ Not vegetarian — contains gelatin (animal-derived)');
+    expect(msg.split('\n')[0]).toBe('Mystery Snack is ❌ Not vegetarian — contains gelatin (animal-derived)');
     expect(msg).toContain('• Gluten: contains maida');
     expect(msg).toContain('checked against: no diet set — showing everything notable');
   });

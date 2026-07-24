@@ -61,9 +61,10 @@ describe('renderVerdict — verdict mode', () => {
       hasAllergyTag: true,
       hint: 'Reply "why" for details',
     });
-    expect(msg).toContain('❌ Better skip this — contains gelatin (animal-derived), which isn\'t Vegan');
+    expect(msg).toContain('Parle-G Gold is ❌ Better skip this — contains gelatin (animal-derived), which isn\'t Vegan');
     expect(msg).toContain('⚠️ Heads up: may contain tree nuts (shared facility)');
-    expect(msg).toContain('Parle-G Gold · checked against: Vegan, Nut allergy');
+    expect(msg).toContain('checked against: Vegan, Nut allergy');
+    expect(msg).not.toContain('Parle-G Gold · checked against'); // name lives in line 1 now, not the receipt
     expect(msg).toContain(ALLERGY_SELFCHECK);
     expect(msg).toContain('Reply "why" for details');
   });
@@ -74,8 +75,8 @@ describe('renderVerdict — verdict mode', () => {
       productName: 'Amul Cheese', profileLabel: 'Vegetarian',
       deciding: null, hint: 'Reply "menu" for options',
     });
-    expect(msg.split('\n')[0]).toBe('✅ Safe for you — nothing flagged');
-    expect(msg).toContain('Amul Cheese · checked against: Vegetarian');
+    expect(msg.split('\n')[0]).toBe('Amul Cheese is ✅ Safe for you — nothing flagged');
+    expect(msg).toContain('checked against: Vegetarian');
   });
 
   it('still carries an allergy self-check line on a ✅ (P1-29b) — but the CALM variant', () => {
@@ -84,7 +85,7 @@ describe('renderVerdict — verdict mode', () => {
       productName: 'Safe Snack', profileLabel: 'Peanut allergy',
       deciding: null, hasAllergyTag: true,
     });
-    expect(msg.startsWith('✅')).toBe(true);
+    expect(msg.startsWith('Safe Snack is ✅')).toBe(true);
     expect(msg).toContain(ALLERGY_SELFCHECK_CALM);
     // The loud ⚠️ variant is reserved for reads where we might be wrong.
     expect(msg).not.toContain(ALLERGY_SELFCHECK);
@@ -133,9 +134,9 @@ describe('renderVerdict — verdict mode', () => {
         nextAction: 'Want me to check the manufacturer\'s site?',
       },
     });
-    expect(msg.split('\n')[0]).toBe('❓ Can\'t say for sure — "natural flavors" isn\'t specified');
+    expect(msg.split('\n')[0]).toBe('Mystery Mix is ❓ Can\'t say for sure — "natural flavors" isn\'t specified');
     expect(msg).toContain('Want me to check the manufacturer\'s site?');
-    expect(msg).toContain('Mystery Mix · checked against: Vegan');
+    expect(msg).toContain('checked against: Vegan');
   });
 });
 
@@ -150,7 +151,7 @@ describe('renderVerdict — disclosure mode (no diet)', () => {
         { category: 'gluten_free', text: 'Gluten: contains wheat (maida)' },
       ]),
     });
-    expect(msg.split('\n')[0]).toBe('❌ Not vegetarian — contains gelatin (animal-derived)');
+    expect(msg.split('\n')[0]).toBe('Parle-G Gold is ❌ Not vegetarian — contains gelatin (animal-derived)');
     expect(msg).toContain('• Gluten: contains wheat (maida)');
     expect(msg).toContain('checked against: no diet set — showing everything notable');
   });
@@ -161,7 +162,7 @@ describe('renderVerdict — disclosure mode (no diet)', () => {
       vegCall: { verdict: 'safe' },
       notable: [{ category: 'dairy_free', text: 'Dairy: contains milk solids' }],
     });
-    expect(msg.split('\n')[0]).toBe('✅ Vegetarian');
+    expect(msg.split('\n')[0]).toBe('Lay\'s Classic is ✅ Vegetarian');
     expect(msg).toContain('• Dairy: contains milk solids');
   });
 });
@@ -173,8 +174,10 @@ describe('renderVerdict — personalized receipt (diet set + own customizations)
       productName: 'Tillamook Creamery Cheese Blend', profileLabel: 'Vegetarian',
       customizedCount: 2, deciding: null,
     });
-    expect(msg).toContain('Tillamook Creamery Cheese Blend · I checked against your Vegetarian diet and 2 ingredients customized to you');
-    expect(msg).not.toContain('checked against: Vegetarian');
+    expect(msg.split('\n')[0]).toBe('Tillamook Creamery Cheese Blend is ✅ Safe for you — nothing flagged');
+    expect(msg).toContain('I checked against your Vegetarian diet and 2 ingredients customized to you');
+    expect(msg).not.toContain('checked against: Vegetarian'); // the OLD, non-personalized phrasing
+    expect(msg).not.toContain('Tillamook Creamery Cheese Blend · I checked'); // name isn't repeated in the receipt
   });
 
   it('singularizes "ingredient" for a count of 1', () => {
@@ -190,7 +193,8 @@ describe('renderVerdict — personalized receipt (diet set + own customizations)
       mode: 'verdict', verdict: 'safe',
       productName: 'Amul Cheese', profileLabel: 'Vegetarian', customizedCount: 0, deciding: null,
     });
-    expect(msg).toContain('Amul Cheese · checked against: Vegetarian');
+    expect(msg.split('\n')[0]).toBe('Amul Cheese is ✅ Safe for you — nothing flagged');
+    expect(msg).toContain('checked against: Vegetarian');
     expect(msg).not.toContain('customized to you');
   });
 

@@ -9,7 +9,7 @@ import { buildSystemPrompt, buildHistoryMessages, buildHistoryUpdate, stripTags,
 import { searchProductIngredients } from './search.js';
 import { validateUpcChecksum, productNamesRoughlyMatch, lookupByUpc, resolveUncertainVeganStatus } from './off-lookup.js';
 import { serializePending } from './pending.js';
-import { DIET_PICKLIST } from './onboarding.js';
+import { DIET_PICKLIST, getCapabilitiesMenu, getWelcomeMessage } from './onboarding.js';
 import { incrementFlagHits, findTriggeredCategory, buildCategoryAsk } from './category-ask.js';
 import { findVariancePointToAsk, buildVarianceAsk } from './variance-ask.js';
 import { effectiveRestrictions } from './profiles.js';
@@ -529,6 +529,17 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       }, env);
       if (newPantryCount >= 3) {
         await sendMessage(phone, buildPantryCompletionText(newPantryFlagged), env);
+        // Item 5, discovery/menu surfacing (UX review): footer-hints.js
+        // rotates capability mentions, but a user could go many scans
+        // without ever landing on "menu" by chance. Pantry Check
+        // completing is a natural, ONE-TIME graduation moment — they've
+        // just proven out the core loop, this is the deliberate point to
+        // lay out the full capability map once, rather than relying purely
+        // on rotation. Fires exactly once per user (pantry_check_count only
+        // crosses 3 a single time), same "earn its send" discipline as
+        // every other one-time message in this file.
+        const menu = getCapabilitiesMenu();
+        await sendList(phone, menu.body, menu.buttonLabel, menu.rows, env, getWelcomeMessage());
       }
     }
 

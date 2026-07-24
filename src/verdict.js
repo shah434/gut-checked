@@ -15,6 +15,19 @@
 import { findTagByAlias, TIERS } from './watchlist.js';
 
 // The only four symbols. No decorative emoji anywhere in a verdict (P1-21).
+//
+// Item 5 (UX review #6) flagged not_safe's ❌ as possibly reading "scolding"
+// against the product's otherwise warm voice — considered and DELIBERATELY
+// KEPT as-is, not softened. Reasons: (1) this is a safety-critical signal
+// for religious/allergy diets — a hard stop needs to read as unambiguous at
+// a glance, and every softer alternative (a face emoji, a colored circle)
+// trades that clarity for a nicer feeling; (2) P1-21's ban on decorative
+// emoji is itself a locked decision (see verdict-copy-decisions memory,
+// 2026-07-21) — the intended source of warmth is word choice, not the
+// symbol (VERDICT_PHRASE below already carries that: "Better skip this",
+// not "WRONG" or "Blocked"); (3) changing a symbol a returning user has
+// already learned to trust is its own cost, and the review's own concern
+// was tone, which the copy already addresses without touching the symbol.
 export const SYMBOL = {
   safe: '✅',
   not_safe: '❌',

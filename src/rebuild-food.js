@@ -56,7 +56,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // tokens in the dynamic prompt block (the only block that isn't prompt-cached).
   // Always include calendar for Jain users — even plain food questions need
   // today's tithi status so Claude doesn't hallucinate yesterday's fast from history.
-  const needsCalendar = user.community === 'jain';
+  const needsCalendar = user.religious_overlay === 'jain';
   const calendarData = needsCalendar
     ? formatEventsForClaude(calendarEvents, user.timezone, 3)
     : '';
@@ -699,7 +699,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // For unset users: Claude sometimes leads with ✋ NOT SAFE (wrong — treating
   // a level-dependent food like alcohol as always-banned) then self-corrects to
   // the proper threshold line. Strip the false opening, keep the threshold.
-  if (!user.strictness) {
+  if (!user.overlay_strictness) {
     // Leading false NOT SAFE followed by a threshold line (e.g. alcohol bug).
     cleanResponse = stripLeadingFalseVerdict(cleanResponse);
     // Transition phrases Claude adds when it knows strictness is unset:
@@ -743,7 +743,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       console.log('[verdict] upgraded UNCERTAIN→NOT SAFE: always-banned ✗ ingredient present');
     }
 
-    if (!user.strictness && /^✅\s*SAFE/i.test(cleanResponse.trimStart())) {
+    if (!user.overlay_strictness && /^✅\s*SAFE/i.test(cleanResponse.trimStart())) {
       if (/^✗/m.test(cleanResponse)) {
         cleanResponse = cleanResponse.replace(/^✅\s*SAFE/, '✋ NOT SAFE');
         console.log('[verdict] upgraded SAFE→NOT SAFE (unset): ✗ ingredient present');

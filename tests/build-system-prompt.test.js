@@ -15,14 +15,14 @@ const dynamicText = (blocks) => blocks[1].text;
 
 describe('buildSystemPrompt — community rules selection', () => {
   it('a Jain user gets RULES_GENERAL now (Jain migration Phase 3 — no more strictness rule table)', () => {
-    const blocks = buildSystemPrompt({ community: 'jain', strictness: 'moderate' }, '', null);
+    const blocks = buildSystemPrompt({ religious_overlay: 'jain', overlay_strictness: 'moderate' }, '', null);
     const text = staticText(blocks);
     expect(text).not.toContain('JAIN DIETARY RESTRICTIONS');
     expect(text).toContain('There is no "strictness level" concept for ANY user anymore');
   });
 
   it('a BAPS user gets RULES_GENERAL now (BAPS strictness removal — no more strictness rule table)', () => {
-    const blocks = buildSystemPrompt({ community: 'baps' }, '', null);
+    const blocks = buildSystemPrompt({ religious_overlay: 'swaminarayan' }, '', null);
     const text = staticText(blocks);
     expect(text).not.toContain('BAPS SWAMINARAYAN DIETARY RULES');
     expect(text).toContain('There is no "strictness level" concept for ANY user anymore');
@@ -52,7 +52,7 @@ describe('buildSystemPrompt — dynamic profile line', () => {
   });
 
   it('a Jain user now shows a real Dietary profile label and "not applicable" strictness (Jain migration Phase 3)', () => {
-    const blocks = buildSystemPrompt({ community: 'jain', strictness: 'strict' }, '', null);
+    const blocks = buildSystemPrompt({ religious_overlay: 'jain', overlay_strictness: 'strict' }, '', null);
     expect(dynamicText(blocks)).toContain('Community: jain');
     expect(dynamicText(blocks)).toContain('Dietary profile: Vegetarian, Jain');
     expect(dynamicText(blocks)).toContain('Strictness: not applicable');
@@ -60,7 +60,6 @@ describe('buildSystemPrompt — dynamic profile line', () => {
 
   it('a Jain user with backfilled overrides gets a JAIN RESTRICTIONS block reflecting their real settings, not generic Jain knowledge (regression: text Q&A was answering from Claude training data, ignoring ingredient_overrides entirely)', () => {
     const blocks = buildSystemPrompt({
-      community: 'jain',
       religious_overlay: 'jain',
       overlay_strictness: 'moderate',
       ingredient_overrides: [
@@ -78,7 +77,7 @@ describe('buildSystemPrompt — dynamic profile line', () => {
   });
 
   it('a Jain user with NO overrides (fresh pick / strict) shows every jain-restricted tag under Avoid, nothing under allowed', () => {
-    const blocks = buildSystemPrompt({ community: 'jain', religious_overlay: 'jain' }, '', null);
+    const blocks = buildSystemPrompt({ religious_overlay: 'jain' }, '', null);
     const text = dynamicText(blocks);
     expect(text).toContain('JAIN RESTRICTIONS FOR THIS USER');
     expect(text).toMatch(/Avoid:.*\bpotato\b/);
@@ -91,7 +90,7 @@ describe('buildSystemPrompt — dynamic profile line', () => {
   });
 
   it('a BAPS user now shows a real Dietary profile label and "not applicable" strictness (BAPS strictness removal)', () => {
-    const blocks = buildSystemPrompt({ community: 'baps', religious_overlay: 'swaminarayan' }, '', null);
+    const blocks = buildSystemPrompt({ religious_overlay: 'swaminarayan' }, '', null);
     expect(dynamicText(blocks)).toContain('Community: baps');
     expect(dynamicText(blocks)).toContain('Dietary profile: Vegetarian, BAPS Swaminarayan');
     expect(dynamicText(blocks)).toContain('Strictness: not applicable');
@@ -99,7 +98,6 @@ describe('buildSystemPrompt — dynamic profile line', () => {
 
   it('a BAPS user with a backfilled onion override gets a BAPS RESTRICTIONS block reflecting their real settings', () => {
     const blocks = buildSystemPrompt({
-      community: 'baps',
       religious_overlay: 'swaminarayan',
       ingredient_overrides: [{ tag: 'onion', action: 'allow' }],
     }, '', null);
@@ -111,7 +109,7 @@ describe('buildSystemPrompt — dynamic profile line', () => {
   });
 
   it('a BAPS user with NO overrides shows both onion and garlic under Avoid, nothing under allowed', () => {
-    const blocks = buildSystemPrompt({ community: 'baps', religious_overlay: 'swaminarayan' }, '', null);
+    const blocks = buildSystemPrompt({ religious_overlay: 'swaminarayan' }, '', null);
     const text = dynamicText(blocks);
     expect(text).toContain('BAPS RESTRICTIONS FOR THIS USER');
     expect(text).toMatch(/Avoid:.*\bonion\b/);
@@ -127,7 +125,7 @@ describe('buildSystemPrompt — dynamic profile line', () => {
 
 describe('buildSystemPrompt — MULTILEVEL reminder no longer exists (Jain migration Phase 3)', () => {
   it('a Jain user never gets the MULTILEVEL reminder, even with strictness unset', () => {
-    const blocks = buildSystemPrompt({ community: 'jain', strictness: null }, '', null);
+    const blocks = buildSystemPrompt({ religious_overlay: 'jain', overlay_strictness: null }, '', null);
     expect(dynamicText(blocks)).not.toContain('MULTILEVEL');
   });
 
@@ -138,7 +136,7 @@ describe('buildSystemPrompt — MULTILEVEL reminder no longer exists (Jain migra
   });
 
   it('a BAPS user never gets the MULTILEVEL reminder', () => {
-    const blocks = buildSystemPrompt({ community: 'baps', strictness: null }, '', null);
+    const blocks = buildSystemPrompt({ religious_overlay: 'swaminarayan', overlay_strictness: null }, '', null);
     expect(dynamicText(blocks)).not.toContain('MULTILEVEL');
   });
 });

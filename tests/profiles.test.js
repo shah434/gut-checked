@@ -100,19 +100,6 @@ describe('effectiveRestrictions — overlays', () => {
   });
 });
 
-describe('effectiveRestrictions — cross-schema fallback (prod has old columns)', () => {
-  it('community=jain (no religious_overlay) → jain watchlist restriction, strictness from old column', () => {
-    const r = effectiveRestrictions({ community: 'jain', strictness: 'strict' });
-    expect(catOf(r, 'jain')).toBeDefined();
-    expect(r.strictness).toBe('strict');
-  });
-
-  it('community=baps → swaminarayan → baps (legacy column cross-schema fallback)', () => {
-    const r = effectiveRestrictions({ community: 'baps' });
-    expect(catOf(r, 'baps')).toBeDefined();
-  });
-});
-
 describe('effectiveRestrictions — confirmed profiles, restricted ingredients, overrides', () => {
   it('a confirmed peanut-allergy profile adds the peanut category', () => {
     const r = effectiveRestrictions({ confirmed_profiles: ['peanut'] });
@@ -146,11 +133,6 @@ describe('overlayCategoryFor', () => {
   it('resolves jain and swaminarayan (BAPS) to their own variance-point-carrying categories', () => {
     expect(overlayCategoryFor({ religious_overlay: 'jain' })).toBe('jain');
     expect(overlayCategoryFor({ religious_overlay: 'swaminarayan' })).toBe('baps');
-  });
-
-  it('resolves the legacy community column the same way', () => {
-    expect(overlayCategoryFor({ community: 'jain' })).toBe('jain');
-    expect(overlayCategoryFor({ community: 'baps' })).toBe('baps');
   });
 
   it('resolves nong/satvik to nong, halal to halal', () => {

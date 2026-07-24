@@ -63,19 +63,19 @@ async function mergeUserKVOnly(phone, fields, env) {
 // because KV eventual consistency means a write at one edge PoP may not be
 // visible at another PoP for up to 60s.
 //
-// Uses select=* rather than naming columns: staging and prod have DIVERGENT
-// schemas during the pivot (staging dropped community/strictness in migration
-// 007; prod hasn't added the new columns until 005 runs), and a select naming
-// a column that doesn't exist 400s the WHOLE query. select=* returns whatever
-// columns exist in each environment, so the refresh works on both.
+// Uses select=* rather than naming columns — cheap insurance against a future
+// schema change 400ing the whole query; not required for any CURRENT
+// environment gap, since migration 007's column drop is now applied to both
+// staging and prod (verified 2026-07-24) and every remaining field here is
+// present everywhere.
 //
 // Returns:
-//   { exists: true, ...profileFields } — user found (new + old columns as present)
+//   { exists: true, ...profileFields } — user found
 //   { exists: false }                  — no row (KV ghost)
 //   undefined                          — fetch error
 const PROFILE_SELECT_FIELDS = [
-  'strictness', 'community', 'city', 'language',                 // legacy
-  'religious_overlay', 'overlay_strictness', 'base_diet',        // pivot
+  'city', 'language',
+  'religious_overlay', 'overlay_strictness', 'base_diet',
   'confirmed_profiles', 'restricted_ingredients', 'ingredient_overrides',
 ];
 export async function fetchProfile(phone, env) {
@@ -97,32 +97,12 @@ export async function fetchProfile(phone, env) {
     for (const f of PROFILE_SELECT_FIELDS) {
       if (row[f] !== undefined) profile[f] = row[f];
     }
-    console.log(`[db] fetchProfile_ok religious_overlay=${profile.religious_overlay} community_key_present=${'community' in profile} base_diet=${profile.base_diet} confirmed_profiles=${JSON.stringify(profile.confirmed_profiles)}`);
+    console.log(`[db] fetchProfile_ok religious_overlay=${profile.religious_overlay} base_diet=${profile.base_diet} confirmed_profiles=${JSON.stringify(profile.confirmed_profiles)}`);
     return profile;
   } catch (err) {
     console.log(`[db] fetchProfile_error phone=${await hashPhone(phone)} err=${err.message}`);
     return undefined;
   }
-}
-
-// Back-fill the legacy in-memory fields (community, strictness) from the new
-// pivot columns when the old ones are absent (staging dropped them). Keeps the
-// ~8 legacy read sites — the Jain THRESHOLD path, calendar gating, prompt
-// building — working WITHOUT touching each call site. Mutates and returns user.
-// swaminarayan ⇒ community 'baps' (its legacy identity); other overlays ⇒ jain
-// only when the overlay is actually jain, else leaves community unset (the
-// legacy code treats a non-jain/non-baps community as the default lens).
-export function normalizeUserProfile(user) {
-  if (!user) return user;
-  if (user.community == null && user.religious_overlay != null) {
-    user.community = user.religious_overlay === 'swaminarayan' ? 'baps'
-      : user.religious_overlay === 'jain' ? 'jain'
-      : user.community;
-  }
-  if (user.strictness == null && user.overlay_strictness != null) {
-    user.strictness = user.overlay_strictness;
-  }
-  return user;
 }
 
 // Run this in parallel with getUser so it adds no wall-clock latency.

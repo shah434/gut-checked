@@ -19,7 +19,7 @@ import { parseProfileEdit } from './edit-parser.js';
 import { updateUser } from './database.js';
 import { explainIngredients, evaluateVerdict } from './verdict-eval.js';
 import { renderWhyExplanation, renderVerdict } from './verdict.js';
-import { effectiveRestrictions } from './profiles.js';
+import { effectiveRestrictions, overlayCategoryFor } from './profiles.js';
 import { TAGS, TIERS } from './watchlist.js';
 import {
   armDeleteConfirmation, armResetConfirmation, armRemoveConfirmation, applyUnflag,
@@ -150,7 +150,7 @@ export async function handleCommand(phone, text, messageType, user, env, track) 
   if (messageType === 'text' && text.trim().toLowerCase() === 'details') {
     const detailsPending = readPending(user.pending_action);
     if (detailsPending?.need === 'strictness' || !detailsPending) {
-      const details = getStrictnessDetails(user.community);
+      const details = getStrictnessDetails(overlayCategoryFor(user));
       // null for anyone without a strictness concept at all (general/vegan/
       // etc — never had one; nong/halal — never had one either) — fall
       // through to normal routing instead of a confusing non-answer.

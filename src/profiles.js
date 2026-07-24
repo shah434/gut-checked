@@ -57,8 +57,7 @@ const OVERLAY_CATEGORY = {
 // carries variance points (BAPS). Mirrors the exact overlay-resolution
 // logic effectiveRestrictions() already uses internally.
 export function overlayCategoryFor(user) {
-  const overlay = user?.religious_overlay
-    ?? (user?.community === 'jain' ? 'jain' : user?.community === 'baps' ? 'swaminarayan' : null);
+  const overlay = user?.religious_overlay;
   return overlay ? (OVERLAY_CATEGORY[overlay] || null) : null;
 }
 
@@ -67,16 +66,15 @@ export function overlayCategoryFor(user) {
 //   { hasProfile, profileLabel, restrictions:[{category,label,violatingTags}],
 //     overrides:{[tag]:'allow'|'block'}, strictness }
 //
-// Cross-schema: reads the new profile columns, falling back to the old
-// community/strictness (prod hasn't run migration 005), so it's correct in
-// both environments — same approach as the logEvent cross-schema fix.
+// Reads the pivot profile columns directly — migration 007 dropped the
+// legacy community/strictness columns from BOTH staging and prod (verified
+// 2026-07-24), so there's no cross-schema fallback to carry here anymore.
 export function effectiveRestrictions(user) {
   const empty = { hasProfile: false, profileLabel: null, restrictions: [], overrides: {}, strictness: null };
   if (!user) return empty;
 
-  const overlay = user.religious_overlay
-    ?? (user.community === 'jain' ? 'jain' : user.community === 'baps' ? 'swaminarayan' : null);
-  const strictness = user.overlay_strictness ?? user.strictness ?? null;
+  const overlay = user.religious_overlay;
+  const strictness = user.overlay_strictness ?? null;
   const baseDiet = user.base_diet ?? 'vegetarian';
   const confirmed = Array.isArray(user.confirmed_profiles) ? user.confirmed_profiles : [];
   const restrictedIngredients = Array.isArray(user.restricted_ingredients) ? user.restricted_ingredients : [];

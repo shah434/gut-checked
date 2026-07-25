@@ -50,8 +50,9 @@ import { sendMessage, sendButtons, sendList } from './whatsapp.js';
 import { updateUser, deleteUser } from './database.js';
 import { DIET_PICK_MAP } from './onboarding.js';
 import { parseDietAndAllergiesLocally, resolveUnresolvedAllergyTerms } from './diet-allergy-parser.js';
-import { resolveCategoryPick } from './category-ask.js';
-import { buildOverlayCustomizePicker } from './variance-ask.js';
+import { resolveCategoryPick, buildCategoryAsk } from './category-ask.js';
+import { buildOverlayCustomizePicker, buildVarianceAsk } from './variance-ask.js';
+import { interpretPendingReply } from './pending-interpreter.js';
 import { buildKitchenReportText } from './kitchen-report.js';
 import { evaluateVerdict } from './verdict-eval.js';
 import { renderVerdict } from './verdict.js';
@@ -375,10 +376,31 @@ async function resolveDietPick({ phone, trimmed, messageType, user, env, ctx: wa
   return true;
 }
 
-async function resolveCategoryPickReply({ phone, trimmed, user, env, ctx: waitCtx, track, pending }) {
+async function resolveCategoryPickReply({ phone, trimmed, messageType, user, env, ctx: waitCtx, track, pending }) {
+  // Exact digit first (a tap/typed number) — the common case, no model call.
   const norm = trimmed.toLowerCase();
   const idx = /^[1-9]$/.test(norm) ? Number(norm) - 1 : -1;
-  const label = idx >= 0 ? pending.choices[idx] : null;
+  let label = idx >= 0 ? pending.choices[idx] : null;
+
+  // Off-script free-text reply ("yeah go for it", "the first one", "sounds
+  // good") — interpret it against the exact question that was posed, reusing
+  // buildCategoryAsk as the single source of truth (2026-07-24).
+  if (!label && messageType === 'text' && trimmed) {
+    const ask = buildCategoryAsk(pending.categoryId);
+    const interp = await interpretPendingReply({
+      question: ask.body,
+      options: pending.choices.map((choice, i) => ({ id: String(i + 1), label: choice })),
+      reply: trimmed,
+    }, env);
+    if (interp?.decision === 'answer') {
+      label = pending.choices[Number(interp.id) - 1] || null;
+    } else if (interp?.decision === 'unclear') {
+      await sendList(phone, ask.body, ask.buttonLabel, ask.rows, env, ask.fallbackText);
+      return true;
+    }
+    // 'unrelated'/failure → fall through unchanged.
+  }
+
   const action = label ? resolveCategoryPick(pending.categoryId, label) : null;
   if (!action) return false;
 
@@ -418,13 +440,44 @@ async function resolveCategoryPickReply({ phone, trimmed, user, env, ctx: waitCt
   return true;
 }
 
-async function resolveVariancePick({ phone, trimmed, user, env, pending }) {
-  const norm = trimmed.toLowerCase();
-  if (norm !== 'avoid' && norm !== 'fine') return false;
-
+async function resolveVariancePick({ phone, trimmed, messageType, user, env, pending }) {
   const tag = pending.tag;
+
+  // Exact token first (a tap becomes 'avoid'/'fine' upstream) — free,
+  // instant, the common case.
+  let choice = null;
+  const norm = trimmed.toLowerCase();
+  if (norm === 'avoid' || norm === 'fine') {
+    choice = norm;
+  } else if (messageType === 'text' && trimmed) {
+    // Off-script free-text reply to an active variance ask ("yeah that's
+    // fine", "no keep avoiding it"). Before this, ANY non-exact reply
+    // returned false and fell through — a clear yes/no answer to the ask
+    // silently ignored, the pending left unresolved (live finding,
+    // 2026-07-24). Interpret it in the context of the exact question that
+    // was posed, reusing buildVarianceAsk as the single source of truth for
+    // the question text and the option set.
+    const ask = buildVarianceAsk(tag);
+    const interp = await interpretPendingReply({
+      question: ask.body,
+      options: ask.buttons.map((b) => ({ id: b.id, label: b.title })),
+      reply: trimmed,
+    }, env);
+    if (interp?.decision === 'answer') {
+      choice = interp.id; // 'avoid' | 'fine' — guaranteed one of the offered ids
+    } else if (interp?.decision === 'unclear') {
+      // Looks like an attempt but ambiguous — re-ask, don't guess or drop.
+      // Pending stays intact so the re-answer resolves next turn.
+      await sendButtons(phone, ask.body, ask.buttons, env);
+      return true;
+    }
+    // 'unrelated' or interpreter failure (null) → fall through unchanged,
+    // exactly as before (a fresh question routes normally).
+  }
+  if (!choice) return false;
+
   user.pending_action = null;
-  if (norm === 'avoid') {
+  if (choice === 'avoid') {
     const declined = Array.isArray(user.declined_asks) ? user.declined_asks : [];
     await updateUser(phone, {
       pending_action: null,

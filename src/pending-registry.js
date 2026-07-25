@@ -50,8 +50,8 @@ import { sendMessage, sendButtons, sendList } from './whatsapp.js';
 import { updateUser, deleteUser } from './database.js';
 import { DIET_PICK_MAP } from './onboarding.js';
 import { parseDietAndAllergiesLocally, resolveUnresolvedAllergyTerms } from './diet-allergy-parser.js';
-import { resolveCategoryPick, buildCategoryAsk } from './category-ask.js';
-import { buildOverlayCustomizePicker, buildVarianceAsk } from './variance-ask.js';
+import { resolveCategoryPick, buildCategoryAsk, buildCategoryReask } from './category-ask.js';
+import { buildOverlayCustomizePicker, buildVarianceAsk, buildVarianceReask } from './variance-ask.js';
 import { interpretPendingReply } from './pending-interpreter.js';
 import { classifyYesNo } from './yes-no.js';
 import { buildKitchenReportText } from './kitchen-report.js';
@@ -409,7 +409,15 @@ async function resolveCategoryPickReply({ phone, trimmed, messageType, user, env
     if (interp?.decision === 'answer') {
       label = pending.choices[Number(interp.id) - 1] || null;
     } else if (interp?.decision === 'unclear') {
-      await sendList(phone, ask.body, ask.buttonLabel, ask.rows, env, ask.fallbackText);
+      // A shorter, more direct nudge (buildCategoryReask), not the
+      // original ask repeated verbatim — 2026-07-25. Buttons when the
+      // 2-row shape allows it, same reasoning as the initial send below.
+      const reask = buildCategoryReask(pending.categoryId);
+      if (reask.buttons) {
+        await sendButtons(phone, reask.body, reask.buttons, env);
+      } else {
+        await sendList(phone, reask.body, reask.buttonLabel, reask.rows, env, reask.fallbackText);
+      }
       return true;
     }
     // 'unrelated'/failure → fall through unchanged.
@@ -490,8 +498,11 @@ async function resolveVariancePick({ phone, trimmed, messageType, user, env, pen
       choice = interp.id; // 'avoid' | 'fine' — guaranteed one of the offered ids
     } else if (interp?.decision === 'unclear') {
       // Looks like an attempt but ambiguous — re-ask, don't guess or drop.
-      // Pending stays intact so the re-answer resolves next turn.
-      await sendButtons(phone, ask.body, ask.buttons, env);
+      // Pending stays intact so the re-answer resolves next turn. A
+      // shorter, more direct nudge (buildVarianceReask), not the original
+      // ask repeated verbatim — 2026-07-25.
+      const reask = buildVarianceReask(tag);
+      await sendButtons(phone, reask.body, reask.buttons, env);
       return true;
     }
     // 'unrelated' or interpreter failure (null) → fall through unchanged,

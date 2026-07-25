@@ -38,10 +38,21 @@ const ROW_ACTIONS = {
   'Tree nut allergy': { confirmed_profiles: ['tree_nut'] },
   'Sesame allergy': { confirmed_profiles: ['sesame'] },
   'Soy allergy': { confirmed_profiles: ['soy'] },
+  // Missing entirely until now (found fixing the buttons-vs-list bug,
+  // 2026-07-25) — shellfish was added as a tag/category this session but
+  // never got a ROW_ACTIONS entry, so tapping "Shellfish allergy" silently
+  // did nothing at all (resolveCategoryPick returned null → the whole
+  // resolver fell through as if the tap were unrecognized).
+  'Shellfish allergy': { confirmed_profiles: ['shellfish'] },
 };
 
+// Relaxed to just the word "None" (was `/^None\s*—/`, requiring the full
+// "None — just this ingredient" phrasing) — a button's title has to fit
+// WhatsApp's 20-char cap, so the button-channel "None" is a bare, short
+// label with no trailing clause. Still matches the long list-row phrasing
+// too ("None — just this ingredient" starts with "None").
 function isNoneRow(label) {
-  return /^None\s*—/.test(label || '');
+  return /^None\b/i.test(label || '');
 }
 
 // Whichever religious_overlay is the more SPECIFIC one wins a merge —
@@ -141,17 +152,64 @@ export function findTriggeredCategory(user, flagHits, profile, currentScanTags) 
   return null;
 }
 
+// Every allergy-tier category (checked here, not derived from CATEGORIES,
+// since the phrasing distinction is content, not structural). 'shellfish'
+// was missing until now — added as a tag/category this session but never
+// added here, so it silently got the generic non-allergy phrasing instead
+// of the allergy-specific one.
+const ALLERGY_CATEGORIES = ['peanut', 'tree_nut', 'sesame', 'soy', 'shellfish'];
+
+// Short, button-safe label for the "None" option — WhatsApp buttons cap
+// titles at 20 chars, and every category's actual "None — just this/those
+// ingredient(s)" row is 27-29 chars, too long to render as a button. The
+// LIST channel keeps the full, more descriptive phrasing; this is ONLY the
+// short display text for the button channel (isNoneRow still recognizes
+// both, since it just checks for a leading "None").
+const NONE_BUTTON_LABEL = 'None';
+
 // Builds the list-message payload for a category's ask (P1-41). Row ids are
-// '1'..N — same typed-token convention as DIET_PICKLIST/fast_pick.
+// '1'..N — same typed-token convention as DIET_PICKLIST/fast_pick. ALSO
+// returns `buttons` — a 2-button rendering (main option + short "None") —
+// whenever there are exactly 2 rows, so the caller can send a one-tap
+// button message instead of a list that needs an extra "open" tap first
+// (live finding, 2026-07-25: a 2-option ask forcing the list's "Choose"
+// step read as one step too many, same lesson as the diet-picker fix).
+// Categories with 3+ rows (dairy_free, eggless) or 4 rows (vegetarian,
+// vegan) always stay list-only — WhatsApp caps buttons at 3, and dairy_free
+// additionally has a row too long to fit a button title at all.
 export function buildCategoryAsk(catId) {
   const cat = CATEGORIES[catId];
-  const isAllergy = ['peanut', 'tree_nut', 'sesame', 'soy'].includes(catId);
+  const isAllergy = ALLERGY_CATEGORIES.includes(catId);
   const body = isAllergy
     ? `I've flagged ${cat.label.replace(' allergy', '').toLowerCase()} a couple of times — want me to always call that out for you?`
     : `I've noticed a few things I'd flag for ${cat.label} — want me to start checking labels against that automatically?`;
   const rows = cat.pickerRows.map((title, i) => ({ id: String(i + 1), title }));
+  const buttons = rows.length === 2
+    ? [{ id: rows[0].id, title: rows[0].title }, { id: rows[1].id, title: NONE_BUTTON_LABEL }]
+    : null;
   const fallbackText = `${body}\n\n${rows.map((r) => `${r.id} — ${r.title}`).join('\n')}`;
-  return { body, buttonLabel: 'Choose', rows, fallbackText };
+  return { body, buttonLabel: 'Choose', rows, buttons, fallbackText };
+}
+
+// Same rows/buttons as buildCategoryAsk, but a shorter, more direct nudge
+// body — used when a free-text reply came back genuinely ambiguous
+// (pending-registry.js's interpreter 'unclear' branch), instead of
+// re-sending the original ask verbatim. Names the default it'll fall back
+// to (flag it) so a second unclear reply still leaves the user knowing
+// what happens, rather than looping the identical question forever.
+export function buildCategoryReask(catId) {
+  const cat = CATEGORIES[catId];
+  const label = ALLERGY_CATEGORIES.includes(catId)
+    ? cat.label.replace(' allergy', '').toLowerCase()
+    : cat.label;
+  const ask = buildCategoryAsk(catId);
+  const body = `Are you sure? I can flag ${label} for you 🙏🏾`;
+  // fallbackText must be rebuilt from THIS body, not inherited from ask —
+  // otherwise a failed interactive send degrades to the ORIGINAL ask's
+  // text, not the nudge that was actually intended (caught by hand-
+  // inspecting the rendered output before deploying, 2026-07-25).
+  const fallbackText = `${body}\n\n${ask.rows.map((r) => `${r.id} — ${r.title}`).join('\n')}`;
+  return { ...ask, body, fallbackText };
 }
 
 // Resolves a picked row LABEL (as stored in pending.choices) for the given

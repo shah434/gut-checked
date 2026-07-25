@@ -14,6 +14,7 @@
 import { callClaude } from './claude.js';
 import { TAGS, CATEGORIES } from './watchlist.js';
 import { overlayCategoryFor } from './profiles.js';
+import { extractAllergyClauseTerms, resolveAllergyTerm } from './diet-allergy-parser.js';
 
 const VALID_ACTIONS = new Set(['flag', 'unflag', 'unclear']);
 
@@ -72,6 +73,23 @@ Reply with JSON only.`;
 //                                                rather than stay silent
 //   null                                      — API/parse failure
 export async function parseProfileEdit(text, env, user) {
+  // Dictionary-first shortcut for "allergic to X"-style phrasing, reusing
+  // diet-allergy-parser.js's extraction (same "allergic"/"allergy" signal
+  // it requires). "Allergic to X" is unambiguously a flag, unlike this
+  // module's other phrasings ("I eat X now" vs "I don't eat X" — genuinely
+  // needs Claude to tell apart), so a confident dictionary hit here can
+  // skip the Claude call entirely: free, instant, zero hallucination risk.
+  // Live bug this fixes: "allergic to a shrimp cocktail" got Claude's
+  // model-only guess wrong (it had only the tag ID list, not the alias
+  // list, to work from) and replied "I can't track shellfish yet" — even
+  // though 'shrimp' has been a known shellfish alias since the profiling
+  // audit. Falls through to Claude untouched if no term resolves — this
+  // only ever SKIPS the call on a confident hit, never changes what a term
+  // Claude would otherwise see gets parsed as.
+  for (const term of extractAllergyClauseTerms(text)) {
+    const tag = resolveAllergyTerm(term);
+    if (tag) return { action: 'flag', tag };
+  }
   try {
     const raw = await callClaude(
       [{ role: 'user', content: text }],

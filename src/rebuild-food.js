@@ -85,28 +85,29 @@ const MERGED_BODY_LIMIT = 1024;
 // -- Merged verdict + diet-ask (onboarding redesign item 3, 2026-07-24) ---
 // Rides the diet ask on the verdict's own message instead of a separate
 // follow-up send — one notification, not two, for a user's first-ever
-// disclosure verdict. A single "Set my diet" BUTTON, not the full 8-row
-// list, keeps the merged body short; tapping it reveals the real
-// DIET_PICKLIST as its own message (resolveDietPick's 'diet_pick_show'
-// branch). Typing works too — "Or just type it" points straight at
-// diet-allergy-parser.js's typed path.
+// disclosure verdict. Shows the REAL 8-row DIET_PICKLIST directly as this
+// message's own list — not a single CTA button that reveals the list on a
+// second tap. That two-step shape shipped first and was live-tested: a user
+// reasonably read "reply, then get shown the checklist" as one step too
+// many. One tap on any row now resolves the pick immediately, same as it
+// always did. Typing still works too — "Or just type it" points straight
+// at diet-allergy-parser.js's typed path.
 //
 // Falls back to the OLD two-message shape (verdict alone, then
 // maybeSendFirstScanDietAsk's separate list) whenever the merged body would
 // exceed MERGED_BODY_LIMIT — a disclosure verdict with several notable
 // bullets, a promoted allergy line, and a long product name can genuinely
-// get there. Returns whatever maybeSendFirstScanDietAsk or the merged send
-// returns — true only when an ask actually fired (the caller's own "never
-// two asks in one turn" flag).
+// get there, more easily now that the full picklist body rides along too,
+// not just a short CTA line. Returns true only when an ask actually fired
+// (the caller's own "never two asks in one turn" flag).
 async function sendVerdictWithOptionalDietAsk({ phone, verdictMsg, user, intent, env, ctx, isDisclosure }) {
   if (!isDisclosure || user.diet_ask_sent_at) {
     await sendMessage(phone, verdictMsg, env);
     return false;
   }
 
-  const cta = '\n\nTell me your diet and I\'ll check every scan against it.\nOr just type it — like "vegetarian, allergic to peanuts and sesame"';
-  const merged = verdictMsg + cta;
-  if (merged.length > MERGED_BODY_LIMIT) {
+  const listBody = `${verdictMsg}\n\n${DIET_PICKLIST.body}\n\nOr just type it — like "vegetarian, allergic to peanuts and sesame"`;
+  if (listBody.length > MERGED_BODY_LIMIT) {
     await sendMessage(phone, verdictMsg, env);
     return maybeSendFirstScanDietAsk({ phone, user, intent, env, ctx, isDisclosure });
   }
@@ -118,8 +119,9 @@ async function sendVerdictWithOptionalDietAsk({ phone, verdictMsg, user, intent,
     await sendMessage(phone, verdictMsg, env);
     return false;
   }
+  const fallbackText = `${listBody}\n\n${DIET_PICKLIST.rows.map((r) => `${r.id} — ${r.title}`).join('\n')}`;
   await updateUser(phone, { pending_action: rec, diet_ask_sent_at: new Date().toISOString() }, env);
-  await sendButtons(phone, merged, [{ id: 'diet_pick_show', title: 'Set my diet' }], env);
+  await sendList(phone, listBody, DIET_PICKLIST.buttonLabel, DIET_PICKLIST.rows, env, fallbackText);
   logAsk(env, ctx, phone, 'diet_pick', 'shown');
   return true;
 }

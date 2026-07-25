@@ -53,6 +53,7 @@ import { parseDietAndAllergiesLocally, resolveUnresolvedAllergyTerms } from './d
 import { resolveCategoryPick, buildCategoryAsk } from './category-ask.js';
 import { buildOverlayCustomizePicker, buildVarianceAsk } from './variance-ask.js';
 import { interpretPendingReply } from './pending-interpreter.js';
+import { classifyYesNo } from './yes-no.js';
 import { buildKitchenReportText } from './kitchen-report.js';
 import { evaluateVerdict } from './verdict-eval.js';
 import { renderVerdict } from './verdict.js';
@@ -382,6 +383,19 @@ async function resolveCategoryPickReply({ phone, trimmed, messageType, user, env
   const idx = /^[1-9]$/.test(norm) ? Number(norm) - 1 : -1;
   let label = idx >= 0 ? pending.choices[idx] : null;
 
+  // Cheap deterministic yes/no pre-check (2026-07-24) — ONLY safe when
+  // there are exactly 2 rows (the main confirm + "None"), the shape most
+  // category asks actually have. A 3+ row ask (e.g. dairy_free: Dairy-free
+  // / Lactose-free / None) makes a bare "yes" genuinely ambiguous — which
+  // one? — so those always go straight to the interpreter, which reads the
+  // real row labels. Skips a Claude call entirely for the common two-row
+  // case's most common replies.
+  if (!label && messageType === 'text' && pending.choices.length === 2) {
+    const yn = classifyYesNo(trimmed);
+    if (yn === 'yes') label = pending.choices[0];
+    else if (yn === 'no') label = pending.choices[1];
+  }
+
   // Off-script free-text reply ("yeah go for it", "the first one", "sounds
   // good") — interpret it against the exact question that was posed, reusing
   // buildCategoryAsk as the single source of truth (2026-07-24).
@@ -450,6 +464,15 @@ async function resolveVariancePick({ phone, trimmed, messageType, user, env, pen
   if (norm === 'avoid' || norm === 'fine') {
     choice = norm;
   } else if (messageType === 'text' && trimmed) {
+    // Cheap deterministic yes/no pre-check (2026-07-24), before spending a
+    // Claude call. "yes"-shaped → fine (it's ok for them, allow it);
+    // "no"-shaped → avoid (keep flagging). Skips the interpreter entirely
+    // for the most common short replies.
+    const yn = classifyYesNo(trimmed);
+    if (yn === 'yes') choice = 'fine';
+    else if (yn === 'no') choice = 'avoid';
+  }
+  if (!choice && messageType === 'text' && trimmed) {
     // Off-script free-text reply to an active variance ask ("yeah that's
     // fine", "no keep avoiding it"). Before this, ANY non-exact reply
     // returned false and fell through — a clear yes/no answer to the ask

@@ -232,6 +232,27 @@ describe('resolvePending — variance_pick (PROFILE_ASK_NEEDS group)', () => {
     expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
   });
 
+  // The point of the yes/no pre-check (2026-07-24): common natural-language
+  // answers resolve WITHOUT ever spending a Claude call, not just without
+  // being lost.
+  it('a plain-English "its fine" resolves via the deterministic yes/no pre-check — no Claude call', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'variance_pick', intent: intent(), tag: 'potato' };
+    const params = baseParams({ pending, text: 'its fine', user: { pending_action: pending, ingredient_overrides: [] } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.pending_action).toBeNull();
+    expect(calls.some((c) => c.url.includes('api.anthropic.com'))).toBe(false);
+  });
+
+  it('a plain-English "nope" resolves to avoid via the pre-check — no Claude call', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'variance_pick', intent: intent(), tag: 'potato' };
+    const params = baseParams({ pending, text: 'nope', user: { pending_action: pending, declined_asks: [] } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.pending_action).toBeNull();
+    expect(calls.some((c) => c.url.includes('api.anthropic.com'))).toBe(false);
+  });
+
   // Context-aware fallback (2026-07-24): a fuzzy answer that reaches the
   // resolver used to fall through and silently strand the pending. Now it's
   // interpreted against the exact ask.
@@ -304,6 +325,40 @@ describe('resolvePending — category_pick fuzzy replies (context-aware fallback
     const params = baseParams({ pending, text: '1', user: { pending_action: pending, confirmed_profiles: [] } });
     expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
     expect(calls.some((c) => c.url.includes('api.anthropic.com'))).toBe(false);
+  });
+
+  // The yes/no pre-check only applies when there are exactly 2 rows (main +
+  // None) — this ask has that shape, so "yeah" resolves to row 0 for free.
+  it('a plain "yeah" resolves via the deterministic pre-check on a 2-row ask — no Claude call', async () => {
+    const calls = mockFetch();
+    const pending = catPending();
+    const params = baseParams({ pending, text: 'yeah', user: { pending_action: pending, confirmed_profiles: [] } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.pending_action).toBeNull();
+    expect(calls.some((c) => c.url.includes('api.anthropic.com'))).toBe(false);
+  });
+
+  it('a plain "no" resolves to the None row via the pre-check — declines, no Claude call', async () => {
+    const calls = mockFetch();
+    const pending = catPending();
+    const params = baseParams({ pending, text: 'no', user: { pending_action: pending, declined_asks: [] } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.pending_action).toBeNull();
+    expect(calls.some((c) => c.url.includes('api.anthropic.com'))).toBe(false);
+  });
+
+  // The pre-check must NOT apply when a bare yes/no would be ambiguous
+  // (which of 3 rows?) — this must still go to the interpreter, which reads
+  // the real row labels.
+  it('a 3-row ask (dairy_free) never uses the yes/no pre-check — always goes to the interpreter', async () => {
+    mockFetchWithClaude('{"decision":"answer","id":"1"}');
+    const pending = {
+      need: 'category_pick', intent: intent(), categoryId: 'dairy_free',
+      choices: ['Dairy-free', 'Lactose-free (certified dairy OK)', 'None — just those ingredients'],
+    };
+    const params = baseParams({ pending, text: 'yeah', user: { pending_action: pending, confirmed_profiles: [] } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(fetch.mock.calls.some(([url]) => String(url).includes('api.anthropic.com'))).toBe(true);
   });
 
   it('a fuzzy "yes flag it" the interpreter maps to row 1 confirms the category', async () => {

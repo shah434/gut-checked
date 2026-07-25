@@ -48,7 +48,7 @@
 import { serializePending } from './pending.js';
 import { sendMessage, sendButtons, sendList } from './whatsapp.js';
 import { updateUser, deleteUser } from './database.js';
-import { DIET_PICK_MAP, DIET_PICKLIST } from './onboarding.js';
+import { DIET_PICK_MAP } from './onboarding.js';
 import { parseDietAndAllergiesLocally, resolveUnresolvedAllergyTerms } from './diet-allergy-parser.js';
 import { resolveCategoryPick } from './category-ask.js';
 import { buildOverlayCustomizePicker } from './variance-ask.js';
@@ -321,16 +321,6 @@ async function resolveDietPick({ phone, trimmed, messageType, user, env, ctx: wa
     user.pending_action = null;
     await sendMessage(phone, "No worries — I'll keep learning as you scan 🙏🏾", env);
     logAsk(env, waitCtx, phone, 'diet_pick', 'declined');
-    return true;
-  }
-
-  // Tapped the merged verdict message's single "Set my diet" CTA button
-  // (onboarding redesign item 3, 2026-07-24) — open the real 8-row picker
-  // as its own message. Pending stays diet_pick (not re-logged as a fresh
-  // 'shown' — it's a reveal of the same ask, not a new one), so a numeric
-  // reply to THIS list still resolves via the branch below.
-  if (norm === 'diet_pick_show') {
-    await sendList(phone, DIET_PICKLIST.body, DIET_PICKLIST.buttonLabel, DIET_PICKLIST.rows, env, DIET_PICKLIST.fallbackText);
     return true;
   }
 

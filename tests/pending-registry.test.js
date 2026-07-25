@@ -121,15 +121,6 @@ describe('resolvePending — diet_pick (PROFILE_ASK_NEEDS group), the button/lis
     expect(params.user.pending_action).toEqual(pending); // untouched
   });
 
-  it('the merged message\'s CTA button token reveals the real picker and keeps the pending open', async () => {
-    const calls = mockFetch();
-    const pending = { need: 'diet_pick', intent: intent() };
-    const params = baseParams({ pending, text: 'diet_pick_show', user: { pending_action: pending } });
-    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
-    expect(params.user.pending_action).toEqual(pending); // NOT cleared — same ask, not resolved yet
-    expect(calls.some((c) => c.url.includes('graph.facebook.com'))).toBe(true); // the list actually sent
-  });
-
   it('a bare digit pick still works exactly as before', async () => {
     mockFetch();
     const pending = { need: 'diet_pick', intent: intent() };

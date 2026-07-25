@@ -15,6 +15,40 @@ function mockClaudeReply(text) {
 
 afterEach(() => vi.unstubAllGlobals());
 
+// Live bug (found testing the merged onboarding flow, 2026-07-24):
+// "allergic to a shrimp cocktail" got Claude's OWN guess wrong — the
+// parser prompt only ever gave it the tag ID LIST, never the alias list,
+// so it had no way to connect "shrimp" to a tag literally named
+// "shellfish". The dictionary-first shortcut resolves this WITHOUT ever
+// calling Claude — asserted here via fetch never being called at all.
+describe('parseProfileEdit — dictionary-first shortcut for "allergic to X"', () => {
+  it('resolves a known allergy alias with zero Claude calls', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    expect(await parseProfileEdit('allergic to a shrimp cocktail', {}, {}))
+      .toEqual({ action: 'flag', tag: 'shellfish' });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('works for any known allergy alias, not just shellfish', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    expect(await parseProfileEdit("I'm allergic to peanuts", {}, {})).toEqual({ action: 'flag', tag: 'peanut' });
+  });
+
+  it('falls through to Claude untouched when no term resolves via the dictionary', async () => {
+    mockClaudeReply('{"action":"unclear","tag":"","reason":"no_matching_tag","term":"durian"}');
+    const out = await parseProfileEdit('allergic to durian', env, {});
+    expect(fetch).toHaveBeenCalled();
+    expect(out.reason).toBe('no_matching_tag');
+  });
+
+  it('does not shortcut phrasing without an explicit allergic/allergy signal — still needs Claude for the ambiguous flag/unflag call', async () => {
+    mockClaudeReply('{"action":"unflag","tag":"potato"}');
+    expect(await parseProfileEdit('I eat potatoes now', env, { religious_overlay: 'jain' }))
+      .toEqual({ action: 'unflag', tag: 'potato' });
+    expect(fetch).toHaveBeenCalled();
+  });
+});
+
 describe('parseProfileEdit — flag/unflag/unclear', () => {
   it('parses an unflag action for a Jain variance-point tag (always allowed for a Jain user)', async () => {
     mockClaudeReply('{"action":"unflag","tag":"potato"}');
@@ -36,10 +70,15 @@ describe('parseProfileEdit — flag/unflag/unclear', () => {
   // DISTINGUISHABLE from "not an edit at all" — otherwise the caller stays
   // silent and the user believes an allergy was recorded that wasn't
   // (profiling audit, 2026-07-24).
+  // "shellfish" itself is NOT used here on purpose — the dictionary-first
+  // shortcut (added alongside this fix) now resolves it before Claude is
+  // ever called, which is the correct, better outcome; "durian" is a term
+  // genuinely absent from the watchlist, so this still exercises the
+  // Claude-fallback path this test is actually about.
   it('flags an untrackable food as no_matching_tag and carries the term back', async () => {
-    mockClaudeReply('{"action":"unclear","tag":"","reason":"no_matching_tag","term":"shellfish"}');
-    expect(await parseProfileEdit("I'm allergic to shellfish", env, {}))
-      .toEqual({ action: 'unclear', tag: null, reason: 'no_matching_tag', term: 'shellfish' });
+    mockClaudeReply('{"action":"unclear","tag":"","reason":"no_matching_tag","term":"durian"}');
+    expect(await parseProfileEdit("I'm allergic to durian", env, {}))
+      .toEqual({ action: 'unclear', tag: null, reason: 'no_matching_tag', term: 'durian' });
   });
 
   it('treats an ambiguous term as untrackable rather than guessing one of the candidates', async () => {

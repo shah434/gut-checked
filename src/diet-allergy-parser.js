@@ -81,10 +81,22 @@ function splitAllergyClause(clause) {
     .filter(Boolean);
 }
 
+// Given free text, returns the candidate allergy terms following an
+// "allergic to"/"allergy:"-style signal — [] if no such signal is present
+// at all. Exported so edit-parser.js's general conversational-edit path can
+// reuse the SAME extraction (rather than re-deriving its own), for phrasing
+// this specific ("allergic to X") rather than its own broader "flag X for
+// me"/"I eat X now" cases.
+export function extractAllergyClauseTerms(text) {
+  const match = (text || '').match(ALLERGY_CLAUSE_RE);
+  return match ? splitAllergyClause(match[1]) : [];
+}
+
 // Only ALLERGY-tier tags are accepted here — a term resolving to a
 // RELIGIOUS/LIFESTYLE-tier tag (e.g. someone typing "allergic to onion" by
 // mistake) is treated as unresolved, not silently written as an allergy.
-function resolveAllergyTerm(term) {
+// Exported for the same reuse reason as extractAllergyClauseTerms above.
+export function resolveAllergyTerm(term) {
   const tag = findTagByAlias(term);
   if (tag && tag.tier === TIERS.ALLERGY) return tag.id;
   return null;

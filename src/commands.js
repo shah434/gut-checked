@@ -250,7 +250,20 @@ export async function handleCommand(phone, text, messageType, user, env, track) 
   // profile. Silent no-op on a safety-critical input — the exact failure
   // this gate exists to prevent.
   const RE_EDIT_SIGNAL = /\b(?:remove|unflag|stop flagging|don'?t flag|no longer flag)\b|\bflag\b[^.?!]*\bfor me\b|\balso flag\b|\badd\b[^.?!]*\b(?:restrictions?|profile|diet)\b|\bi (?:eat|can eat|do eat)\b|\bi don'?t eat\b|\b(?:is|are) (?:fine|ok|okay) (?:for|with) me\b|\bi(?:'m| am) (?:ok|okay|fine) with\b|\ballergic\b|\ballerg(?:y|ies)\b|\bi can'?t (?:eat|have)\b|\bintolerant\b|\bintolerance\b/i;
-  if (messageType === 'text' && RE_EDIT_SIGNAL.test(text)) {
+  // A pending diet_pick (onboarding redesign item 2+3, 2026-07-24) must get
+  // first crack at "vegetarian, allergic to peanuts and sesame" — that's
+  // this app's ONLY parser that can apply a diet AND multiple allergies
+  // from one message. handleCommand runs BEFORE pending-registry.js's
+  // PROFILE_ASK_NEEDS resolution (worker.js), so without this guard,
+  // RE_EDIT_SIGNAL matches "allergic" first, parseProfileEdit's single-
+  // {action,tag} contract keeps only ONE tag (first/most salient — a real
+  // one silently dropped every other mention), and the diet never gets
+  // applied at all. Live bug: "vegetarian, allergic to peanuts and sesame"
+  // → "Done — I'll flag peanut for you now" (sesame lost, vegetarian never
+  // set). Deferring here lets the reply reach the resolver actually built
+  // for this shape.
+  const hasPendingDietPick = readPending(user.pending_action)?.need === 'diet_pick';
+  if (messageType === 'text' && !hasPendingDietPick && RE_EDIT_SIGNAL.test(text)) {
     const parsed = await parseProfileEdit(text, env, user);
     if (parsed?.action === 'refused') {
       const label = parsed.tag.replace(/_/g, ' ');

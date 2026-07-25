@@ -406,6 +406,14 @@ async function resolveCategoryPickReply({ phone, trimmed, messageType, user, env
       options: pending.choices.map((choice, i) => ({ id: String(i + 1), label: choice })),
       reply: trimmed,
     }, env);
+    // Logged distinctly from the final accepted/declined outcome below —
+    // this is the "did the LLM fallback have to engage, and how did it
+    // resolve" signal the classify.js-pruning decision (handoff §3.3) is
+    // waiting on real prod volume to answer. A null interp (API failure)
+    // logs nothing — it's not a fallback outcome, it's an outage.
+    if (interp?.decision) {
+      logAsk(env, waitCtx, phone, 'category_pick', `fallback_${interp.decision}`);
+    }
     if (interp?.decision === 'answer') {
       label = pending.choices[Number(interp.id) - 1] || null;
     } else if (interp?.decision === 'unclear') {
@@ -419,8 +427,18 @@ async function resolveCategoryPickReply({ phone, trimmed, messageType, user, env
         await sendList(phone, reask.body, reask.buttonLabel, reask.rows, env, reask.fallbackText);
       }
       return true;
+    } else if (interp?.decision === 'unrelated') {
+      // Positive confirmation (not just absence of a match) that this reply
+      // isn't answering the category ask — clear the pending now instead of
+      // leaving it stranded until its 24h TTL while some other journey
+      // handles the fresh topic (2026-07-25 fix for the coincidental-match
+      // stale-pending risk noted in the handoff). A failed/null interpreter
+      // call still falls through untouched — we're not confident enough to
+      // discard state on an API error.
+      await updateUser(phone, { pending_action: null }, env);
+      user.pending_action = null;
     }
-    // 'unrelated'/failure → fall through unchanged.
+    // interpreter failure (null) → fall through unchanged.
   }
 
   const action = label ? resolveCategoryPick(pending.categoryId, label) : null;
@@ -462,7 +480,7 @@ async function resolveCategoryPickReply({ phone, trimmed, messageType, user, env
   return true;
 }
 
-async function resolveVariancePick({ phone, trimmed, messageType, user, env, pending }) {
+async function resolveVariancePick({ phone, trimmed, messageType, user, env, ctx: waitCtx, pending }) {
   const tag = pending.tag;
 
   // Exact token first (a tap becomes 'avoid'/'fine' upstream) — free,
@@ -494,6 +512,11 @@ async function resolveVariancePick({ phone, trimmed, messageType, user, env, pen
       options: ask.buttons.map((b) => ({ id: b.id, label: b.title })),
       reply: trimmed,
     }, env);
+    // Same fallback-usage signal as resolveCategoryPickReply — logged
+    // separately from the final accepted/declined outcome (2026-07-25).
+    if (interp?.decision) {
+      logAsk(env, waitCtx, phone, 'variance_pick', `fallback_${interp.decision}`);
+    }
     if (interp?.decision === 'answer') {
       choice = interp.id; // 'avoid' | 'fine' — guaranteed one of the offered ids
     } else if (interp?.decision === 'unclear') {
@@ -504,9 +527,15 @@ async function resolveVariancePick({ phone, trimmed, messageType, user, env, pen
       const reask = buildVarianceReask(tag);
       await sendButtons(phone, reask.body, reask.buttons, env);
       return true;
+    } else if (interp?.decision === 'unrelated') {
+      // Same stale-pending fix as resolveCategoryPickReply above: a
+      // confirmed off-topic reply clears the pending immediately rather
+      // than leaving it stranded until its 24h TTL (2026-07-25).
+      await updateUser(phone, { pending_action: null }, env);
+      user.pending_action = null;
     }
-    // 'unrelated' or interpreter failure (null) → fall through unchanged,
-    // exactly as before (a fresh question routes normally).
+    // interpreter failure (null) → fall through unchanged, exactly as
+    // before (a fresh question routes normally, pending untouched).
   }
   if (!choice) return false;
 

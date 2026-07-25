@@ -9,27 +9,19 @@ If you're a future Claude instance picking this up cold: the user (Parth) has be
 ## 0. Repo state (verify before trusting anything below)
 
 ```yaml
-current_branch: feature/context-aware-pending-fallback
-open_prs:
-  - number: 88
-    title: "feat: context-aware fallback for off-script pending-ask replies"
-    branch: feature/context-aware-pending-fallback
-    state: OPEN
-    mergeable: true (as of last check)
-    deployed_to_staging: true (as of this branch's HEAD)
-    live_retest: PASSED (user confirmed 2026-07-25) — 2-row buttons render
-      correctly, the "Are you sure?" reask nudge fires on unclear replies,
-      and the shellfish ROW_ACTIONS fix works (tapping "Shellfish allergy"
-      now actually applies it). Cleared to merge — see §5, step 1 is DONE.
+current_branch: main
+open_prs: none — #88 merged to main
 merged_this_session:
   - {pr: 85, title: "Onboarding copy, NONG retirement, and profiling-path audit fixes"}
   - {pr: 86, title: "fix: add missing migration for allergy_hint_shown_at"}
   - {pr: 87, title: "fix: three bugs found live-testing #85 on staging"}
-main_head: ef52229
+  - {pr: 88, title: "feat: context-aware fallback for off-script pending-ask replies"}
+main_head: 5e97e50
 test_count: 709 passing, 40 files (run `npm test` to reverify — this drifts every commit)
-staging_deploy_status: PR #88's branch HEAD is deployed to staging as of this session.
-  main (with #85/#86/#87) was ALSO deployed and live-tested earlier in the session.
-  PROD HAS NOT BEEN DEPLOYED AT ALL THIS SESSION. Nothing here is in prod yet.
+prod_deploy_status: DEPLOYED 2026-07-25T14:57:56Z — main (through #88) is live in
+  prod for the first time this session. Migration 016 (allergy_hint_shown_at)
+  confirmed present on prod Supabase (information_schema query) before deploying.
+  No errors observed on a brief `wrangler tail` connect immediately after.
 ```
 
 **First command to run when resuming:** `git status --short && git branch --show-current && gh pr list --state open` — confirm this file isn't already stale.
@@ -116,7 +108,7 @@ Tight, FULLY-ANCHORED (`^...$`), length-guarded (24 chars) deterministic yes/no 
 - A `fallbackText` bug: `buildCategoryReask` initially inherited `fallbackText` unchanged from `buildCategoryAsk`, so a failed interactive send would degrade to the ORIGINAL ask's plain-text version, not the nudge. Fixed — `fallbackText` is rebuilt from the reask's own body.
 
 ### 2f. Test coverage for all of #88
-709 tests pass across the whole repo. New/relevant files: `tests/pending-interpreter.test.js`, `tests/yes-no.test.js`, plus additions to `tests/pending-registry.test.js`, `tests/category-ask.test.js`, `tests/variance-ask.test.js`. Notably: assertions that the fast paths NEVER call `api.anthropic.com` (grep the mock's recorded calls), and that every currently-2-row category's button titles independently fit the 20-char cap (would catch a FUTURE category with a too-long label, not just today's).
+709 tests passed at merge time (now 710 — see §3 item 2's fix, done after merge). New/relevant files: `tests/pending-interpreter.test.js`, `tests/yes-no.test.js`, plus additions to `tests/pending-registry.test.js`, `tests/category-ask.test.js`, `tests/variance-ask.test.js`. Notably: assertions that the fast paths NEVER call `api.anthropic.com` (grep the mock's recorded calls), and that every currently-2-row category's button titles independently fit the 20-char cap (would catch a FUTURE category with a too-long label, not just today's).
 
 ---
 
@@ -125,11 +117,13 @@ Tight, FULLY-ANCHORED (`^...$`), length-guarded (24 chars) deterministic yes/no 
 These were surfaced and explicitly agreed to leave for later. Don't be surprised by them; don't silently "fix" them without checking they're still wanted as follow-ups first.
 
 1. **`jain_customize_pick` has no context-aware fallback wired.** Same primitive as variance/category, ~5 lines, not done. List-based ask, lower real-world frequency than variance_pick was.
-2. **`category_pick`'s stale-pending-on-coincidental-match risk** is milder than it sounds but not zero: if a natural-language reply to a category ask gets intercepted by something else and happens to still produce the right outcome via a different path, the category_pick pending is left stale (not cleared) until its 24h TTL. Not silent data loss (unlike the diet_pick bug), just messy internal state. Lower priority than the diet_pick fix.
+2. ~~`category_pick`'s stale-pending-on-coincidental-match risk~~ **FIXED 2026-07-25.** Both `resolveCategoryPickReply` and `resolveVariancePick` (`src/pending-registry.js`) now clear `pending_action` immediately when the interpreter returns a confirmed `'unrelated'` decision, instead of leaving the pending stranded until its 24h TTL while some other journey handles the fresh topic. A `null` (API failure) still falls through untouched — no state discarded on an uncertain outage. Tests updated/added in `tests/pending-registry.test.js`.
 3. **`classify.js`'s fuzzy-intent regexes are untouched.** This is intentional — see §2a. Pruning them is Option 4b of the plan, explicitly gated on #88 (or its merged descendant) proving itself in real prod traffic first. Don't start this without re-confirming with the user that enough live signal exists.
-4. **Egg/dairy allergy tier reclassification's downstream cost is "known and accepted" but UNMEASURED.** The user chose "both" knowing the self-check line will appear more often; nobody has actually looked at real usage data to confirm how much more often, or whether it reads as "wallpaper" in practice. Worth revisiting with real usage data once there's meaningful prod traffic.
+   - **Tracking confirmed ready 2026-07-25:** `ask_events` (`src/ask-events.js`) already logs `shown`/`accepted`/`declined` for `diet_pick`/`category_pick` — the funnel the PRD's own success criteria are about. Additionally, as of this session, `category_pick` and `variance_pick` now log a distinct `fallback_answer`/`fallback_unclear`/`fallback_unrelated` `ask_outcome` whenever `pending-interpreter.js`'s context-aware fallback actually had to engage (see `ask-events.js`'s header comment). That's the specific "how often does deterministic matching fail, and how well does the LLM fallback do" signal this decision is waiting on — nothing further to build here, just needs real prod volume to accumulate before pulling the data.
+4. **Egg/dairy allergy tier reclassification's downstream cost is "known and accepted" but UNMEASURED.** The user chose "both" knowing the self-check line will appear more often; nobody has actually looked at real usage data to confirm how much more often, or whether it reads as "wallpaper" in practice.
+   - **Tracking confirmed ready 2026-07-25:** no new logging needed — `scan_history.flagged_tags` (migration 006, written on every scan via `logScanHistory`) already carries every tagged ingredient per scan. `ALLERGY_SELFCHECK`'s trigger (`hasAllergyTag` in `verdict.js`) is fully derivable from `flagged_tags` against the watchlist's ALLERGY tier — egg/dairy tags included — so the frequency question can be answered directly from existing data once there's meaningful prod traffic. Nothing to build, just needs a query later.
 5. **The bigger onboarding-redesign items from the original design spec are only partially built.** Built: merged verdict+diet-ask message, dictionary-first diet+allergy typed parser, receipt-line affordance. NOT built: the tap-based multi-select "allergy loop" (repeated list re-render minus picked items) — this was designed on paper (see the published design artifact from earlier in the session, if still accessible) but never implemented, since the typed path + lazy `category_pick`/`variance_pick` asks were judged sufficient for now.
-6. **Prod has never been deployed or tested this whole session.** Everything is staging-only. Don't assume prod behavior matches what's been verified.
+6. ~~Prod has never been deployed or tested this whole session.~~ **DEPLOYED 2026-07-25T14:57:56Z.** See §0.
 
 ---
 
@@ -146,11 +140,11 @@ These were surfaced and explicitly agreed to leave for later. Don't be surprised
 
 ## 5. Recommended next actions, in order
 
-1. ~~Get user confirmation that PR #88's staging retest actually passed.~~ **DONE — confirmed 2026-07-25.** All three fixes verified live: 2-row buttons, the "Are you sure?" reask nudge, and the shellfish fix.
-2. **Merge #88.** Cleared — do this next, no remaining blocker.
-3. **Decide + implement `jain_customize_pick`'s context-aware wiring** (§3.1) — cheapest remaining gap, same pattern already proven.
-4. **Once there's real prod traffic** (requires an actual prod deploy first, which hasn't happened this session) — pull `ask_events` acceptance-rate data for `diet_pick`/`category_pick` asks, and only then consider Option 4b (pruning `classify.js`'s fuzzy regex).
-5. **Prod deploy** is still fully outstanding. `main` (through PR #87, and soon #88) has never been pushed to prod. Confirm with the user before doing this — it's the one genuinely hard-to-reverse action in this whole session's scope.
+1. ~~Get user confirmation that PR #88's staging retest actually passed.~~ **DONE — confirmed 2026-07-25.**
+2. ~~Merge #88.~~ **DONE.**
+3. ~~Prod deploy.~~ **DONE — 2026-07-25T14:57:56Z.** Migration 016 confirmed on prod first.
+4. **Decide + implement `jain_customize_pick`'s context-aware wiring** (§3.1) — cheapest remaining gap, same pattern already proven. Next up.
+5. **Now that prod is live** — watch `wrangler tail` for a while during real traffic to catch anything staging testing missed, then pull `ask_events` acceptance-rate data for `diet_pick`/`category_pick` asks before considering Option 4b (pruning `classify.js`'s fuzzy regex).
 
 ---
 

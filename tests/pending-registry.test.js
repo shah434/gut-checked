@@ -288,12 +288,12 @@ describe('resolvePending — variance_pick (PROFILE_ASK_NEEDS group)', () => {
     expect(fetch.mock.calls.some(([url]) => String(url).includes('graph.facebook.com'))).toBe(true);
   });
 
-  it('an interpreter "unrelated" falls through (returns false) so a fresh question routes normally', async () => {
+  it('an interpreter "unrelated" falls through (returns false) AND clears the stale pending so it never strands until TTL', async () => {
     mockFetchWithClaude('{"decision":"unrelated","id":""}');
     const pending = { need: 'variance_pick', intent: intent(), tag: 'potato' };
     const params = baseParams({ pending, text: 'is maggi vegetarian?', user: { pending_action: pending } });
     expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(false);
-    expect(params.user.pending_action).toEqual(pending); // untouched
+    expect(params.user.pending_action).toBeNull(); // cleared, not left stranded
   });
 
   it('interpreter unavailable (Claude fails) falls through unchanged — safe default', async () => {
@@ -375,6 +375,14 @@ describe('resolvePending — category_pick fuzzy replies (context-aware fallback
     const params = baseParams({ pending, text: 'i dunno', user: { pending_action: pending } });
     expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
     expect(params.user.pending_action).toEqual(pending);
+  });
+
+  it('an interpreter "unrelated" falls through AND clears the stale pending so a fresh topic never leaves it stranded until TTL', async () => {
+    mockFetchWithClaude('{"decision":"unrelated","id":""}');
+    const pending = catPending();
+    const params = baseParams({ pending, text: 'is maggi vegetarian?', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(false);
+    expect(params.user.pending_action).toBeNull();
   });
 });
 

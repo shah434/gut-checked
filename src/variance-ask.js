@@ -81,6 +81,23 @@ export function buildVarianceAsk(tag) {
   };
 }
 
+// Same buttons, shorter and more direct body — used when a free-text reply
+// came back genuinely ambiguous (pending-registry.js's interpreter
+// 'unclear' branch), instead of re-sending the original ask verbatim.
+// Names the default it'll fall back to (flag it — the strict-by-default
+// posture every overlay already starts from) so a second unclear reply
+// still leaves the user knowing what happens.
+export function buildVarianceReask(tag) {
+  const label = VARIANCE_LABELS[tag] || tag;
+  return {
+    body: `Are you sure? I can flag ${label} for you 🙏🏾`,
+    buttons: [
+      { id: 'avoid', title: 'Avoid it always' },
+      { id: 'fine', title: "It's fine for me" },
+    ],
+  };
+}
+
 // Self-serve picker: every variance-point tag THIS user's overlay carries,
 // with its current status, so a user can browse/edit their whole
 // customization list at once instead of waiting for each ingredient to come

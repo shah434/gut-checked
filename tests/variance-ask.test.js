@@ -7,7 +7,7 @@
 // here pass a user with an explicit religious_overlay, not `{}`.
 // ============================================
 import { describe, it, expect } from 'vitest';
-import { findVariancePointToAsk, buildVarianceAsk, buildOverlayCustomizePicker } from '../src/variance-ask.js';
+import { findVariancePointToAsk, buildVarianceAsk, buildVarianceReask, buildOverlayCustomizePicker } from '../src/variance-ask.js';
 
 const jainUser = (extra = {}) => ({ religious_overlay: 'jain', ...extra });
 const bapsUser = (extra = {}) => ({ religious_overlay: 'swaminarayan', ...extra });
@@ -96,6 +96,20 @@ describe('buildVarianceAsk', () => {
   it('uses a human-readable label for other_root_veg, not the raw tag id', () => {
     expect(buildVarianceAsk('other_root_veg').body).toContain('root vegetables');
     expect(buildVarianceAsk('other_root_veg').body).not.toContain('other_root_veg');
+  });
+});
+
+describe('buildVarianceReask', () => {
+  it('is a shorter, more direct nudge — not the original ask repeated verbatim', () => {
+    const ask = buildVarianceAsk('potato');
+    const reask = buildVarianceReask('potato');
+    expect(reask.body).not.toBe(ask.body);
+    expect(reask.body).toContain('Are you sure?');
+    expect(reask.body).toContain('potato');
+  });
+
+  it('carries the SAME buttons as the original ask — still answerable the same way', () => {
+    expect(buildVarianceReask('potato').buttons).toEqual(buildVarianceAsk('potato').buttons);
   });
 
   it('falls back to the raw tag id for an unrecognized tag rather than crashing', () => {

@@ -4,7 +4,7 @@
 // profile-write mapping. Sending and pending wiring are exercised live.
 // ============================================
 import { describe, it, expect } from 'vitest';
-import { incrementFlagHits, findTriggeredCategory, buildCategoryAsk, resolveCategoryPick } from '../src/category-ask.js';
+import { incrementFlagHits, findTriggeredCategory, buildCategoryAsk, buildCategoryReask, resolveCategoryPick } from '../src/category-ask.js';
 import { effectiveRestrictions } from '../src/profiles.js';
 
 describe('incrementFlagHits', () => {
@@ -132,6 +132,73 @@ describe('buildCategoryAsk', () => {
     expect(ask.rows[0].id).toBe('1');
     expect(ask.fallbackText).toContain('1 — Gluten-free');
   });
+
+  // Live finding (2026-07-25): a 2-option ask was forcing a list's extra
+  // "open" tap for a binary choice. buildCategoryAsk now also produces a
+  // buttons rendering — only when it's safe to (2 rows, both title-length
+  // fitting WhatsApp's 20-char button cap).
+  it('produces a 2-button rendering for a 2-row category, with a short "None" label', () => {
+    const ask = buildCategoryAsk('peanut');
+    expect(ask.buttons).toEqual([
+      { id: '1', title: 'Peanut allergy' },
+      { id: '2', title: 'None' },
+    ]);
+    // Every button title must actually fit WhatsApp's 20-char cap.
+    for (const b of ask.buttons) expect(b.title.length).toBeLessThanOrEqual(20);
+  });
+
+  it('produces no buttons for a 3-row category (dairy_free) — stays list-only', () => {
+    expect(buildCategoryAsk('dairy_free').buttons).toBeNull();
+  });
+
+  it('produces no buttons for a 4-row category (vegan) — stays list-only', () => {
+    expect(buildCategoryAsk('vegan').buttons).toBeNull();
+  });
+
+  // Every 2-row category's actual title must independently fit a button —
+  // this would catch a future category whose main label is too long for
+  // the button cap, not just the ones fitting today.
+  it('every 2-row category currently defined produces button titles within the 20-char cap', () => {
+    for (const catId of ['jain', 'baps', 'halal', 'gluten_free', 'peanut', 'tree_nut', 'sesame', 'soy', 'shellfish']) {
+      const ask = buildCategoryAsk(catId);
+      expect(ask.buttons, `${catId} should have produced buttons`).not.toBeNull();
+      for (const b of ask.buttons) {
+        expect(b.title.length, `${catId} button "${b.title}" exceeds 20 chars`).toBeLessThanOrEqual(20);
+      }
+    }
+  });
+
+  // The gap this whole fix started from: shellfish was added as a tag/
+  // category this session but never added to the allergy-phrasing list,
+  // so its ask silently used the generic non-allergy wording.
+  it('shellfish gets the allergy-specific phrasing, not the generic one', () => {
+    expect(buildCategoryAsk('shellfish').body).toContain("I've flagged shellfish a couple of times");
+  });
+});
+
+describe('buildCategoryReask', () => {
+  it('is a shorter, more direct nudge — not the original ask repeated verbatim', () => {
+    const ask = buildCategoryAsk('peanut');
+    const reask = buildCategoryReask('peanut');
+    expect(reask.body).not.toBe(ask.body);
+    expect(reask.body).toContain('Are you sure?');
+    expect(reask.body).toContain('peanut');
+  });
+
+  it('carries the SAME rows/buttons as the original ask — still answerable the same way', () => {
+    expect(buildCategoryReask('peanut').rows).toEqual(buildCategoryAsk('peanut').rows);
+    expect(buildCategoryReask('peanut').buttons).toEqual(buildCategoryAsk('peanut').buttons);
+  });
+
+  // Caught by hand-inspecting the rendered output before deploying: an
+  // earlier version spread buildCategoryAsk's fallbackText unchanged, so a
+  // failed interactive send would have degraded to the ORIGINAL ask's text
+  // instead of the nudge that was actually meant to go out.
+  it('fallbackText reflects the nudge body, not the original ask\'s body', () => {
+    const reask = buildCategoryReask('peanut');
+    expect(reask.fallbackText).toContain('Are you sure?');
+    expect(reask.fallbackText).not.toContain("I've flagged peanut a couple of times");
+  });
 });
 
 describe('resolveCategoryPick', () => {
@@ -146,6 +213,20 @@ describe('resolveCategoryPick', () => {
   it('a "None" row declines regardless of category', () => {
     expect(resolveCategoryPick('gluten_free', 'None — just those ingredients')).toEqual({ decline: true });
     expect(resolveCategoryPick('peanut', 'None — just this ingredient')).toEqual({ decline: true });
+  });
+
+  // isNoneRow relaxed to just the leading word "None" (2026-07-25) — a
+  // button's "None" label has no trailing "— just this ingredient" clause
+  // (20-char cap), so it must still be recognized as a decline.
+  it('a bare "None" (the short button-channel label) also declines', () => {
+    expect(resolveCategoryPick('peanut', 'None')).toEqual({ decline: true });
+  });
+
+  // Real bug found live-testing (2026-07-25): shellfish was added as a
+  // category this session but never got a ROW_ACTIONS entry — tapping
+  // "Shellfish allergy" silently did nothing at all.
+  it('shellfish allergy resolves to confirmed_profiles — was missing entirely until now', () => {
+    expect(resolveCategoryPick('shellfish', 'Shellfish allergy')).toEqual({ confirmed_profiles: ['shellfish'] });
   });
 
   it('the lactose-free row restricts only the lactose tag, not the whole dairy_free category', () => {

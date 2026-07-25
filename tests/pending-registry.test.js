@@ -225,18 +225,156 @@ describe('resolvePending — delete_confirm (EARLY_NEEDS group)', () => {
 });
 
 describe('resolvePending — variance_pick (PROFILE_ASK_NEEDS group)', () => {
-  it('"fine" writes an allow override', async () => {
+  it('"fine" (exact token) writes an allow override — no Claude call', async () => {
     mockFetch();
     const pending = { need: 'variance_pick', intent: intent(), tag: 'potato' };
     const params = baseParams({ pending, text: 'fine', user: { ingredient_overrides: [] } });
     expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
   });
 
-  it('an unrecognized reply falls through (returns false) — never blocks the conversation', async () => {
-    mockFetch();
+  // The point of the yes/no pre-check (2026-07-24): common natural-language
+  // answers resolve WITHOUT ever spending a Claude call, not just without
+  // being lost.
+  it('a plain-English "its fine" resolves via the deterministic yes/no pre-check — no Claude call', async () => {
+    const calls = mockFetch();
     const pending = { need: 'variance_pick', intent: intent(), tag: 'potato' };
-    const params = baseParams({ pending, text: 'maybe later' });
+    const params = baseParams({ pending, text: 'its fine', user: { pending_action: pending, ingredient_overrides: [] } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.pending_action).toBeNull();
+    expect(calls.some((c) => c.url.includes('api.anthropic.com'))).toBe(false);
+  });
+
+  it('a plain-English "nope" resolves to avoid via the pre-check — no Claude call', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'variance_pick', intent: intent(), tag: 'potato' };
+    const params = baseParams({ pending, text: 'nope', user: { pending_action: pending, declined_asks: [] } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.pending_action).toBeNull();
+    expect(calls.some((c) => c.url.includes('api.anthropic.com'))).toBe(false);
+  });
+
+  // Context-aware fallback (2026-07-24): a fuzzy answer that reaches the
+  // resolver used to fall through and silently strand the pending. Now it's
+  // interpreted against the exact ask.
+  it('a fuzzy affirmative the interpreter maps to "fine" writes the allow override and clears the pending', async () => {
+    mockFetchWithClaude('{"decision":"answer","id":"fine"}');
+    const pending = { need: 'variance_pick', intent: intent(), tag: 'potato' };
+    const params = baseParams({
+      pending, text: "yeah that's fine for us",
+      user: { pending_action: pending, ingredient_overrides: [] },
+    });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.pending_action).toBeNull();
+  });
+
+  it('a fuzzy negative the interpreter maps to "avoid" keeps flagging and clears the pending', async () => {
+    mockFetchWithClaude('{"decision":"answer","id":"avoid"}');
+    const pending = { need: 'variance_pick', intent: intent(), tag: 'potato' };
+    const params = baseParams({
+      pending, text: 'no we never eat that',
+      user: { pending_action: pending, declined_asks: [] },
+    });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.pending_action).toBeNull();
+  });
+
+  it('an interpreter "unclear" re-asks and KEEPS the pending open (never guesses, never drops)', async () => {
+    mockFetchWithClaude('{"decision":"unclear","id":""}');
+    const pending = { need: 'variance_pick', intent: intent(), tag: 'potato' };
+    const params = baseParams({ pending, text: 'hmm not sure', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.pending_action).toEqual(pending); // still waiting for a real answer
+    // the re-ask actually sent (a WhatsApp buttons call)
+    expect(fetch.mock.calls.some(([url]) => String(url).includes('graph.facebook.com'))).toBe(true);
+  });
+
+  it('an interpreter "unrelated" falls through (returns false) so a fresh question routes normally', async () => {
+    mockFetchWithClaude('{"decision":"unrelated","id":""}');
+    const pending = { need: 'variance_pick', intent: intent(), tag: 'potato' };
+    const params = baseParams({ pending, text: 'is maggi vegetarian?', user: { pending_action: pending } });
     expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(false);
+    expect(params.user.pending_action).toEqual(pending); // untouched
+  });
+
+  it('interpreter unavailable (Claude fails) falls through unchanged — safe default', async () => {
+    mockFetch(); // generic branch → callClaude returns null → interpreter null
+    const pending = { need: 'variance_pick', intent: intent(), tag: 'potato' };
+    const params = baseParams({ pending, text: 'maybe later', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(false);
+    expect(params.user.pending_action).toEqual(pending);
+  });
+
+  it('a photo mid-flow is never interpreted as an answer — falls through, no Claude call', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'variance_pick', intent: intent(), tag: 'potato' };
+    const params = baseParams({ pending, text: '', messageType: 'image', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(false);
+    expect(calls.some((c) => c.url.includes('api.anthropic.com'))).toBe(false);
+  });
+});
+
+describe('resolvePending — category_pick fuzzy replies (context-aware fallback)', () => {
+  const catPending = () => ({
+    need: 'category_pick', intent: intent(), categoryId: 'gluten_free',
+    choices: ['Gluten-free', 'None — just those ingredients'],
+  });
+
+  it('a bare digit still resolves with no Claude call', async () => {
+    const calls = mockFetch();
+    const pending = catPending();
+    const params = baseParams({ pending, text: '1', user: { pending_action: pending, confirmed_profiles: [] } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(calls.some((c) => c.url.includes('api.anthropic.com'))).toBe(false);
+  });
+
+  // The yes/no pre-check only applies when there are exactly 2 rows (main +
+  // None) — this ask has that shape, so "yeah" resolves to row 0 for free.
+  it('a plain "yeah" resolves via the deterministic pre-check on a 2-row ask — no Claude call', async () => {
+    const calls = mockFetch();
+    const pending = catPending();
+    const params = baseParams({ pending, text: 'yeah', user: { pending_action: pending, confirmed_profiles: [] } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.pending_action).toBeNull();
+    expect(calls.some((c) => c.url.includes('api.anthropic.com'))).toBe(false);
+  });
+
+  it('a plain "no" resolves to the None row via the pre-check — declines, no Claude call', async () => {
+    const calls = mockFetch();
+    const pending = catPending();
+    const params = baseParams({ pending, text: 'no', user: { pending_action: pending, declined_asks: [] } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.pending_action).toBeNull();
+    expect(calls.some((c) => c.url.includes('api.anthropic.com'))).toBe(false);
+  });
+
+  // The pre-check must NOT apply when a bare yes/no would be ambiguous
+  // (which of 3 rows?) — this must still go to the interpreter, which reads
+  // the real row labels.
+  it('a 3-row ask (dairy_free) never uses the yes/no pre-check — always goes to the interpreter', async () => {
+    mockFetchWithClaude('{"decision":"answer","id":"1"}');
+    const pending = {
+      need: 'category_pick', intent: intent(), categoryId: 'dairy_free',
+      choices: ['Dairy-free', 'Lactose-free (certified dairy OK)', 'None — just those ingredients'],
+    };
+    const params = baseParams({ pending, text: 'yeah', user: { pending_action: pending, confirmed_profiles: [] } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(fetch.mock.calls.some(([url]) => String(url).includes('api.anthropic.com'))).toBe(true);
+  });
+
+  it('a fuzzy "yes flag it" the interpreter maps to row 1 confirms the category', async () => {
+    mockFetchWithClaude('{"decision":"answer","id":"1"}');
+    const pending = catPending();
+    const params = baseParams({ pending, text: 'yes please flag that', user: { pending_action: pending, confirmed_profiles: [] } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.pending_action).toBeNull();
+  });
+
+  it('an "unclear" re-asks and keeps the pending', async () => {
+    mockFetchWithClaude('{"decision":"unclear","id":""}');
+    const pending = catPending();
+    const params = baseParams({ pending, text: 'i dunno', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.pending_action).toEqual(pending);
   });
 });
 

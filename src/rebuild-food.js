@@ -752,7 +752,16 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         });
         if (rec) {
           await updateUser(phone, { pending_action: rec, flag_hits: updatedFlagHits }, env);
-          await sendList(phone, ask.body, ask.buttonLabel, ask.rows, env, ask.fallbackText);
+          // A 2-option ask (the common case) sends as one-tap buttons —
+          // forcing a list's extra "open" step for a binary choice read as
+          // one step too many (live finding, 2026-07-25). 3+ row asks
+          // (dairy_free, eggless, vegetarian, vegan) stay list-only —
+          // buildCategoryAsk only produces `buttons` when it's safe to.
+          if (ask.buttons) {
+            await sendButtons(phone, ask.body, ask.buttons, env);
+          } else {
+            await sendList(phone, ask.body, ask.buttonLabel, ask.rows, env, ask.fallbackText);
+          }
           logAsk(env, ctx, phone, 'category_pick', 'shown');
           categorySent = true;
         }

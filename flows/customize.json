@@ -32,6 +32,9 @@
           {
             "type": "Form",
             "name": "customize_form",
+            "init-values": {
+              "allowed_tags": "${data.initial_selected}"
+            },
             "children": [
               {
                 "type": "TextHeading",
@@ -46,7 +49,6 @@
                 "name": "allowed_tags",
                 "label": "Ingredients",
                 "data-source": "${data.checkbox_options}",
-                "init-values": "${data.initial_selected}",
                 "required": false
               },
               {

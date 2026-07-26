@@ -26,6 +26,27 @@ describe('effectiveRestrictions — disclosure vs verdict mode', () => {
     expect(catOf(r, 'vegan').violatingTags).toContain('honey');
   });
 
+  // 2026-07-25 fix: a user who picked "Vegan" doesn't want to see
+  // "Vegetarian, Eggless, Vegan" back at them — display collapses to just
+  // the most-specific pick. The underlying restrictions (verdict matching,
+  // asserted above) are completely unaffected — this is display-only.
+  it('profileLabel collapses to just "Vegan", not its expanded ancestor categories', () => {
+    const r = effectiveRestrictions({ base_diet: 'vegan', confirmed_profiles: ['vegan'] });
+    expect(r.profileLabel).toBe('Vegan');
+  });
+
+  it('profileLabel collapsing does not affect an UNRELATED category (Jain doesn\'t extend vegetarian, so both still show)', () => {
+    const r = effectiveRestrictions({ base_diet: 'vegetarian', religious_overlay: 'jain' });
+    expect(r.profileLabel).toBe('Vegetarian, Jain');
+  });
+
+  it('profileLabel collapsing still shows an unrelated personal allergy alongside the collapsed diet', () => {
+    const r = effectiveRestrictions({
+      base_diet: 'vegan', confirmed_profiles: ['vegan'], restricted_ingredients: [{ tag: 'peanut' }],
+    });
+    expect(r.profileLabel).toBe('Vegan, Peanut allergy');
+  });
+
   it('eggetarian gets vegetarian flags but NOT the eggless category', () => {
     const r = effectiveRestrictions({ base_diet: 'eggetarian', confirmed_profiles: ['vegetarian'] });
     expect(r.restrictions.map((x) => x.category)).toContain('vegetarian');

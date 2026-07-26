@@ -46,9 +46,14 @@ describe('buildSystemPrompt — dynamic profile line', () => {
     expect(dynamicText(blocks)).not.toContain('Community: jain');
   });
 
-  it('shows the real dietary profile label for a confirmed non-Jain user (Vegan expands to its full watchlist label)', () => {
+  // 2026-07-25: profileLabel now collapses to the most-specific pick only
+  // (Vegan implies vegetarian+eggless internally — see profiles.js — but a
+  // user who picked "Vegan" doesn't want to see all three named back at
+  // them). The underlying restriction matching is unaffected, only display.
+  it('shows the real dietary profile label for a confirmed non-Jain user (Vegan collapses to just "Vegan", not its expanded ancestor categories)', () => {
     const blocks = buildSystemPrompt({ confirmed_profiles: ['vegan'], base_diet: 'vegan' }, '', null);
-    expect(dynamicText(blocks)).toContain('Dietary profile: Vegetarian, Eggless, Vegan');
+    expect(dynamicText(blocks)).toContain('Dietary profile: Vegan');
+    expect(dynamicText(blocks)).not.toContain('Vegetarian, Eggless, Vegan');
   });
 
   it('a Jain user now shows a real Dietary profile label and "not applicable" strictness (Jain migration Phase 3)', () => {

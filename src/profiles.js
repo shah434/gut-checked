@@ -108,7 +108,18 @@ export function effectiveRestrictions(user) {
   };
   const addTag = (tag) => {
     if (!tag || !TAGS[tag] || restrictions.some((r) => r.violatingTags.includes(tag))) return;
-    restrictions.push({ category: `tag:${tag}`, label: TAGS[tag].id, violatingTags: [tag] });
+    // A tag flagged via free text ("allergic to peanut") never went through
+    // the category picker, so it has no CATEGORIES entry of its own to pull
+    // a label from by default — but for the common case where the tag id
+    // also happens to be a CATEGORIES key (peanut, sesame, tree_nut, soy,
+    // shellfish, ...), reuse that category's real display label ("Peanut
+    // allergy") instead of the bare tag id ("peanut"). Bare id stays the
+    // fallback for tags with no matching category. Fixes profileLabel/
+    // deciding.violates reading as lowercase raw ids ("Vegetarian, peanut,
+    // sesame" / a verdict bullet "Not peanut") — found 2026-07-25 live-
+    // testing the verdict reformat.
+    const label = CATEGORIES[tag]?.label || TAGS[tag].id;
+    restrictions.push({ category: `tag:${tag}`, label, violatingTags: [tag] });
   };
 
   for (const c of (BASE_DIET_CATEGORIES[baseDiet] || [])) addCategory(c);
@@ -122,7 +133,21 @@ export function effectiveRestrictions(user) {
   }
   for (const [tag, action] of Object.entries(overrides)) if (action === 'block') addTag(tag);
 
-  const labelParts = [...new Set(restrictions.map((r) => r.label))];
+  // Display collapsing (2026-07-25 fix): a Vegan pick writes THREE separate
+  // restriction entries (vegetarian/eggless/vegan, each with its own
+  // violatingTags — see BASE_DIET_CATEGORIES above, this part is
+  // intentional and unchanged) but a user who picked "Vegan" doesn't want
+  // to see "Vegetarian, Eggless, Vegan" — they picked one thing. Drop any
+  // restriction whose category is a strict ANCESTOR of another restriction
+  // present (per CATEGORIES' extends graph) — vegan's presence subsumes
+  // vegetarian/eggless for display purposes only; the underlying
+  // restrictions array (verdict matching) is untouched.
+  const catIds = restrictions.map((r) => r.category);
+  const isSubsumedByAnother = (catId) =>
+    catIds.some((other) => other !== catId && ancestorsOf(other).includes(catId));
+  const labelParts = [...new Set(
+    restrictions.filter((r) => !isSubsumedByAnother(r.category)).map((r) => r.label)
+  )];
   const profileLabel = labelParts.length ? labelParts.join(', ') : null;
 
   return { hasProfile: true, profileLabel, restrictions, overrides, strictness, customizedCount };

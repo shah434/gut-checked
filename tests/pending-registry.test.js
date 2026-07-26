@@ -728,12 +728,10 @@ describe('applyUnflag', () => {
     expect(waMessages.some((b) => b.includes('remove another allergy'))).toBe(false);
   });
 
-  // Regression: writeWhySnapshot was called inside applyUnflag but never
-  // imported in pending-registry.js — a silent ReferenceError swallowed by
-  // the surrounding try/catch, so a reissued verdict after an unflag never
-  // actually persisted the updated snapshot (a later "why" kept explaining
-  // the stale pre-edit profile).
-  it('reissues the last scan verdict without throwing, and persists the updated snapshot', async () => {
+  // The "reissue last scan's verdict after an edit" feature (P1-35) was
+  // removed entirely (2026-07-26, explicit user request) — a "why:" KV
+  // snapshot being present must NOT trigger any follow-up message anymore.
+  it('does not reissue a verdict even when a live why-snapshot exists', async () => {
     const calls = mockFetch();
     const kv = makeKV({
       'why:15551234567': JSON.stringify({
@@ -743,10 +741,8 @@ describe('applyUnflag', () => {
     const user = { base_diet: 'vegetarian', ingredient_overrides: [], restricted_ingredients: [{ tag: 'peanut' }] };
     await applyUnflag('15551234567', user, ['peanut'], { ...env, KV: kv });
     const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
-    expect(waMessages.some((b) => b.includes('Updated verdict for your last scan'))).toBe(true);
-    // The snapshot write itself is a KV put — confirms writeWhySnapshot ran
-    // to completion instead of throwing before reaching it.
-    expect(kv.put).toHaveBeenCalledWith('why:15551234567', expect.any(String), expect.anything());
+    expect(waMessages.some((b) => b.includes('Updated verdict for your last scan'))).toBe(false);
+    expect(waMessages.some((b) => b.includes('unflagged'))).toBe(true);
   });
 });
 

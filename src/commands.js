@@ -19,14 +19,13 @@ import { parseProfileEdit } from './edit-parser.js';
 import { hasSelfDeclaredDiet, parseDietAndAllergiesLocally } from './diet-allergy-parser.js';
 import { updateUser } from './database.js';
 import { explainIngredients, evaluateVerdict } from './verdict-eval.js';
-import { renderWhyExplanation, renderVerdict } from './verdict.js';
+import { renderWhyExplanation } from './verdict.js';
 import { effectiveRestrictions, overlayCategoryFor } from './profiles.js';
 import { TAGS, TIERS } from './watchlist.js';
 import {
   armDeleteConfirmation, armResetConfirmation, applyUnflag,
   resolveDietPickFreeText, armDietSwitchConfirmation, presentAllergyRemovePicker,
 } from './pending-registry.js';
-import { writeWhySnapshot, isWithinReissueWindow } from './why-snapshot.js';
 
 // The vin family/goodbye/stay images used to accompany this flow lived in a
 // now-gone repo — raw.githubusercontent.com can't serve a private repo's
@@ -490,40 +489,6 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
       }
       await sendMessage(phone, parts.join('\n'), env);
       track('profile_edit_conversational');
-
-      // In-flow correction (P1-35): if this edit was made right after a
-      // scan, re-issue that scan's verdict against the JUST-updated
-      // profile, so "flag peanut for me" doesn't just confirm the edit
-      // silently while the verdict the user is actually looking at stays
-      // stale. Best-effort — a missing/expired snapshot (or Jain's legacy
-      // path, which never writes one) just means no follow-up, never an error.
-      try {
-        const raw = await env.KV.get(`why:${phone}`);
-        const snapshot = raw ? JSON.parse(raw) : null;
-        if (snapshot?.taggedIngredients?.length && isWithinReissueWindow(snapshot.scannedAt)) {
-          const updatedProfile = effectiveRestrictions({
-            ...user, ingredient_overrides: overrides, restricted_ingredients: restricted,
-          });
-          const evald = evaluateVerdict(snapshot.taggedIngredients, updatedProfile);
-          const verdictMsg = renderVerdict({ ...evald, productName: snapshot.productName });
-          await sendMessage(phone, `Updated verdict for your last scan:\n\n${verdictMsg}`, env);
-          // Persist the UPDATED profile into the snapshot too (2026-07-25
-          // fix) — without this, a later bare "why" recomputed against the
-          // stale pre-edit profile still sitting in KV, not the one that
-          // just decided the reissued verdict above (live bug: a cleared
-          // Jain restriction reappeared in "why" minutes after a reset).
-          await writeWhySnapshot(env, phone, Date.now(), {
-            productName: snapshot.productName, taggedIngredients: snapshot.taggedIngredients,
-            profile: {
-              hasProfile: updatedProfile.hasProfile, profileLabel: updatedProfile.profileLabel,
-              restrictions: updatedProfile.restrictions, overrides: updatedProfile.overrides,
-            },
-          });
-        }
-      } catch (err) {
-        console.log(`[profile_edit] reissue_verdict_error err=${err.message}`);
-      }
-
       return true;
     }
     // null (API failure) or 'unclear' → fall through to normal routing,

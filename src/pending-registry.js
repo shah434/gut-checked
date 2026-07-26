@@ -55,15 +55,11 @@ import { buildOverlayCustomizePicker, buildVarianceAsk, buildVarianceReask, vari
 import { interpretPendingReply } from './pending-interpreter.js';
 import { classifyYesNo } from './yes-no.js';
 import { buildKitchenReportText } from './kitchen-report.js';
-import { evaluateVerdict } from './verdict-eval.js';
-import { renderVerdict } from './verdict.js';
-import { effectiveRestrictions } from './profiles.js';
 import { allergyRuleTags, buildAllergyRemovePicker } from './profile-view.js';
 import { TAGS, TIERS } from './watchlist.js';
 import { logAsk } from './ask-events.js';
 import { PANTRY_CHECK_INVITE, PANTRY_CHECK_ENABLED } from './pantry-check.js';
 import { deleteScanHistory } from './scan-history.js';
-import { writeWhySnapshot } from './why-snapshot.js';
 
 // base_diet values that represent a DIET IDENTITY pick when written into
 // confirmed_profiles (2026-07-25) — as opposed to a category-ask-confirmed
@@ -171,31 +167,6 @@ export async function applyUnflag(phone, user, tags, env) {
   // itself no-ops when nothing remains, so this is always safe to call.
   if (tagList.some((t) => TAGS[t]?.tier === TIERS.ALLERGY)) {
     await maybeOfferAnotherAllergy(phone, user, env);
-  }
-
-  try {
-    const raw = await env.KV.get(`why:${phone}`);
-    const snapshot = raw ? JSON.parse(raw) : null;
-    if (snapshot?.taggedIngredients?.length) {
-      const updatedProfile = effectiveRestrictions({
-        ...user, ingredient_overrides: updatedOverrides, restricted_ingredients: updatedRestricted,
-      });
-      const evald = evaluateVerdict(snapshot.taggedIngredients, updatedProfile);
-      const verdictMsg = renderVerdict({ ...evald, productName: snapshot.productName });
-      await sendMessage(phone, `Updated verdict for your last scan:\n\n${verdictMsg}`, env);
-      // Persist the UPDATED profile into the snapshot too (2026-07-25 fix,
-      // same as commands.js's flag-edit reissue) — otherwise a later bare
-      // "why" recomputes against the stale pre-edit profile still in KV.
-      await writeWhySnapshot(env, phone, Date.now(), {
-        productName: snapshot.productName, taggedIngredients: snapshot.taggedIngredients,
-        profile: {
-          hasProfile: updatedProfile.hasProfile, profileLabel: updatedProfile.profileLabel,
-          restrictions: updatedProfile.restrictions, overrides: updatedProfile.overrides,
-        },
-      });
-    }
-  } catch (err) {
-    console.log(`[profile_edit] reissue_verdict_error err=${err.message}`);
   }
 }
 

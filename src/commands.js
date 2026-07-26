@@ -23,10 +23,10 @@ import { renderWhyExplanation, renderVerdict } from './verdict.js';
 import { effectiveRestrictions, overlayCategoryFor } from './profiles.js';
 import { TAGS, TIERS } from './watchlist.js';
 import {
-  armDeleteConfirmation, armResetConfirmation, armRemoveConfirmation, applyUnflag,
-  resolveDietPickFreeText, armDietSwitchConfirmation,
+  armDeleteConfirmation, armResetConfirmation, applyUnflag,
+  resolveDietPickFreeText, armDietSwitchConfirmation, presentAllergyRemovePicker,
 } from './pending-registry.js';
-import { writeWhySnapshot } from './why-snapshot.js';
+import { writeWhySnapshot, isWithinReissueWindow } from './why-snapshot.js';
 
 // The vin family/goodbye/stay images used to accompany this flow lived in a
 // now-gone repo — raw.githubusercontent.com can't serve a private repo's
@@ -201,7 +201,7 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
   // — "does this fit my diet" is a food question, not a profile-view
   // request, and must reach the food journey normally. Bare-phrase anchoring
   // is the same discipline RE_BARE_LEVEL uses in classify.js.
-  const RE_PROFILE_VIEW = /^(?:my profile|my restrictions|my diet|show my (?:profile|restrictions|settings)|what do you know about me)[?.!]*$/i;
+  const RE_PROFILE_VIEW = /^(?:(?:what(?:'s| is| are) my |my |show me my |show my |view my |see my |check my )(?:profile|restrictions|diet|settings|allergies)|what do you know about me)[?.!]*$/i;
   if (messageType === 'text' && RE_PROFILE_VIEW.test(text.trim())) {
     track('profile_view');
     await sendMessage(phone, getProfileViewText(user), env);
@@ -261,6 +261,32 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
   if (messageType === 'text' && RE_PROFILE_RESET.test(text.trim())) {
     track('reset_profile_request');
     await armResetConfirmation(phone, env);
+    return true;
+  }
+
+  // -- Bare "change my allergies" keyword (list to remove) -----------------
+  // Live bug: unlike "change my diet" (which reopens a real picklist),
+  // "change my allergies" names no specific allergen, so RE_EDIT_SIGNAL's
+  // Haiku parser below (parseProfileEdit) comes back "unclear", falls
+  // through to the food journey, and Claude's PROFILE UPDATES fallback line
+  // fires instead — a canned, unhelpful reply. Mirrors "Remove a rule"
+  // (buildRemovableRulesPicker/rule_remove_pick) but scoped to allergy-tier
+  // tags only, so the list shows exactly what the user asked about — their
+  // CURRENT allergies. Picking one applies immediately (no extra
+  // confirmation step). "add" is handled separately below — that's a
+  // request for a NEW allergen, not a list of existing ones.
+  const RE_ALLERGY_REMOVE_BARE = /^(?:change|update|edit|set|remove|delete)\s+(?:my\s+|an?\s+)?allerg(?:y|ies)[?.!]*$/i;
+  if (messageType === 'text' && RE_ALLERGY_REMOVE_BARE.test(text.trim())) {
+    track('allergy_edit_bare');
+    await presentAllergyRemovePicker(phone, user, env);
+    return true;
+  }
+
+  // -- Bare "add my allergies" keyword (asks for the new allergen) --------
+  const RE_ALLERGY_ADD_BARE = /^add\s+(?:my\s+|an?\s+)?allerg(?:y|ies)[?.!]*$/i;
+  if (messageType === 'text' && RE_ALLERGY_ADD_BARE.test(text.trim())) {
+    track('allergy_edit_bare');
+    await sendMessage(phone, `Tell me what you're allergic to — e.g. "I'm allergic to peanut" or "flag shellfish for me" and I'll add it right away 🙏🏾`, env);
     return true;
   }
 
@@ -369,28 +395,19 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
         // phrasing naming several foods at once; falls back to `[tag]` for
         // the plain single-tag shape every existing caller still uses).
         // canUnflag already ran per tag inside edit-parser.js, so `tags`
-        // here are all SAFE to act on — just split by tier: P1-52b's extra
-        // explicit confirmation for allergy-tier tags still applies, now to
-        // possibly several at once (armRemoveConfirmation handles the
-        // combined prompt). Every other unflag (Jain/BAPS variance points,
-        // non-allergy personal restrictions) still applies immediately.
+        // here are all SAFE to act on — applies immediately, no extra
+        // confirmation step (removed 2026-07-26: live feedback, twice, that
+        // a Yes/Cancel step after an already-deliberate unflag request read
+        // as pointless double-checking, not safety).
         const allowedTags = parsed.tags || [tag];
         const refusedTags = parsed.refusedTags || [];
         const unresolvedTerms = parsed.unresolvedTerms || [];
-        const immediateTags = allowedTags.filter((t) => TAGS[t]?.tier !== TIERS.ALLERGY);
-        const confirmTags = allowedTags.filter((t) => TAGS[t]?.tier === TIERS.ALLERGY);
 
-        if (immediateTags.length) {
-          // canUnflag (edit-parser.js) already confirmed these are variance
-          // points or personal restrictions, so it's always safe to
-          // override here. Same helper the post-confirmation and
-          // quick-edit-picker paths use (pending-registry.js) — one
-          // implementation of "write the override, confirm, re-issue the
-          // in-flow verdict", shared across entry points.
-          await applyUnflag(phone, user, immediateTags, env);
-        }
-        if (confirmTags.length) {
-          await armRemoveConfirmation(phone, confirmTags, env);
+        if (allowedTags.length) {
+          // Same helper the quick-edit-picker paths use (pending-registry.js)
+          // — one implementation of "write the removal, confirm, re-issue
+          // the in-flow verdict", shared across entry points.
+          await applyUnflag(phone, user, allowedTags, env);
         }
         // Multi-item requests only: name anything that didn't fully apply —
         // a single-item refusal is already handled by the top-level
@@ -433,7 +450,17 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
         const coveredByProfile = effectiveRestrictions({
           ...user, ingredient_overrides: overrides, restricted_ingredients: restricted,
         }).restrictions.some((r) => r.violatingTags.includes(t));
-        if (!hadAllowOverride && (alreadyRestricted || coveredByProfile)) {
+        // Live bug: shellfish (category includes 'vegetarian') is already
+        // covered by ANY vegetarian/vegan user's base diet, so "add shellfish
+        // allergy" silently no-opped as "already flagging" and NEVER wrote a
+        // restricted_ingredients entry — meaning it never showed up under
+        // "my allergies" or the allergy-removal picker, even though the user
+        // explicitly declared it as an allergy (a distinct, more urgent
+        // thing than "my diet happens to already exclude this"). Allergy-tier
+        // tags always get their own personal entry; only a genuine repeat
+        // (alreadyRestricted) is a real no-op for them.
+        const isAllergyTier = TAGS[t]?.tier === TIERS.ALLERGY;
+        if (!hadAllowOverride && (alreadyRestricted || (coveredByProfile && !isAllergyTier))) {
           noopLabels.push(label);
           continue;
         }
@@ -473,7 +500,7 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
       try {
         const raw = await env.KV.get(`why:${phone}`);
         const snapshot = raw ? JSON.parse(raw) : null;
-        if (snapshot?.taggedIngredients?.length) {
+        if (snapshot?.taggedIngredients?.length && isWithinReissueWindow(snapshot.scannedAt)) {
           const updatedProfile = effectiveRestrictions({
             ...user, ingredient_overrides: overrides, restricted_ingredients: restricted,
           });

@@ -40,7 +40,7 @@
 // diet_pick pending exactly as it could before; this refactor changes HOW
 // each need's logic is organized, not WHEN in the request it runs):
 //   1. Early, before other keyword commands (delete_confirm, reset_confirm,
-//      remove_confirm, rule_remove_pick, kitchen_report_offer).
+//      rule_remove_pick, kitchen_report_offer, allergy_remove_more).
 //   2. After journey-claim checks, where the profile-building asks resolved
 //      before (diet_pick, category_pick, variance_pick, jain_customize_pick).
 // ============================================
@@ -58,10 +58,12 @@ import { buildKitchenReportText } from './kitchen-report.js';
 import { evaluateVerdict } from './verdict-eval.js';
 import { renderVerdict } from './verdict.js';
 import { effectiveRestrictions } from './profiles.js';
+import { allergyRuleTags, buildAllergyRemovePicker } from './profile-view.js';
 import { TAGS, TIERS } from './watchlist.js';
 import { logAsk } from './ask-events.js';
 import { PANTRY_CHECK_INVITE, PANTRY_CHECK_ENABLED } from './pantry-check.js';
 import { deleteScanHistory } from './scan-history.js';
+import { writeWhySnapshot } from './why-snapshot.js';
 
 // base_diet values that represent a DIET IDENTITY pick when written into
 // confirmed_profiles (2026-07-25) — as opposed to a category-ask-confirmed
@@ -123,41 +125,53 @@ export async function armResetConfirmation(phone, env) {
 }
 
 // Accepts a single tag OR an array (2026-07-25, multi-target unflag fix) —
-// "remove peanut and shellfish" covers both with ONE confirmation instead
-// of forcing them through one at a time. P1-52b's extra-friction rule still
-// applies per tag; this just lets it apply to several at once.
-export async function armRemoveConfirmation(phone, tags, env) {
-  const tagList = Array.isArray(tags) ? tags : [tags];
-  const rec = serializePending({ need: 'remove_confirm', intent: { journey: 'food', params: {} }, tags: tagList });
-  await updateUser(phone, { pending_action: rec }, env);
-  const labels = tagList.map((t) => t.replace(/_/g, ' '));
-  const labelText = labels.length === 1 ? labels[0] : `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}`;
-  const pronoun = labels.length === 1 ? 'it' : 'them';
-  await sendButtons(
-    phone,
-    `Just checking — you want me to stop flagging ${labelText}? That's an allergy safety warning, so I want to be sure before I turn ${pronoun} off.`,
-    [
-      { id: 'YES', title: 'Yes, remove it' },
-      { id: 'cancel', title: 'Cancel' },
-    ],
-    env
-  );
-}
-
-// Accepts a single tag OR an array (2026-07-25, multi-target unflag fix) —
-// same reasoning as armRemoveConfirmation above.
+// "remove peanut and shellfish" covers both in one write instead of forcing
+// them through one at a time.
 export async function applyUnflag(phone, user, tags, env) {
   const tagList = Array.isArray(tags) ? tags : [tags];
   const labels = tagList.map((t) => t.replace(/_/g, ' '));
   const now = new Date().toISOString();
   const existing = Array.isArray(user.ingredient_overrides) ? user.ingredient_overrides : [];
+  const existingRestricted = Array.isArray(user.restricted_ingredients) ? user.restricted_ingredients : [];
+
+  // A tag the user personally added (restricted_ingredients — an allergy or
+  // lifestyle flag THEY set) has no template default behind it, so
+  // unflagging it should just DELETE it outright. A tag that's ONLY a
+  // template-derived restriction (e.g. a Jain variance point — never in
+  // restricted_ingredients to begin with) has nothing to delete, so an
+  // 'allow' override is the only way to turn it off. Live bug fixed this
+  // closes for good (2026-07-26): "Done — peanut unflagged" kept being
+  // followed by peanut still showing under "my allergies" and the verdict
+  // footer's preferences line — both were symptoms of the SAME root cause
+  // (an override shadows the restriction but never removes it), patched
+  // there individually before this actually removes the stale entry.
+  const personalTags = tagList.filter((t) => existingRestricted.some((r) => (typeof r === 'string' ? r : r?.tag) === t));
+  const templateOnlyTags = tagList.filter((t) => !personalTags.includes(t));
+
+  const updatedRestricted = existingRestricted.filter(
+    (r) => !personalTags.includes(typeof r === 'string' ? r : r?.tag)
+  );
   const updatedOverrides = [
-    ...existing.filter((o) => !tagList.includes(o?.tag)),
-    ...tagList.map((t) => ({ tag: t, action: 'allow', source: 'conversational_edit', confirmed_at: now })),
+    ...existing.filter((o) => !templateOnlyTags.includes(o?.tag)),
+    ...templateOnlyTags.map((t) => ({ tag: t, action: 'allow', source: 'conversational_edit', confirmed_at: now })),
   ];
-  const updatedRestricted = Array.isArray(user.restricted_ingredients) ? user.restricted_ingredients : [];
-  await updateUser(phone, { ingredient_overrides: updatedOverrides }, env);
+  await updateUser(phone, { ingredient_overrides: updatedOverrides, restricted_ingredients: updatedRestricted }, env);
   await sendMessage(phone, `Done — ${labels.join(', ')} unflagged. ✏️`, env);
+  user.ingredient_overrides = updatedOverrides;
+  user.restricted_ingredients = updatedRestricted;
+
+  // If any tag just removed was allergy-tier, offer to remove another —
+  // regardless of HOW this got here (conversational "remove peanut", the
+  // generic "Remove a rule" picker, or the "change my allergies" picker).
+  // Previously this only fired via one specific entry point (a `scope`
+  // flag threaded through the pending record), so removing an allergy via
+  // the generic picker silently skipped the nudge — inconsistent, and not
+  // what was actually asked for ("if user has multiple allergies... ask to
+  // remove any others", no entry-point caveat). maybeOfferAnotherAllergy
+  // itself no-ops when nothing remains, so this is always safe to call.
+  if (tagList.some((t) => TAGS[t]?.tier === TIERS.ALLERGY)) {
+    await maybeOfferAnotherAllergy(phone, user, env);
+  }
 
   try {
     const raw = await env.KV.get(`why:${phone}`);
@@ -182,6 +196,35 @@ export async function applyUnflag(phone, user, tags, env) {
     }
   } catch (err) {
     console.log(`[profile_edit] reissue_verdict_error err=${err.message}`);
+  }
+}
+
+// Shared by the initial "change my allergies" bare-phrase handler
+// (commands.js) and the "want to remove another?" follow-up below — same
+// picker either way. Skips the list-menu widget entirely when there's
+// exactly one allergy flagged (nothing to pick between — just applies it),
+// shows the full list when there's more than one, and says so when there's
+// none. No extra Yes/Cancel confirmation on top — live feedback (twice):
+// picking a specific allergy from ITS OWN dedicated list, or from the
+// generic "Remove a rule" picker, IS the deliberate act; a second
+// confirmation step after that was redundant friction, not safety.
+export async function presentAllergyRemovePicker(phone, user, env) {
+  const picker = buildAllergyRemovePicker(user);
+  if (!picker.tags.length) {
+    await sendMessage(phone, `You don't have any allergies to change from 🙏🏾`, env);
+    return;
+  }
+  if (picker.tags.length === 1) {
+    await applyUnflag(phone, user, picker.tags[0], env);
+    return;
+  }
+  const rec = serializePending({
+    need: 'rule_remove_pick', intent: { journey: 'food', params: {} }, choices: picker.tags,
+  });
+  if (rec) {
+    await updateUser(phone, { pending_action: rec }, env);
+    await sendList(phone, picker.body, picker.buttonLabel, picker.rows, env,
+      `${picker.body}\n\n${picker.rows.map((r) => `${r.id} — ${r.title}`).join('\n')}`);
   }
 }
 
@@ -242,17 +285,22 @@ async function resolveResetConfirm({ phone, text, messageType, user, env, track 
   return true;
 }
 
-async function resolveRemoveConfirm({ phone, text, messageType, user, env, track, pending }) {
-  track('remove_confirm');
-  await updateUser(phone, { pending_action: null }, env);
-  user.pending_action = null;
-  if (messageType === 'text' && text.trim().toUpperCase() === 'YES') {
-    await applyUnflag(phone, user, pending.tags, env);
-  } else {
-    const labels = pending.tags.map((t) => t.replace(/_/g, ' '));
-    await sendMessage(phone, `Okay, still flagging ${labels.join(', ')} — nothing changed. 🙏🏾`, env);
-  }
-  return true;
+// Called from applyUnflag whenever an allergy-tier tag was just removed
+// (any entry point) — no-ops if nothing allergy-tier remains flagged.
+async function maybeOfferAnotherAllergy(phone, user, env) {
+  if (!allergyRuleTags(user).length) return;
+  const rec = serializePending({ need: 'allergy_remove_more', intent: { journey: 'food', params: {} } });
+  await updateUser(phone, { pending_action: rec }, env);
+  user.pending_action = rec || null;
+  await sendButtons(
+    phone,
+    `Want to remove another allergy?`,
+    [
+      { id: 'YES', title: 'Yes' },
+      { id: 'NO', title: 'No, I\'m done' },
+    ],
+    env
+  );
 }
 
 async function resolveDietSwitchConfirm({ phone, text, messageType, user, env, track, pending }) {
@@ -275,10 +323,24 @@ async function resolveRuleRemovePick({ phone, text, user, env, track, ctx: waitC
   track('rule_remove_pick');
   await updateUser(phone, { pending_action: null }, env);
   user.pending_action = null;
-  if (TAGS[tag]?.tier === TIERS.ALLERGY) {
-    await armRemoveConfirmation(phone, tag, env);
+  // No extra confirmation for allergy-tier tags anymore, from EITHER picker
+  // — picking a row (this list, allergy-scoped OR the generic "Remove a
+  // rule" list) is already the deliberate act (live feedback, twice: a
+  // Yes/Cancel step after that read as pointless double-checking).
+  // applyUnflag itself decides whether to offer removing another allergy —
+  // uniform across every entry point, not just this one.
+  await applyUnflag(phone, user, tag, env);
+  return true;
+}
+
+async function resolveAllergyRemoveMore({ phone, text, messageType, user, env, track }) {
+  track('allergy_remove_more');
+  await updateUser(phone, { pending_action: null }, env);
+  user.pending_action = null;
+  if (messageType === 'text' && text.trim().toUpperCase() === 'YES') {
+    await presentAllergyRemovePicker(phone, user, env);
   } else {
-    await applyUnflag(phone, user, tag, env);
+    await sendMessage(phone, `Okay, done — nothing else changed. 🙏🏾`, env);
   }
   return true;
 }
@@ -722,7 +784,6 @@ async function resolveJainCustomizePick({ phone, trimmed, user, env, pending }) 
 const HANDLERS = {
   delete_confirm: resolveDeleteConfirm,
   reset_confirm: resolveResetConfirm,
-  remove_confirm: resolveRemoveConfirm,
   rule_remove_pick: resolveRuleRemovePick,
   kitchen_report_offer: resolveKitchenReportOffer,
   diet_pick: resolveDietPick,
@@ -730,6 +791,7 @@ const HANDLERS = {
   variance_pick: resolveVariancePick,
   jain_customize_pick: resolveJainCustomizePick,
   diet_switch_confirm: resolveDietSwitchConfirm,
+  allergy_remove_more: resolveAllergyRemoveMore,
 };
 
 // The needs this registry actually owns — pending.js's ALLOWED_NEEDS can be
@@ -745,7 +807,7 @@ export const REGISTERED_NEEDS = Object.keys(HANDLERS);
 // diet_pick pending exactly as it could before, because diet_pick is only
 // even LOOKED UP after those journey claims run. Collapsing both groups
 // into a single early call would silently change that precedence.
-export const EARLY_NEEDS = ['delete_confirm', 'reset_confirm', 'remove_confirm', 'rule_remove_pick', 'kitchen_report_offer', 'diet_switch_confirm'];
+export const EARLY_NEEDS = ['delete_confirm', 'reset_confirm', 'rule_remove_pick', 'kitchen_report_offer', 'diet_switch_confirm', 'allergy_remove_more'];
 export const PROFILE_ASK_NEEDS = ['diet_pick', 'category_pick', 'variance_pick', 'jain_customize_pick'];
 
 // params: { phone, text, trimmed?, messageType, user, env, ctx, track, pending }

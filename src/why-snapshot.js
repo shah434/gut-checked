@@ -21,6 +21,20 @@
 // new verdict — a fresh scan OR a reissue — must call this.
 // ============================================
 
+// How long after a scan a profile edit ("flag peanut for me") still
+// reissues that scan's verdict (P1-35 in-flow correction). The snapshot
+// itself lives 24h (the KV TTL above) so a bare "why"/"details" keeps
+// working all day — but reissuing a verdict UNPROMPTED on any edit within
+// that whole window was surprising in practice: an edit made long after the
+// scan (a different session, unrelated testing) doesn't read as "correcting
+// what I'm looking at right now," it reads as the bot randomly resurfacing
+// an old product. Narrower window, same snapshot.
+const REISSUE_WINDOW_MS = 15 * 60 * 1000;
+
+export function isWithinReissueWindow(scannedAt) {
+  return typeof scannedAt === 'number' && (Date.now() - scannedAt) <= REISSUE_WINDOW_MS;
+}
+
 export async function writeWhySnapshot(env, phone, scannedAt, payload) {
   try {
     const raw = await env.KV.get(`why:${phone}`);

@@ -2,6 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   getProfileViewText, removableRuleTags, buildRemovableRulesPicker, PROFILE_EDIT_BUTTONS,
+  allergyRuleTags, buildAllergyRemovePicker,
 } from '../src/profile-view.js';
 
 describe('getProfileViewText — disclosure mode (no profile at all)', () => {
@@ -32,9 +33,9 @@ describe('getProfileViewText — header', () => {
 });
 
 describe('getProfileViewText — personal rules (template vs. personal, always separate)', () => {
-  it('shows no personal customizations yet when there are none', () => {
+  it('omits the "Your own rules" section entirely when there are none', () => {
     const text = getProfileViewText({ base_diet: 'vegetarian', religious_overlay: 'jain' });
-    expect(text).toMatch(/No personal customizations yet/i);
+    expect(text).not.toContain('Your own rules');
   });
 
   it('lists an ingredient_overrides allow entry as a personal rule with provenance and date', () => {
@@ -62,12 +63,50 @@ describe('getProfileViewText — personal rules (template vs. personal, always s
     const user = {
       base_diet: 'vegetarian',
       confirmed_profiles: ['vegetarian'],
+      restricted_ingredients: [{ tag: 'onion', source: 'category_ask', confirmed_at: '2026-07-20T10:00:00Z' }],
+    };
+    const text = getProfileViewText(user);
+    expect(text).toContain('onion — flagged');
+    expect(text).toMatch(/you confirmed on a scan/);
+    expect(text).toMatch(/Jul 20/);
+  });
+
+  it('lists an allergy-tier restricted_ingredients entry under Allergies, not the generic rules list', () => {
+    const user = {
+      base_diet: 'vegetarian',
+      confirmed_profiles: ['vegetarian'],
       restricted_ingredients: [{ tag: 'peanut', source: 'category_ask', confirmed_at: '2026-07-20T10:00:00Z' }],
     };
     const text = getProfileViewText(user);
-    expect(text).toContain('peanut — flagged');
-    expect(text).toMatch(/you confirmed on a scan/);
-    expect(text).toMatch(/Jul 20/);
+    expect(text).toContain('Allergies:\n• peanut allergy');
+    expect(text).not.toContain('peanut — flagged');
+  });
+
+  // Live bug: "my allergies" kept listing peanut/sesame as flagged even
+  // after unflagging them — unflagging only adds an 'allow' override to
+  // ingredient_overrides, it never removes the restricted_ingredients
+  // entry, so the Allergies section (which read restricted_ingredients
+  // directly) still showed them as active.
+  it('an allergy-tier restricted_ingredients entry overridden to allow no longer shows under Allergies', () => {
+    const user = {
+      base_diet: 'vegan', confirmed_profiles: ['vegan'],
+      restricted_ingredients: [
+        { tag: 'peanut', source: 'conversational_edit', confirmed_at: '2026-07-26T10:00:00Z' },
+        { tag: 'sesame', source: 'conversational_edit', confirmed_at: '2026-07-26T10:00:00Z' },
+      ],
+      ingredient_overrides: [
+        { tag: 'peanut', action: 'allow', source: 'conversational_edit', confirmed_at: '2026-07-26T10:00:00Z' },
+        { tag: 'sesame', action: 'allow', source: 'conversational_edit', confirmed_at: '2026-07-26T10:00:00Z' },
+      ],
+    };
+    const text = getProfileViewText(user);
+    expect(text).not.toContain('Allergies:\n• peanut allergy');
+    expect(text).not.toContain('peanut allergy');
+    expect(text).not.toContain('sesame allergy');
+    expect(text).toContain('Allergies: none set');
+    // Still shown under "Your own rules" as the explicit personal allow.
+    expect(text).toContain('peanut — allowed for you');
+    expect(text).toContain('sesame — allowed for you');
   });
 
   it('does not list a "block" override as a personal rule (only allow overrides show here)', () => {
@@ -156,17 +195,48 @@ describe('buildRemovableRulesPicker', () => {
     rows.forEach((row, i) => expect(row.id).toBe(String(i + 1)));
   });
 
-  it('marks an allergy-tier rule so the extra-confirmation step is not a surprise', () => {
+  it('capitalizes the row title, no description underneath', () => {
     const { rows } = buildRemovableRulesPicker({ restricted_ingredients: [{ tag: 'peanut' }] });
-    expect(rows[0].description).toMatch(/double-check/i);
+    expect(rows[0].title).toBe('Peanut');
+    expect(rows[0].description).toBeUndefined();
   });
 
   it('every row fits WhatsApp list limits (title <=24, description <=72)', () => {
     const { rows } = buildRemovableRulesPicker({ religious_overlay: 'jain' });
     for (const row of rows) {
       expect(row.title.length).toBeLessThanOrEqual(24);
-      expect(row.description.length).toBeLessThanOrEqual(72);
+      if (row.description) expect(row.description.length).toBeLessThanOrEqual(72);
     }
+  });
+});
+
+describe('allergyRuleTags — same removable set, allergy tier only', () => {
+  it('includes an allergy-tier restricted_ingredients entry', () => {
+    expect(allergyRuleTags({ restricted_ingredients: [{ tag: 'peanut' }] })).toEqual(['peanut']);
+  });
+
+  it('excludes a Jain variance point (religious, not allergy tier)', () => {
+    const tags = allergyRuleTags({ religious_overlay: 'jain' });
+    expect(tags).not.toContain('potato');
+    expect(tags).not.toContain('other_root_veg');
+  });
+
+  it('excludes a non-allergy restricted_ingredients entry', () => {
+    expect(allergyRuleTags({ restricted_ingredients: [{ tag: 'onion' }] })).toEqual([]);
+  });
+});
+
+describe('buildAllergyRemovePicker', () => {
+  it('rows and tags share the same order, ids are the typed tokens', () => {
+    const { rows, tags } = buildAllergyRemovePicker({ restricted_ingredients: [{ tag: 'peanut' }, { tag: 'tree_nut' }] });
+    expect(rows).toHaveLength(tags.length);
+    rows.forEach((row, i) => expect(row.id).toBe(String(i + 1)));
+  });
+
+  it('returns no rows for a user with no allergy-tier flags', () => {
+    const { rows, tags } = buildAllergyRemovePicker({ religious_overlay: 'jain' });
+    expect(rows).toEqual([]);
+    expect(tags).toEqual([]);
   });
 });
 

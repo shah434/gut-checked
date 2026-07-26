@@ -99,6 +99,39 @@ describe('parseProfileEdit — multi-target flag (2026-07-25 fix)', () => {
   });
 });
 
+// Live bug (2026-07-26): "add peanut and seasame allergy" — the allergy
+// signal word comes AFTER the terms, a shape neither the leading
+// "allergic to X" clause nor "flag X, Y for me" recognized. It fell
+// through to Claude's single-tag contract, which silently kept only
+// "peanut" and dropped the second term with zero explanation to the user.
+describe('parseProfileEdit — trailing "X and Y allergy" form (2026-07-26 fix)', () => {
+  it('"add X and Y allergy" resolves BOTH tags, zero Claude calls', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    expect(await parseProfileEdit('add peanut and sesame allergy', {}, {}))
+      .toEqual({ action: 'flag', tags: ['peanut', 'sesame'], unresolvedTerms: [] });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('"X and Y allergies" (plural, no leading verb) also resolves both', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    expect(await parseProfileEdit('peanut and sesame allergies', {}, {}))
+      .toEqual({ action: 'flag', tags: ['peanut', 'sesame'], unresolvedTerms: [] });
+  });
+
+  it('the exact live bug: a misspelled second term is reported, not silently dropped', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    const out = await parseProfileEdit('add peanut and seasame allergy', {}, {});
+    expect(out).toEqual({ action: 'flag', tags: ['peanut'], unresolvedTerms: ['seasame'] });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('a single-item trailing form ("add sesame allergy") still collapses to the plain single-tag shape', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    expect(await parseProfileEdit('add sesame allergy', {}, {})).toEqual({ action: 'flag', tag: 'sesame' });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
 describe('parseProfileEdit — flag/unflag/unclear', () => {
   it('parses an unflag action for a Jain variance-point tag (always allowed for a Jain user)', async () => {
     mockClaudeReply('{"action":"unflag","tag":"potato"}');

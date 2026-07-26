@@ -122,14 +122,25 @@ export function effectiveRestrictions(user) {
     restrictions.push({ category: `tag:${tag}`, label, violatingTags: [tag] });
   };
 
-  for (const c of (BASE_DIET_CATEGORIES[baseDiet] || [])) addCategory(c);
-  if (overlay && OVERLAY_CATEGORY[overlay]) addCategory(OVERLAY_CATEGORY[overlay]);
-  for (const c of confirmed) addCategory(c);
-  for (const ri of restrictedIngredients) addTag(typeof ri === 'string' ? ri : ri?.tag);
-
   const overrides = {};
   for (const o of overrideList) {
     if (o?.tag && (o.action === 'allow' || o.action === 'block')) overrides[o.tag] = o.action;
+  }
+
+  for (const c of (BASE_DIET_CATEGORIES[baseDiet] || [])) addCategory(c);
+  if (overlay && OVERLAY_CATEGORY[overlay]) addCategory(OVERLAY_CATEGORY[overlay]);
+  for (const c of confirmed) addCategory(c);
+  // Skip a restricted_ingredients tag the user has since overridden to
+  // 'allow' (unflagged) — verdict-eval.js already excludes it from the
+  // actual safety check, but profileLabel/restrictions used to list it
+  // anyway. Live bug: "Done — peanut unflagged" immediately followed by
+  // "I checked this based on your preferences: ... Peanut allergy" in the
+  // very same reissued verdict — the override wasn't respected here even
+  // though it was respected by the check itself.
+  for (const ri of restrictedIngredients) {
+    const tag = typeof ri === 'string' ? ri : ri?.tag;
+    if (tag && overrides[tag] === 'allow') continue;
+    addTag(tag);
   }
   for (const [tag, action] of Object.entries(overrides)) if (action === 'block') addTag(tag);
 

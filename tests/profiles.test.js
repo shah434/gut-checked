@@ -151,6 +151,27 @@ describe('effectiveRestrictions — confirmed profiles, restricted ingredients, 
     const r = effectiveRestrictions({ restricted_ingredients: [{ tag: 'not_a_real_tag' }], confirmed_profiles: ['peanut'] });
     expect(r.restrictions.some((x) => x.category === 'tag:not_a_real_tag')).toBe(false);
   });
+
+  // Live bug: "Done — peanut unflagged" was immediately followed, in the
+  // SAME reissued verdict, by "I checked this based on your preferences:
+  // ... Peanut allergy" — applyUnflag (pending-registry.js) unflags a
+  // restricted_ingredients tag by adding an 'allow' override, WITHOUT
+  // removing it from restricted_ingredients itself. verdict-eval.js already
+  // respects that override for the actual safety check, but profileLabel
+  // didn't, so the "unflagged" tag kept showing up in the very next message.
+  it('a restricted_ingredients tag overridden to allow is dropped from profileLabel/restrictions', () => {
+    const r = effectiveRestrictions({
+      base_diet: 'vegan',
+      confirmed_profiles: ['vegan'],
+      restricted_ingredients: [{ tag: 'peanut' }, { tag: 'sesame' }],
+      ingredient_overrides: [{ tag: 'peanut', action: 'allow' }],
+    });
+    expect(r.profileLabel).not.toMatch(/peanut/i);
+    expect(r.restrictions.some((x) => x.violatingTags.includes('peanut'))).toBe(false);
+    // sesame (still flagged, no override) must still show
+    expect(r.profileLabel).toMatch(/sesame/i);
+    expect(r.restrictions.some((x) => x.violatingTags.includes('sesame'))).toBe(true);
+  });
 });
 
 describe('hasConfirmedAllergy — one-time "got allergies?" hint gate (profiling audit, 2026-07-24)', () => {

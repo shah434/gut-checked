@@ -110,6 +110,23 @@ export function extractAllergyClauseTerms(text) {
   return match ? splitAllergyClause(match[1]) : [];
 }
 
+// Trailing form: "add peanut and sesame allergy"/"...allergies" — the
+// signal word comes AFTER the terms, not before ("allergic to X"). Live
+// bug, 2026-07-26: "add peanut and seasame allergy" fell through to
+// edit-parser.js's Claude-only single-{action,tag} fallback (no dictionary
+// path recognized this word order at all), which silently kept only
+// "peanut" and dropped the second term with zero explanation — same bug
+// class the leading form and "flag X, Y for me" were already fixed for,
+// just a different sentence shape neither of those regexes covers.
+// `\w*` after allerg(?:y|ies) absorbs a trailing "s" typo etc; deliberately
+// does NOT match "allergic" (that's the leading form's signal word).
+const ALLERGY_TRAILING_RE = /^(?:i'?m\s+|i\s*am\s+)?(?:also\s+)?(?:add|flag|include)?\s*(.+?)\s*allerg(?:y|ies)\w*\b/i;
+
+export function extractTrailingAllergyClauseTerms(text) {
+  const match = (text || '').match(ALLERGY_TRAILING_RE);
+  return match ? splitAllergyClause(match[1]) : [];
+}
+
 // Only ALLERGY-tier tags are accepted here — a term resolving to a
 // RELIGIOUS/LIFESTYLE-tier tag (e.g. someone typing "allergic to onion" by
 // mistake) is treated as unresolved, not silently written as an allergy.

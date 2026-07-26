@@ -49,6 +49,11 @@ function humanizeTag(tag) {
   return (tag || '').replace(/_/g, ' ');
 }
 
+function humanizeTagCapitalized(tag) {
+  const label = humanizeTag(tag);
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
 function formatDate(iso) {
   if (!iso) return null;
   const d = new Date(iso);
@@ -79,12 +84,13 @@ Just scan a label, or say "change my diet" to pick one — and I'll remember it 
   const baseDietLabel = BASE_DIET_LABELS[user?.base_diet] || null;
   const overlayLabel = OVERLAY_LABELS[user?.religious_overlay] || null;
 
-  const headerLines = ['Your profile 📋', ''];
+  const headerLines = [];
   if (baseDietLabel) headerLines.push(`Diet: ${baseDietLabel}`);
   if (overlayLabel) headerLines.push(`Tradition: ${overlayLabel}`);
   if (!baseDietLabel && !overlayLabel && profile.profileLabel) {
     headerLines.push(`Diet: ${profile.profileLabel}`);
   }
+  headerLines.push(`City: ${user?.city || 'not set'}`);
 
   // Personal rules: ingredient_overrides ('allow' entries — things the
   // template would flag but this user personally allows) and
@@ -100,24 +106,48 @@ Just scan a label, or say "change my diet" to pick one — and I'll remember it 
       return `• ${humanizeTag(o.tag)} — allowed for you (${describeSource(o.source)}${date ? ` · ${date}` : ''})`;
     });
 
+  // Live bug: "my allergies" kept listing peanut/sesame as flagged even
+  // after unflagging them — unflagging only adds an 'allow' override, it
+  // never removes the restricted_ingredients entry itself (same root cause
+  // just fixed in profiles.js's profileLabel). A tag currently overridden
+  // to 'allow' is no longer an active restriction, so it belongs ONLY in
+  // "Your own rules" (as an explicit allow), not also under "Allergies"/
+  // the generic flagged list.
+  const allowedTags = new Set(overrides.filter((o) => o?.action === 'allow' && o?.tag).map((o) => o.tag));
   const restricted = Array.isArray(user?.restricted_ingredients) ? user.restricted_ingredients : [];
-  const flaggedRules = restricted
-    .filter((r) => r?.tag)
+  const flagged = restricted.filter((r) => r?.tag && !allowedTags.has(r.tag));
+
+  // Allergy-tier flags get their own labeled line — same underlying
+  // restricted_ingredients data as everything else, just surfaced the way
+  // a user actually asks about it ("my allergies") rather than buried in
+  // the generic rules list.
+  const allergyRules = flagged
+    .filter((r) => TAGS[r.tag]?.tier === TIERS.ALLERGY)
+    .map((r) => {
+      const date = formatDate(r.confirmed_at);
+      return `• ${humanizeTag(r.tag)} allergy (${describeSource(r.source)}${date ? ` · ${date}` : ''})`;
+    });
+
+  const flaggedRules = flagged
+    .filter((r) => TAGS[r.tag]?.tier !== TIERS.ALLERGY)
     .map((r) => {
       const date = formatDate(r.confirmed_at);
       return `• ${humanizeTag(r.tag)} — flagged (${describeSource(r.source)}${date ? ` · ${date}` : ''})`;
     });
 
-  const personalLines = [...allowedRules, ...flaggedRules];
-
   const bodyParts = [headerLines.join('\n')];
   bodyParts.push(
-    personalLines.length
-      ? `Your own rules:\n${personalLines.join('\n')}`
-      : `No personal customizations yet — as you scan and answer my asks, I'll remember your preferences here.`
+    allergyRules.length
+      ? `Allergies:\n${allergyRules.join('\n')}`
+      : `Allergies: none set`
   );
+
+  const otherLines = [...allowedRules, ...flaggedRules];
+  if (otherLines.length) {
+    bodyParts.push(`Your own rules:\n${otherLines.join('\n')}`);
+  }
   bodyParts.push(
-    `To change anything, just tell me — e.g. "change my diet". Or tap "It's fine for me" the next time I flag something you're okay with. Reply "reset my profile" to start over.`
+    `To change anything, just tell me — e.g. "change my diet or allergies"`
   );
 
   return bodyParts.join('\n\n');
@@ -167,18 +197,41 @@ export function removableRuleTags(user) {
 // `rows` in the SAME order so the caller stores it as pending.choices and
 // the reply resolves against THIS list, not a recomputed one (same
 // discipline as category_pick / jain_customize_pick).
+// No description on these rows (matches buildAllergyRemovePicker) — just
+// the capitalized name, nothing else underneath. Picking a row applies the
+// removal directly, no extra confirmation step.
 export function buildRemovableRulesPicker(user) {
   const tags = removableRuleTags(user);
   const rows = tags.map((tag, i) => ({
     id: String(i + 1),
-    title: humanizeTag(tag),
-    description: TAGS[tag]?.tier === TIERS.ALLERGY
-      ? 'Allergy flag — I\'ll double-check before removing'
-      : 'Tap to stop flagging this for you',
+    title: humanizeTagCapitalized(tag),
   }));
   return {
     body: 'Which rule should I stop applying for you?',
     buttonLabel: 'Pick a rule',
+    rows,
+    tags,
+  };
+}
+
+// Same removable-tag set as buildRemovableRulesPicker, scoped to ALLERGY
+// tier only — the list "change my allergies" shows, so a reply naming a
+// religious/lifestyle rule (onion, potato) never appears in an allergy ask.
+export function allergyRuleTags(user) {
+  return removableRuleTags(user).filter((tag) => TAGS[tag]?.tier === TIERS.ALLERGY);
+}
+
+// No description on these rows — "Peanut" and nothing else underneath.
+// Picking a row applies the removal directly, no extra confirmation step.
+export function buildAllergyRemovePicker(user) {
+  const tags = allergyRuleTags(user);
+  const rows = tags.map((tag, i) => ({
+    id: String(i + 1),
+    title: humanizeTagCapitalized(tag),
+  }));
+  return {
+    body: 'Which allergy should I stop flagging for you?',
+    buttonLabel: 'Pick an allergy',
     rows,
     tags,
   };

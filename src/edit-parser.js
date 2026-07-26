@@ -14,7 +14,7 @@
 import { callClaude } from './claude.js';
 import { TAGS, CATEGORIES, findTagByAlias } from './watchlist.js';
 import { overlayCategoryFor } from './profiles.js';
-import { extractAllergyClauseTerms, resolveAllergyTerm } from './diet-allergy-parser.js';
+import { extractAllergyClauseTerms, extractTrailingAllergyClauseTerms, resolveAllergyTerm } from './diet-allergy-parser.js';
 
 const VALID_ACTIONS = new Set(['flag', 'unflag', 'unclear']);
 
@@ -197,7 +197,16 @@ export async function parseProfileEdit(text, env, user) {
   // silently drop the second, identical in shape to the "flag X, Y for me"
   // bug below). A single cleanly-resolved term with nothing left over still
   // returns the plain single-tag shape, unchanged for every existing caller.
-  const allergyTerms = extractAllergyClauseTerms(text);
+  // "allergic to X and Y" (leading signal word) or "add X and Y allergy"
+  // (trailing signal word, 2026-07-26 fix — "add peanut and seasame
+  // allergy" used to match NEITHER this nor the "flag X, Y for me" clause
+  // below, so it fell straight to Claude's single-tag contract and dropped
+  // sesame silently). Leading takes priority on the rare input matching
+  // both shapes; either way every term still goes through the same
+  // resolve-or-report loop below.
+  const allergyTerms = extractAllergyClauseTerms(text).length
+    ? extractAllergyClauseTerms(text)
+    : extractTrailingAllergyClauseTerms(text);
   if (allergyTerms.length) {
     const tags = [];
     const unresolvedTerms = [];

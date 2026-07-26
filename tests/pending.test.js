@@ -116,21 +116,12 @@ describe('pending — round trip', () => {
     expect(back.tag).toBeUndefined();
   });
 
-  it('remove_confirm round-trips WITH tags, accepting a single `tag` for caller convenience (P1-52b allergy extra-confirm)', () => {
-    const stored = serializePending({ need: 'remove_confirm', intent: intent('food'), tag: 'peanut' });
-    expect(stored).not.toBeNull();
-    const back = readPending(stored);
-    expect(back.need).toBe('remove_confirm');
-    expect(back.tags).toEqual(['peanut']);
-  });
-
-  // 2026-07-25 multi-target unflag fix: remove_confirm now covers several
-  // allergy tags with ONE confirmation instead of forcing them one at a time.
-  it('remove_confirm round-trips with MULTIPLE tags', () => {
-    const stored = serializePending({ need: 'remove_confirm', intent: intent('food'), tags: ['peanut', 'shellfish'] });
-    expect(stored).not.toBeNull();
-    const back = readPending(stored);
-    expect(back.tags).toEqual(['peanut', 'shellfish']);
+  // remove_confirm was removed entirely (2026-07-26) — allergy-tier
+  // unflagging no longer gets an extra Yes/Cancel step, so it's no longer a
+  // valid need at all.
+  it('remove_confirm is no longer a recognized need', () => {
+    expect(serializePending({ need: 'remove_confirm', intent: intent('food'), tags: ['peanut'] })).toBeNull();
+    expect(readPending(JSON.stringify({ need: 'remove_confirm', intent: intent('food'), tags: ['peanut'] }))).toBeNull();
   });
 
   // 2026-07-25 (bug 2 of the diet-switch fix): holds the ORIGINAL free-text
@@ -160,6 +151,13 @@ describe('pending — round trip', () => {
   it('refuses rule_remove_pick with no choices', () => {
     expect(serializePending({ need: 'rule_remove_pick', intent: intent('food') })).toBeNull();
     expect(serializePending({ need: 'rule_remove_pick', intent: intent('food'), choices: [] })).toBeNull();
+  });
+
+  it('allergy_remove_more round-trips with just need + intent', () => {
+    const stored = serializePending({ need: 'allergy_remove_more', intent: intent('food') });
+    expect(stored).not.toBeNull();
+    const back = readPending(stored);
+    expect(back.need).toBe('allergy_remove_more');
   });
 
   it('kitchen_report_offer round-trips (P1-56)', () => {
@@ -230,13 +228,6 @@ describe('pending — serialize refuses bad input', () => {
     expect(serializePending({ need: 'jain_customize_pick', intent: intent('food'), choices: [] })).toBeNull();
   });
 
-  it('remove_confirm without a tag → null', () => {
-    expect(serializePending({ need: 'remove_confirm', intent: intent('food') })).toBeNull();
-  });
-
-  it('remove_confirm with a non-string tag → null', () => {
-    expect(serializePending({ need: 'remove_confirm', intent: intent('food'), tag: 123 })).toBeNull();
-  });
 });
 
 // ── READ resets on ANY corruption (returns null, never throws) ──────────────
@@ -275,10 +266,6 @@ describe('pending — read validates and resets', () => {
     expect(readPending(JSON.stringify({
       need: 'city_pick', intent: intent('sunset'), choices: 'oops',
     }))).toBeNull();
-  });
-
-  it('remove_confirm missing tag → null', () => {
-    expect(readPending(JSON.stringify({ need: 'remove_confirm', intent: intent('food') }))).toBeNull();
   });
 
   it('accepts a pre-parsed object (not just a string)', () => {

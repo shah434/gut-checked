@@ -9,7 +9,7 @@
 // ============================================
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import {
-  resolvePending, EARLY_NEEDS, PROFILE_ASK_NEEDS, REGISTERED_NEEDS, resolveDietPickFreeText,
+  resolvePending, EARLY_NEEDS, PROFILE_ASK_NEEDS, REGISTERED_NEEDS, resolveDietPickFreeText, applyUnflag,
 } from '../src/pending-registry.js';
 
 const env = {
@@ -570,19 +570,22 @@ describe('resolvePending — kitchen_report_offer (EARLY_NEEDS group)', () => {
   });
 });
 
-describe('resolvePending — rule_remove_pick routes allergy tags through confirmation', () => {
-  it('an allergy-tier tag arms remove_confirm instead of applying immediately', async () => {
+// Live feedback (twice): picking a rule from the list, then STILL being
+// asked "you want me to stop flagging X?" was a redundant double-
+// confirmation — the list tap already is the deliberate act. No entry
+// point gets an extra Yes/Cancel step anymore, allergy-tier or not.
+describe('resolvePending — rule_remove_pick applies immediately, no confirmation step', () => {
+  it('an allergy-tier tag applies immediately', async () => {
     const calls = mockFetch();
     const pending = { need: 'rule_remove_pick', intent: intent(), choices: ['peanut'] };
     const params = baseParams({ pending, text: '1', user: { restricted_ingredients: [{ tag: 'peanut' }] } });
     expect(await resolvePending(params)).toBe(true);
-    // A confirmation button send, not an immediate unflag confirmation message.
     const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
-    expect(waMessages.some((b) => b.includes('Just checking'))).toBe(true);
-    expect(waMessages.some((b) => b.includes('unflagged'))).toBe(false);
+    expect(waMessages.some((b) => b.includes('unflagged'))).toBe(true);
+    expect(waMessages.some((b) => b.includes('Just checking'))).toBe(false);
   });
 
-  it('a non-allergy tag applies immediately, no confirmation step', async () => {
+  it('a non-allergy tag applies immediately too', async () => {
     const calls = mockFetch();
     const pending = { need: 'rule_remove_pick', intent: intent(), choices: ['potato'] };
     const params = baseParams({ pending, text: '1', user: { religious_overlay: 'jain' } });
@@ -590,31 +593,160 @@ describe('resolvePending — rule_remove_pick routes allergy tags through confir
     const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
     expect(waMessages.some((b) => b.includes('unflagged'))).toBe(true);
   });
-});
 
-// 2026-07-25 multi-target unflag fix: remove_confirm now stores an ARRAY of
-// tags, so one "Yes" can clear several allergy-tier restrictions at once
-// instead of forcing them through one at a time.
-describe('resolvePending — remove_confirm with multiple tags', () => {
-  it('YES applies ALL tags in one write, one combined "unflagged" message', async () => {
+  // "Offer to remove another allergy" is driven by the ACTUAL tag's tier,
+  // not which picker it came from (fixed 2026-07-26 — it originally only
+  // fired via the "change my allergies" phrase, silently skipping the nudge
+  // when the same allergy was removed via the generic "Remove a rule" list).
+  it('offers to remove another allergy when one is still flagged, from the GENERIC picker too', async () => {
     const calls = mockFetch();
-    const pending = { need: 'remove_confirm', intent: intent(), tags: ['peanut', 'shellfish'] };
+    const pending = { need: 'rule_remove_pick', intent: intent(), choices: ['peanut'] };
     const params = baseParams({
-      pending, text: 'YES',
-      user: { ingredient_overrides: [], restricted_ingredients: [{ tag: 'peanut' }, { tag: 'shellfish' }] },
+      pending, text: '1',
+      user: { restricted_ingredients: [{ tag: 'peanut' }, { tag: 'shellfish' }] },
     });
     expect(await resolvePending(params)).toBe(true);
+    const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(waMessages.some((b) => b.includes('remove another allergy'))).toBe(true);
+  });
+
+  it('does NOT offer another when none remain', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'rule_remove_pick', intent: intent(), choices: ['peanut'] };
+    const params = baseParams({ pending, text: '1', user: { restricted_ingredients: [{ tag: 'peanut' }] } });
+    expect(await resolvePending(params)).toBe(true);
+    const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(waMessages.some((b) => b.includes('remove another allergy'))).toBe(false);
+  });
+
+  it('does NOT offer another for a non-allergy tag removal, even with allergies still flagged', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'rule_remove_pick', intent: intent(), choices: ['potato'] };
+    const params = baseParams({
+      pending, text: '1',
+      user: { religious_overlay: 'jain', restricted_ingredients: [{ tag: 'peanut' }] },
+    });
+    expect(await resolvePending(params)).toBe(true);
+    const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(waMessages.some((b) => b.includes('remove another allergy'))).toBe(false);
+  });
+});
+
+describe('resolvePending — allergy_remove_more', () => {
+  it('YES re-presents the picker (single remaining allergy applies directly)', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'allergy_remove_more', intent: intent() };
+    const params = baseParams({ pending, text: 'YES', user: { restricted_ingredients: [{ tag: 'shellfish' }] } });
+    expect(await resolvePending(params)).toBe(true);
+    const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(waMessages.some((b) => b.includes('unflagged'))).toBe(true);
+  });
+
+  it('anything else ends the loop without changing anything', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'allergy_remove_more', intent: intent() };
+    const params = baseParams({ pending, text: 'NO' });
+    expect(await resolvePending(params)).toBe(true);
+    const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(waMessages.some((b) => b.includes('nothing else changed'))).toBe(true);
+  });
+});
+
+// applyUnflag itself (no pending/confirmation step involved anymore —
+// remove_confirm was removed entirely 2026-07-26). Exercised directly
+// here since every entry point (conversational edit, both pickers) funnels
+// through this one function.
+describe('applyUnflag', () => {
+  it('applies ALL tags in one write, one combined "unflagged" message', async () => {
+    const calls = mockFetch();
+    const kv = makeKV();
+    const user = { ingredient_overrides: [], restricted_ingredients: [{ tag: 'peanut' }, { tag: 'shellfish' }] };
+    await applyUnflag('15551234567', user, ['peanut', 'shellfish'], { ...env, KV: kv });
     const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
     expect(waMessages.some((b) => b.includes('peanut') && b.includes('shellfish') && b.includes('unflagged'))).toBe(true);
   });
 
-  it('anything else cancels ALL tags, names both in the cancellation message', async () => {
+  // Live bug (2026-07-26): unflagging a PERSONALLY-added restriction only
+  // ever added an 'allow' override, never removed the restricted_ingredients
+  // entry — so "Done — peanut unflagged" was immediately followed, in the
+  // very next "my allergies" or verdict reissue, by peanut STILL showing as
+  // flagged/allowed. A personal tag now gets deleted outright; a
+  // template-only tag (no matching restricted_ingredients entry — e.g. a
+  // Jain variance point) still has nothing to delete, so it still goes
+  // through the override path unchanged.
+  it('DELETES a personally-added tag from restricted_ingredients, not just overrides it', async () => {
     const calls = mockFetch();
-    const pending = { need: 'remove_confirm', intent: intent(), tags: ['peanut', 'shellfish'] };
-    const params = baseParams({ pending, text: 'cancel' });
-    expect(await resolvePending(params)).toBe(true);
+    const kv = makeKV();
+    const user = { ingredient_overrides: [], restricted_ingredients: [{ tag: 'peanut' }, { tag: 'sesame' }] };
+    await applyUnflag('15551234567', user, ['peanut'], { ...env, KV: kv });
+    const patchBody = calls.find((c) => c.opts?.method === 'PATCH' && c.opts.body.includes('restricted_ingredients'));
+    const fields = JSON.parse(patchBody.opts.body);
+    expect(fields.restricted_ingredients).toEqual([{ tag: 'sesame' }]);
+    // No leftover 'allow' override needed for a tag that's just been deleted.
+    expect(fields.ingredient_overrides).toEqual([]);
+  });
+
+  it('uses an allow override for a template-only tag (no restricted_ingredients entry)', async () => {
+    const calls = mockFetch();
+    const kv = makeKV();
+    const user = { religious_overlay: 'jain', ingredient_overrides: [], restricted_ingredients: [] };
+    await applyUnflag('15551234567', user, ['potato'], { ...env, KV: kv });
+    const patchBody = calls.find((c) => c.opts?.method === 'PATCH' && c.opts.body.includes('ingredient_overrides'));
+    const fields = JSON.parse(patchBody.opts.body);
+    expect(fields.ingredient_overrides).toEqual([
+      expect.objectContaining({ tag: 'potato', action: 'allow' }),
+    ]);
+    expect(fields.restricted_ingredients).toEqual([]);
+  });
+
+  // Offering to remove another allergy is driven by the ACTUAL tag's tier,
+  // not the caller — so it fires uniformly regardless of entry point.
+  it('offers to remove another allergy when one is still flagged after removal', async () => {
+    const calls = mockFetch();
+    const kv = makeKV();
+    const user = { restricted_ingredients: [{ tag: 'peanut' }, { tag: 'shellfish' }] };
+    await applyUnflag('15551234567', user, ['peanut'], { ...env, KV: kv });
     const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
-    expect(waMessages.some((b) => b.includes('peanut') && b.includes('shellfish') && b.includes('still flagging'))).toBe(true);
+    expect(waMessages.some((b) => b.includes('remove another allergy'))).toBe(true);
+  });
+
+  it('does not offer to remove another when nothing allergy-tier remains', async () => {
+    const calls = mockFetch();
+    const kv = makeKV();
+    const user = { restricted_ingredients: [{ tag: 'peanut' }] };
+    await applyUnflag('15551234567', user, ['peanut'], { ...env, KV: kv });
+    const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(waMessages.some((b) => b.includes('remove another allergy'))).toBe(false);
+  });
+
+  it('does not offer to remove another when the removed tag was not allergy-tier', async () => {
+    const calls = mockFetch();
+    const kv = makeKV();
+    const user = { religious_overlay: 'jain', restricted_ingredients: [{ tag: 'peanut' }] };
+    await applyUnflag('15551234567', user, ['potato'], { ...env, KV: kv });
+    const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(waMessages.some((b) => b.includes('remove another allergy'))).toBe(false);
+  });
+
+  // Regression: writeWhySnapshot was called inside applyUnflag but never
+  // imported in pending-registry.js — a silent ReferenceError swallowed by
+  // the surrounding try/catch, so a reissued verdict after an unflag never
+  // actually persisted the updated snapshot (a later "why" kept explaining
+  // the stale pre-edit profile).
+  it('reissues the last scan verdict without throwing, and persists the updated snapshot', async () => {
+    const calls = mockFetch();
+    const kv = makeKV({
+      'why:15551234567': JSON.stringify({
+        productName: 'Test Snack', taggedIngredients: [{ tag: 'peanut', name: 'peanut' }],
+      }),
+    });
+    const user = { base_diet: 'vegetarian', ingredient_overrides: [], restricted_ingredients: [{ tag: 'peanut' }] };
+    await applyUnflag('15551234567', user, ['peanut'], { ...env, KV: kv });
+    const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(waMessages.some((b) => b.includes('Updated verdict for your last scan'))).toBe(true);
+    // The snapshot write itself is a KV put — confirms writeWhySnapshot ran
+    // to completion instead of throwing before reaching it.
+    expect(kv.put).toHaveBeenCalledWith('why:15551234567', expect.any(String), expect.anything());
   });
 });
 

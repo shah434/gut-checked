@@ -7,7 +7,7 @@ import { sendMessage, sendList, sendButtons } from './whatsapp.js';
 import { updateUser } from './database.js';
 import { buildSystemPrompt, buildHistoryMessages, buildHistoryUpdate, stripTags, stripLevelMenu, stripLeadingFalseVerdict } from './utils.js';
 import { searchProductIngredients } from './search.js';
-import { validateUpcChecksum, productNamesRoughlyMatch, lookupByUpc, resolveUncertainVeganStatus } from './off-lookup.js';
+import { validateUpcChecksum, productNamesRoughlyMatch, lookupByUpc, lookupIngredientsByName, resolveUncertainVeganStatus } from './off-lookup.js';
 import { serializePending } from './pending.js';
 import { DIET_PICKLIST, getCapabilitiesMenu, getWelcomeMessage } from './onboarding.js';
 import { incrementFlagHits, findTriggeredCategory, buildCategoryAsk } from './category-ask.js';
@@ -391,6 +391,26 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           console.log(`[upc] miss upc=${barcode} reason=checksum_failed`);
         }
 
+        // -- OFF name fallback, ahead of Brave ----------------------------
+        // The barcode path above can only fire when a barcode is legible in
+        // the photo, which on a front-of-pack shot it almost never is (the
+        // barcode lives on the back, alongside the ingredient list that would
+        // have made branch B unnecessary in the first place). Try the same
+        // structured source keyed on the product NAME Claude already read
+        // before falling back to Brave's marketing snippets. Gated on the
+        // STRICT brand+token matcher, not the loose one the barcode path
+        // uses — here the name is the only identity signal we have, so a
+        // loose match would render another product's label as this one's.
+        let offNameUsed = false;
+        if (!snippets && productName) {
+          const byName = await lookupIngredientsByName(productName, env);
+          if (byName) {
+            snippets = byName.ingredientsText;
+            offNameUsed = true;
+            console.log(`[off] name_sourced product="${byName.productName}" code=${byName.code || 'n/a'}`);
+          }
+        }
+
         if (!snippets) {
           snippets = productName ? await searchProductIngredients(productName, env) : null;
         }
@@ -400,10 +420,10 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             env);
           return true;
         }
-        searchSnippets = upcUsed
+        searchSnippets = (upcUsed || offNameUsed)
           ? `PRODUCT LOOKUP RESULTS — ${productName}\n` +
             `User sent a photo of the product front (no ingredient list visible). ` +
-            `Ingredients resolved from a barcode lookup:\n\n${snippets}\n\n` +
+            `Ingredients resolved from ${upcUsed ? 'a barcode lookup' : 'a product-database lookup'}:\n\n${snippets}\n\n` +
             `Use this to identify ingredients. Do not invent ingredients.`
           : `PRODUCT SEARCH RESULTS — ${productName}\n` +
             `User sent a photo of the product front (no ingredient list visible).\n` +

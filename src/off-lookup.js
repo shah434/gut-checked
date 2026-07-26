@@ -56,6 +56,55 @@ export function productNamesRoughlyMatch(a, b) {
   return bWords.some((w) => aWords.has(w));
 }
 
+// STRICT name match — the gate for SOURCING ingredients from a name search
+// (lookupIngredientsByName), as opposed to productNamesRoughlyMatch above,
+// which only ever gates a corroboration that can't create a false verdict.
+//
+// The difference matters and is the whole reason both exist. On the barcode
+// path, identity is already established by a checksum-valid UPC; the loose
+// match is just a sanity check. On the NAME path there is no other identity
+// signal at all, so a loose match hands us a DIFFERENT product's ingredient
+// list and we render a confident ✅/❌ from it. Measured against the real
+// function, the loose one returns true for:
+//     "88 Acres Cookies & Cream Seed Bar" vs "Nature Valley Oat Bar"  (on "bar")
+//     "Oreo Cookies"                      vs "Trader Joe's Cookies"   (on "cookies")
+// Both would be a wrong verdict on someone's allergy.
+//
+// Two independent signals are required instead:
+//   1. BRAND overlap — OFF's own `brands` field must share a token with the
+//      name Claude read off the package. This is the discriminating signal;
+//      a generic word can never satisfy it.
+//   2. At least one non-generic product-name token in common, so a brand
+//      that makes twenty products doesn't match all of them.
+// Fails CLOSED: no brand on either side, no match, and the caller falls
+// through to the Brave path exactly as before.
+const GENERIC_NAME_TOKENS = new Set([
+  'and', 'the', 'with', 'for', 'plus',
+  'bar', 'bars', 'pack', 'box', 'size', 'count', 'oz', 'gram', 'grams',
+  'original', 'flavor', 'flavour', 'flavored', 'flavoured',
+  'snack', 'snacks', 'mix', 'food', 'foods', 'real', 'new', 'free',
+]);
+
+function nameTokens(s) {
+  return (s || '').toLowerCase().replace(/[^\w\s]/g, ' ').split(/\s+/).filter(Boolean);
+}
+
+export function productNamesConfidentlyMatch(claudeName, offName, offBrands) {
+  const claude = new Set(nameTokens(claudeName));
+  if (claude.size === 0) return false;
+
+  // 1. Brand token overlap (brands may be a comma-separated list).
+  const brands = nameTokens(offBrands).filter((t) => t.length >= 2);
+  if (brands.length === 0) return false;
+  if (!brands.some((t) => claude.has(t))) return false;
+
+  // 2. A meaningful, non-generic product-name token in common.
+  const distinctive = nameTokens(offName).filter(
+    (t) => t.length > 2 && !GENERIC_NAME_TOKENS.has(t)
+  );
+  return distinctive.some((t) => claude.has(t));
+}
+
 const OFF_API = 'https://world.openfoodfacts.org/api/v2/product';
 const OFF_SEARCH_API = 'https://world.openfoodfacts.org/cgi/search.pl';
 const CACHE_TTL = 60 * 60 * 24 * 30; // 30 days — community cache; long enough to
@@ -156,6 +205,80 @@ export async function lookupByName(productName, env) {
     return result;
   } catch (err) {
     console.log('[off] lookupByName error:', err.message);
+    return null;
+  }
+}
+
+// ── Name-based INGREDIENT sourcing (branch B, ahead of Brave) ───────────────
+// Why this exists: the UPC fast-path can only fire when a barcode is legible
+// in the photo — but the barcode and the ingredient list are BOTH on the back
+// of the pack. A user who photographs the back gets branch A (ingredients read
+// directly, no lookup needed); a user who photographs the FRONT, which is the
+// identifying side and therefore the common case, has no barcode to read. So
+// the structured-data path was close to unreachable in exactly the situation
+// it was built for, and every front-of-pack scan fell to Brave — which returns
+// SERP descriptions (marketing copy: "plant-based", "allergy-friendly"), not
+// ingredient panels. Live example, 2026-07-26: an 88 Acres Cookies & Cream bar
+// was asked for a back-label photo while OpenFoodFacts held the complete
+// ingredient list under a name search built from what Claude already had.
+//
+// Distinct from lookupByName above, which deliberately fetches only the
+// analysis tags for upgrade-only corroboration. This fetches the actual
+// ingredients_text and is gated on the STRICT matcher, because its result
+// drives a real verdict.
+//
+// Best-effort: any failure returns null and the caller falls through to Brave.
+export async function lookupIngredientsByName(productName, env) {
+  if (!productName) return null;
+  const cacheKey = `off:ing:${productName.toLowerCase().trim()}`;
+  try {
+    const cached = await env.KV.get(cacheKey);
+    if (cached) return JSON.parse(cached);
+  } catch {}
+
+  try {
+    console.log('[off] lookupIngredientsByName: searching', productName);
+    const query = encodeURIComponent(productName);
+    const res = await fetchWithTimeout(
+      `${OFF_SEARCH_API}?search_terms=${query}&json=1&page_size=5` +
+        `&fields=product_name,brands,code,ingredients_text,ingredients_analysis_tags`,
+      { headers: { 'User-Agent': OFF_UA } },
+      2500
+    );
+    if (!res.ok) {
+      console.log('[off] ing_search_http_error status=', res.status);
+      return null;
+    }
+    const data = await res.json();
+    const products = data?.products || [];
+    // Only a candidate that actually carries ingredients AND clears the strict
+    // brand+token gate. First such candidate wins (OFF returns by relevance).
+    const match = products.find(
+      (p) =>
+        typeof p?.ingredients_text === 'string' &&
+        p.ingredients_text.trim().length > 0 &&
+        productNamesConfidentlyMatch(productName, p.product_name, p.brands)
+    );
+    if (!match) {
+      console.log(
+        '[off] ing_search_miss name=', productName,
+        'candidates=', products.length
+      );
+      return null;
+    }
+    const result = {
+      productName: match.product_name,
+      ingredientsText: match.ingredients_text.trim(),
+      code: match.code || null,
+      ...analysisStatus(match.ingredients_analysis_tags),
+    };
+    try {
+      await env.KV.put(cacheKey, JSON.stringify(result), { expirationTtl: NAME_CACHE_TTL });
+    } catch {}
+    console.log('[off] ing_search_hit name=', productName, 'matched=', match.product_name);
+    return result;
+  } catch (err) {
+    console.log('[off] lookupIngredientsByName error:', err.message);
     return null;
   }
 }

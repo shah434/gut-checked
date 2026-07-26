@@ -61,6 +61,14 @@ import { effectiveRestrictions } from './profiles.js';
 import { TAGS, TIERS } from './watchlist.js';
 import { logAsk } from './ask-events.js';
 import { PANTRY_CHECK_INVITE } from './pantry-check.js';
+import { deleteScanHistory } from './scan-history.js';
+
+// base_diet values that represent a DIET IDENTITY pick when written into
+// confirmed_profiles (2026-07-25) — as opposed to a category-ask-confirmed
+// allergy/lifestyle entry (e.g. 'peanut', 'gluten_free') that also lives in
+// the same array. Used to replace the OLD diet identity on a switch while
+// preserving everything else already confirmed there.
+const DIET_IDENTITY_KEYS = ['vegetarian', 'eggetarian', 'vegan', 'non_vegetarian'];
 
 // ── Shared helpers ──────────────────────────────────────────────────────────
 // Each also used by call sites OUTSIDE pending resolution (armDeleteConfirmation
@@ -82,12 +90,30 @@ export async function armDeleteConfirmation(phone, env) {
   );
 }
 
+// 2026-07-25 — a spontaneous diet statement ("im vegetarian") that DIFFERS
+// from a diet the user already has confirmed no longer applies silently.
+// `text` is the ORIGINAL message, stored so a "Yes" can just re-run it
+// through resolveDietPickFreeText exactly as if it had applied directly.
+export async function armDietSwitchConfirmation(phone, currentLabel, newLabel, text, env) {
+  const rec = serializePending({ need: 'diet_switch_confirm', intent: { journey: 'food', params: {} }, text });
+  await updateUser(phone, { pending_action: rec }, env);
+  await sendButtons(
+    phone,
+    `You're currently set as ${currentLabel} — want to switch to ${newLabel} instead?`,
+    [
+      { id: 'YES', title: 'Yes, switch' },
+      { id: 'cancel', title: 'Keep current' },
+    ],
+    env
+  );
+}
+
 export async function armResetConfirmation(phone, env) {
   const rec = serializePending({ need: 'reset_confirm', intent: { journey: 'food', params: {} } });
   await updateUser(phone, { pending_action: rec }, env);
   await sendButtons(
     phone,
-    'Reset your whole profile? This clears your diet, tradition, and every rule you\'ve set — but keeps your scan history and account. (To delete your account entirely, say "delete me" instead.)',
+    'Reset your whole dietary profile?\n\nThis clears your diet, tradition, every rule you\'ve set, and your scan history — but keeps your account.',
     [
       { id: 'YES', title: 'Yes, reset it' },
       { id: 'cancel', title: 'Cancel' },
@@ -96,13 +122,20 @@ export async function armResetConfirmation(phone, env) {
   );
 }
 
-export async function armRemoveConfirmation(phone, tag, env) {
-  const rec = serializePending({ need: 'remove_confirm', intent: { journey: 'food', params: {} }, tag });
+// Accepts a single tag OR an array (2026-07-25, multi-target unflag fix) —
+// "remove peanut and shellfish" covers both with ONE confirmation instead
+// of forcing them through one at a time. P1-52b's extra-friction rule still
+// applies per tag; this just lets it apply to several at once.
+export async function armRemoveConfirmation(phone, tags, env) {
+  const tagList = Array.isArray(tags) ? tags : [tags];
+  const rec = serializePending({ need: 'remove_confirm', intent: { journey: 'food', params: {} }, tags: tagList });
   await updateUser(phone, { pending_action: rec }, env);
-  const label = tag.replace(/_/g, ' ');
+  const labels = tagList.map((t) => t.replace(/_/g, ' '));
+  const labelText = labels.length === 1 ? labels[0] : `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}`;
+  const pronoun = labels.length === 1 ? 'it' : 'them';
   await sendButtons(
     phone,
-    `Just checking — you want me to stop flagging ${label}? That's an allergy safety warning, so I want to be sure before I turn it off.`,
+    `Just checking — you want me to stop flagging ${labelText}? That's an allergy safety warning, so I want to be sure before I turn ${pronoun} off.`,
     [
       { id: 'YES', title: 'Yes, remove it' },
       { id: 'cancel', title: 'Cancel' },
@@ -111,16 +144,20 @@ export async function armRemoveConfirmation(phone, tag, env) {
   );
 }
 
-export async function applyUnflag(phone, user, tag, env) {
-  const label = tag.replace(/_/g, ' ');
+// Accepts a single tag OR an array (2026-07-25, multi-target unflag fix) —
+// same reasoning as armRemoveConfirmation above.
+export async function applyUnflag(phone, user, tags, env) {
+  const tagList = Array.isArray(tags) ? tags : [tags];
+  const labels = tagList.map((t) => t.replace(/_/g, ' '));
   const now = new Date().toISOString();
   const existing = Array.isArray(user.ingredient_overrides) ? user.ingredient_overrides : [];
-  const updatedOverrides = [...existing.filter((o) => o?.tag !== tag), {
-    tag, action: 'allow', source: 'conversational_edit', confirmed_at: now,
-  }];
+  const updatedOverrides = [
+    ...existing.filter((o) => !tagList.includes(o?.tag)),
+    ...tagList.map((t) => ({ tag: t, action: 'allow', source: 'conversational_edit', confirmed_at: now })),
+  ];
   const updatedRestricted = Array.isArray(user.restricted_ingredients) ? user.restricted_ingredients : [];
   await updateUser(phone, { ingredient_overrides: updatedOverrides }, env);
-  await sendMessage(phone, `Done — ${label} unflagged. ✏️`, env);
+  await sendMessage(phone, `Done — ${labels.join(', ')} unflagged. ✏️`, env);
 
   try {
     const raw = await env.KV.get(`why:${phone}`);
@@ -130,8 +167,18 @@ export async function applyUnflag(phone, user, tag, env) {
         ...user, ingredient_overrides: updatedOverrides, restricted_ingredients: updatedRestricted,
       });
       const evald = evaluateVerdict(snapshot.taggedIngredients, updatedProfile);
-      const verdictMsg = renderVerdict({ ...evald, productName: snapshot.productName, hint: 'Reply "why" for details' });
+      const verdictMsg = renderVerdict({ ...evald, productName: snapshot.productName });
       await sendMessage(phone, `Updated verdict for your last scan:\n\n${verdictMsg}`, env);
+      // Persist the UPDATED profile into the snapshot too (2026-07-25 fix,
+      // same as commands.js's flag-edit reissue) — otherwise a later bare
+      // "why" recomputes against the stale pre-edit profile still in KV.
+      await writeWhySnapshot(env, phone, Date.now(), {
+        productName: snapshot.productName, taggedIngredients: snapshot.taggedIngredients,
+        profile: {
+          hasProfile: updatedProfile.hasProfile, profileLabel: updatedProfile.profileLabel,
+          restrictions: updatedProfile.restrictions, overrides: updatedProfile.overrides,
+        },
+      });
     }
   } catch (err) {
     console.log(`[profile_edit] reissue_verdict_error err=${err.message}`);
@@ -175,7 +222,20 @@ async function resolveResetConfirm({ phone, text, messageType, user, env, track 
       pantry_check_count: 0,
       pantry_check_flagged_count: 0,
     }, env);
-    await sendMessage(phone, "Done — your profile is back to a clean slate. Scan a label or tell me what you follow whenever you're ready. 🙏🏾", env);
+    // 2026-07-25: "reset" is now a genuine clean slate — scan_history isn't
+    // touched by ON DELETE CASCADE the way it is on full account deletion
+    // (that only fires on deleteUser), so a reset alone used to leave every
+    // past scan sitting there. Also drop the "why" snapshot — leaving it in
+    // place caused a real bug: a later "why" recomputed against the STALE
+    // pre-reset profile stored in the snapshot (e.g. a since-cleared Jain
+    // restriction reappearing), not the user's actual current profile.
+    // Nothing scanned since the reset, so there's nothing for "why" to
+    // meaningfully explain anyway — it should say so, not resurrect old data.
+    await deleteScanHistory(env, phone);
+    try {
+      await env.KV.delete(`why:${phone}`);
+    } catch {}
+    await sendMessage(phone, "Done — your profile and scan history are back to a clean slate. Scan a label or tell me what you follow whenever you're ready. 🙏🏾", env);
   } else {
     await sendMessage(phone, "Reset cancelled — your profile is unchanged. 🙏🏾", env);
   }
@@ -187,10 +247,22 @@ async function resolveRemoveConfirm({ phone, text, messageType, user, env, track
   await updateUser(phone, { pending_action: null }, env);
   user.pending_action = null;
   if (messageType === 'text' && text.trim().toUpperCase() === 'YES') {
-    await applyUnflag(phone, user, pending.tag, env);
+    await applyUnflag(phone, user, pending.tags, env);
   } else {
-    const label = pending.tag.replace(/_/g, ' ');
-    await sendMessage(phone, `Okay, still flagging ${label} — nothing changed. 🙏🏾`, env);
+    const labels = pending.tags.map((t) => t.replace(/_/g, ' '));
+    await sendMessage(phone, `Okay, still flagging ${labels.join(', ')} — nothing changed. 🙏🏾`, env);
+  }
+  return true;
+}
+
+async function resolveDietSwitchConfirm({ phone, text, messageType, user, env, track, pending }) {
+  track('diet_switch_confirm');
+  await updateUser(phone, { pending_action: null }, env);
+  user.pending_action = null;
+  if (messageType === 'text' && text.trim().toUpperCase() === 'YES') {
+    await resolveDietPickFreeText({ phone, trimmed: pending.text, user, env });
+  } else {
+    await sendMessage(phone, `No changes — sticking with what you had. 🙏🏾`, env);
   }
   return true;
 }
@@ -233,7 +305,11 @@ async function resolveKitchenReportOffer({ phone, text, messageType, user, env, 
 // whatever's STILL unresolved after both gets named back to the user rather
 // than silently dropped or guessed — the exact failure shape this session's
 // profiling audit found and fixed elsewhere, not reintroduced here.
-async function resolveDietPickFreeText({ phone, trimmed, user, env, waitCtx }) {
+// Exported (2026-07-25) — reused by commands.js for a SPONTANEOUS diet
+// statement ("im vegetarian" with no diet_pick pending at all), not just as
+// a reply to the diet_pick ask. Same dictionary-first diet+allergy parsing
+// either way; the caller decides when it's appropriate to invoke this.
+export async function resolveDietPickFreeText({ phone, trimmed, user, env, waitCtx }) {
   const { diet, resolvedAllergyTags, unresolvedAllergyTerms } = parseDietAndAllergiesLocally(trimmed);
 
   // Nothing in this message matched a diet word OR an "allergic to..."
@@ -255,14 +331,31 @@ async function resolveDietPickFreeText({ phone, trimmed, user, env, waitCtx }) {
   const fields = { pending_action: null };
   if (diet) {
     fields.base_diet = diet.base_diet;
+    // Keep any non-diet-identity entry (a category-ask-confirmed allergy
+    // like "Peanut allergy" also lives in confirmed_profiles — see
+    // category-ask.js's ROW_ACTIONS), but REPLACE whatever diet identity
+    // was there before (2026-07-25 fix — a real live bug: switching Vegan
+    // → Vegetarian via "im vegetarian" left 'vegan' still sitting in
+    // confirmed_profiles alongside the new 'vegetarian' entry, so verdicts
+    // kept flagging dairy as a Vegan violation even after the switch,
+    // because BOTH restrictions were active at once). The naive merge-only
+    // fix from earlier today solved the "don't erase an unrelated allergy"
+    // problem but reintroduced this one — a diet SWITCH has to actually
+    // replace the old diet, not just add the new one alongside it.
+    const existingConfirmed = Array.isArray(user.confirmed_profiles) ? user.confirmed_profiles : [];
+    const nonDietEntries = existingConfirmed.filter((c) => !DIET_IDENTITY_KEYS.includes(c));
     if (diet.religious_overlay) {
       fields.religious_overlay = diet.religious_overlay;
+      fields.confirmed_profiles = nonDietEntries;
     } else {
-      // Same reasoning as the bare-digit path: base_diet alone never
-      // signals confirmation to effectiveRestrictions (its DB default is
-      // 'vegetarian' regardless), so a base-diet-only pick also needs
-      // confirmed_profiles written to actually leave disclosure mode.
-      fields.confirmed_profiles = [diet.base_diet];
+      // Explicitly clear any prior overlay too — switching to a plain,
+      // overlay-less diet (e.g. Jain → Vegetarian) must actually drop Jain,
+      // not just leave it stacked underneath the new base_diet.
+      fields.religious_overlay = null;
+      // base_diet alone never signals confirmation to effectiveRestrictions
+      // (its DB default is 'vegetarian' regardless) — confirmed_profiles
+      // still needs the new pick written to actually leave disclosure mode.
+      fields.confirmed_profiles = [...new Set([...nonDietEntries, diet.base_diet])];
     }
   }
   if (allAllergyTags.length > 0) {
@@ -334,16 +427,27 @@ async function resolveDietPick({ phone, trimmed, messageType, user, env, ctx: wa
   }
 
   const fields = { pending_action: null, base_diet: pick.base_diet };
+  // NOT necessarily this user's first-ever confirmation (2026-07-25 fix) —
+  // "change my diet" (rebuild-profile-update.js) re-arms this SAME diet_pick
+  // pending for an already-confirmed user, so a digit tap here can just as
+  // easily be a DIET SWITCH as a first pick. Keep any non-diet-identity
+  // entry (a category-ask-confirmed allergy also lives in confirmed_profiles
+  // — category-ask.js's ROW_ACTIONS) but replace the old diet identity,
+  // same reasoning and same DIET_IDENTITY_KEYS as resolveDietPickFreeText
+  // below.
+  const existingConfirmed = Array.isArray(user.confirmed_profiles) ? user.confirmed_profiles : [];
+  const nonDietEntries = existingConfirmed.filter((c) => !DIET_IDENTITY_KEYS.includes(c));
   if (pick.religious_overlay) {
     fields.religious_overlay = pick.religious_overlay;
+    fields.confirmed_profiles = nonDietEntries;
   } else {
     // Base-diet-only picks (Vegetarian/Eggetarian/Vegan/Non-vegetarian) set
     // no overlay, and base_diet ALONE never signals confirmation to
     // effectiveRestrictions (its DB default is 'vegetarian' for every user,
     // picked or not) -- push into confirmed_profiles so the hasConfirmation
-    // gate actually fires and this user leaves disclosure mode. Safe to
-    // overwrite (not append): this is the user's first-ever confirmation.
-    fields.confirmed_profiles = [pick.base_diet];
+    // gate actually fires and this user leaves disclosure mode.
+    fields.religious_overlay = null; // clear any prior overlay on a plain diet switch
+    fields.confirmed_profiles = [...new Set([...nonDietEntries, pick.base_diet])];
   }
   await updateUser(phone, fields, env);
   user.pending_action = null;
@@ -607,6 +711,7 @@ const HANDLERS = {
   category_pick: resolveCategoryPickReply,
   variance_pick: resolveVariancePick,
   jain_customize_pick: resolveJainCustomizePick,
+  diet_switch_confirm: resolveDietSwitchConfirm,
 };
 
 // The needs this registry actually owns — pending.js's ALLOWED_NEEDS can be
@@ -622,7 +727,7 @@ export const REGISTERED_NEEDS = Object.keys(HANDLERS);
 // diet_pick pending exactly as it could before, because diet_pick is only
 // even LOOKED UP after those journey claims run. Collapsing both groups
 // into a single early call would silently change that precedence.
-export const EARLY_NEEDS = ['delete_confirm', 'reset_confirm', 'remove_confirm', 'rule_remove_pick', 'kitchen_report_offer'];
+export const EARLY_NEEDS = ['delete_confirm', 'reset_confirm', 'remove_confirm', 'rule_remove_pick', 'kitchen_report_offer', 'diet_switch_confirm'];
 export const PROFILE_ASK_NEEDS = ['diet_pick', 'category_pick', 'variance_pick', 'jain_customize_pick'];
 
 // params: { phone, text, trimmed?, messageType, user, env, ctx, track, pending }

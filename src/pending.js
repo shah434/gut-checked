@@ -41,12 +41,12 @@ const ALLOWED_JOURNEYS = new Set([
 // jain_customize_pick) are exactly REGISTERED_NEEDS, and their actual
 // resolution logic lives there, not scattered inline. If you add a new
 // need with a real handler, register it there too.
-const ALLOWED_NEEDS = new Set(['city', 'strictness', 'city_pick', 'fast_pick', 'tithi_followup', 'tithi_food_followup', 'food_followup', 'upvas_pick', 'delete_confirm', 'reminder_confirm', 'diet_pick', 'category_pick', 'variance_pick', 'jain_customize_pick', 'reset_confirm', 'remove_confirm', 'kitchen_report_offer', 'rule_remove_pick']);
+const ALLOWED_NEEDS = new Set(['city', 'strictness', 'city_pick', 'fast_pick', 'tithi_followup', 'tithi_food_followup', 'food_followup', 'upvas_pick', 'delete_confirm', 'reminder_confirm', 'diet_pick', 'category_pick', 'variance_pick', 'jain_customize_pick', 'reset_confirm', 'remove_confirm', 'kitchen_report_offer', 'rule_remove_pick', 'diet_switch_confirm']);
 // ── Serialize ───────────────────────────────────────────────────────────────
 // Build the JSON string to store in users.pending_action.
 // Returns null if the input is structurally invalid — callers should treat a
 // null return as "don't set a pending record" rather than storing garbage.
-export function serializePending({ need, intent, choices, reminder, categoryId, tag }) {
+export function serializePending({ need, intent, choices, reminder, categoryId, tag, tags, text }) {
   if (!ALLOWED_NEEDS.has(need)) {
     console.log(`[pending] refuse_serialize bad_need=${need}`);
     return null;
@@ -77,12 +77,26 @@ export function serializePending({ need, intent, choices, reminder, categoryId, 
     console.log(`[pending] refuse_serialize jain_customize_pick_invalid`);
     return null;
   }
-  if (need === 'remove_confirm' && (typeof tag !== 'string' || !tag)) {
-    console.log(`[pending] refuse_serialize remove_confirm_without_tag`);
+  // remove_confirm holds an ARRAY of tags (2026-07-25 — multi-target unflag
+  // fix), not a single tag: "remove peanut and shellfish" now covers both
+  // allergy tags with ONE confirmation instead of forcing them through one
+  // at a time. Accepts either `tags` (array) or the older single `tag` for
+  // caller convenience — always normalized to an array in the stored record.
+  const removeConfirmTags = Array.isArray(tags) && tags.length ? tags : (tag ? [tag] : null);
+  if (need === 'remove_confirm' && (!removeConfirmTags || !removeConfirmTags.every((t) => typeof t === 'string' && t))) {
+    console.log(`[pending] refuse_serialize remove_confirm_without_tags`);
     return null;
   }
   if (need === 'rule_remove_pick' && !isValidTagChoices(choices)) {
     console.log(`[pending] refuse_serialize rule_remove_pick_invalid`);
+    return null;
+  }
+  // diet_switch_confirm (2026-07-25) — holds the ORIGINAL free-text message
+  // ("im vegetarian") so a "Yes" confirmation can just re-run it through the
+  // same resolveDietPickFreeText parser that would have applied it directly,
+  // had the user not already had a different diet confirmed.
+  if (need === 'diet_switch_confirm' && (typeof text !== 'string' || !text)) {
+    console.log(`[pending] refuse_serialize diet_switch_confirm_without_text`);
     return null;
   }
 
@@ -95,8 +109,9 @@ export function serializePending({ need, intent, choices, reminder, categoryId, 
   }
   if (need === 'variance_pick') record.tag = tag;
   if (need === 'jain_customize_pick') record.choices = choices;
-  if (need === 'remove_confirm') record.tag = tag;
+  if (need === 'remove_confirm') record.tags = removeConfirmTags;
   if (need === 'rule_remove_pick') record.choices = choices;
+  if (need === 'diet_switch_confirm') record.text = text;
 
   try {
     return JSON.stringify(record);
@@ -157,12 +172,22 @@ export function readPending(storedValue) {
     console.log(`[pending] event=corrupt reason=jain_customize_pick_invalid`);
     return null;
   }
-  if (parsed.need === 'remove_confirm' && (typeof parsed.tag !== 'string' || !parsed.tag)) {
-    console.log(`[pending] event=corrupt reason=remove_confirm_without_tag`);
+  // remove_confirm now stores `tags` (array) — 2026-07-25, multi-target
+  // unflag fix. An OLD single-`tag` pending record from before this deploy
+  // fails this check and returns null, same as any other corrupt/outdated
+  // shape — treated as "start fresh," never crashes (readPending's whole
+  // contract). Given remove_confirm's 10-minute TTL, any such record ages
+  // out on its own within minutes regardless.
+  if (parsed.need === 'remove_confirm' && (!Array.isArray(parsed.tags) || !parsed.tags.length || !parsed.tags.every((t) => typeof t === 'string' && t))) {
+    console.log(`[pending] event=corrupt reason=remove_confirm_without_tags`);
     return null;
   }
   if (parsed.need === 'rule_remove_pick' && !isValidTagChoices(parsed.choices)) {
     console.log(`[pending] event=corrupt reason=rule_remove_pick_invalid`);
+    return null;
+  }
+  if (parsed.need === 'diet_switch_confirm' && (typeof parsed.text !== 'string' || !parsed.text)) {
+    console.log(`[pending] event=corrupt reason=diet_switch_confirm_without_text`);
     return null;
   }
 
@@ -175,8 +200,9 @@ export function readPending(storedValue) {
   }
   if (parsed.need === 'variance_pick') clean.tag = parsed.tag;
   if (parsed.need === 'jain_customize_pick') clean.choices = parsed.choices;
-  if (parsed.need === 'remove_confirm') clean.tag = parsed.tag;
+  if (parsed.need === 'remove_confirm') clean.tags = parsed.tags;
   if (parsed.need === 'rule_remove_pick') clean.choices = parsed.choices;
+  if (parsed.need === 'diet_switch_confirm') clean.text = parsed.text;
 
   // Expire stale records so ghost pending can't intercept unrelated messages.
   const TTL_MS = {
@@ -195,6 +221,7 @@ export function readPending(storedValue) {
     remove_confirm:      10 * 60 * 1000,          // 10 min — relaxing an allergy warning, a "yes" must be prompt and deliberate
     kitchen_report_offer: 24 * 60 * 60 * 1000,     // 24h — matches diet_pick/category_pick's WhatsApp session convention
     rule_remove_pick:    30 * 60 * 1000,           // 30 min — a settings-browse session, same as jain_customize_pick
+    diet_switch_confirm: 10 * 60 * 1000,           // 10 min — a "yes" must be prompt, mirrors reset/remove_confirm
     strictness:          7 * 24 * 60 * 60 * 1000, // 7 days
     city:                7 * 24 * 60 * 60 * 1000,
     city_pick:           7 * 24 * 60 * 60 * 1000,

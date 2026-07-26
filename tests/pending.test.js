@@ -116,12 +116,35 @@ describe('pending — round trip', () => {
     expect(back.tag).toBeUndefined();
   });
 
-  it('remove_confirm round-trips WITH tag (P1-52b allergy extra-confirm)', () => {
+  it('remove_confirm round-trips WITH tags, accepting a single `tag` for caller convenience (P1-52b allergy extra-confirm)', () => {
     const stored = serializePending({ need: 'remove_confirm', intent: intent('food'), tag: 'peanut' });
     expect(stored).not.toBeNull();
     const back = readPending(stored);
     expect(back.need).toBe('remove_confirm');
-    expect(back.tag).toBe('peanut');
+    expect(back.tags).toEqual(['peanut']);
+  });
+
+  // 2026-07-25 multi-target unflag fix: remove_confirm now covers several
+  // allergy tags with ONE confirmation instead of forcing them one at a time.
+  it('remove_confirm round-trips with MULTIPLE tags', () => {
+    const stored = serializePending({ need: 'remove_confirm', intent: intent('food'), tags: ['peanut', 'shellfish'] });
+    expect(stored).not.toBeNull();
+    const back = readPending(stored);
+    expect(back.tags).toEqual(['peanut', 'shellfish']);
+  });
+
+  // 2026-07-25 (bug 2 of the diet-switch fix): holds the ORIGINAL free-text
+  // message so a "Yes" confirmation can just re-run it.
+  it('diet_switch_confirm round-trips WITH the original text', () => {
+    const stored = serializePending({ need: 'diet_switch_confirm', intent: intent('food'), text: 'im vegetarian' });
+    expect(stored).not.toBeNull();
+    const back = readPending(stored);
+    expect(back.need).toBe('diet_switch_confirm');
+    expect(back.text).toBe('im vegetarian');
+  });
+
+  it('diet_switch_confirm without text → null', () => {
+    expect(serializePending({ need: 'diet_switch_confirm', intent: intent('food') })).toBeNull();
   });
 
   it('rule_remove_pick round-trips WITH choices (P1-52 quick-edit picker)', () => {

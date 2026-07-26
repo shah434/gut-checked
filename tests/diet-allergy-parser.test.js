@@ -4,7 +4,7 @@
 // is I/O (fetch stubbed, mirrors edit-parser.test.js's pattern).
 // ============================================
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { parseDietAndAllergiesLocally, resolveUnresolvedAllergyTerms } from '../src/diet-allergy-parser.js';
+import { parseDietAndAllergiesLocally, resolveUnresolvedAllergyTerms, hasSelfDeclaredDiet } from '../src/diet-allergy-parser.js';
 
 describe('parseDietAndAllergiesLocally — diet only', () => {
   it('resolves a plain diet word to the matching DIET_PICK_MAP entry', () => {
@@ -182,5 +182,40 @@ describe('resolveUnresolvedAllergyTerms — the residue Claude call', () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('boom')));
     expect(await resolveUnresolvedAllergyTerms(['durian'], env))
       .toEqual([{ term: 'durian', tag: null }]);
+  });
+});
+
+// 2026-07-25: live bug — "im vegetarian" said spontaneously (no diet_pick
+// pending) did nothing, or worse, got reinterpreted against an unrelated
+// pending ask. hasSelfDeclaredDiet is the gate commands.js uses to catch a
+// genuine self-declaration anywhere, anytime — deliberately tight (first-
+// person phrase immediately before the diet word) so a food QUESTION never
+// misfires as a profile statement.
+describe('hasSelfDeclaredDiet', () => {
+  it('recognizes "im X"/"i\'m X"/"i am X" immediately before a diet word', () => {
+    expect(hasSelfDeclaredDiet('im vegetarian')).toBe(true);
+    expect(hasSelfDeclaredDiet("i'm vegan")).toBe(true);
+    expect(hasSelfDeclaredDiet('i am a vegan')).toBe(true);
+    expect(hasSelfDeclaredDiet('i am jain')).toBe(true);
+  });
+
+  it('does NOT fire on a food question that merely mentions a diet word', () => {
+    expect(hasSelfDeclaredDiet('is this vegetarian?')).toBe(false);
+    expect(hasSelfDeclaredDiet('is maggi vegan friendly?')).toBe(false);
+  });
+
+  it('does not fire on a diet word with no self-declaration signal at all', () => {
+    expect(hasSelfDeclaredDiet('vegetarian')).toBe(false);
+    expect(hasSelfDeclaredDiet('vegan options please')).toBe(false);
+  });
+
+  it('recognizes it even mid-sentence, alongside other content', () => {
+    expect(hasSelfDeclaredDiet('hey just so you know im vegetarian ok thanks')).toBe(true);
+  });
+
+  it('returns false for empty/missing text, never throws', () => {
+    expect(hasSelfDeclaredDiet('')).toBe(false);
+    expect(hasSelfDeclaredDiet(null)).toBe(false);
+    expect(hasSelfDeclaredDiet(undefined)).toBe(false);
   });
 });

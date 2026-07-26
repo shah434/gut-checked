@@ -12,11 +12,55 @@
 // ============================================
 
 import { callClaude } from './claude.js';
-import { TAGS, CATEGORIES } from './watchlist.js';
+import { TAGS, CATEGORIES, findTagByAlias } from './watchlist.js';
 import { overlayCategoryFor } from './profiles.js';
 import { extractAllergyClauseTerms, resolveAllergyTerm } from './diet-allergy-parser.js';
 
 const VALID_ACTIONS = new Set(['flag', 'unflag', 'unclear']);
+
+// Multi-target "flag X, Y[, and Z] for me" (2026-07-25 live bug): the
+// Claude-based parser below has a strict single-{action,tag} contract —
+// "can you flag peanut, shellfish for me?" silently kept only "peanut" and
+// dropped "shellfish" with no error, no message, nothing. Dictionary-first,
+// general tag lookup (not allergy-tier-restricted — "flag onion for me" is
+// a real, valid single-tag request too, just never a multi one in
+// practice). Only engages when the clause actually names 2+ terms; a
+// single-item "flag honey for me" still goes to Claude unchanged below —
+// this only ever ADDS coverage for the multi-item shape Claude's prompt was
+// never asked to produce, never changes the single-item outcome.
+// Two shapes: "flag X, Y for me" (the "for me" wrapper marks the clause
+// end) and "also flag X, Y" (no "for me" required — "also flag" is itself
+// an unambiguous signal, so the clause just runs to the end of the string).
+const FLAG_CLAUSE_RE = /\bflag\b\s*(.+?)\s*\bfor me\b/i;
+const ALSO_FLAG_CLAUSE_RE = /\balso flag\b\s*(.+)$/i;
+
+function splitClauseTerms(clause) {
+  return clause
+    .split(/,|\band\b|&|\+/i)
+    .map((s) => s.trim().replace(/[.!?]+$/, ''))
+    .filter(Boolean);
+}
+
+// Returns { tags: [tagId,...], unresolvedTerms: [term,...] } — tags deduped,
+// in first-seen order. null when the clause has fewer than 2 terms (the
+// caller falls back to the single-tag Claude path unchanged).
+function tryMultiFlagClause(text) {
+  const match = (text || '').match(FLAG_CLAUSE_RE) || (text || '').match(ALSO_FLAG_CLAUSE_RE);
+  if (!match) return null;
+  const terms = splitClauseTerms(match[1]);
+  if (terms.length < 2) return null;
+  const tags = [];
+  const unresolvedTerms = [];
+  for (const term of terms) {
+    const found = findTagByAlias(term);
+    if (found) {
+      if (!tags.includes(found.id)) tags.push(found.id);
+    } else {
+      unresolvedTerms.push(term);
+    }
+  }
+  return { tags, unresolvedTerms };
+}
 
 // Safety guard, checked HERE (not left to each call site) so a future
 // caller can't accidentally skip it: conversational 'unflag' may only turn
@@ -36,6 +80,40 @@ function canUnflag(tag, user) {
   if (categoryId && (CATEGORIES[categoryId]?.variancePoints || []).includes(tag)) return true;
   const restricted = Array.isArray(user?.restricted_ingredients) ? user.restricted_ingredients : [];
   return restricted.some((r) => r?.tag === tag);
+}
+
+// Multi-target unflag (2026-07-25 fix, same bug class as the flag side
+// above): "remove peanut and shellfish"/"I don't have peanut or shellfish
+// allergies anymore" used to silently keep only ONE tag via Claude's
+// single-tag contract. Bounded to the clear, unambiguous verb triggers
+// RE_EDIT_SIGNAL itself already recognizes for unflag (remove/unflag/stop
+// flagging/don't flag/no longer flag) — NOT "I eat X now"/"I don't eat X"
+// phrasing, which stays Claude-only: per-item tense genuinely varies
+// message to message ("I eat gelatin but not honey") in a way a naive
+// comma/and split can't safely disambiguate, and this module's whole
+// reason for existing is refusing to guess on that kind of ambiguity.
+// canUnflag is applied per tag here (not deferred to the caller) — same
+// safety posture as the single-tag path, just partitioned three ways
+// instead of two: allowed to unflag, refused (core tag, no override
+// mechanism), or unresolved (no matching tag at all).
+const UNFLAG_CLAUSE_RE = /\b(?:remove|unflag|stop flagging|don'?t flag|no longer flag)\b\s*(.+)$/i;
+
+function tryMultiUnflagClause(text, user) {
+  const match = (text || '').match(UNFLAG_CLAUSE_RE);
+  if (!match) return null;
+  const terms = splitClauseTerms(match[1]);
+  if (terms.length < 2) return null;
+  const allowedTags = [];
+  const refusedTags = [];
+  const unresolvedTerms = [];
+  for (const term of terms) {
+    const found = findTagByAlias(term);
+    if (!found) { unresolvedTerms.push(term); continue; }
+    if (allowedTags.includes(found.id) || refusedTags.includes(found.id)) continue; // dedupe
+    if (canUnflag(found.id, user)) allowedTags.push(found.id);
+    else refusedTags.push(found.id);
+  }
+  return { allowedTags, refusedTags, unresolvedTerms };
 }
 
 function buildParserPrompt() {
@@ -59,7 +137,34 @@ Reply with JSON only.`;
 }
 
 // Returns one of:
-//   { action: 'flag'|'unflag', tag }          — apply it
+//   { action: 'flag'|'unflag', tag }          — apply it (single target)
+//   { action: 'flag', tags, unresolvedTerms }  — apply ALL of `tags` (2026-
+//                                                07-25: a message naming
+//                                                several foods at once —
+//                                                "allergic to peanut and
+//                                                shellfish", "flag peanut,
+//                                                shellfish for me" — used to
+//                                                silently keep only one).
+//                                                unresolvedTerms names
+//                                                anything in the same
+//                                                request that didn't match
+//                                                a tag; caller must report
+//                                                both, never silently drop
+//                                                either.
+//   { action: 'unflag', tags, refusedTags,
+//     unresolvedTerms }                        — multi-target unflag (2026-
+//                                                07-25, same fix as flag
+//                                                above): `tags` already
+//                                                passed canUnflag and are
+//                                                safe to apply (caller still
+//                                                splits allergy-tier ones
+//                                                into the confirm flow);
+//                                                `refusedTags` failed
+//                                                canUnflag (core rule, no
+//                                                override mechanism);
+//                                                `unresolvedTerms` matched no
+//                                                tag at all. Caller must
+//                                                report all three groups.
 //   { action: 'refused', tag }                — a real edit request, but
 //                                                unflagging this tag isn't
 //                                                allowed by chat (canUnflag)
@@ -83,12 +188,48 @@ export async function parseProfileEdit(text, env, user) {
   // model-only guess wrong (it had only the tag ID list, not the alias
   // list, to work from) and replied "I can't track shellfish yet" — even
   // though 'shrimp' has been a known shellfish alias since the profiling
-  // audit. Falls through to Claude untouched if no term resolves — this
+  // audit. Falls through to Claude untouched if NOTHING resolves — this
   // only ever SKIPS the call on a confident hit, never changes what a term
   // Claude would otherwise see gets parsed as.
-  for (const term of extractAllergyClauseTerms(text)) {
-    const tag = resolveAllergyTerm(term);
-    if (tag) return { action: 'flag', tag };
+  //
+  // Collects EVERY resolved term now, not just the first (2026-07-25 fix —
+  // "allergic to peanut and shellfish" used to return on the first hit and
+  // silently drop the second, identical in shape to the "flag X, Y for me"
+  // bug below). A single cleanly-resolved term with nothing left over still
+  // returns the plain single-tag shape, unchanged for every existing caller.
+  const allergyTerms = extractAllergyClauseTerms(text);
+  if (allergyTerms.length) {
+    const tags = [];
+    const unresolvedTerms = [];
+    for (const term of allergyTerms) {
+      const tag = resolveAllergyTerm(term);
+      if (tag) { if (!tags.includes(tag)) tags.push(tag); }
+      else unresolvedTerms.push(term);
+    }
+    if (tags.length === 1 && !unresolvedTerms.length) return { action: 'flag', tag: tags[0] };
+    if (tags.length) return { action: 'flag', tags, unresolvedTerms };
+    // Nothing resolved at all → fall through to Claude, unchanged behavior.
+  } else {
+    // No "allergic to" signal at all — try the general "flag X, Y for me"
+    // clause (2026-07-25) before falling to Claude's single-tag contract.
+    const multiFlag = tryMultiFlagClause(text);
+    if (multiFlag && multiFlag.tags.length) {
+      if (multiFlag.tags.length === 1 && !multiFlag.unresolvedTerms.length) return { action: 'flag', tag: multiFlag.tags[0] };
+      return { action: 'flag', tags: multiFlag.tags, unresolvedTerms: multiFlag.unresolvedTerms };
+    }
+    // Try the general "remove/unflag/stop flagging X, Y" clause (2026-07-25).
+    const multiUnflag = tryMultiUnflagClause(text, user);
+    if (multiUnflag && (multiUnflag.allowedTags.length || multiUnflag.refusedTags.length)) {
+      const { allowedTags, refusedTags, unresolvedTerms } = multiUnflag;
+      // Exactly one resolved term, nothing left over → collapse to the
+      // plain single-tag shapes every existing caller already handles.
+      if (allowedTags.length + refusedTags.length === 1 && !unresolvedTerms.length) {
+        return allowedTags.length
+          ? { action: 'unflag', tag: allowedTags[0] }
+          : { action: 'refused', tag: refusedTags[0] };
+      }
+      return { action: 'unflag', tags: allowedTags, refusedTags, unresolvedTerms };
+    }
   }
   try {
     const raw = await callClaude(

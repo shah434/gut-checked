@@ -33,3 +33,30 @@ export function logScanHistory(env, ctx, phone, fields) {
   if (ctx) ctx.waitUntil(task);
   return task; // returned for tests; production callers ignore it
 }
+
+// "Reset my profile" (2026-07-25) clears scan_history too, not just the
+// profile fields — a genuine "clean slate" request, unlike deleteUser's
+// ON DELETE CASCADE (which only fires on account deletion). AWAITED, not
+// fire-and-forget: this is a rare, explicit, already-confirmed ("Yes, reset
+// it") action, not a hot-path write — the caller should know whether it
+// actually succeeded before telling the user their history is gone.
+export async function deleteScanHistory(env, phone) {
+  try {
+    const res = await fetch(`${env.SUPABASE_URL}/rest/v1/scan_history?phone=eq.${encodeURIComponent(phone)}`, {
+      method: 'DELETE',
+      headers: {
+        apikey: env.SUPABASE_KEY,
+        Authorization: `Bearer ${env.SUPABASE_KEY}`,
+        Prefer: 'return=minimal',
+      },
+    });
+    if (!res.ok) {
+      console.log(`[scan_history] delete_failed status=${res.status}`);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.log(`[scan_history] delete_error err=${err.message}`);
+    return false;
+  }
+}

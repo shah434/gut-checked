@@ -9,7 +9,7 @@
 // ============================================
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import {
-  resolvePending, EARLY_NEEDS, PROFILE_ASK_NEEDS, REGISTERED_NEEDS,
+  resolvePending, EARLY_NEEDS, PROFILE_ASK_NEEDS, REGISTERED_NEEDS, resolveDietPickFreeText,
 } from '../src/pending-registry.js';
 
 const env = {
@@ -201,6 +201,62 @@ describe('resolvePending — diet_pick, the typed free-text path (onboarding red
     expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
     expect(params.user.pending_action).toBeNull();
   });
+
+  // 2026-07-25 fix: a base-diet-only pick used to REPLACE confirmed_profiles
+  // wholesale — harmless when this only ran once at onboarding (before any
+  // category could be confirmed yet), but a real data-loss risk once this
+  // same function is reused for a SPONTANEOUS restatement any time
+  // (commands.js): a user with a category-ask-confirmed "Peanut allergy"
+  // (also stored in confirmed_profiles, per category-ask.js's ROW_ACTIONS)
+  // saying "I'm vegetarian" later would have silently erased it.
+  it('merges into existing confirmed_profiles instead of replacing it — a prior category-confirmed allergy survives a later diet restatement', async () => {
+    const calls = mockFetch();
+    const user = { confirmed_profiles: ['peanut'], restricted_ingredients: [] };
+    const handled = await resolveDietPickFreeText({ phone: '15551234567', trimmed: 'vegetarian', user, env: { ...env, KV: makeKV() } });
+    expect(handled).toBe(true);
+    const patchCall = calls.find((c) => c.opts?.method === 'PATCH' && c.url.includes('/users'));
+    const body = JSON.parse(patchCall.opts.body);
+    expect(body.confirmed_profiles).toEqual(expect.arrayContaining(['peanut', 'vegetarian']));
+  });
+
+  // Live bug (2026-07-25): switching Vegan → Vegetarian via "im vegetarian"
+  // left 'vegan' still sitting in confirmed_profiles alongside the new
+  // 'vegetarian' entry — verdicts kept flagging dairy as a Vegan violation
+  // even after the switch, because BOTH restrictions stayed active at once.
+  // The OLD diet identity must be REPLACED, not merged — only non-diet
+  // entries (allergies) should survive a switch.
+  it('a diet SWITCH replaces the old diet identity, but still keeps an unrelated confirmed allergy', async () => {
+    const calls = mockFetch();
+    const user = { base_diet: 'vegan', confirmed_profiles: ['vegan', 'peanut'], restricted_ingredients: [] };
+    const handled = await resolveDietPickFreeText({ phone: '15551234567', trimmed: 'im vegetarian', user, env: { ...env, KV: makeKV() } });
+    expect(handled).toBe(true);
+    const patchCall = calls.find((c) => c.opts?.method === 'PATCH' && c.url.includes('/users'));
+    const body = JSON.parse(patchCall.opts.body);
+    expect(body.confirmed_profiles).toEqual(expect.arrayContaining(['vegetarian', 'peanut']));
+    expect(body.confirmed_profiles).not.toContain('vegan');
+    expect(body.base_diet).toBe('vegetarian');
+  });
+
+  it('switching AWAY from an overlay (Jain → Vegetarian) clears religious_overlay, not just base_diet', async () => {
+    const calls = mockFetch();
+    const user = { base_diet: 'vegetarian', religious_overlay: 'jain', confirmed_profiles: [], restricted_ingredients: [] };
+    const handled = await resolveDietPickFreeText({ phone: '15551234567', trimmed: 'im vegetarian', user, env: { ...env, KV: makeKV() } });
+    expect(handled).toBe(true);
+    const patchCall = calls.find((c) => c.opts?.method === 'PATCH' && c.url.includes('/users'));
+    const body = JSON.parse(patchCall.opts.body);
+    expect(body.religious_overlay).toBeNull();
+  });
+
+  it('switching TO an overlay (Vegan → Jain) drops the old base-diet identity from confirmed_profiles', async () => {
+    const calls = mockFetch();
+    const user = { base_diet: 'vegan', confirmed_profiles: ['vegan'], restricted_ingredients: [] };
+    const handled = await resolveDietPickFreeText({ phone: '15551234567', trimmed: 'im jain', user, env: { ...env, KV: makeKV() } });
+    expect(handled).toBe(true);
+    const patchCall = calls.find((c) => c.opts?.method === 'PATCH' && c.url.includes('/users'));
+    const body = JSON.parse(patchCall.opts.body);
+    expect(body.religious_overlay).toBe('jain');
+    expect(body.confirmed_profiles).not.toContain('vegan');
+  });
 });
 
 describe('resolvePending — delete_confirm (EARLY_NEEDS group)', () => {
@@ -218,6 +274,32 @@ describe('resolvePending — delete_confirm (EARLY_NEEDS group)', () => {
   it('anything else cancels, never deletes', async () => {
     const calls = mockFetch();
     const pending = { need: 'delete_confirm', intent: intent() };
+    const params = baseParams({ pending, text: 'cancel' });
+    expect(await resolvePending(params)).toBe(true);
+    expect(calls.some((c) => c.opts?.method === 'DELETE')).toBe(false);
+  });
+});
+
+describe('resolvePending — reset_confirm (EARLY_NEEDS group)', () => {
+  // 2026-07-25: reset now clears scan_history too (previously only the
+  // profile fields), and drops the "why" snapshot — a stale snapshot from
+  // before the reset caused a real bug where "why" recomputed against the
+  // OLD pre-reset profile (a cleared Jain restriction reappearing).
+  it('YES clears the profile, deletes scan_history, and drops the "why" snapshot', async () => {
+    const calls = mockFetch();
+    const kv = makeKV({ 'why:15551234567': JSON.stringify({ productName: 'X', taggedIngredients: [] }) });
+    const pending = { need: 'reset_confirm', intent: intent() };
+    const params = baseParams({ pending, text: 'YES', kv });
+    expect(await resolvePending(params)).toBe(true);
+    expect(params.track).toHaveBeenCalledWith('reset_confirm');
+    expect(params.user.pending_action).toBeNull();
+    expect(calls.some((c) => c.opts?.method === 'DELETE' && c.url.includes('/scan_history'))).toBe(true);
+    expect(kv.delete).toHaveBeenCalledWith('why:15551234567');
+  });
+
+  it('anything else cancels, never deletes scan_history', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'reset_confirm', intent: intent() };
     const params = baseParams({ pending, text: 'cancel' });
     expect(await resolvePending(params)).toBe(true);
     expect(calls.some((c) => c.opts?.method === 'DELETE')).toBe(false);
@@ -422,5 +504,68 @@ describe('resolvePending — rule_remove_pick routes allergy tags through confir
     expect(await resolvePending(params)).toBe(true);
     const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
     expect(waMessages.some((b) => b.includes('unflagged'))).toBe(true);
+  });
+});
+
+// 2026-07-25 multi-target unflag fix: remove_confirm now stores an ARRAY of
+// tags, so one "Yes" can clear several allergy-tier restrictions at once
+// instead of forcing them through one at a time.
+describe('resolvePending — remove_confirm with multiple tags', () => {
+  it('YES applies ALL tags in one write, one combined "unflagged" message', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'remove_confirm', intent: intent(), tags: ['peanut', 'shellfish'] };
+    const params = baseParams({
+      pending, text: 'YES',
+      user: { ingredient_overrides: [], restricted_ingredients: [{ tag: 'peanut' }, { tag: 'shellfish' }] },
+    });
+    expect(await resolvePending(params)).toBe(true);
+    const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(waMessages.some((b) => b.includes('peanut') && b.includes('shellfish') && b.includes('unflagged'))).toBe(true);
+  });
+
+  it('anything else cancels ALL tags, names both in the cancellation message', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'remove_confirm', intent: intent(), tags: ['peanut', 'shellfish'] };
+    const params = baseParams({ pending, text: 'cancel' });
+    expect(await resolvePending(params)).toBe(true);
+    const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(waMessages.some((b) => b.includes('peanut') && b.includes('shellfish') && b.includes('still flagging'))).toBe(true);
+  });
+});
+
+// 2026-07-25 (bug 2 of the diet-switch fix): a spontaneous diet statement
+// that DIFFERS from an already-confirmed diet now pauses for confirmation
+// instead of silently applying (commands.js arms this; this group tests the
+// pending-registry.js resolver side once it's armed).
+describe('resolvePending — diet_switch_confirm', () => {
+  it('YES re-applies the ORIGINAL stored text through the free-text diet resolver', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'diet_switch_confirm', intent: intent(), text: 'im vegetarian' };
+    const params = baseParams({
+      pending, text: 'YES',
+      user: { base_diet: 'vegan', confirmed_profiles: ['vegan'], restricted_ingredients: [] },
+    });
+    expect(await resolvePending(params)).toBe(true);
+    // Two PATCHes happen here: resolveDietSwitchConfirm's own pending-clear,
+    // then resolveDietPickFreeText's actual diet write — find the latter.
+    const patchCalls = calls.filter((c) => c.opts?.method === 'PATCH' && c.url.includes('/users'));
+    const dietPatch = patchCalls.map((c) => JSON.parse(c.opts.body)).find((b) => b.base_diet);
+    expect(dietPatch.base_diet).toBe('vegetarian');
+    expect(dietPatch.confirmed_profiles).not.toContain('vegan');
+  });
+
+  it('anything else makes no changes at all', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'diet_switch_confirm', intent: intent(), text: 'im vegetarian' };
+    const params = baseParams({ pending, text: 'cancel', user: { base_diet: 'vegan', confirmed_profiles: ['vegan'] } });
+    expect(await resolvePending(params)).toBe(true);
+    // The only PATCH to /users should be the pending_action:null clear —
+    // never a base_diet/confirmed_profiles write.
+    const patchCalls = calls.filter((c) => c.opts?.method === 'PATCH' && c.url.includes('/users'));
+    for (const c of patchCalls) {
+      const body = JSON.parse(c.opts.body);
+      expect(body.base_diet).toBeUndefined();
+      expect(body.confirmed_profiles).toBeUndefined();
+    }
   });
 });

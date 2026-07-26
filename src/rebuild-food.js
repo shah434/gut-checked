@@ -24,6 +24,7 @@ import { nextPantryHint, buildPantryCompletionText } from './pantry-check.js';
 import { nextFooterHint } from './footer-hints.js';
 import { logAsk } from './ask-events.js';
 import { buildCacheKey, getCachedVerdict, setCachedVerdict } from './verdict-cache.js';
+import { writeWhySnapshot } from './why-snapshot.js';
 
 const TITHI_CLAIM_PATTERNS = [
   /\btoday\s+is\s+(a\s+)?(?:beej|bij|chaturdashi|chaumasi|paryushan(?:a)?|ekadashi|atthai|attham|chhath|punam|ashtami|nom|amavasya|purnima|fast day|tithi)\b/i,
@@ -106,7 +107,7 @@ async function sendVerdictWithOptionalDietAsk({ phone, verdictMsg, user, intent,
     return false;
   }
 
-  const listBody = `${verdictMsg}\n\n${DIET_PICKLIST.body}\n\nOr just type it — like "vegetarian, allergic to peanuts and sesame"`;
+  const listBody = `${verdictMsg}\n\n${DIET_PICKLIST.body}`;
   if (listBody.length > MERGED_BODY_LIMIT) {
     await sendMessage(phone, verdictMsg, env);
     return maybeSendFirstScanDietAsk({ phone, user, intent, env, ctx, isDisclosure });
@@ -189,17 +190,13 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     if (found) {
       const taggedIngredients = [{ name: intent.params.food_text.trim(), tag: found.id, confidence: 1, source: 'dictionary' }];
       const evald = evaluateVerdict(taggedIngredients, profile);
-      const verdictMsg = renderVerdict({ ...evald, productName: null, hint: 'Reply "why" for details' });
+      const verdictMsg = renderVerdict({ ...evald, productName: null });
       await sendMessage(phone, verdictMsg, env);
 
-      ctx.waitUntil((async () => {
-        try {
-          await env.KV.put(`why:${phone}`, JSON.stringify({
-            productName: null, taggedIngredients,
-            profile: { hasProfile: profile.hasProfile, profileLabel: profile.profileLabel, restrictions: profile.restrictions, overrides: profile.overrides },
-          }), { expirationTtl: 86400 });
-        } catch {}
-      })());
+      ctx.waitUntil(writeWhySnapshot(env, phone, t0, {
+        productName: null, taggedIngredients,
+        profile: { hasProfile: profile.hasProfile, profileLabel: profile.profileLabel, restrictions: profile.restrictions, overrides: profile.overrides },
+      }));
       ctx.waitUntil(updateUser(phone, buildHistoryUpdate(user, text, verdictMsg), env));
       console.log(`[perf] known_ingredient_fast_path tag=${found.id} sent=${Date.now() - t0}ms TOTAL`);
       return true;
@@ -595,15 +592,22 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     const imageIntro = (isNewUser && messageType === 'image')
       ? `Hi, I'm Samta 😄 I help check your ingredients so you can eat healthy.\n\n`
       : '';
+    // Suppress the verdict's own "customize your diet" footer CTA whenever
+    // the real diet-ask picklist is about to ride the same turn (below) —
+    // two competing "set your diet" prompts back to back reads as noise.
+    // Mirrors sendVerdictWithOptionalDietAsk's own isDisclosure &&
+    // !diet_ask_sent_at gate exactly, since that's what actually decides
+    // whether the ask fires.
+    const willShowDietAsk = evald.mode === 'disclosure' && !user.diet_ask_sent_at;
     const verdictMsg = imageIntro + renderVerdict({
       ...evald, productName, hint: pantryHint || allergyHint || nextFooterHint(user.message_count),
+      suppressDietCta: willShowDietAsk,
     });
 
     // Two KV writes deferred off the hot path (P1 perf): the re-scan log and
     // the "why" snapshot both tolerate landing a few ms AFTER the reply — a
     // user can't physically type "why" faster than waitUntil drains — so
-    // neither should block time-to-verdict. Best-effort; a failed write just
-    // means the log is missing / "why" degrades to its no-recent-scan message.
+    // neither should block time-to-verdict.
     const latencyMs = Date.now() - t0;
     ctx.waitUntil((async () => {
       // KV scan log — mirrors the legacy path's log so both engines are inspectable.
@@ -618,20 +622,15 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           { expirationTtl: 2592000 }
         );
       } catch {}
-      // "why" snapshot (P1-25): the profile used for THIS verdict, so a later
-      // "why" explains what was shown, not a fresh verdict against a profile
-      // the user may have since changed. 24h TTL matches the acceptance window.
-      try {
-        await env.KV.put(
-          `why:${phone}`,
-          JSON.stringify({
-            productName, taggedIngredients,
-            profile: { hasProfile: profile.hasProfile, profileLabel: profile.profileLabel, restrictions: profile.restrictions, overrides: profile.overrides },
-          }),
-          { expirationTtl: 86400 }
-        );
-      } catch {}
     })());
+    // "why" snapshot (P1-25): the profile used for THIS verdict, so a later
+    // "why"/"details" explains what was shown, not a fresh verdict against a
+    // profile the user may have since changed. Guarded against out-of-order
+    // writes — see writeWhySnapshot above.
+    ctx.waitUntil(writeWhySnapshot(env, phone, t0, {
+      productName, taggedIngredients,
+      profile: { hasProfile: profile.hasProfile, profileLabel: profile.profileLabel, restrictions: profile.restrictions, overrides: profile.overrides },
+    }));
 
     // Merges the diet ask onto this same send for a user's first-ever
     // disclosure verdict (item 3, 2026-07-24), falling back to a plain send

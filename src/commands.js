@@ -11,11 +11,12 @@
 import { readPending, serializePending } from './pending.js';
 import { sendMessage, sendButtons, sendList } from './whatsapp.js';
 import { clearReminders, activeReminders, cancelSummary, listRemindersText } from './reminders.js';
-import { getCapabilitiesMenu, getWelcomeMessage, getStrictnessDetails, DIET_PICKLIST, DIET_REPICK_BODY } from './onboarding.js';
+import { getCapabilitiesMenu, getWelcomeMessage, getStrictnessDetails, DIET_PICKLIST, DIET_REPICK_BODY, DIET_PICK_MAP } from './onboarding.js';
 import { getProfileViewText, buildRemovableRulesPicker, PROFILE_EDIT_BUTTONS } from './profile-view.js';
 import { buildKitchenReportText } from './kitchen-report.js';
 import { buildRecentScansText } from './scan-list.js';
 import { parseProfileEdit } from './edit-parser.js';
+import { hasSelfDeclaredDiet, parseDietAndAllergiesLocally } from './diet-allergy-parser.js';
 import { updateUser } from './database.js';
 import { explainIngredients, evaluateVerdict } from './verdict-eval.js';
 import { renderWhyExplanation, renderVerdict } from './verdict.js';
@@ -23,7 +24,9 @@ import { effectiveRestrictions, overlayCategoryFor } from './profiles.js';
 import { TAGS, TIERS } from './watchlist.js';
 import {
   armDeleteConfirmation, armResetConfirmation, armRemoveConfirmation, applyUnflag,
+  resolveDietPickFreeText, armDietSwitchConfirmation,
 } from './pending-registry.js';
+import { writeWhySnapshot } from './why-snapshot.js';
 
 // The vin family/goodbye/stay images used to accompany this flow lived in a
 // now-gone repo — raw.githubusercontent.com can't serve a private repo's
@@ -52,6 +55,37 @@ export function isHelpRequest(text) {
   return /^(help|help me|pls help|please help|i need help|need help|can you help( me)?|menu|options|show( me)?( the)? (menu|options))$/.test(t);
 }
 
+// -- Spontaneous diet-switch detection (2026-07-25) --------------------------
+// Does this user already have a real DIET identity confirmed — not just an
+// allergy? Mirrors the exact two ways a diet gets written (pending-
+// registry.js's resolveDietPick/resolveDietPickFreeText): religious_overlay
+// set, or base_diet itself present in confirmed_profiles. A user with ONLY
+// an allergy confirmed (base_diet still at its DB default) has NOT
+// confirmed a diet — hasProfile alone can't tell these apart, since both
+// set it true.
+function hasDietConfirmed(user) {
+  if (!user) return false;
+  if (user.religious_overlay) return true;
+  const confirmed = Array.isArray(user.confirmed_profiles) ? user.confirmed_profiles : [];
+  return confirmed.includes(user.base_diet);
+}
+
+// Does the newly-parsed diet actually differ from what's currently set?
+function isDifferentDiet(user, diet) {
+  return (diet.religious_overlay || null) !== (user.religious_overlay || null) || diet.base_diet !== user.base_diet;
+}
+
+// Display label for whatever diet is CURRENTLY confirmed — reverse-looks-up
+// DIET_PICK_MAP so the confirmation prompt names it the same way the picker
+// itself does ("Vegan", "Jain", ...).
+function currentDietLabel(user) {
+  const entries = Object.values(DIET_PICK_MAP);
+  if (user.religious_overlay) {
+    return entries.find((p) => p.religious_overlay === user.religious_overlay)?.label || null;
+  }
+  return entries.find((p) => p.base_diet === user.base_diet && !p.religious_overlay)?.label || null;
+}
+
 // Pending-reply resolution for delete_confirm/reset_confirm/remove_confirm/
 // rule_remove_pick/kitchen_report_offer now lives in pending-registry.js
 // (architecture review — was hand-written inline here, duplicating the same
@@ -63,7 +97,7 @@ export function isHelpRequest(text) {
 // Tries every keyword command in priority order. Returns true if one handled
 // the message (a reply was already sent — worker.js should return OK), false
 // to fall through to the rest of dispatch (location pin, classify, etc.).
-export async function handleCommand(phone, text, messageType, user, env, track) {
+export async function handleCommand(phone, text, messageType, user, env, track, ctx) {
   // -- "kitchen report" keyword — reachable anytime after the first offer -
   const RE_KITCHEN_REPORT = /^(?:my )?kitchen report[?.!]*$/i;
   if (messageType === 'text' && RE_KITCHEN_REPORT.test(text.trim())) {
@@ -263,6 +297,46 @@ export async function handleCommand(phone, text, messageType, user, env, track) 
   // set). Deferring here lets the reply reach the resolver actually built
   // for this shape.
   const hasPendingDietPick = readPending(user.pending_action)?.need === 'diet_pick';
+
+  // -- Spontaneous diet statement ("im vegetarian", no diet_pick pending) --
+  // Before this fix, "I'm vegetarian"/"I'm vegan"/etc. only ever did
+  // anything as a REPLY to an active diet_pick ask, or after "change my
+  // diet" — said any other time, it silently did nothing. Worse, live bug
+  // (2026-07-25): if some OTHER pending (e.g. a category_pick asking "are
+  // you also Jain?", armed by a later scan after the original diet_pick
+  // went unanswered — see rebuild-food.js's category-ask trigger, which
+  // deliberately allows a later ask to replace an earlier unanswered one)
+  // happened to be active, the statement got reinterpreted AGAINST that
+  // unrelated question instead ("im vegetarian" → "Are you sure? I can
+  // flag Jain for you"). Runs BEFORE resolvePending ever sees the message
+  // (worker.js calls handleCommand first), so it takes priority over
+  // whatever's pending and clears it (resolveDietPickFreeText always sets
+  // pending_action: null) — the user has moved on, whatever was pending is
+  // superseded. hasSelfDeclaredDiet requires "I'm"/"I am" immediately
+  // before a diet word, so a food QUESTION ("is this vegetarian?") never
+  // misfires here. Deferred when diet_pick is ALREADY pending — that
+  // resolver runs this exact same function anyway, no need to preempt it.
+  if (messageType === 'text' && !hasPendingDietPick && hasSelfDeclaredDiet(text)) {
+    // Diet SWITCH, not first-time pick (2026-07-25, item 2 of this fix):
+    // a user who ALREADY has a real diet confirmed and casually declares a
+    // DIFFERENT one gets asked to confirm before it's applied, rather than
+    // silently overwriting what they'd set before. A fresh user (no diet
+    // confirmed yet) or a restatement of the SAME diet skips straight to
+    // applying it — only a genuine change pauses for confirmation.
+    const preview = parseDietAndAllergiesLocally(text.trim());
+    if (preview.diet && hasDietConfirmed(user) && isDifferentDiet(user, preview.diet)) {
+      const fromLabel = currentDietLabel(user) || 'something else';
+      await armDietSwitchConfirmation(phone, fromLabel, preview.diet.label, text.trim(), env);
+      track('diet_switch_confirm_asked');
+      return true;
+    }
+    const handled = await resolveDietPickFreeText({ phone, trimmed: text.trim(), user, env, waitCtx: ctx });
+    if (handled) {
+      track('diet_declaration_spontaneous');
+      return true;
+    }
+  }
+
   if (messageType === 'text' && !hasPendingDietPick && RE_EDIT_SIGNAL.test(text)) {
     const parsed = await parseProfileEdit(text, env, user);
     if (parsed?.action === 'refused') {
@@ -288,60 +362,106 @@ export async function handleCommand(phone, text, messageType, user, env, track) 
     }
     if (parsed && parsed.action !== 'unclear') {
       const { action, tag } = parsed;
-      const label = tag.replace(/_/g, ' ');
 
       if (action === 'unflag') {
-        // P1-52b: removing an allergy-tier restriction gets one extra
-        // explicit confirmation before it takes effect — the one place
-        // friction is correct (relaxing a safety warning). Every other
-        // unflag (Jain variance points, non-allergy personal restrictions)
-        // still applies immediately, same as before.
-        if (TAGS[tag]?.tier === TIERS.ALLERGY) {
-          await armRemoveConfirmation(phone, tag, env);
-        } else {
-          // canUnflag (edit-parser.js) already confirmed this tag is a
-          // variance point or a personal restriction, so it's always safe
-          // to override here. Same helper the post-confirmation and
+        // 'unflag' (single OR multi — 2026-07-25: edit-parser.js now returns
+        // `tags`/`refusedTags`/`unresolvedTerms` for "remove X and Y"-style
+        // phrasing naming several foods at once; falls back to `[tag]` for
+        // the plain single-tag shape every existing caller still uses).
+        // canUnflag already ran per tag inside edit-parser.js, so `tags`
+        // here are all SAFE to act on — just split by tier: P1-52b's extra
+        // explicit confirmation for allergy-tier tags still applies, now to
+        // possibly several at once (armRemoveConfirmation handles the
+        // combined prompt). Every other unflag (Jain/BAPS variance points,
+        // non-allergy personal restrictions) still applies immediately.
+        const allowedTags = parsed.tags || [tag];
+        const refusedTags = parsed.refusedTags || [];
+        const unresolvedTerms = parsed.unresolvedTerms || [];
+        const immediateTags = allowedTags.filter((t) => TAGS[t]?.tier !== TIERS.ALLERGY);
+        const confirmTags = allowedTags.filter((t) => TAGS[t]?.tier === TIERS.ALLERGY);
+
+        if (immediateTags.length) {
+          // canUnflag (edit-parser.js) already confirmed these are variance
+          // points or personal restrictions, so it's always safe to
+          // override here. Same helper the post-confirmation and
           // quick-edit-picker paths use (pending-registry.js) — one
           // implementation of "write the override, confirm, re-issue the
-          // in-flow verdict", three entry points.
-          await applyUnflag(phone, user, tag, env);
+          // in-flow verdict", shared across entry points.
+          await applyUnflag(phone, user, immediateTags, env);
+        }
+        if (confirmTags.length) {
+          await armRemoveConfirmation(phone, confirmTags, env);
+        }
+        // Multi-item requests only: name anything that didn't fully apply —
+        // a single-item refusal is already handled by the top-level
+        // `action === 'refused'` check above, before this branch runs.
+        if (refusedTags.length || unresolvedTerms.length) {
+          const parts = [];
+          if (refusedTags.length) {
+            const labels = refusedTags.map((t) => t.replace(/_/g, ' '));
+            parts.push(`I'll keep flagging ${labels.join(', ')} — that's a core rule for your profile, not something I can turn off by chat 🙏🏾`);
+          }
+          if (unresolvedTerms.length) {
+            parts.push(`Couldn't match ${unresolvedTerms.map((term) => `"${term}"`).join(', ')} to anything I track yet.`);
+          }
+          await sendMessage(phone, parts.join('\n'), env);
         }
         track('profile_edit_conversational');
         return true;
       }
 
-      // 'flag': clear any earlier 'allow' override for this tag (re-
-      // flagging something previously allowed) AND ensure a personal
-      // restriction exists (flagging something new the template doesn't
-      // already cover) — one write handles both cases without needing to
-      // know which one applies.
+      // 'flag' (single OR multi — 2026-07-25: edit-parser.js now returns
+      // `tags`/`unresolvedTerms` for "allergic to X and Y"/"flag X, Y for
+      // me" phrasing naming several foods at once; falls back to `[tag]`
+      // for the plain single-tag shape every existing caller still uses).
+      // Per tag: clear any earlier 'allow' override (re-flagging something
+      // previously allowed) AND ensure a personal restriction exists
+      // (flagging something new the template doesn't already cover) — one
+      // write handles both without needing to know which one applies. Runs
+      // against a RUNNING overrides/restricted pair so tag N's
+      // already-flagged check sees tag N-1's write within the same message.
+      const flagTags = parsed.tags || [tag];
       const now = new Date().toISOString();
-      const existingOverrides = Array.isArray(user.ingredient_overrides) ? user.ingredient_overrides : [];
-      const updatedOverrides = existingOverrides.filter((o) => o?.tag !== tag);
-      const existingRestricted = Array.isArray(user.restricted_ingredients) ? user.restricted_ingredients : [];
+      let overrides = Array.isArray(user.ingredient_overrides) ? user.ingredient_overrides : [];
+      let restricted = Array.isArray(user.restricted_ingredients) ? user.restricted_ingredients : [];
+      const flaggedLabels = [];
+      const noopLabels = [];
+      for (const t of flagTags) {
+        const label = t.replace(/_/g, ' ');
+        const hadAllowOverride = overrides.some((o) => o?.tag === t && o.action === 'allow');
+        const alreadyRestricted = restricted.some((r) => r?.tag === t);
+        const coveredByProfile = effectiveRestrictions({
+          ...user, ingredient_overrides: overrides, restricted_ingredients: restricted,
+        }).restrictions.some((r) => r.violatingTags.includes(t));
+        if (!hadAllowOverride && (alreadyRestricted || coveredByProfile)) {
+          noopLabels.push(label);
+          continue;
+        }
+        overrides = overrides.filter((o) => o?.tag !== t);
+        restricted = [...restricted.filter((r) => r?.tag !== t), { tag: t, source: 'conversational_edit', confirmed_at: now }];
+        flaggedLabels.push(label);
+      }
 
-      // Already flagging it? Say so instead of writing a duplicate and
-      // reporting it as new. Only when there's no 'allow' override to clear
-      // — re-flagging something the user previously allowed IS a real edit,
-      // so that case must fall through to the write below.
-      const hadAllowOverride = existingOverrides.some((o) => o?.tag === tag && o.action === 'allow');
-      const alreadyRestricted = existingRestricted.some((r) => r?.tag === tag);
-      const coveredByProfile = effectiveRestrictions(user).restrictions
-        .some((r) => r.violatingTags.includes(tag));
-      if (!hadAllowOverride && (alreadyRestricted || coveredByProfile)) {
+      if (!flaggedLabels.length) {
+        // Everything named was already flagged — nothing written, nothing
+        // to reissue. Still name any genuinely unresolved term (multi-item
+        // requests only) rather than staying silent about it.
         track('profile_edit_noop');
-        await sendMessage(phone, `Already flagging ${label} for you — nothing to change 🙏🏾`, env);
+        const parts = [`Already flagging ${noopLabels.join(', ')} for you — nothing to change 🙏🏾`];
+        if (parsed.unresolvedTerms?.length) {
+          parts.push(`Couldn't match ${parsed.unresolvedTerms.map((term) => `"${term}"`).join(', ')} to anything I track yet.`);
+        }
+        await sendMessage(phone, parts.join('\n'), env);
         return true;
       }
-      const updatedRestricted = [...existingRestricted.filter((r) => r?.tag !== tag), {
-        tag, source: 'conversational_edit', confirmed_at: now,
-      }];
-      await updateUser(phone, {
-        ingredient_overrides: updatedOverrides,
-        restricted_ingredients: updatedRestricted,
-      }, env);
-      await sendMessage(phone, `Done — I'll flag ${label} for you now. ✏️`, env);
+
+      await updateUser(phone, { ingredient_overrides: overrides, restricted_ingredients: restricted }, env);
+      const parts = [`Done — I'll flag ${flaggedLabels.join(', ')} for you now. ✏️`];
+      if (noopLabels.length) parts.push(`(Already flagging ${noopLabels.join(', ')}.)`);
+      if (parsed.unresolvedTerms?.length) {
+        parts.push(`Couldn't match ${parsed.unresolvedTerms.map((term) => `"${term}"`).join(', ')} to anything I track yet.`);
+      }
+      await sendMessage(phone, parts.join('\n'), env);
       track('profile_edit_conversational');
 
       // In-flow correction (P1-35): if this edit was made right after a
@@ -355,11 +475,23 @@ export async function handleCommand(phone, text, messageType, user, env, track) 
         const snapshot = raw ? JSON.parse(raw) : null;
         if (snapshot?.taggedIngredients?.length) {
           const updatedProfile = effectiveRestrictions({
-            ...user, ingredient_overrides: updatedOverrides, restricted_ingredients: updatedRestricted,
+            ...user, ingredient_overrides: overrides, restricted_ingredients: restricted,
           });
           const evald = evaluateVerdict(snapshot.taggedIngredients, updatedProfile);
-          const verdictMsg = renderVerdict({ ...evald, productName: snapshot.productName, hint: 'Reply "why" for details' });
+          const verdictMsg = renderVerdict({ ...evald, productName: snapshot.productName });
           await sendMessage(phone, `Updated verdict for your last scan:\n\n${verdictMsg}`, env);
+          // Persist the UPDATED profile into the snapshot too (2026-07-25
+          // fix) — without this, a later bare "why" recomputed against the
+          // stale pre-edit profile still sitting in KV, not the one that
+          // just decided the reissued verdict above (live bug: a cleared
+          // Jain restriction reappeared in "why" minutes after a reset).
+          await writeWhySnapshot(env, phone, Date.now(), {
+            productName: snapshot.productName, taggedIngredients: snapshot.taggedIngredients,
+            profile: {
+              hasProfile: updatedProfile.hasProfile, profileLabel: updatedProfile.profileLabel,
+              restrictions: updatedProfile.restrictions, overrides: updatedProfile.overrides,
+            },
+          });
         }
       } catch (err) {
         console.log(`[profile_edit] reissue_verdict_error err=${err.message}`);
@@ -377,7 +509,11 @@ export async function handleCommand(phone, text, messageType, user, env, track) 
   // since-changed profile). 24h TTL matches the acceptance window; a missing/
   // expired snapshot (incl. Jain users, who don't get one — legacy path)
   // degrades to a graceful message, never an error.
-  if (messageType === 'text' && text.trim().toLowerCase() === 'why') {
+  // "details" is the same trigger, added 2026-07-25 — the verdict body's
+  // "🚫 contains ingredients like:" bullet list points at this exact word
+  // (a "Type 'details' to see the rest." bullet, shown once a 3rd violation
+  // exists), so it has to resolve here too.
+  if (messageType === 'text' && ['why', 'details'].includes(text.trim().toLowerCase())) {
     track('why');
     let snapshot;
     try {

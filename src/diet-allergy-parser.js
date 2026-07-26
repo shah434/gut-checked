@@ -63,6 +63,24 @@ function findDietWord(text) {
   return null;
 }
 
+// First-person self-declaration gate (2026-07-25) — required before a bare
+// diet word is treated as "the user is stating THEIR OWN diet" rather than
+// an incidental mention. Without this, "is this vegetarian?" (a food
+// question) would be indistinguishable from "I'm vegetarian" (a profile
+// statement) to anything that just checks for the word "vegetarian".
+// Requires the self-declaration phrase to IMMEDIATELY precede the diet word
+// ("i'm vegetarian", "i am a vegan", "im jain") — not just present anywhere
+// in the message. Exported for commands.js's spontaneous-diet-statement
+// handler; separate from parseDietAndAllergiesLocally above, which is used
+// ONLY as a reply to an active diet_pick ask, where the question itself
+// already establishes context and no first-person signal is needed.
+export function hasSelfDeclaredDiet(text) {
+  const norm = (text || '').toLowerCase();
+  return DIET_WORDS_BY_LENGTH.some((word) =>
+    new RegExp(`\\bi\\s*(?:'?m|am)\\s+(?:a\\s+)?${esc(word)}\\b`, 'i').test(norm)
+  );
+}
+
 // Requires an explicit signal word ("allergic"/"allergy"/"allergies") before
 // treating anything as an allergy claim — deliberately conservative. Without
 // this, "halal, peanuts and tree nuts" would have to GUESS whether "peanuts"

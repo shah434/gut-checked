@@ -49,6 +49,56 @@ describe('parseProfileEdit — dictionary-first shortcut for "allergic to X"', (
   });
 });
 
+// Live bug (2026-07-25): "allergic to peanut and shellfish" / "flag peanut,
+// shellfish for me" silently kept only the FIRST resolved tag — the
+// dictionary loop (and Claude's own single-tag prompt contract) both
+// returned on the first hit. Both phrasings now report every resolved tag.
+describe('parseProfileEdit — multi-target flag (2026-07-25 fix)', () => {
+  it('"allergic to X and Y" resolves BOTH tags, zero Claude calls', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    expect(await parseProfileEdit('allergic to peanuts and shellfish', {}, {}))
+      .toEqual({ action: 'flag', tags: ['peanut', 'shellfish'], unresolvedTerms: [] });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('"allergic to X, Y" (comma, no "and") also resolves both', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    expect(await parseProfileEdit('allergic to peanuts, sesame', {}, {}))
+      .toEqual({ action: 'flag', tags: ['peanut', 'sesame'], unresolvedTerms: [] });
+  });
+
+  it('reports an unresolved term alongside the ones that DID resolve, never silently drops it', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    const out = await parseProfileEdit('allergic to peanuts and durian', {}, {});
+    expect(out).toEqual({ action: 'flag', tags: ['peanut'], unresolvedTerms: ['durian'] });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('the exact live bug: "can you flag peanut, shellfish for me?" flags BOTH, no Claude call needed', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    expect(await parseProfileEdit('can you flag peanut, shellfish for me?', {}, {}))
+      .toEqual({ action: 'flag', tags: ['peanut', 'shellfish'], unresolvedTerms: [] });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('"also flag X, Y" (no "for me") also resolves both', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    expect(await parseProfileEdit('also flag peanut and sesame', {}, {}))
+      .toEqual({ action: 'flag', tags: ['peanut', 'sesame'], unresolvedTerms: [] });
+  });
+
+  it('a single-item "flag X for me" still goes through the plain single-tag Claude path, unchanged', async () => {
+    mockClaudeReply('{"action":"flag","tag":"honey"}');
+    expect(await parseProfileEdit('flag honey for me', env, {})).toEqual({ action: 'flag', tag: 'honey' });
+  });
+
+  it('dedupes a repeated tag — collapses to the plain single-tag shape once duplicates resolve to the same id', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    expect(await parseProfileEdit('flag peanut and peanuts for me', {}, {}))
+      .toEqual({ action: 'flag', tag: 'peanut' });
+  });
+});
+
 describe('parseProfileEdit — flag/unflag/unclear', () => {
   it('parses an unflag action for a Jain variance-point tag (always allowed for a Jain user)', async () => {
     mockClaudeReply('{"action":"unflag","tag":"potato"}');
@@ -180,5 +230,65 @@ describe('parseProfileEdit — canUnflag safety guard (the actual safety fix)', 
   it('never gates the flag action — flagging a new restriction is always allowed regardless of tag', async () => {
     mockClaudeReply('{"action":"flag","tag":"gelatin"}');
     expect(await parseProfileEdit('flag gelatin for me', env, {})).toEqual({ action: 'flag', tag: 'gelatin' });
+  });
+});
+
+// Live bug (2026-07-25, same class as the flag-side fix): "remove peanut
+// and shellfish" used to silently keep only the first tag via Claude's
+// single-tag contract. canUnflag is still applied per tag — a multi-item
+// request can resolve to a mix of allowed/refused/unresolved all at once.
+describe('parseProfileEdit — multi-target unflag (2026-07-25 fix)', () => {
+  it('"remove X and Y" resolves BOTH tags when both are unflaggable, zero Claude calls', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    const user = { restricted_ingredients: [{ tag: 'peanut' }, { tag: 'shellfish' }] };
+    expect(await parseProfileEdit('remove peanut and shellfish', {}, user))
+      .toEqual({ action: 'unflag', tags: ['peanut', 'shellfish'], refusedTags: [], unresolvedTerms: [] });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('"stop flagging X, Y" (comma) also resolves both', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    const user = { religious_overlay: 'swaminarayan' }; // onion/garlic ARE BAPS variance points (unlike Jain, where they're non-negotiable)
+    expect(await parseProfileEdit('stop flagging onion, garlic', {}, user))
+      .toEqual({ action: 'unflag', tags: ['onion', 'garlic'], refusedTags: [], unresolvedTerms: [] });
+  });
+
+  it('partitions a MIX of allowed, refused, and unresolved all in one request', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    // peanut: user-added restriction → allowed. egg: core allergy tier with
+    // no override mechanism → refused. durian: no matching tag → unresolved.
+    const user = { restricted_ingredients: [{ tag: 'peanut' }] };
+    const out = await parseProfileEdit('remove peanut, egg, and durian', {}, user);
+    expect(out.action).toBe('unflag');
+    expect(out.tags).toEqual(['peanut']);
+    expect(out.refusedTags).toEqual(['egg']);
+    expect(out.unresolvedTerms).toEqual(['durian']);
+  });
+
+  it('collapses to the plain single-tag "unflag" shape when only one term resolves and nothing is left over', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    const user = { restricted_ingredients: [{ tag: 'peanut' }] };
+    // Only one distinct tag after resolving/deduping — matches the
+    // single-target contract every existing caller already handles.
+    expect(await parseProfileEdit('remove peanut and peanuts', {}, user))
+      .toEqual({ action: 'unflag', tag: 'peanut' });
+  });
+
+  it('collapses to the plain single-tag "refused" shape when exactly one term resolves (and fails canUnflag) with nothing else left over', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    expect(await parseProfileEdit('remove gelatin and gelatin', {}, {}))
+      .toEqual({ action: 'refused', tag: 'gelatin' });
+  });
+
+  it('stays in the multi shape when a refused tag ALSO has a genuinely unresolved term alongside it', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    const out = await parseProfileEdit('remove gelatin and durian', {}, {});
+    expect(out).toEqual({ action: 'unflag', tags: [], refusedTags: ['gelatin'], unresolvedTerms: ['durian'] });
+  });
+
+  it('a single-item "remove X" still goes through the plain single-tag Claude path, unchanged', async () => {
+    mockClaudeReply('{"action":"unflag","tag":"potato"}');
+    expect(await parseProfileEdit('remove potato', env, { religious_overlay: 'jain' }))
+      .toEqual({ action: 'unflag', tag: 'potato' });
   });
 });

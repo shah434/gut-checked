@@ -37,7 +37,11 @@ describe('buildCustomizeFlowData', () => {
     expect(potatoOption.title).toBe('potato');
   });
 
-  it('pre-selects only the tags with a current "allow" override', () => {
+  // Checked = "still flagged" (2026-07-26 flip — checked now means "flag
+  // this, I don't eat it", matching the "flag X for me" language used
+  // elsewhere). A tag WITH a current "allow" override is the one case that
+  // should NOT be pre-checked — everything else defaults to checked.
+  it('pre-selects (checks) every variance point EXCEPT ones with a current "allow" override', () => {
     const data = buildCustomizeFlowData({
       religious_overlay: 'jain',
       ingredient_overrides: [
@@ -45,13 +49,14 @@ describe('buildCustomizeFlowData', () => {
         { tag: 'onion', action: 'allow' }, // onion isn't a jain variance point — should be ignored
       ],
     });
-    expect(data.initial_selected).toContain('potato');
+    expect(data.initial_selected).not.toContain('potato'); // already allowed — leave unchecked
+    expect(data.initial_selected).toContain('honey'); // no override — still flagged, so checked
     expect(data.initial_selected).not.toContain('onion');
   });
 
-  it('a user with no overrides has nothing pre-selected', () => {
+  it('a user with no overrides at all has EVERY variance point pre-checked (still flagged by default)', () => {
     const data = buildCustomizeFlowData({ religious_overlay: 'jain' });
-    expect(data.initial_selected).toEqual([]);
+    expect(data.initial_selected.sort()).toEqual(data.checkbox_options.map((o) => o.id).sort());
   });
 
   it('a user with no overlay gets an empty checkbox list, never throws', () => {
@@ -62,23 +67,29 @@ describe('buildCustomizeFlowData', () => {
 });
 
 describe('applyCustomizeFlowResponse', () => {
-  it('selected tags become allow overrides', () => {
+  // checkedTags = still flagged; anything left OFF the list (unchecked) is
+  // what the user is saying is fine to eat, so THOSE get the allow override.
+  it('unchecked variance points become allow overrides; checked ones do not', () => {
     const result = applyCustomizeFlowResponse({ religious_overlay: 'jain' }, ['potato', 'honey']);
-    expect(result.find((o) => o.tag === 'potato')).toMatchObject({ tag: 'potato', action: 'allow', source: 'customize_flow' });
-    expect(result.find((o) => o.tag === 'honey')).toMatchObject({ tag: 'honey', action: 'allow', source: 'customize_flow' });
+    expect(result.find((o) => o.tag === 'potato')).toBeUndefined(); // still checked/flagged
+    expect(result.find((o) => o.tag === 'honey')).toBeUndefined(); // still checked/flagged
+    // other_root_veg wasn't in checkedTags — left unchecked, so it's now allowed.
+    expect(result.find((o) => o.tag === 'other_root_veg')).toMatchObject({ tag: 'other_root_veg', action: 'allow', source: 'customize_flow' });
   });
 
-  it('a selected tag that is NOT one of this user\'s overlay variance points is ignored (e.g. onion — non-negotiable for Jain, not a variance point)', () => {
+  it('a checked tag that is NOT one of this user\'s overlay variance points is ignored either way (e.g. onion — non-negotiable for Jain, not a variance point)', () => {
     const result = applyCustomizeFlowResponse({ religious_overlay: 'jain' }, ['onion']);
     expect(result.find((o) => o.tag === 'onion')).toBeUndefined();
+    // Every real Jain variance point was left off checkedTags (unchecked) — all become allowed.
+    expect(result.find((o) => o.tag === 'potato')).toMatchObject({ tag: 'potato', action: 'allow' });
   });
 
-  it('a variance-point tag NOT selected loses its existing allow override (full-replace, not delta)', () => {
+  it('re-checking a variance-point tag removes its existing allow override (full-replace, not delta)', () => {
     const user = {
       religious_overlay: 'jain',
       ingredient_overrides: [{ tag: 'potato', action: 'allow', source: 'variance_ask' }],
     };
-    const result = applyCustomizeFlowResponse(user, []); // nothing checked this time
+    const result = applyCustomizeFlowResponse(user, ['potato']); // re-checked this time — flag it again
     expect(result.find((o) => o.tag === 'potato')).toBeUndefined();
   });
 
@@ -87,14 +98,16 @@ describe('applyCustomizeFlowResponse', () => {
       religious_overlay: 'jain',
       ingredient_overrides: [{ tag: 'peanut', action: 'allow', source: 'conversational_edit' }],
     };
-    const result = applyCustomizeFlowResponse(user, []);
+    const result = applyCustomizeFlowResponse(user, ['potato', 'honey', 'other_root_veg', 'sprouted_pulses', 'yeast_fermented', 'brinjal_figs']);
     expect(result.find((o) => o.tag === 'peanut')).toMatchObject({ tag: 'peanut', action: 'allow' });
   });
 
-  it('an empty/missing selectedTags list clears every variance-point override, never throws', () => {
-    const user = { religious_overlay: 'jain', ingredient_overrides: [{ tag: 'potato', action: 'allow' }] };
-    expect(applyCustomizeFlowResponse(user, undefined).find((o) => o.tag === 'potato')).toBeUndefined();
-    expect(applyCustomizeFlowResponse(user, null).find((o) => o.tag === 'potato')).toBeUndefined();
+  it('an empty/missing checkedTags list allows every variance point (nothing left checked), never throws', () => {
+    const user = { religious_overlay: 'jain', ingredient_overrides: [] };
+    for (const empty of [undefined, null, []]) {
+      const result = applyCustomizeFlowResponse(user, empty);
+      expect(result.find((o) => o.tag === 'potato')).toMatchObject({ tag: 'potato', action: 'allow' });
+    }
   });
 
   it('a user with no overlay returns their overrides unchanged (nothing to touch)', () => {

@@ -427,10 +427,10 @@ export default {
       // the pure logic; this is just the I/O wiring.
       if (messageType === 'flow_reply') {
         track('customize_flow_submit');
-        if (flowResponse && Array.isArray(flowResponse.allowed_tags)) {
-          const updatedOverrides = applyCustomizeFlowResponse(user, flowResponse.allowed_tags);
+        if (flowResponse && Array.isArray(flowResponse.flagged_tags)) {
+          const updatedOverrides = applyCustomizeFlowResponse(user, flowResponse.flagged_tags);
           await updateUser(phone, { ingredient_overrides: updatedOverrides }, env);
-          await sendMessage(phone, "Done — your customizations are saved. I'll check every scan against them from here. 🙏🏾", env);
+          await sendMessage(phone, "Done — I'll only flag what you checked above from here on. 🙏🏾", env);
         } else {
           console.log(`[flow] customize_response_shape_unexpected mid=${u}`);
           await sendMessage(phone, `Hmm, that didn't come through right — try "change my diet" again? 🙏🏾`, env);

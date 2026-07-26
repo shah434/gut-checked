@@ -33,20 +33,20 @@
             "type": "Form",
             "name": "customize_form",
             "init-values": {
-              "allowed_tags": "${data.initial_selected}"
+              "flagged_tags": "${data.initial_selected}"
             },
             "children": [
               {
                 "type": "TextHeading",
-                "text": "Which of these are OK for you to eat?"
+                "text": "Anything here you don't want to eat?"
               },
               {
                 "type": "TextBody",
-                "text": "Checked = I'll allow it. Unchecked = I'll keep flagging it, as before."
+                "text": "These are checked because I flag them for you by default. Uncheck anything that's actually fine to eat — I'll stop flagging it from here on."
               },
               {
                 "type": "CheckboxGroup",
-                "name": "allowed_tags",
+                "name": "flagged_tags",
                 "label": "Ingredients",
                 "data-source": "${data.checkbox_options}",
                 "required": false
@@ -57,7 +57,7 @@
                 "on-click-action": {
                   "name": "complete",
                   "payload": {
-                    "allowed_tags": "${form.allowed_tags}"
+                    "flagged_tags": "${form.flagged_tags}"
                   }
                 }
               }

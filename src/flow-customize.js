@@ -7,6 +7,12 @@
 // CATEGORIES[overlay].variancePoints) — this is a richer UI on the SAME
 // model, not a new one.
 //
+// Checkbox meaning (2026-07-26, explicit request): checked = "flag this,
+// I don't eat it" — matches the "flag peanut for me" language already used
+// elsewhere in the app. Since every overlay defaults to the strictest
+// ruleset, everything starts checked; unchecking is how a user loosens a
+// specific ingredient.
+//
 // Pure logic only, no I/O — whatsapp.js sends the message, worker.js
 // receives the reply. Requires the Flow to already exist as a published
 // asset in Meta's WhatsApp Manager (env.FLOW_CUSTOMIZE_ID references it) —
@@ -28,11 +34,15 @@ export function hasCustomizableVariancePoints(user) {
 }
 
 // The initial screen data sent WITH the flow message (flow_action_payload).
-// Pre-fills the checkbox group with this user's own variance points,
-// checked state reflecting their CURRENT overrides — no data-exchange
-// endpoint needed, since this is computed server-side at the moment we
-// decide to send the flow (a static single-screen flow just needs its
-// initial data handed to it, not a live round-trip mid-flow).
+// Pre-fills the checkbox group with this user's own variance points, checked
+// meaning "flag this, I don't eat it" (2026-07-26, explicit request — matches
+// the "flag peanut for me" language already used elsewhere in the app,
+// rather than the earlier "checked = allow it" framing). Since every
+// overlay defaults to the STRICTEST ruleset, a brand-new user sees every box
+// checked (nothing has an override yet, so everything's still flagged by
+// default) — unchecking one is how they say "actually, this is fine for my
+// family." No data-exchange endpoint needed, since this is computed
+// server-side at the moment we decide to send the flow.
 export function buildCustomizeFlowData(user) {
   const overrides = Array.isArray(user?.ingredient_overrides) ? user.ingredient_overrides : [];
   const allowedTags = new Set(overrides.filter((o) => o?.action === 'allow').map((o) => o.tag));
@@ -40,7 +50,8 @@ export function buildCustomizeFlowData(user) {
   const tags = CATEGORIES[categoryId]?.variancePoints || [];
   return {
     checkbox_options: tags.map((tag) => ({ id: tag, title: varianceLabel(tag) })),
-    initial_selected: tags.filter((tag) => allowedTags.has(tag)),
+    // Checked = still flagged = NOT already allowed.
+    initial_selected: tags.filter((tag) => !allowedTags.has(tag)),
   };
 }
 
@@ -48,25 +59,28 @@ export function buildCustomizeFlowData(user) {
 // response_json, already JSON.parse'd by the caller) into the new full
 // ingredient_overrides array for this user.
 //
-// Full-replace per variance point, not a delta: every tag in selectedTags
-// gets an 'allow' override; every OTHER variance-point tag this user's
-// overlay carries has its override REMOVED entirely (reverting to
-// default-flagged) — a checkbox group's submission is a complete picture
-// of "what's checked right now", not an incremental change, so treating it
-// as a delta would leave a stale allow behind for anything the user
-// unchecked. Any override OUTSIDE this user's variance points (e.g. an
-// allergy tag set some other way) is left untouched — this only ever
-// touches the tags the flow itself showed.
-export function applyCustomizeFlowResponse(user, selectedTags) {
+// Full-replace per variance point, not a delta: every tag in checkedTags
+// (still flagged, per the user) has its override REMOVED entirely
+// (reverting to default-flagged, if it had a stale 'allow' from before);
+// every OTHER variance-point tag this user's overlay carries — the ones
+// left UNCHECKED, i.e. "this is fine to eat" — gets an 'allow' override. A
+// checkbox group's submission is a complete picture of "what's checked
+// right now", not an incremental change, so treating it as a delta would
+// leave a stale allow behind for anything the user re-checked. Any override
+// OUTSIDE this user's variance points (e.g. an allergy tag set some other
+// way) is left untouched — this only ever touches the tags the flow itself
+// showed.
+export function applyCustomizeFlowResponse(user, checkedTags) {
   const categoryId = overlayCategoryFor(user);
   const variancePoints = new Set(CATEGORIES[categoryId]?.variancePoints || []);
-  const selected = new Set(Array.isArray(selectedTags) ? selectedTags : []);
+  const stillFlagged = new Set(Array.isArray(checkedTags) ? checkedTags : []);
   const existing = Array.isArray(user?.ingredient_overrides) ? user.ingredient_overrides : [];
   const now = new Date().toISOString();
 
   const untouched = existing.filter((o) => !variancePoints.has(o?.tag));
+  // Unchecked (not in stillFlagged) = "fine to eat" = gets the allow override.
   const newAllows = [...variancePoints]
-    .filter((tag) => selected.has(tag))
+    .filter((tag) => !stillFlagged.has(tag))
     .map((tag) => ({ tag, action: 'allow', source: 'customize_flow', confirmed_at: now }));
 
   return [...untouched, ...newAllows];

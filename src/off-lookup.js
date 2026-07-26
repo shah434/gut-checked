@@ -85,15 +85,22 @@ const GENERIC_NAME_TOKENS = new Set([
   'snack', 'snacks', 'mix', 'food', 'foods', 'real', 'new', 'free',
 ]);
 
+// Array handling is not defensive padding: OFF's legacy cgi/search.pl returns
+// `brands` as a comma-separated STRING ("Parle, Parle-G"), while their newer
+// search service returns it as an ARRAY (["88 Acres"]) — confirmed by probe,
+// 2026-07-26. Without this, an array reaches .toLowerCase(), throws, and the
+// caller's try/catch swallows it into a silent null — a lookup that looks like
+// "product not found" but is actually a type error.
 function nameTokens(s) {
-  return (s || '').toLowerCase().replace(/[^\w\s]/g, ' ').split(/\s+/).filter(Boolean);
+  const str = Array.isArray(s) ? s.join(' ') : (s || '');
+  return String(str).toLowerCase().replace(/[^\w\s]/g, ' ').split(/\s+/).filter(Boolean);
 }
 
 export function productNamesConfidentlyMatch(claudeName, offName, offBrands) {
   const claude = new Set(nameTokens(claudeName));
   if (claude.size === 0) return false;
 
-  // 1. Brand token overlap (brands may be a comma-separated list).
+  // 1. Brand token overlap (string list or array — see nameTokens).
   const brands = nameTokens(offBrands).filter((t) => t.length >= 2);
   if (brands.length === 0) return false;
   if (!brands.some((t) => claude.has(t))) return false;
@@ -103,6 +110,61 @@ export function productNamesConfidentlyMatch(claudeName, offName, offBrands) {
     (t) => t.length > 2 && !GENERIC_NAME_TOKENS.has(t)
   );
   return distinctive.some((t) => claude.has(t));
+}
+
+// ── Retry ───────────────────────────────────────────────────────────────────
+// OFF's cgi/search.pl fails intermittently. Measured 2026-07-26, five
+// sequential identical requests one second apart: 200, 503, 200, 200, 503 —
+// a 40% failure rate, INTERLEAVED rather than sustained, with no degradation
+// across the run. That pattern is backend flakiness, not a rate limit we are
+// tripping, which is precisely why retrying works here (retrying through a
+// real rate limit would not).
+//
+//   no retry: ~40% failure    1 retry: ~16%    2 retries: ~6%
+//
+// Only 5xx and network errors are retried. A 200 with no usable match is a
+// legitimate miss — retrying it would just burn the budget re-reading the
+// same answer.
+//
+// Budget: 3 attempts × 1200ms + 2 × 150ms backoff ≈ 3.9s absolute worst case.
+// A healthy OFF answers in ~400ms, so the normal path is unaffected. The
+// worst case only happens when OFF is fully down, and it replaces a fallback
+// that costs a Brave call anyway.
+//
+// NOTE for whoever tunes this: a comparison probe of OFF's newer search
+// service (search.openfoodfacts.org) was run the same day and rejected — it
+// returned NO ingredients_text for the requested fields, ranked the target
+// product outside the top hits, and uses a different response shape
+// (`hits` not `products`, brands as an array). Legacy + retry beat it.
+const OFF_ATTEMPTS = 3;
+const OFF_ATTEMPT_TIMEOUT_MS = 1200;
+const OFF_BACKOFF_MS = 150;
+
+async function offFetchWithRetry(url, label) {
+  for (let attempt = 1; attempt <= OFF_ATTEMPTS; attempt++) {
+    try {
+      const res = await fetchWithTimeout(
+        url, { headers: { 'User-Agent': OFF_UA } }, OFF_ATTEMPT_TIMEOUT_MS
+      );
+      if (res.ok) {
+        if (attempt > 1) console.log(`[off] ${label}_retry_ok attempt=${attempt}`);
+        return res;
+      }
+      // 4xx is a real answer (bad query, not found) — don't burn retries on it.
+      if (res.status < 500) {
+        console.log(`[off] ${label}_http_error status=${res.status} (not retried)`);
+        return res;
+      }
+      console.log(`[off] ${label}_http_error status=${res.status} attempt=${attempt}/${OFF_ATTEMPTS}`);
+    } catch (err) {
+      console.log(`[off] ${label}_network_error attempt=${attempt}/${OFF_ATTEMPTS} err=${err.message}`);
+    }
+    if (attempt < OFF_ATTEMPTS) {
+      await new Promise((r) => setTimeout(r, OFF_BACKOFF_MS));
+    }
+  }
+  console.log(`[off] ${label}_exhausted attempts=${OFF_ATTEMPTS}`);
+  return null;
 }
 
 const OFF_API = 'https://world.openfoodfacts.org/api/v2/product';
@@ -182,15 +244,11 @@ export async function lookupByName(productName, env) {
   try {
     console.log('[off] lookupByName: searching', productName);
     const query = encodeURIComponent(productName);
-    const res = await fetchWithTimeout(
-      `${OFF_SEARCH_API}?search_terms=${query}&json=1&page_size=5&fields=product_name,ingredients_analysis_tags`,
-      { headers: { 'User-Agent': OFF_UA } },
-      2000
+    const res = await offFetchWithRetry(
+      `${OFF_SEARCH_API}?search_terms=${query}&json=1&page_size=5&fields=product_name,brands,ingredients_analysis_tags`,
+      'search',
     );
-    if (!res.ok) {
-      console.log('[off] search_http_error status=', res.status);
-      return null;
-    }
+    if (!res || !res.ok) return null;
     const data = await res.json();
     const products = data?.products || [];
     const match = products.find((p) => productNamesRoughlyMatch(productName, p.product_name));
@@ -239,16 +297,12 @@ export async function lookupIngredientsByName(productName, env) {
   try {
     console.log('[off] lookupIngredientsByName: searching', productName);
     const query = encodeURIComponent(productName);
-    const res = await fetchWithTimeout(
+    const res = await offFetchWithRetry(
       `${OFF_SEARCH_API}?search_terms=${query}&json=1&page_size=5` +
         `&fields=product_name,brands,code,ingredients_text,ingredients_analysis_tags`,
-      { headers: { 'User-Agent': OFF_UA } },
-      2500
+      'ing_search',
     );
-    if (!res.ok) {
-      console.log('[off] ing_search_http_error status=', res.status);
-      return null;
-    }
+    if (!res || !res.ok) return null;
     const data = await res.json();
     const products = data?.products || [];
     // Only a candidate that actually carries ingredients AND clears the strict

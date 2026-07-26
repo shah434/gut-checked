@@ -118,6 +118,23 @@ describe('productNamesConfidentlyMatch (gates ingredient sourcing)', () => {
     )).toBe(true);
   });
 
+  // OFF's legacy endpoint returns brands as a comma-separated string; their
+  // newer search service returns an array (probe, 2026-07-26). Without array
+  // handling this throws inside the caller's try/catch and degrades to a
+  // silent "not found".
+  it('accepts brands as an array, not just a string', () => {
+    expect(productNamesConfidentlyMatch(
+      '88 Acres Cookies & Cream Seed + Oat Bar',
+      'Cookies and cream seed + oat bar',
+      ['88 Acres'],
+    )).toBe(true);
+  });
+
+  it('does not throw on unexpected brand types', () => {
+    expect(() => productNamesConfidentlyMatch('x y z', 'x y z', 42)).not.toThrow();
+    expect(() => productNamesConfidentlyMatch('x y z', 'x y z', {})).not.toThrow();
+  });
+
   it('returns false for empty or missing input rather than throwing', () => {
     expect(productNamesConfidentlyMatch('', 'x', 'y')).toBe(false);
     expect(productNamesConfidentlyMatch(null, undefined, undefined)).toBe(false);
@@ -178,5 +195,62 @@ describe('lookupIngredientsByName', () => {
     globalThis.fetch = async () => { called = true; return { ok: true, json: async () => ({}) }; };
     expect(await lookupIngredientsByName('', { KV: kv() })).toBe(null);
     expect(called).toBe(false);
+  });
+});
+
+// OFF's cgi/search.pl failed 2 of 5 identical sequential requests when measured
+// (2026-07-26) — interleaved, not sustained, so retrying genuinely recovers.
+describe('lookupIngredientsByName — retry on OFF flakiness', () => {
+  const kv = () => ({ get: async () => null, put: async () => {} });
+  const hit = { products: [{
+    product_name: 'Cookies and cream seed + oat bar',
+    brands: '88 Acres', code: '0810035110793',
+    ingredients_text: 'Oats, pumpkin seeds.',
+  }] };
+  afterEach(() => { delete globalThis.fetch; });
+
+  it('recovers from a 503 and returns the result on a later attempt', async () => {
+    let n = 0;
+    globalThis.fetch = async () => {
+      n++;
+      if (n < 3) return { ok: false, status: 503, json: async () => ({}) };
+      return { ok: true, status: 200, json: async () => hit };
+    };
+    const r = await lookupIngredientsByName('88 Acres Cookies & Cream Bar', { KV: kv() });
+    expect(r?.code).toBe('0810035110793');
+    expect(n).toBe(3);
+  });
+
+  it('gives up after the attempt budget rather than hanging', async () => {
+    let n = 0;
+    globalThis.fetch = async () => { n++; return { ok: false, status: 503, json: async () => ({}) }; };
+    expect(await lookupIngredientsByName('anything at all', { KV: kv() })).toBe(null);
+    expect(n).toBe(3);
+  });
+
+  it('does NOT retry a 4xx — that is a real answer, not flakiness', async () => {
+    let n = 0;
+    globalThis.fetch = async () => { n++; return { ok: false, status: 404, json: async () => ({}) }; };
+    expect(await lookupIngredientsByName('anything at all', { KV: kv() })).toBe(null);
+    expect(n).toBe(1);
+  });
+
+  it('retries a network throw, not just an HTTP status', async () => {
+    let n = 0;
+    globalThis.fetch = async () => {
+      n++;
+      if (n === 1) throw new Error('socket hang up');
+      return { ok: true, status: 200, json: async () => hit };
+    };
+    const r = await lookupIngredientsByName('88 Acres Cookies & Cream Bar', { KV: kv() });
+    expect(r?.code).toBe('0810035110793');
+    expect(n).toBe(2);
+  });
+
+  it('does not retry a successful response that simply has no match', async () => {
+    let n = 0;
+    globalThis.fetch = async () => { n++; return { ok: true, status: 200, json: async () => ({ products: [] }) }; };
+    expect(await lookupIngredientsByName('anything at all', { KV: kv() })).toBe(null);
+    expect(n).toBe(1);
   });
 });

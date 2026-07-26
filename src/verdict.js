@@ -142,11 +142,17 @@ function assemble(parts) {
 //
 // Returns the assembled WhatsApp message string.
 //
-// Disclosure mode (no diet set) is UNCHANGED from the previous redesign —
-// "{name} - checked!" then "Diet Compatibility:"/"Contains:" bullet
-// sections — its only real value is surfacing notable ingredients since
-// there's no personal preference to call "compatible" or "in conflict"
-// (2026-07-25 design discussion, kept deliberately as-is).
+// Disclosure mode (no diet set) now mirrors verdict mode's shape (2026-07-26
+// v8 — was a much heavier "{name} - checked!" / "Diet Compatibility:" /
+// "Contains:" / dashed-divider / "checked against your preferences" layout
+// that read as a visibly different, older product once a user's cousin
+// compared screenshots side by side). Same anatomy as verdict mode below:
+// "{symbol} {product}", an italic one-line veg call, a "🚫 Contains:" line
+// when not vegetarian, a "🔍 Also found:" line for other notable ingredients,
+// the allergy self-check line when relevant, no divider. The only things
+// that couldn't carry over 1:1: there's no profileLabel to name (that's
+// what makes this disclosure, not verdict), so no preferences line — the
+// footer's "customize further" CTA already says so.
 //
 // Verdict mode (confirmed diet) is a deliberately minimal shape (2026-07-26
 // v7): "{symbol} {product}" (plain, no period) then an italic one-line diet
@@ -163,9 +169,8 @@ function assemble(parts) {
 // self-serve invite modeling the actual "flag {ingredient}" trigger phrase
 // (a bare-word reply doesn't match RE_EDIT_SIGNAL in commands.js, so the CTA
 // must demonstrate working phrasing, not just say "type which ones"). No
-// dashed divider in verdict mode — a blank line separates sections;
-// disclosure mode keeps the divider and its own, differently-shaped
-// preferences section (disclosurePrefBlock).
+// dashed divider in either mode (2026-07-26) — a blank line separates
+// sections in both now.
 export function renderVerdict(v) {
   const body = [];
   // Disclosure-mode-only: whether the footer gets the calm allergy variant
@@ -184,28 +189,24 @@ export function renderVerdict(v) {
     allergyCalm = !!v.hasAllergyTag && confidentSafe;
 
     const sym = v.vegCall ? SYMBOL[v.vegCall.verdict] : '';
-    body.push(`${v.productName || 'This'} - checked!`);
-
-    const compatBullets = [];
+    body.push(`${sym} ${v.productName || 'This'}`.trim());
     if (v.vegCall) {
-      compatBullets.push(v.vegCall.verdict === 'not_safe' ? 'Not vegetarian' : 'Vegetarian');
-    }
-    if (compatBullets.length) {
-      body.push('', 'Diet Compatibility:', '', ...compatBullets.map((c) => `• ${c} ${sym}`.trim()));
+      body.push('', v.vegCall.verdict === 'not_safe' ? '_Not vegetarian_' : '_Vegetarian_');
     }
 
     const named = (d) => (d.detail ? `${d.name} (${d.detail})` : d.name);
-    const containsBullets = [];
-    if (v.vegCall?.verdict === 'not_safe' && v.vegCall.deciding) containsBullets.push(named(v.vegCall.deciding));
-    for (const n of (v.notable || [])) containsBullets.push(n.name);
-    if (containsBullets.length) {
-      body.push('', 'Contains:', '', ...containsBullets.map((c) => `• ${c}`));
+    if (v.vegCall?.verdict === 'not_safe' && v.vegCall.deciding) {
+      body.push('', `🚫 Contains: ${named(v.vegCall.deciding)}.`);
+    }
+
+    if (v.notable && v.notable.length) {
+      body.push('', `🔍 Also found: ${v.notable.map((n) => n.name).join(', ')}.`);
     }
 
     // Promoted allergy line sits WITH the body — this is the "we might be
     // wrong and it matters" case.
     if (allergyProminent) body.push('', ALLERGY_SELFCHECK);
-    return finishVerdict(v, body, allergyCalm, disclosurePrefBlock(v));
+    return finishVerdict(v, body, allergyCalm);
   }
 
   // -- Verdict mode (confirmed diet): minimal shape (2026-07-26 v6) -----------
@@ -274,28 +275,13 @@ export function renderVerdict(v) {
     body.push('', `💡 Type "flag ${first}" (or whichever ones apply) if you'd like me to remember ${first} for future scans.`);
   }
 
-  // No dashed divider in verdict mode (2026-07-26) — a blank line separates
-  // sections just as clearly without the heavier visual rule; disclosure
-  // mode keeps it (see finishVerdict's default). Preferences/allergens/CTA
-  // now live in `body` itself (ordering matters relative to each other), so
-  // finishVerdict gets no separate prefBlock/extra for this mode.
-  return finishVerdict(v, body, allergyCalm, '', { divider: false });
+  return finishVerdict(v, body, allergyCalm);
 }
 
-// Shared tail: the calm allergy footer variant, the rotating hint, the
-// "no diet set" CTA, and the dashed separator + preferences block. Split
-// out so both mode branches above (disclosure/verdict) can build their own
-// body + preferences block independently, then converge on identical
-// footer logic.
-function disclosurePrefBlock(v) {
-  const prefBullets = v.profileLabel
-    ? v.profileLabel.split(', ')
-    : ['No dietary preferences saved yet'];
-  return ['🔍 I checked against your preferences:', '', ...prefBullets.map((p) => `• ${p}`)].join('\n');
-}
-
-function finishVerdict(v, body, allergyCalm, prefBlock, opts = {}) {
-  const { divider = true } = opts;
+// Shared tail: the calm allergy footer variant, the rotating hint, and the
+// "no diet set" CTA. Both mode branches above build their own body, then
+// converge on this identical footer logic.
+function finishVerdict(v, body, allergyCalm) {
   // Footer stack: the calm allergy variant (confident ✅ only), the rotating
   // hint, then — permanent, zero-cost (2026-07-24 affordance, moved from the
   // receipt line into the footer, then reworded 2026-07-25) — the "no diet
@@ -309,8 +295,6 @@ function finishVerdict(v, body, allergyCalm, prefBlock, opts = {}) {
 
   return [
     body.join('\n'),
-    divider ? '--------------------' : '',
-    prefBlock,
     footer.join('\n'),
   ].filter(Boolean).join('\n\n').replace(/\s+$/, '');
 }

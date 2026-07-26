@@ -250,10 +250,10 @@ describe('evaluate → renderVerdict pipeline', () => {
       null
     );
     const msg = renderVerdict({ ...evald, productName: 'Mystery Snack' });
-    expect(msg.split('\n')[0]).toBe('Mystery Snack - checked!');
-    expect(msg).toContain('Diet Compatibility:\n\n• Not vegetarian ❌');
-    expect(msg).toContain('Contains:\n\n• gelatin (animal-derived)\n• maida');
-    expect(msg).toContain('🔍 I checked against your preferences:\n\n• No dietary preferences saved yet');
+    expect(msg.split('\n')[0]).toBe('❌ Mystery Snack');
+    expect(msg).toContain('_Not vegetarian_');
+    expect(msg).toContain('🚫 Contains: gelatin (animal-derived).');
+    expect(msg).toContain('🔍 Also found: maida.');
   });
 });
 

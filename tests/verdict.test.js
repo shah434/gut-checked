@@ -183,8 +183,8 @@ describe('renderVerdict — verdict mode (minimal shape, 2026-07-26 v6)', () => 
   });
 });
 
-describe('renderVerdict — disclosure mode (no diet)', () => {
-  it('line 1 is a neutral "- checked!"; the veg symbol moves onto the Diet Compatibility bullet; footer prompts to set a diet (P1-22 acceptance)', () => {
+describe('renderVerdict — disclosure mode (no diet), mirrors verdict mode\'s shape (2026-07-26 v8)', () => {
+  it('line 1 is "{symbol} {product}", an italic veg call, a Contains line, notable ingredients, and the CTA footer', () => {
     const msg = renderVerdict({
       mode: 'disclosure',
       productName: 'Parle-G Gold',
@@ -194,11 +194,12 @@ describe('renderVerdict — disclosure mode (no diet)', () => {
         { category: 'gluten_free', name: 'wheat (maida)' },
       ]),
     });
-    expect(msg.split('\n')[0]).toBe('Parle-G Gold - checked!');
-    expect(msg).toContain('Diet Compatibility:\n\n• Not vegetarian ❌');
-    expect(msg).toContain('Contains:\n\n• gelatin (animal-derived)\n• wheat (maida)');
-    expect(msg).toContain('🔍 I checked against your preferences:\n\n• No dietary preferences saved yet');
+    expect(msg.split('\n')[0]).toBe('❌ Parle-G Gold');
+    expect(msg).toContain('_Not vegetarian_');
+    expect(msg).toContain('🚫 Contains: gelatin (animal-derived).');
+    expect(msg).toContain('🔍 Also found: wheat (maida).');
     expect(msg).toContain('💡 Customize further by typing "change my diet"');
+    expect(msg).not.toContain('--------------------');
   });
 
   it('a plain vegetarian product discloses without a false NOT-SAFE (P1-22)', () => {
@@ -207,9 +208,10 @@ describe('renderVerdict — disclosure mode (no diet)', () => {
       vegCall: { verdict: 'safe' },
       notable: [{ category: 'dairy_free', name: 'milk solids' }],
     });
-    expect(msg.split('\n')[0]).toBe('Lay\'s Classic - checked!');
-    expect(msg).toContain('Diet Compatibility:\n\n• Vegetarian ✅');
-    expect(msg).toContain('Contains:\n\n• milk solids');
+    expect(msg.split('\n')[0]).toBe('✅ Lay\'s Classic');
+    expect(msg).toContain('_Vegetarian_');
+    expect(msg).toContain('🔍 Also found: milk solids.');
+    expect(msg).not.toContain('🚫 Contains');
   });
 
   it('suppresses the "customize your diet" footer CTA when the caller is about to append the real diet-ask picklist', () => {
@@ -233,13 +235,14 @@ describe('renderVerdict — preferences section never repeats a customization co
     expect(msg).not.toContain('customized to you');
   });
 
-  it('never shows it in disclosure mode either', () => {
+  it('never shows it in disclosure mode either — and disclosure mode has no preferences section at all now (2026-07-26 v8)', () => {
     const msg = renderVerdict({
       mode: 'disclosure', productName: 'Lay\'s Classic', profileLabel: null,
       customizedCount: 3, vegCall: { verdict: 'safe' },
     });
-    expect(msg).toContain('• No dietary preferences saved yet');
     expect(msg).not.toContain('customized to you');
+    expect(msg).not.toContain('No dietary preferences saved yet');
+    expect(msg).not.toContain('checked against your preferences');
   });
 });
 

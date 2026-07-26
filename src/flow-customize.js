@@ -22,7 +22,7 @@
 
 import { CATEGORIES } from './watchlist.js';
 import { overlayCategoryFor } from './profiles.js';
-import { varianceLabel } from './variance-ask.js';
+import { varianceLabelCapitalized } from './variance-ask.js';
 
 // True if this user's overlay even has variance points to customize —
 // callers use this to decide whether sending the flow (or the list-picker
@@ -49,7 +49,7 @@ export function buildCustomizeFlowData(user) {
   const categoryId = overlayCategoryFor(user);
   const tags = CATEGORIES[categoryId]?.variancePoints || [];
   return {
-    checkbox_options: tags.map((tag) => ({ id: tag, title: varianceLabel(tag) })),
+    checkbox_options: tags.map((tag) => ({ id: tag, title: varianceLabelCapitalized(tag) })),
     // Checked = still flagged = NOT already allowed.
     initial_selected: tags.filter((tag) => !allowedTags.has(tag)),
   };

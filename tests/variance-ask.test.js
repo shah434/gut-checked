@@ -133,7 +133,7 @@ describe('buildOverlayCustomizePicker — Jain', () => {
       expect(row.id).toBe(String(i + 1));
     });
     expect(tags[0]).toBe('potato');
-    expect(rows[0].title).toBe('potato');
+    expect(rows[0].title).toBe('Potato');
   });
 
   it('a tag with an allow override describes the ACTION tapping it takes (avoid), not just the passive state', () => {
@@ -143,14 +143,14 @@ describe('buildOverlayCustomizePicker — Jain', () => {
     // to REINFORCE avoiding it, and it flipped to allowed instead.
     const user = jainUser({ ingredient_overrides: [{ tag: 'potato', action: 'allow' }] });
     const { rows } = buildOverlayCustomizePicker(user);
-    const potatoRow = rows.find((r) => r.title === 'potato');
+    const potatoRow = rows.find((r) => r.title === 'Potato');
     expect(potatoRow.description).toMatch(/tap to avoid/i);
     expect(potatoRow.description).toMatch(/currently allowed/i);
   });
 
   it('a tag with no override describes the action as allow, current state as avoided', () => {
     const { rows } = buildOverlayCustomizePicker(jainUser());
-    const potatoRow = rows.find((r) => r.title === 'potato');
+    const potatoRow = rows.find((r) => r.title === 'Potato');
     expect(potatoRow.description).toMatch(/tap to allow/i);
     expect(potatoRow.description).toMatch(/currently avoided/i);
   });
@@ -175,13 +175,13 @@ describe('buildOverlayCustomizePicker — BAPS', () => {
     const { rows, tags } = buildOverlayCustomizePicker(bapsUser());
     expect(tags).toEqual(['onion', 'garlic']);
     expect(rows).toHaveLength(2);
-    expect(rows.map((r) => r.title)).toEqual(['onion', 'garlic']);
+    expect(rows.map((r) => r.title)).toEqual(['Onion', 'Garlic']);
   });
 
   it('reflects an allow override for onion but not garlic', () => {
     const user = bapsUser({ ingredient_overrides: [{ tag: 'onion', action: 'allow' }] });
     const { rows } = buildOverlayCustomizePicker(user);
-    expect(rows.find((r) => r.title === 'onion').description).toMatch(/currently allowed/i);
-    expect(rows.find((r) => r.title === 'garlic').description).toMatch(/currently avoided/i);
+    expect(rows.find((r) => r.title === 'Onion').description).toMatch(/currently allowed/i);
+    expect(rows.find((r) => r.title === 'Garlic').description).toMatch(/currently avoided/i);
   });
 });

@@ -47,6 +47,15 @@ export function varianceLabel(tag) {
   return VARIANCE_LABELS[tag] || tag;
 }
 
+// Capitalized variant for standalone display (list-picker row titles,
+// Flow checkbox option titles) — deliberately separate from varianceLabel
+// itself, since that's also used mid-sentence ("I flagged potato above by
+// default...") where a capital would read oddly.
+export function varianceLabelCapitalized(tag) {
+  const label = varianceLabel(tag);
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
 function isOverlayVariancePoint(tag, user) {
   if (!tag) return false;
   const categoryId = overlayCategoryFor(user);
@@ -137,7 +146,7 @@ export function buildOverlayCustomizePicker(user) {
   // the wording now says so explicitly on every row.
   const rows = tags.map((tag, i) => ({
     id: String(i + 1),
-    title: VARIANCE_LABELS[tag] || tag,
+    title: varianceLabelCapitalized(tag),
     description: allowedTags.has(tag)
       ? 'Tap to avoid — currently allowed'
       : 'Tap to allow — currently avoided',

@@ -34,7 +34,7 @@ describe('buildCustomizeFlowData', () => {
     expect(ids).toContain('potato');
     expect(ids).toContain('honey');
     const potatoOption = data.checkbox_options.find((o) => o.id === 'potato');
-    expect(potatoOption.title).toBe('potato');
+    expect(potatoOption.title).toBe('Potato');
   });
 
   // Checked = "still flagged" (2026-07-26 flip — checked now means "flag

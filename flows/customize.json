@@ -16,8 +16,8 @@
             }
           },
           "__example__": [
-            { "id": "potato", "title": "potato" },
-            { "id": "honey", "title": "honey" }
+            { "id": "potato", "title": "Potato" },
+            { "id": "honey", "title": "Honey" }
           ]
         },
         "initial_selected": {

@@ -395,6 +395,91 @@ describe('resolvePending — variance_pick (PROFILE_ASK_NEEDS group)', () => {
   });
 });
 
+// 2026-07-26 multi-toggle fix: WhatsApp's list UI has no native multi-select,
+// so typing several digits in one reply ("1, 3") is the only way to toggle
+// more than one ingredient without a round trip per item. updateUser() never
+// mutates the passed-in `user` object (writes go to Supabase/KV only — see
+// database.js), so these read the actual Supabase PATCH body, same as any
+// other write-verifying test in this file would need to.
+describe('resolvePending — jain_customize_pick (PROFILE_ASK_NEEDS group), multi-toggle', () => {
+  const customizePending = (choices = ['potato', 'honey', 'onion']) => ({
+    need: 'jain_customize_pick', intent: intent(), choices,
+  });
+  const patchedOverrides = (calls) => {
+    const patch = calls.find((c) => !c.url.includes('graph.facebook.com'));
+    return JSON.parse(patch.opts.body).ingredient_overrides;
+  };
+
+  it('a single digit still toggles exactly one tag, unchanged from before', async () => {
+    const calls = mockFetch();
+    const pending = customizePending();
+    const params = baseParams({
+      pending, text: '1',
+      user: { religious_overlay: 'jain', ingredient_overrides: [] },
+    });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(patchedOverrides(calls).map((o) => o.tag)).toEqual(['potato']);
+    // The confirmation is the first WhatsApp send; the re-sent picker list
+    // (second send) always mentions every variance point regardless of
+    // which one was just toggled, so only the confirmation itself is
+    // meaningful to assert "just potato" against.
+    const confirmMsg = calls.filter((c) => c.url.includes('graph.facebook.com'))[0].opts.body;
+    expect(confirmMsg).toContain('allow potato');
+    expect(confirmMsg).not.toContain('honey');
+  });
+
+  it('"1, 3" toggles both potato and onion in one reply, one combined confirmation', async () => {
+    const calls = mockFetch();
+    const pending = customizePending();
+    const params = baseParams({
+      pending, text: '1, 3',
+      user: { religious_overlay: 'jain', ingredient_overrides: [] },
+    });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(patchedOverrides(calls).map((o) => o.tag).sort()).toEqual(['onion', 'potato']);
+    const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(waMessages.some((b) => b.includes('allow potato, onion'))).toBe(true);
+  });
+
+  it('a mixed batch (one already-allowed tag going back to avoided, one newly allowed) combines both directions in one message', async () => {
+    const calls = mockFetch();
+    const pending = customizePending();
+    const params = baseParams({
+      pending, text: '1 2',
+      user: {
+        religious_overlay: 'jain',
+        ingredient_overrides: [{ tag: 'potato', action: 'allow' }],
+      },
+    });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(patchedOverrides(calls).map((o) => o.tag)).toEqual(['honey']); // potato's override removed, honey's added
+    const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(waMessages.some((b) => b.includes('allow honey') && b.includes('go back to avoiding potato'))).toBe(true);
+  });
+
+  it('an out-of-range digit is dropped silently, valid digits in the same reply still apply', async () => {
+    const calls = mockFetch();
+    const pending = customizePending(); // only 3 choices — '9' is out of range
+    const params = baseParams({
+      pending, text: '1, 9',
+      user: { religious_overlay: 'jain', ingredient_overrides: [] },
+    });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(patchedOverrides(calls).map((o) => o.tag)).toEqual(['potato']);
+  });
+
+  it('no digits at all falls through (returns false), pending stays intact', async () => {
+    mockFetch();
+    const pending = customizePending();
+    const params = baseParams({
+      pending, text: 'what does this mean',
+      user: { pending_action: pending, religious_overlay: 'jain', ingredient_overrides: [] },
+    });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(false);
+    expect(params.user.pending_action).toEqual(pending);
+  });
+});
+
 describe('resolvePending — category_pick fuzzy replies (context-aware fallback)', () => {
   const catPending = () => ({
     need: 'category_pick', intent: intent(), categoryId: 'gluten_free',

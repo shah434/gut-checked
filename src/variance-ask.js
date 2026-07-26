@@ -41,6 +41,12 @@ const VARIANCE_LABELS = {
 // their own variancePoints list (deliberately different sets — see
 // watchlist.js's CATEGORIES.baps comment for why onion/garlic are a variance
 // point for BAPS but not Jain), never hand-duplicated here.
+// Shared label lookup so callers outside this file (pending-registry.js's
+// multi-toggle confirmation) don't hand-duplicate VARIANCE_LABELS.
+export function varianceLabel(tag) {
+  return VARIANCE_LABELS[tag] || tag;
+}
+
 function isOverlayVariancePoint(tag, user) {
   if (!tag) return false;
   const categoryId = overlayCategoryFor(user);
@@ -137,7 +143,11 @@ export function buildOverlayCustomizePicker(user) {
       : 'Tap to allow — currently avoided',
   }));
   return {
-    body: 'Tap an ingredient to toggle it on or off for you:',
+    // WhatsApp's list UI only lets you tap one row at a time (no native
+    // multi-select) — typing several numbers is the only way to toggle more
+    // than one in a single reply, so the body teaches that explicitly
+    // (2026-07-26, explicit request: users need to toggle multiple at once).
+    body: 'Tap an ingredient to toggle it, or type a few numbers at once (like "1, 3") to toggle several:',
     buttonLabel: 'Customize',
     rows,
     tags,

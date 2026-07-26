@@ -51,7 +51,7 @@ import { updateUser, deleteUser } from './database.js';
 import { DIET_PICK_MAP } from './onboarding.js';
 import { parseDietAndAllergiesLocally, resolveUnresolvedAllergyTerms } from './diet-allergy-parser.js';
 import { resolveCategoryPick, buildCategoryAsk, buildCategoryReask } from './category-ask.js';
-import { buildOverlayCustomizePicker, buildVarianceAsk, buildVarianceReask } from './variance-ask.js';
+import { buildOverlayCustomizePicker, buildVarianceAsk, buildVarianceReask, varianceLabel } from './variance-ask.js';
 import { interpretPendingReply } from './pending-interpreter.js';
 import { classifyYesNo } from './yes-no.js';
 import { buildKitchenReportText } from './kitchen-report.js';
@@ -60,7 +60,7 @@ import { renderVerdict } from './verdict.js';
 import { effectiveRestrictions } from './profiles.js';
 import { TAGS, TIERS } from './watchlist.js';
 import { logAsk } from './ask-events.js';
-import { PANTRY_CHECK_INVITE } from './pantry-check.js';
+import { PANTRY_CHECK_INVITE, PANTRY_CHECK_ENABLED } from './pantry-check.js';
 import { deleteScanHistory } from './scan-history.js';
 
 // base_diet values that represent a DIET IDENTITY pick when written into
@@ -397,7 +397,7 @@ export async function resolveDietPickFreeText({ phone, trimmed, user, env, waitC
   // Pantry Check invite — gated on an actual diet being set, matching the
   // bare-digit path's own semantics: this is the reward for completing the
   // diet ask specifically, not for an allergy-only reply.
-  if (diet && !user.pantry_check_started_at) {
+  if (PANTRY_CHECK_ENABLED && diet && !user.pantry_check_started_at) {
     await updateUser(phone, { pantry_check_started_at: new Date().toISOString(), pantry_check_count: 0 }, env);
     await sendMessage(phone, PANTRY_CHECK_INVITE, env);
   }
@@ -474,7 +474,7 @@ async function resolveDietPick({ phone, trimmed, messageType, user, env, ctx: wa
   // reachable a SECOND time via the profile view's "Change my diet" button,
   // and an unguarded write would silently reset a returning user's pantry
   // progress and re-invite them to a mission they already finished.
-  if (!user.pantry_check_started_at) {
+  if (PANTRY_CHECK_ENABLED && !user.pantry_check_started_at) {
     await updateUser(phone, { pantry_check_started_at: new Date().toISOString(), pantry_check_count: 0 }, env);
     await sendMessage(phone, PANTRY_CHECK_INVITE, env);
   }
@@ -666,27 +666,45 @@ async function resolveVariancePick({ phone, trimmed, messageType, user, env, ctx
 
 async function resolveJainCustomizePick({ phone, trimmed, user, env, pending }) {
   const norm = trimmed.toLowerCase();
-  const idx = /^[1-9]$/.test(norm) ? Number(norm) - 1 : -1;
-  const tag = idx >= 0 ? pending.choices[idx] : null;
-  if (!tag) return false;
+  // Multiple ingredients in one reply (2026-07-26, explicit request):
+  // WhatsApp's list UI has no native multi-select, so typing several digits
+  // ("1, 3" or "1 3") is the only way to toggle more than one without a
+  // round trip per ingredient. Every distinct digit 1-9 in the reply is
+  // treated as a row pick; anything outside the current list's range is
+  // silently dropped rather than failing the whole batch (a stray/stale
+  // digit shouldn't block the rest of an otherwise-valid reply).
+  const picked = [...new Set([...norm.matchAll(/[1-9]/g)].map((m) => Number(m[0]) - 1))]
+    .filter((i) => i < pending.choices.length);
+  if (!picked.length) return false;
+  const tags = picked.map((i) => pending.choices[i]);
 
   const existing = Array.isArray(user.ingredient_overrides) ? user.ingredient_overrides : [];
-  const currentlyAllowed = existing.some((o) => o?.tag === tag && o?.action === 'allow');
-  const updatedOverrides = currentlyAllowed
-    ? existing.filter((o) => o?.tag !== tag)
-    : [...existing.filter((o) => o?.tag !== tag), {
-        tag, action: 'allow', source: 'self_serve', confirmed_at: new Date().toISOString(),
-      }];
-  // Mirrors the row's own action verb ("Tap to allow"/"Tap to avoid") so
-  // the confirmation doesn't switch framing mid-flow.
-  const confirmLine = currentlyAllowed
-    ? `Got it — I'll go back to avoiding that for you 🙏🏾`
-    : `Got it — I'll allow that for you from now on 🙏🏾`;
+  const existingAllowed = new Set(existing.filter((o) => o?.action === 'allow').map((o) => o.tag));
+  let updatedOverrides = existing;
+  const nowAllowed = [];
+  const nowAvoided = [];
+  for (const tag of tags) {
+    const wasAllowed = existingAllowed.has(tag);
+    updatedOverrides = wasAllowed
+      ? updatedOverrides.filter((o) => o?.tag !== tag)
+      : [...updatedOverrides.filter((o) => o?.tag !== tag), {
+          tag, action: 'allow', source: 'self_serve', confirmed_at: new Date().toISOString(),
+        }];
+    (wasAllowed ? nowAvoided : nowAllowed).push(tag);
+  }
+  // Mirrors the row's own action verbs ("Tap to allow"/"Tap to avoid") so
+  // the confirmation doesn't switch framing mid-flow — combines both
+  // directions into one line when a batch toggles some ingredients on and
+  // others off at the same time.
+  const parts = [];
+  if (nowAllowed.length) parts.push(`allow ${nowAllowed.map(varianceLabel).join(', ')}`);
+  if (nowAvoided.length) parts.push(`go back to avoiding ${nowAvoided.map(varianceLabel).join(', ')}`);
+  const confirmLine = `Got it — I'll ${parts.join(', and ')} for you 🙏🏾`;
   // Spread the real user so overlayCategoryFor (inside
   // buildOverlayCustomizePicker) can still resolve religious_overlay/
-  // community — only ingredient_overrides needs the just-toggled value.
-  const { body, buttonLabel, rows, tags } = buildOverlayCustomizePicker({ ...user, ingredient_overrides: updatedOverrides });
-  const rec = serializePending({ need: 'jain_customize_pick', intent: pending.intent, choices: tags });
+  // community — only ingredient_overrides needs the just-toggled values.
+  const { body, buttonLabel, rows, tags: freshTags } = buildOverlayCustomizePicker({ ...user, ingredient_overrides: updatedOverrides });
+  const rec = serializePending({ need: 'jain_customize_pick', intent: pending.intent, choices: freshTags });
   await updateUser(phone, {
     ingredient_overrides: updatedOverrides,
     pending_action: rec || null,

@@ -138,8 +138,8 @@ Just scan a label, or say "change my diet" to pick one — and I'll remember it 
   const bodyParts = [headerLines.join('\n')];
   bodyParts.push(
     allergyRules.length
-      ? `Allergies:\n${allergyRules.join('\n')}`
-      : `Allergies: none set`
+      ? `Allergy / Ingredient:\n${allergyRules.join('\n')}`
+      : `Allergy / Ingredient: none set`
   );
 
   const otherLines = [...allowedRules, ...flaggedRules];
@@ -230,8 +230,8 @@ export function buildAllergyRemovePicker(user) {
     title: humanizeTagCapitalized(tag),
   }));
   return {
-    body: 'Which allergy should I stop flagging for you?',
-    buttonLabel: 'Pick an allergy',
+    body: 'Which allergy/ingredient should I stop flagging for you?',
+    buttonLabel: 'Pick one',
     rows,
     tags,
   };

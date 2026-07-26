@@ -263,7 +263,7 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
     return true;
   }
 
-  // -- Bare "change my allergies" keyword (list to remove) -----------------
+  // -- Bare "change my allergies"/"change my rule" keyword (list to remove) -
   // Live bug: unlike "change my diet" (which reopens a real picklist),
   // "change my allergies" names no specific allergen, so RE_EDIT_SIGNAL's
   // Haiku parser below (parseProfileEdit) comes back "unclear", falls
@@ -271,10 +271,12 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
   // fires instead — a canned, unhelpful reply. Mirrors "Remove a rule"
   // (buildRemovableRulesPicker/rule_remove_pick) but scoped to allergy-tier
   // tags only, so the list shows exactly what the user asked about — their
-  // CURRENT allergies. Picking one applies immediately (no extra
-  // confirmation step). "add" is handled separately below — that's a
-  // request for a NEW allergen, not a list of existing ones.
-  const RE_ALLERGY_REMOVE_BARE = /^(?:change|update|edit|set|remove|delete)\s+(?:my\s+|an?\s+)?allerg(?:y|ies)[?.!]*$/i;
+  // CURRENT allergy/ingredient rules. "change my rule(s)" is the same ask in
+  // different words — same picker, same machinery, just an alias. Picking
+  // one applies immediately (no extra confirmation step). "add" is handled
+  // separately below — that's a request for a NEW allergen, not a list of
+  // existing ones.
+  const RE_ALLERGY_REMOVE_BARE = /^(?:change|update|edit|set|remove|delete)\s+(?:my\s+|an?\s+)?(?:allerg(?:y|ies)|rules?)[?.!]*$/i;
   if (messageType === 'text' && RE_ALLERGY_REMOVE_BARE.test(text.trim())) {
     track('allergy_edit_bare');
     await presentAllergyRemovePicker(phone, user, env);

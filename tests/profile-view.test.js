@@ -78,7 +78,7 @@ describe('getProfileViewText — personal rules (template vs. personal, always s
       restricted_ingredients: [{ tag: 'peanut', source: 'category_ask', confirmed_at: '2026-07-20T10:00:00Z' }],
     };
     const text = getProfileViewText(user);
-    expect(text).toContain('Allergies:\n• peanut allergy');
+    expect(text).toContain('Allergy / Ingredient:\n• peanut allergy');
     expect(text).not.toContain('peanut — flagged');
   });
 
@@ -100,10 +100,10 @@ describe('getProfileViewText — personal rules (template vs. personal, always s
       ],
     };
     const text = getProfileViewText(user);
-    expect(text).not.toContain('Allergies:\n• peanut allergy');
+    expect(text).not.toContain('Allergy / Ingredient:\n• peanut allergy');
     expect(text).not.toContain('peanut allergy');
     expect(text).not.toContain('sesame allergy');
-    expect(text).toContain('Allergies: none set');
+    expect(text).toContain('Allergy / Ingredient: none set');
     // Still shown under "Your own rules" as the explicit personal allow.
     expect(text).toContain('peanut — allowed for you');
     expect(text).toContain('sesame — allowed for you');

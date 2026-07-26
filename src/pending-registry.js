@@ -182,7 +182,7 @@ export async function applyUnflag(phone, user, tags, env) {
 export async function presentAllergyRemovePicker(phone, user, env) {
   const picker = buildAllergyRemovePicker(user);
   if (!picker.tags.length) {
-    await sendMessage(phone, `You don't have any allergies to change from 🙏🏾`, env);
+    await sendMessage(phone, `You don't have any allergy/ingredient rules to change 🙏🏾`, env);
     return;
   }
   if (picker.tags.length === 1) {
@@ -273,7 +273,7 @@ async function maybeOfferAnotherAllergy(phone, user, env) {
     : `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}`;
   await sendButtons(
     phone,
-    `Want to remove another allergy? You still have: ${listText}`,
+    `Want to remove another allergy/ingredient? You still have: ${listText}`,
     [
       { id: 'YES', title: 'Yes' },
       { id: 'NO', title: 'No, I\'m done' },

@@ -49,7 +49,7 @@ function humanizeTag(tag) {
   return (tag || '').replace(/_/g, ' ');
 }
 
-function humanizeTagCapitalized(tag) {
+export function humanizeTagCapitalized(tag) {
   const label = humanizeTag(tag);
   return label.charAt(0).toUpperCase() + label.slice(1);
 }

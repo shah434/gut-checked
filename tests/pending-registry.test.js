@@ -610,6 +610,20 @@ describe('resolvePending — rule_remove_pick applies immediately, no confirmati
     expect(waMessages.some((b) => b.includes('remove another allergy'))).toBe(true);
   });
 
+  // Live feedback: "Want to remove another allergy?" alone with exactly one
+  // left gave no hint WHICH one — it must be named directly in the question.
+  it('names the single remaining allergy in the follow-up question', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'rule_remove_pick', intent: intent(), choices: ['peanut'] };
+    const params = baseParams({
+      pending, text: '1',
+      user: { restricted_ingredients: [{ tag: 'peanut' }, { tag: 'shellfish' }] },
+    });
+    expect(await resolvePending(params)).toBe(true);
+    const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(waMessages.some((b) => b.includes('You still have: Shellfish'))).toBe(true);
+  });
+
   it('does NOT offer another when none remain', async () => {
     const calls = mockFetch();
     const pending = { need: 'rule_remove_pick', intent: intent(), choices: ['peanut'] };

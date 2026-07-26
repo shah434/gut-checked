@@ -55,7 +55,7 @@ import { buildOverlayCustomizePicker, buildVarianceAsk, buildVarianceReask, vari
 import { interpretPendingReply } from './pending-interpreter.js';
 import { classifyYesNo } from './yes-no.js';
 import { buildKitchenReportText } from './kitchen-report.js';
-import { allergyRuleTags, buildAllergyRemovePicker } from './profile-view.js';
+import { allergyRuleTags, buildAllergyRemovePicker, humanizeTagCapitalized } from './profile-view.js';
 import { TAGS, TIERS } from './watchlist.js';
 import { logAsk } from './ask-events.js';
 import { PANTRY_CHECK_INVITE, PANTRY_CHECK_ENABLED } from './pantry-check.js';
@@ -259,13 +259,21 @@ async function resolveResetConfirm({ phone, text, messageType, user, env, track 
 // Called from applyUnflag whenever an allergy-tier tag was just removed
 // (any entry point) — no-ops if nothing allergy-tier remains flagged.
 async function maybeOfferAnotherAllergy(phone, user, env) {
-  if (!allergyRuleTags(user).length) return;
+  const remaining = allergyRuleTags(user);
+  if (!remaining.length) return;
   const rec = serializePending({ need: 'allergy_remove_more', intent: { journey: 'food', params: {} } });
   await updateUser(phone, { pending_action: rec }, env);
   user.pending_action = rec || null;
+  // Live feedback: with exactly one allergy left, "Want to remove another
+  // allergy?" alone gave no hint WHICH one — name it (and every remaining
+  // one, when there's more than one) directly in the question.
+  const labels = remaining.map(humanizeTagCapitalized);
+  const listText = labels.length === 1
+    ? labels[0]
+    : `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}`;
   await sendButtons(
     phone,
-    `Want to remove another allergy?`,
+    `Want to remove another allergy? You still have: ${listText}`,
     [
       { id: 'YES', title: 'Yes' },
       { id: 'NO', title: 'No, I\'m done' },

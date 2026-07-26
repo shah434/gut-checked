@@ -70,19 +70,46 @@ export function productNamesRoughlyMatch(a, b) {
 //     "Oreo Cookies"                      vs "Trader Joe's Cookies"   (on "cookies")
 // Both would be a wrong verdict on someone's allergy.
 //
-// Two independent signals are required instead:
-//   1. BRAND overlap — OFF's own `brands` field must share a token with the
-//      name Claude read off the package. This is the discriminating signal;
-//      a generic word can never satisfy it.
-//   2. At least one non-generic product-name token in common, so a brand
-//      that makes twenty products doesn't match all of them.
-// Fails CLOSED: no brand on either side, no match, and the caller falls
-// through to the Brave path exactly as before.
+// EXACT-VARIANT MATCH (2026-07-26). An earlier version required only ONE
+// non-generic token in common, which is "best match" rather than "same
+// product" — and best match is not acceptable for a safety verdict. Observed
+// on staging: Claude read a bar as "88 Acres Seed Bar" and this accepted OFF's
+// generic "Seed + Oat Bar" on the single token "seed", even though the bar in
+// the user's hand was the Cookies & Cream variant. Same brand, same category,
+// different recipe — and a different allergen profile.
+//
+// Three gates, all required. Fails CLOSED at every one.
+//   1. BRAND overlap — OFF's `brands` must share a token with the name read
+//      off the package. A generic word can never satisfy this.
+//   2. VARIANT containment — every flavour/variety word (from the extraction's
+//      dedicated `variant` field) must appear in the candidate's name. This is
+//      the gate that stops Cookies & Cream matching Seed + Oat.
+//   3. SIGNIFICANT TOKEN SET EQUALITY — the distinguishing words must be the
+//      same set on both sides, not merely overlapping.
+//
+// Why not literal string equality, which is what "exact" suggests: OFF lists
+// the same product with the category noun attached and different punctuation
+// ("Parle-G Gold" vs "Parle G Gold Biscuits"). Requiring identical strings
+// would reject essentially every true match. So equality is enforced over the
+// tokens that actually distinguish one product from another, with brand names,
+// marketing words and category nouns removed from both sides first.
 const GENERIC_NAME_TOKENS = new Set([
   'and', 'the', 'with', 'for', 'plus',
   'bar', 'bars', 'pack', 'box', 'size', 'count', 'oz', 'gram', 'grams',
   'original', 'flavor', 'flavour', 'flavored', 'flavoured',
   'snack', 'snacks', 'mix', 'food', 'foods', 'real', 'new', 'free',
+]);
+
+// Category nouns — what a product IS, not which product it is. Removed from
+// both sides before the set-equality check, because OFF routinely records the
+// category and the package front routinely omits it (or vice versa).
+//
+// Deliberately does NOT include words that double as flavours. "Cookies" stays
+// significant: it distinguishes Cookies & Cream from every other variant, and
+// dropping it would weaken the gate this function exists to enforce.
+const PRODUCT_TYPE_TOKENS = new Set([
+  'biscuit', 'biscuits', 'cracker', 'crackers', 'wafer', 'wafers',
+  'chip', 'chips', 'crisps', 'cereal', 'noodles', 'pasta',
 ]);
 
 // Array handling is not defensive padding: OFF's legacy cgi/search.pl returns
@@ -96,20 +123,54 @@ function nameTokens(s) {
   return String(str).toLowerCase().replace(/[^\w\s]/g, ' ').split(/\s+/).filter(Boolean);
 }
 
-export function productNamesConfidentlyMatch(claudeName, offName, offBrands) {
-  const claude = new Set(nameTokens(claudeName));
-  if (claude.size === 0) return false;
+// The words that actually distinguish one product from another: everything
+// that is not a brand token, a marketing word, or a category noun.
+function significantTokens(name, brandTokens) {
+  return new Set(
+    nameTokens(name).filter(
+      (t) =>
+        t.length > 2 &&
+        !GENERIC_NAME_TOKENS.has(t) &&
+        !PRODUCT_TYPE_TOKENS.has(t) &&
+        !brandTokens.has(t)
+    )
+  );
+}
+
+function setsEqual(a, b) {
+  if (a.size !== b.size) return false;
+  for (const t of a) if (!b.has(t)) return false;
+  return true;
+}
+
+// `variant` is optional — when the extraction supplied a flavour/variety
+// string, every one of its words must appear in the candidate. See the block
+// comment above for why all three gates exist.
+export function productNamesExactlyMatch(claudeName, offName, offBrands, variant = null) {
+  const claudeAll = new Set(nameTokens(claudeName));
+  if (claudeAll.size === 0) return false;
 
   // 1. Brand token overlap (string list or array — see nameTokens).
   const brands = nameTokens(offBrands).filter((t) => t.length >= 2);
   if (brands.length === 0) return false;
-  if (!brands.some((t) => claude.has(t))) return false;
+  if (!brands.some((t) => claudeAll.has(t))) return false;
 
-  // 2. A meaningful, non-generic product-name token in common.
-  const distinctive = nameTokens(offName).filter(
+  const brandSet = new Set(brands);
+  const offAll = new Set(nameTokens(offName));
+
+  // 2. Every variant word must be present in the candidate. A flavour the
+  //    package states and the listing does not is a different product.
+  const variantTokens = nameTokens(variant).filter(
     (t) => t.length > 2 && !GENERIC_NAME_TOKENS.has(t)
   );
-  return distinctive.some((t) => claude.has(t));
+  if (variantTokens.some((t) => !offAll.has(t))) return false;
+
+  // 3. The distinguishing tokens must be the SAME SET, not merely overlapping.
+  //    One shared word is what let "88 Acres Seed Bar" match "Seed + Oat Bar".
+  const claudeSig = significantTokens(claudeName, brandSet);
+  const offSig = significantTokens(offName, brandSet);
+  if (claudeSig.size === 0 || offSig.size === 0) return false;
+  return setsEqual(claudeSig, offSig);
 }
 
 // ── Retry ───────────────────────────────────────────────────────────────────
@@ -285,8 +346,51 @@ export async function lookupByName(productName, env) {
 // ingredients_text and is gated on the STRICT matcher, because its result
 // drives a real verdict.
 //
+// OFF's cgi/search.pl is a literal term search, and a long accurate name
+// starves it. Measured on staging, 2026-07-26, same product and same database:
+//
+//   "88 Acres Cookies & Cream Real Food Seed & Oat Bar"  -> candidates=0
+//   "88 Acres Seed Bar"                                  -> hit
+//
+// So a front-of-pack read that correctly captures the full printed name gets
+// WORSE retrieval than a lossy one. That is backwards, and it was the actual
+// cause of the front path falling through to Brave's marketing copy — not
+// missing coverage.
+//
+// Fix: derive several progressively shorter queries and run them together.
+// Ordered longest-first so the most specific phrasing is tried, but every
+// candidate still has to clear productNamesExactlyMatch, so a broader query
+// can never widen what is ACCEPTED — only what is CONSIDERED.
+export function buildSearchQueries(productName, variant = null) {
+  const tokens = nameTokens(productName);
+  if (tokens.length === 0) return [];
+
+  const marketing = (t) => GENERIC_NAME_TOKENS.has(t);
+  const trimmed = tokens.filter((t) => !marketing(t));
+  const variantTokens = nameTokens(variant);
+
+  const candidates = [
+    productName,                              // as printed
+    trimmed.join(' '),                        // minus marketing words
+    // brand-ish head + flavour: the shape that actually hits OFF
+    variantTokens.length ? [...tokens.slice(0, 2), ...variantTokens].join(' ') : null,
+    trimmed.slice(0, 4).join(' '),            // first few significant words
+    tokens.slice(0, 2).join(' '),             // brand alone, last resort
+  ];
+
+  const out = [];
+  const seen = new Set();
+  for (const c of candidates) {
+    const q = (c || '').trim();
+    if (!q || seen.has(q.toLowerCase())) continue;
+    seen.add(q.toLowerCase());
+    out.push(q);
+  }
+  return out.slice(0, 3); // cap total load on a flaky, rate-limited public endpoint
+}
+
 // Best-effort: any failure returns null and the caller falls through to Brave.
-export async function lookupIngredientsByName(productName, env) {
+export async function lookupIngredientsByName(productName, env, variant = null) {
   if (!productName) return null;
   const cacheKey = `off:ing:${productName.toLowerCase().trim()}`;
   try {
@@ -295,24 +399,58 @@ export async function lookupIngredientsByName(productName, env) {
   } catch {}
 
   try {
+    const queries = buildSearchQueries(productName, variant);
     console.log('[off] lookupIngredientsByName: searching', productName);
-    const query = encodeURIComponent(productName);
-    const res = await offFetchWithRetry(
-      `${OFF_SEARCH_API}?search_terms=${query}&json=1&page_size=5` +
-        `&fields=product_name,brands,code,ingredients_text,ingredients_analysis_tags`,
-      'ing_search',
-    );
+
+    const gate = (p) =>
+      typeof p?.ingredients_text === 'string' &&
+      p.ingredients_text.trim().length > 0 &&
+      productNamesExactlyMatch(productName, p.product_name, p.brands, variant);
+
+    const searchUrl = (q) =>
+      `${OFF_SEARCH_API}?search_terms=${encodeURIComponent(q)}&json=1&page_size=5` +
+      `&fields=product_name,brands,code,ingredients_text,ingredients_analysis_tags`;
+
+    // Primary query first, with the full retry budget — unchanged behaviour,
+    // and it is the query most likely to be right.
+    const res = await offFetchWithRetry(searchUrl(queries[0]), 'ing_search');
     if (!res || !res.ok) return null;
     const data = await res.json();
-    const products = data?.products || [];
-    // Only a candidate that actually carries ingredients AND clears the strict
-    // brand+token gate. First such candidate wins (OFF returns by relevance).
-    const match = products.find(
-      (p) =>
-        typeof p?.ingredients_text === 'string' &&
-        p.ingredients_text.trim().length > 0 &&
-        productNamesConfidentlyMatch(productName, p.product_name, p.brands)
-    );
+    let products = data?.products || [];
+    let match = products.find(gate);
+
+    // Only when the primary genuinely came back with nothing usable do we
+    // spend more requests. Deliberately NOT all-concurrent-up-front: each
+    // query carries a retry budget, so firing every variant every time would
+    // put up to a dozen requests per scan on a rate-limited public endpoint —
+    // which would make OFF flakier for everyone, us included.
+    //
+    // These fallbacks are single-attempt (no retry): three concurrent queries
+    // already give redundancy against the ~40% per-request failure rate that
+    // the retry exists for, so P(all fail) is ~6%.
+    if (!match && queries.length > 1) {
+      console.log('[off] ing_search_widen queries=', queries.length - 1);
+      const more = await Promise.all(
+        queries.slice(1).map((q) =>
+          fetchWithTimeout(searchUrl(q), { headers: { 'User-Agent': OFF_UA } }, 2500)
+            .then((r) => (r && r.ok ? r.json() : null))
+            .catch(() => null)
+        )
+      );
+      const seen = new Set(products.map((p) => p?.code || p?.product_name));
+      for (const d of more) {
+        for (const p of (d?.products || [])) {
+          const key = p?.code || p?.product_name;
+          if (!key || seen.has(key)) continue;
+          seen.add(key);
+          products.push(p);
+        }
+      }
+      // The gate is unchanged, so a wider candidate pool cannot loosen what is
+      // ACCEPTED — only what is CONSIDERED.
+      match = products.find(gate);
+    }
+
     if (!match) {
       console.log(
         '[off] ing_search_miss name=', productName,

@@ -358,7 +358,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         // loose match would render another product's label as this one's.
         let offNameUsed = false;
         if (!snippets && productName) {
-          const byName = await lookupIngredientsByName(productName, env);
+          const byName = await lookupIngredientsByName(productName, env, scan.variant);
           if (byName) {
             snippets = byName.ingredientsText;
             offNameUsed = true;

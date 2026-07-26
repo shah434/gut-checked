@@ -84,11 +84,28 @@ export const SCAN_TOOL = {
           required: ['name'],
         },
       },
+      // Completeness here is a safety property, not a nicety. Staging
+      // 2026-07-26: the same bar was read as "88 Acres Cookies & Cream Real
+      // Food Seed & Oat Bar" on one scan and "88 Acres Seed Bar" on the next.
+      // The shortened read dropped the flavour, and the database lookup then
+      // matched a generic seed-and-oat bar — a different recipe with a
+      // different allergen profile.
       product_name: {
         type: 'string',
         description:
-          'Full product name as printed. Provide whenever any packaging is visible — this is the ' +
-          'fallback identity when ingredients cannot be read, so it matters most on a blurry photo.',
+          'The COMPLETE product name exactly as printed on the package, word for word. ' +
+          'Include the flavour, variety, edition and any qualifier ("Dark Chocolate Sea Salt", ' +
+          '"No Onion No Garlic", "Unsweetened"). Do NOT shorten, summarise, or drop words to ' +
+          'make it tidier — a missing flavour word causes the wrong product to be looked up. ' +
+          'Provide whenever any packaging is visible.',
+      },
+      variant: {
+        type: 'string',
+        description:
+          'The flavour or variety words ON THEIR OWN, if the product has one — ' +
+          '"Cookies & Cream", "Masala", "Dark Chocolate Sea Salt", "Unsweetened". ' +
+          'Omit only when the product genuinely has no flavour or variety designation. ' +
+          'This is used to reject a lookup that matches a different flavour of the same product.',
       },
       brand: { type: 'string', description: 'Brand name as printed.' },
       barcode_digits: {
@@ -278,6 +295,7 @@ function normalise(raw, decodedBarcode) {
     ingredientsLegible: legible && ingredients.length > 0,
     ingredients,
     productName: str(raw.product_name),
+    variant: str(raw.variant),
     brand: str(raw.brand),
     barcode: barcode && /^\d{8,14}$/.test(barcode) ? barcode : null,
     dishName: str(raw.dish_name),
@@ -325,7 +343,7 @@ export async function identifyImage({ base64, mimeType, caption, system, env, ct
     if (decoded) {
       return {
         kind: 'barcode', ingredientsLegible: false, ingredients: [],
-        productName: null, brand: null, barcode: decoded,
+        productName: null, variant: null, brand: null, barcode: decoded,
         dishName: null, typicalConcerns: [], notes: 'vision call failed', empty: false,
       };
     }
@@ -338,6 +356,7 @@ export async function identifyImage({ base64, mimeType, caption, system, env, ct
   console.log(
     `[identify] kind=${out.kind} legible=${out.ingredientsLegible} ` +
     `ingredients=${out.ingredients.length} name="${out.productName || ''}" ` +
+    `variant="${out.variant || ''}" ` +
     `barcode=${out.barcode || 'none'}${decoded ? ' (decoded)' : ''}` +
     (out.notes ? ` notes="${out.notes}"` : '')
   );

@@ -1,0 +1,346 @@
+// ============================================
+// identify.js — Stage 1 of the lookup pipeline: extract everything visible
+// from a food photo in ONE structured call.
+//
+// See docs/LOOKUP_ARCHITECTURE_2026-07-26.md §3.
+//
+// What this replaces: three separate vision calls that existed because the
+// old design asked for a strict text format and branched on
+// `startsWith('PRODUCT:')`:
+//
+//   1. identify/analyse    — the compound "read the label OR reply PRODUCT:"
+//   2. name_extract_retry  — fired when (1) answered conversationally instead
+//   3. dedicated barcode   — fired when (1) omitted the BARCODE: line
+//
+// (2) and (3) both existed for the same reason: format non-compliance on (1).
+// Observed firing on 2 of 2 traced scans, costing ~3.5s and ~49% of scan cost.
+//
+// Worse than the cost: the barcode block was nested INSIDE the PRODUCT: branch,
+// so when name extraction failed the handler returned before it. A user sent a
+// back-of-pack photo with a clearly legible barcode, the ingredient text was
+// too small to read, and the bot replied "I can see the front of the package"
+// without ever looking at the barcode sitting in the frame (2026-07-26).
+//
+// A forced tool call makes the response shape a constraint rather than a
+// request. This returns EVERYTHING it can see in one pass — so an unreadable
+// ingredient panel and a readable barcode are both reported, and the caller
+// decides what to do with each. No field can make another unreachable.
+// ============================================
+
+import { callClaudeStructured } from './claude.js';
+
+// Mirrors INGREDIENTS_JSON_INSTRUCTION's contract (prompts.js) so the objects
+// this produces drop straight into retagAgainstWatchlist unchanged: the
+// watchlist stays the tagging authority and a model tag is still capped at
+// ❓/disclosure by the verdict evaluator.
+export const SCAN_TOOL = {
+  name: 'report_scan',
+  description:
+    'Report everything visible in this food photo. Always call this tool. ' +
+    'Report every field you can determine and omit the ones you cannot — ' +
+    'omitting a field is always correct when you are unsure, guessing is not.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      kind: {
+        type: 'string',
+        enum: ['ingredient_panel', 'product_front', 'barcode', 'prepared_food', 'unclear'],
+        description:
+          'What the photo primarily shows. "ingredient_panel" = an ingredients list is present, ' +
+          'whether or not you can read it. "product_front" = the identifying face of a package. ' +
+          '"barcode" = mainly a barcode. "prepared_food" = a plated dish or drink, not packaged. ' +
+          '"unclear" = you cannot tell.',
+      },
+      ingredients_legible: {
+        type: 'boolean',
+        description:
+          'True ONLY if you can actually READ the ingredient list well enough to transcribe every ' +
+          'item. False if there is no list, or there is one but it is too small, blurry, angled or ' +
+          'cut off to read reliably. When in doubt say false — a partial ingredient list is worse ' +
+          'than none, because it produces a confident verdict from incomplete information.',
+      },
+      ingredients: {
+        type: 'array',
+        description:
+          'Every ingredient you can read, in label order. Provide ONLY when ingredients_legible ' +
+          'is true. Omit entirely otherwise — never infer a typical recipe here.',
+        items: {
+          type: 'object',
+          properties: {
+            name: {
+              type: 'string',
+              description:
+                'The ingredient exactly as printed. Keep Indian names as-is ' +
+                '(maida, sooji, kaju, khoya, hing).',
+            },
+            tag: {
+              type: 'string',
+              description:
+                'Best guess at a dietary-concern label (gelatin, egg, milk_solids, wheat, peanut, ' +
+                'onion, garlic...). Omit if none or unsure. An accurate "name" matters more than a "tag".',
+            },
+            confidence: { type: 'number', description: '0 to 1.' },
+          },
+          required: ['name'],
+        },
+      },
+      product_name: {
+        type: 'string',
+        description:
+          'Full product name as printed. Provide whenever any packaging is visible — this is the ' +
+          'fallback identity when ingredients cannot be read, so it matters most on a blurry photo.',
+      },
+      brand: { type: 'string', description: 'Brand name as printed.' },
+      barcode_digits: {
+        type: 'string',
+        description:
+          'The barcode digits, ONLY if clearly legible. Digits only, no spaces. Never guess or ' +
+          'reconstruct — a wrong barcode fetches a different product\'s ingredients.',
+      },
+      dish_name: {
+        type: 'string',
+        description: 'For kind=prepared_food only: the dish or drink name.',
+      },
+      typical_concerns: {
+        type: 'array',
+        items: { type: 'string' },
+        description:
+          'For kind=prepared_food only: ingredients typically notable for this dish ' +
+          '(dietary/allergy concerns), e.g. ["peanuts", "egg", "fish sauce"].',
+      },
+      // Deliberately capped. This field is machine-read only and every token
+      // spent on it is generation time on the critical path — a shopper is
+      // waiting. Staging 2026-07-26 produced 40-token essays here ("Back label
+      // or a clearer photo of the ingredient panel would be needed to read
+      // ingredients") on every scan. Six words is enough to debug with.
+      notes: {
+        type: 'string',
+        description:
+          'AT MOST 6 WORDS. A terse debug tag for why something could not be ' +
+          'determined — "text too blurry", "panel cut off", "glare on label". ' +
+          'Never a sentence. Omit entirely when nothing was wrong.',
+      },
+    },
+    required: ['kind', 'ingredients_legible'],
+  },
+};
+
+// ── Branch B: extract ingredients from retrieved text ───────────────────────
+// Used after a lookup (OpenFoodFacts or Brave) has returned text about a
+// product whose label we could not read.
+//
+// This replaces a free-text call that asked for a prose verdict AND an
+// appended INGREDIENTS_JSON block. Two things were wrong with that:
+//
+//   1. The prose was discarded. Branch B renders through the same code path
+//      as branch A (evaluateVerdict → renderVerdict), so the model's verdict
+//      text never reached the user — it was generated and dropped.
+//   2. It truncated. Staging 2026-07-26 logged out=700 against a 700 ceiling,
+//      taking 5.0s of a 10.3s scan, and a cut-off response can leave the
+//      INGREDIENTS_JSON block malformed — which is the likely trigger for the
+//      SAFE→UNCERTAIN verdict correction seen on that same scan.
+//
+// Asking only for the structured part removes the prose, the truncation, and
+// most of the latency.
+export const INGREDIENTS_TOOL = {
+  name: 'report_ingredients',
+  description:
+    'Report the ingredient list for this product based ONLY on the supplied lookup results.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      ingredients_found: {
+        type: 'boolean',
+        description:
+          'True only if the supplied text contains an actual ingredient list for THIS product. ' +
+          'False for marketing copy, nutrition-only data, a different product, or a vague ' +
+          'description. Say false when unsure — inventing a plausible ingredient list produces ' +
+          'a confident verdict about food someone is about to eat.',
+      },
+      product_name: {
+        type: 'string',
+        description: 'Product name as given in the lookup results, if clearer than the query.',
+      },
+      ingredients: {
+        type: 'array',
+        description: 'Every ingredient, in listed order. Provide only when ingredients_found.',
+        items: {
+          type: 'object',
+          properties: {
+            name: { type: 'string', description: 'Ingredient exactly as written.' },
+            tag: {
+              type: 'string',
+              description:
+                'Best guess at a dietary-concern label (gelatin, egg, milk_solids, wheat, ' +
+                'peanut, onion, garlic...). Omit if none or unsure.',
+            },
+            confidence: { type: 'number', description: '0 to 1.' },
+          },
+          required: ['name'],
+        },
+      },
+    },
+    required: ['ingredients_found'],
+  },
+};
+
+// Returns { productName, ingredients } — ingredients is [] when nothing
+// reliable was found, which the caller must treat as "ask the user", never as
+// "no concerning ingredients". NULL on API failure.
+export async function extractIngredientsFromLookup({ productName, snippets, system, env, ctx }) {
+  const raw = await callClaudeStructured(
+    [{
+      role: 'user',
+      content:
+        `Lookup results for "${productName}":\n\n${snippets}\n\n` +
+        `Report this product's ingredients using the report_ingredients tool. ` +
+        `Use ONLY what appears above — do not add ingredients from your own knowledge of this product.`,
+    }],
+    system,
+    env,
+    INGREDIENTS_TOOL,
+    900,
+    ctx
+  );
+
+  if (!raw) return null;
+
+  const found = raw.ingredients_found === true;
+  const list = Array.isArray(raw.ingredients) ? raw.ingredients : [];
+  const ingredients = found
+    ? list
+        .filter((e) => e && typeof e === 'object' && typeof e.name === 'string' && e.name.trim())
+        .map((e) => ({
+          name: e.name.trim(),
+          tag: typeof e.tag === 'string' && e.tag ? e.tag : null,
+          confidence: typeof e.confidence === 'number' ? e.confidence : null,
+        }))
+    : [];
+
+  return {
+    productName: typeof raw.product_name === 'string' && raw.product_name.trim()
+      ? raw.product_name.trim()
+      : null,
+    ingredients,
+  };
+}
+
+// ── Local barcode decode (seam) ─────────────────────────────────────────────
+// Deliberately a stub for now. The WASM decoder (zxing) is a separate change:
+// it carries a Workers script-size risk that shouldn't gate the extraction
+// rewrite, which is where the latency win actually is.
+//
+// It is wired into the parallel path below already, so landing the real
+// decoder is a change to this function alone.
+//
+// Why it is worth landing later, despite the vision model also reporting
+// barcode_digits: the two fail differently, and that is the point. Barcodes
+// are engineered for degraded capture — high contrast, fixed geometry, a check
+// digit, redundancy. Six-point ingredient text has none of that. A decoder
+// routinely reads a barcode from a photo in which a vision model cannot read
+// the ingredient list three centimetres away. Two independent shots at the
+// strongest identity signal, for ~200ms of wall time that overlaps the vision
+// call anyway.
+export async function decodeBarcodeFromImage(/* base64, mimeType */) {
+  return null;
+}
+
+// Normalises the tool's raw input into the shape the caller relies on. Every
+// field is defensive: a model can omit anything, and a missing field must
+// degrade the pipeline rather than throw.
+function normalise(raw, decodedBarcode) {
+  const str = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+
+  // A locally decoded barcode is preferred over the model's transcription:
+  // the decoder either reads the symbol correctly or fails, whereas a model
+  // can silently produce plausible-but-wrong digits. Checksum validation
+  // downstream (validateUpcChecksum) still gates both.
+  const barcode = decodedBarcode || (str(raw.barcode_digits) || '').replace(/\D/g, '') || null;
+
+  const legible = raw.ingredients_legible === true;
+  const list = Array.isArray(raw.ingredients) ? raw.ingredients : [];
+
+  // Only trust the ingredient array when the model also asserted legibility —
+  // an array supplied alongside ingredients_legible:false means it inferred a
+  // typical recipe rather than reading one, which must never drive a verdict.
+  const ingredients = legible
+    ? list
+        .filter((e) => e && typeof e === 'object' && typeof e.name === 'string' && e.name.trim())
+        .map((e) => ({
+          name: e.name.trim(),
+          tag: typeof e.tag === 'string' && e.tag ? e.tag : null,
+          confidence: typeof e.confidence === 'number' ? e.confidence : null,
+        }))
+    : [];
+
+  return {
+    kind: str(raw.kind) || 'unclear',
+    ingredientsLegible: legible && ingredients.length > 0,
+    ingredients,
+    productName: str(raw.product_name),
+    brand: str(raw.brand),
+    barcode: barcode && /^\d{8,14}$/.test(barcode) ? barcode : null,
+    dishName: str(raw.dish_name),
+    typicalConcerns: Array.isArray(raw.typical_concerns)
+      ? raw.typical_concerns.filter((c) => typeof c === 'string' && c.trim()).map((c) => c.trim())
+      : [],
+    notes: str(raw.notes),
+    // True when nothing usable was established at all — the caller uses this
+    // to pick a specific degraded ask instead of a generic apology.
+    empty: false,
+  };
+}
+
+// One vision call + a concurrent local decode. Returns the normalised
+// extraction, or NULL on API failure (same contract as callClaude — the
+// caller must handle null and must not write history or pending on it).
+export async function identifyImage({ base64, mimeType, caption, system, env, ctx }) {
+  const userText = caption
+    ? `The user asked: "${caption}"\n\nReport everything visible in this photo using the report_scan tool.`
+    : 'Report everything visible in this photo using the report_scan tool.';
+
+  // Concurrent, not sequential: the decoder does not depend on the model and
+  // must not add to time-to-verdict.
+  const [raw, decoded] = await Promise.all([
+    callClaudeStructured(
+      [{
+        role: 'user',
+        content: [
+          { type: 'image', source: { type: 'base64', media_type: mimeType, data: base64 } },
+          { type: 'text', text: userText },
+        ],
+      }],
+      system,
+      env,
+      SCAN_TOOL,
+      1200,
+      ctx
+    ),
+    decodeBarcodeFromImage(base64, mimeType).catch(() => null),
+  ]);
+
+  if (!raw) {
+    // The model call failed. A locally decoded barcode is still a complete
+    // identity on its own, so this is NOT necessarily a dead end.
+    if (decoded) {
+      return {
+        kind: 'barcode', ingredientsLegible: false, ingredients: [],
+        productName: null, brand: null, barcode: decoded,
+        dishName: null, typicalConcerns: [], notes: 'vision call failed', empty: false,
+      };
+    }
+    return null;
+  }
+
+  const out = normalise(raw, decoded);
+  out.empty = !out.ingredientsLegible && !out.productName && !out.barcode && !out.dishName;
+
+  console.log(
+    `[identify] kind=${out.kind} legible=${out.ingredientsLegible} ` +
+    `ingredients=${out.ingredients.length} name="${out.productName || ''}" ` +
+    `barcode=${out.barcode || 'none'}${decoded ? ' (decoded)' : ''}` +
+    (out.notes ? ` notes="${out.notes}"` : '')
+  );
+
+  return out;
+}

@@ -123,6 +123,19 @@ describe('findTriggeredCategory', () => {
     const profile = effectiveRestrictions(user);
     expect(findTriggeredCategory(user, { wheat: 5 }, profile)).toBeNull();
   });
+
+  // Live bug (2026-07-25): a user who'd already typed "allergic to peanut"
+  // (stored as a restricted_ingredients tag, not a confirmed_profiles
+  // category — see profiles.js addTag) still got asked "want me to always
+  // call that out for you?" for peanut, because confirmedCats only ever
+  // resolved via ancestorsOf(r.category), and a tag-level restriction's
+  // category is the synthetic 'tag:peanut', which has no ancestor mapping
+  // back to the real 'peanut' category id.
+  it('never re-asks a category whose discriminators are already covered by a free-text-confirmed restricted ingredient', () => {
+    const user = { restricted_ingredients: [{ tag: 'peanut' }] };
+    const profile = effectiveRestrictions(user);
+    expect(findTriggeredCategory(user, { peanut: 3 }, profile, ['peanut'])).toBeNull();
+  });
 });
 
 describe('buildCategoryAsk', () => {

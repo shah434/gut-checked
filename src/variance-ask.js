@@ -70,10 +70,17 @@ export function findVariancePointToAsk(evald, user) {
 // Builds the 2-button ask payload for a single tag. Row/button ids are
 // the typed tokens the pending reply handler matches on ('avoid'/'fine'),
 // same convention as every other tap-or-type ask in this codebase.
+// Body wording (2026-07-25 live-testing fix): the verdict just shown ABOVE
+// this ask already gave a definitive ❌/conflict call using the strict-by-
+// default assumption — the old "Contains potato — is that ok for you?"
+// phrasing read as if the bot hadn't already decided, re-litigating a
+// question the user just saw answered. This is really a DIFFERENT, forward-
+// looking question ("was that default right for you, going forward?"), so
+// it now says so explicitly instead of repeating the same shape of question.
 export function buildVarianceAsk(tag) {
   const label = VARIANCE_LABELS[tag] || tag;
   return {
-    body: `Contains ${label} — is that ok for you?`,
+    body: `I flagged ${label} above by default — is that right for you, or is ${label} actually fine to eat?`,
     buttons: [
       { id: 'avoid', title: 'Avoid it always' },
       { id: 'fine', title: "It's fine for me" },

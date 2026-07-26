@@ -137,6 +137,18 @@ export function findTriggeredCategory(user, flagHits, profile, currentScanTags) 
   const confirmedCats = new Set(
     (profile?.restrictions || []).flatMap((r) => ancestorsOf(r.category))
   );
+  // A restriction added via free text ("allergic to peanut") is stored under
+  // a synthetic `tag:peanut` category (profiles.js addTag), which has no
+  // node in the category graph — ancestorsOf(r.category) above never
+  // resolves it back to the REAL category id ('peanut'), so confirmedCats
+  // alone misses it. Falling back to "does this category's own discriminator
+  // set already sit entirely inside the user's restricted tags" catches that
+  // case generically: a category is effectively already confirmed once every
+  // tag it would ask about is already permanently flagged, regardless of
+  // which path put it there. Found live-testing: a user who'd already typed
+  // "allergic to peanut" still got asked "want me to always call that out
+  // for you?" as if peanut had never been confirmed (2026-07-25).
+  const restrictedTags = new Set((profile?.restrictions || []).flatMap((r) => r.violatingTags || []));
   const overlayAlreadySet = !!user?.religious_overlay;
   const scanTags = currentScanTags instanceof Set ? currentScanTags : new Set(currentScanTags || []);
 
@@ -145,6 +157,7 @@ export function findTriggeredCategory(user, flagHits, profile, currentScanTags) 
     if (confirmedCats.has(catId)) continue;
     if (overlayAlreadySet && RELIGIOUS_OVERLAY_CATS.includes(catId)) continue;
     const cat = CATEGORIES[catId];
+    if (cat.discriminators.every((tag) => restrictedTags.has(tag))) continue;
     if (discriminatorHits(catId, flagHits) < cat.minConfirmed) continue;
     if (!cat.discriminators.some((tag) => scanTags.has(tag))) continue;
     return catId;

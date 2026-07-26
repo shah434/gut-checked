@@ -12,3 +12,7 @@ SUPABASE_KEY=
 GOOGLE_PLACES_KEY=
 VERIFY_TOKEN=
 BRAVE_API_KEY=
+# Customize Flow (Phase 2) — the flow_id of the PUBLISHED Flow asset in Meta's
+# WhatsApp Manager (created from flows/customize.json). Leave blank until the
+# Flow is published; the code falls back to the list-picker UI when unset.
+FLOW_CUSTOMIZE_ID=

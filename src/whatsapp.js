@@ -120,6 +120,55 @@ export async function sendList(to, bodyText, buttonLabel, rows, env, fallbackTex
   }
 }
 
+// Send a WhatsApp Flow (Customize Flow, Phase 2) — a native multi-select
+// checkbox screen, richer than sendList's tap-one-row-at-a-time UI for the
+// same underlying data. Requires the Flow to already exist as a PUBLISHED
+// asset in Meta's WhatsApp Manager (flowId references that asset —
+// flows/customize.json is the JSON to paste in there to create it; this
+// function has no way to create the asset itself). initialData pre-fills
+// the flow's first screen — static data, no data-exchange endpoint needed
+// for a single-screen flow. Falls back to the caller-supplied `fallback()`
+// on any send failure — mirrors sendButtons/sendList's fallback discipline,
+// but the fallback is caller-supplied rather than a generic text rendering,
+// since there's no sensible generic "flow as text" degradation.
+export async function sendFlow(to, flowId, headerText, bodyText, ctaLabel, screenId, initialData, env, fallback) {
+  const res = await fetch(
+    `${WA_BASE}/${env.PHONE_NUMBER_ID}/messages`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${env.WHATSAPP_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        to,
+        type: 'interactive',
+        interactive: {
+          type: 'flow',
+          header: { type: 'text', text: headerText },
+          body: { text: bodyText },
+          action: {
+            name: 'flow',
+            parameters: {
+              flow_message_version: '3',
+              flow_id: flowId,
+              flow_cta: ctaLabel,
+              flow_action: 'navigate',
+              flow_action_payload: { screen: screenId, data: initialData },
+            },
+          },
+        },
+      })
+    }
+  );
+  if (!res.ok) {
+    const errBody = await res.text();
+    console.log(`[whatsapp] sendFlow_error status=${res.status} to=${await hashPhone(to)} body=${errBody.slice(0, 200)} — falling back`);
+    if (fallback) await fallback();
+  }
+}
+
 // Native "share location" request — renders a Send Location button that opens
 // WhatsApp's location UI directly. The share arrives as a normal 'location'
 // message (already fully handled by the pin path). On failure, falls back to

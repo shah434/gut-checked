@@ -1,0 +1,63 @@
+{
+  "version": "7.1",
+  "screens": [
+    {
+      "id": "CUSTOMIZE",
+      "title": "Customize",
+      "terminal": true,
+      "data": {
+        "checkbox_options": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "title": { "type": "string" }
+            }
+          }
+        },
+        "initial_selected": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "Form",
+            "name": "customize_form",
+            "children": [
+              {
+                "type": "TextHeading",
+                "text": "Which of these are OK for you to eat?"
+              },
+              {
+                "type": "TextBody",
+                "text": "Checked = I'll allow it. Unchecked = I'll keep flagging it, as before."
+              },
+              {
+                "type": "CheckboxGroup",
+                "name": "allowed_tags",
+                "label": "Ingredients",
+                "data-source": "${data.checkbox_options}",
+                "init-value": "${data.initial_selected}",
+                "required": false
+              },
+              {
+                "type": "Footer",
+                "label": "Save",
+                "on-click-action": {
+                  "name": "complete",
+                  "payload": {
+                    "allowed_tags": "${form.allowed_tags}"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

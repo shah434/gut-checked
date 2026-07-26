@@ -22,6 +22,7 @@ import { hashPhone, extractInteractiveText } from './src/utils.js';
 import { logEvent } from './src/events.js';
 import { handleCommand, isBareGreeting, isHelpRequest } from './src/commands.js';
 import { resolvePending, armDeleteConfirmation, EARLY_NEEDS, PROFILE_ASK_NEEDS } from './src/pending-registry.js';
+import { applyCustomizeFlowResponse } from './src/flow-customize.js';
 import { deriveAcquiredVia } from './src/acquisition.js';
 // ────────────────────────────────────────────────────────────────────────────
 // Constants
@@ -142,7 +143,21 @@ export default {
       const rawMessageType = message.type;
       let messageType = message.type;
       let interactiveText = null;
-      if (messageType === 'interactive' || messageType === 'button') {
+      let flowResponse = null;
+      if (messageType === 'interactive' && message.interactive?.type === 'nfm_reply') {
+        // Customize Flow submission (Phase 2) — carries a JSON object (which
+        // checkboxes were checked), not a single token, so it can't collapse
+        // to typed text the way a button/list tap does below. Handled as its
+        // own message type once `user` is loaded (see the flow_reply branch
+        // further down, same priority position as the location-pin handler).
+        try {
+          flowResponse = JSON.parse(message.interactive.nfm_reply.response_json || '{}');
+        } catch (e) {
+          console.log(`[flow] response_json_parse_error mid=${u} err=${e.message}`);
+          flowResponse = null;
+        }
+        messageType = 'flow_reply';
+      } else if (messageType === 'interactive' || messageType === 'button') {
         interactiveText = extractInteractiveText(message);
         if (interactiveText) {
           messageType = 'text';
@@ -189,7 +204,7 @@ export default {
         is_new_user: isNewUser,
       });
 
-      if (!['text', 'image', 'location'].includes(messageType)) {
+      if (!['text', 'image', 'location', 'flow_reply'].includes(messageType)) {
         track('unsupported_media');
         await sendMessage(
           phone,
@@ -401,6 +416,26 @@ export default {
           return new Response('OK', { status: 200 });
         }
         // Fall through — answer the question too
+      }
+
+      // -- Customize Flow submission (Phase 2) --------------------------------
+      // A checkbox-group submission carries a whole JSON object, not a single
+      // typed token, so it can't go through the normal text-dispatch chain
+      // below (pending resolution, keyword commands, classify) the way a
+      // button/list tap does — handled as its own early exit, same priority
+      // as the location-pin handler just below. See flow-customize.js for
+      // the pure logic; this is just the I/O wiring.
+      if (messageType === 'flow_reply') {
+        track('customize_flow_submit');
+        if (flowResponse && Array.isArray(flowResponse.allowed_tags)) {
+          const updatedOverrides = applyCustomizeFlowResponse(user, flowResponse.allowed_tags);
+          await updateUser(phone, { ingredient_overrides: updatedOverrides }, env);
+          await sendMessage(phone, "Done — your customizations are saved. I'll check every scan against them from here. 🙏🏾", env);
+        } else {
+          console.log(`[flow] customize_response_shape_unexpected mid=${u}`);
+          await sendMessage(phone, `Hmm, that didn't come through right — try "change my diet" again? 🙏🏾`, env);
+        }
+        return new Response('OK', { status: 200 });
       }
 
       // -- Pending replies owned by pending-registry.js (delete_confirm,

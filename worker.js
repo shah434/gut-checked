@@ -13,7 +13,7 @@ import { handleProfileUpdate, profileUpdateClaims } from './src/rebuild-profile-
 import { handleRebuildTithi, tithiClaims } from './src/rebuild-tithi.js';
 import { getUser, createUser, updateUser, fetchPendingAction, fetchProfile } from './src/database.js';
 import { routeFallback } from './src/route-fallback.js';
-import { sendMessage, sendButtons, sendList, sendReaction, getImageAsBase64 } from './src/whatsapp.js';
+import { sendMessage, sendButtons, sendList, sendReaction, sendTypingIndicator, getImageAsBase64 } from './src/whatsapp.js';
 import { handleRebuildFood } from './src/rebuild-food.js';
 import { commitReminder, confirmText, dispatchDueReminders } from './src/reminders.js';
 import { getWelcomeMessage, getCapabilitiesMenu } from './src/onboarding.js';
@@ -249,10 +249,12 @@ export default {
       const t0 = Date.now();
 
       if (messageType === 'image') {
-        // Fire-and-forget: we want this to send before awaiting Phase 1 I/O,
-        // so it's intentionally not awaited. ctx.waitUntil not needed — the
-        // Worker stays alive for the main await chain that follows.
-        void sendMessage(phone, 'Reviewing your request... 🔍', env);
+        // Native WhatsApp typing indicator ("...") instead of a text message —
+        // signals "reviewing" without a chat bubble (2026-07-25). Fire-and-
+        // forget: we want this to send before awaiting Phase 1 I/O, so it's
+        // intentionally not awaited. ctx.waitUntil not needed — the Worker
+        // stays alive for the main await chain that follows.
+        void sendTypingIndicator(phone, messageId, env);
       }
 
       // -- Classify early (sync) so Phase 1 can skip fetchPendingAction ------
@@ -414,7 +416,7 @@ export default {
 
       // -- Keyword commands: delete flow, reminders keywords, help/greeting,
       // details (src/commands.js) ---------------------------------------
-      if (await handleCommand(phone, text, messageType, user, env, track)) {
+      if (await handleCommand(phone, text, messageType, user, env, track, ctx)) {
         return new Response('OK', { status: 200 });
       }
 

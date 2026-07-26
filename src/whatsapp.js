@@ -153,9 +153,10 @@ export async function sendLocationRequest(to, bodyText, env) {
 }
 
 // emoji defaults to the standard acknowledgment; image scans pass 🔍 (P1-27)
-// so the reaction itself signals "reviewing" — matching the "Reviewing your
-// request... 🔍" text already sent for images — while the longer Claude call
-// runs. No second reaction after processing; one acknowledgment is enough.
+// so the reaction itself signals "reviewing" — alongside the native typing
+// indicator (sendTypingIndicator) already sent for images — while the longer
+// Claude call runs. No second reaction after processing; one acknowledgment
+// is enough.
 export async function sendReaction(to, messageId, env, emoji = '🙏🏾') {
   const res = await fetch(
     `${WA_BASE}/${env.PHONE_NUMBER_ID}/messages`,
@@ -178,6 +179,32 @@ export async function sendReaction(to, messageId, env, emoji = '🙏🏾') {
   );
   if (!res.ok) {
     console.log(`[whatsapp] sendReaction_error status=${res.status} to=${await hashPhone(to)}`);
+  }
+}
+
+// Native WhatsApp typing indicator ("...") — shows for up to 25s or until the
+// next message to `to` is sent, whichever is first. Marks the inbound message
+// as read at the same time (required by the API for the indicator to show).
+// Fire-and-forget, same posture as sendReaction — never blocks the reply.
+export async function sendTypingIndicator(to, messageId, env) {
+  const res = await fetch(
+    `${WA_BASE}/${env.PHONE_NUMBER_ID}/messages`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${env.WHATSAPP_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        status: 'read',
+        message_id: messageId,
+        typing_indicator: { type: 'text' },
+      })
+    }
+  );
+  if (!res.ok) {
+    console.log(`[whatsapp] sendTypingIndicator_error status=${res.status} to=${await hashPhone(to)}`);
   }
 }
 

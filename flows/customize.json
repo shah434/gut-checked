@@ -42,7 +42,7 @@
               },
               {
                 "type": "TextBody",
-                "text": "We've pre-selected these based on your profile. Adjust the checkboxes below to customize your restrictions."
+                "text": "Adjust the checkboxes below to customize your restrictions."
               },
               {
                 "type": "CheckboxGroup",

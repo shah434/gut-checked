@@ -20,11 +20,17 @@ import { evaluateVerdict } from './verdict-eval.js';
 import { renderVerdict, renderPreparedFoodVerdict } from './verdict.js';
 import { logScanHistory } from './scan-history.js';
 import { getLifetimeScanCount } from './kitchen-report.js';
-import { nextPantryHint, buildPantryCompletionText } from './pantry-check.js';
+import { nextPantryHint, buildPantryCompletionText, PANTRY_CHECK_ENABLED } from './pantry-check.js';
 import { nextFooterHint } from './footer-hints.js';
 import { logAsk } from './ask-events.js';
 import { buildCacheKey, getCachedVerdict, setCachedVerdict } from './verdict-cache.js';
 import { writeWhySnapshot } from './why-snapshot.js';
+
+// Temporarily disabled (2026-07-26, explicit request), same "for now" flip
+// as PANTRY_CHECK_ENABLED (pantry-check.js) — gates only the proactive
+// 5th-scan offer below; the typed "kitchen report" command (commands.js)
+// is untouched.
+const KITCHEN_REPORT_OFFER_ENABLED = false;
 
 const TITHI_CLAIM_PATTERNS = [
   /\btoday\s+is\s+(a\s+)?(?:beej|bij|chaturdashi|chaumasi|paryushan(?:a)?|ekadashi|atthai|attham|chhath|punam|ashtami|nom|amavasya|purnima|fast day|tithi)\b/i,
@@ -554,7 +560,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // for this one scan (P1-21: at most one contextual hint) — a short,
     // deliberate override, not a permanent loss of the "why" reminder.
     const priorPantryCount = user.pantry_check_count || 0;
-    const pantryActive = !!user.pantry_check_started_at && priorPantryCount < 3 && !cacheHit;
+    const pantryActive = PANTRY_CHECK_ENABLED && !!user.pantry_check_started_at && priorPantryCount < 3 && !cacheHit;
     const pantryHint = pantryActive ? nextPantryHint(priorPantryCount + 1) : null;
 
     // -- One-time "got allergies?" hint (profiling audit, 2026-07-24) ------
@@ -781,7 +787,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // precedence machinery) — if the literal 5th scan lands on one of those,
     // the offer still fires on the next scan through here, still exactly
     // once, just not necessarily at scan #5 in that edge case.
-    if (!dietAskFiredThisTurn && !varianceAskFiredThisTurn && !categorySent && !user.kitchen_report_offered_at) {
+    if (KITCHEN_REPORT_OFFER_ENABLED && !dietAskFiredThisTurn && !varianceAskFiredThisTurn && !categorySent && !user.kitchen_report_offered_at) {
       // Cost review: skip the count query for users who plainly can't be at
       // scan 5 yet. Every scan is also a message (message_count increments
       // on every turn, scans included), so message_count is a strict upper

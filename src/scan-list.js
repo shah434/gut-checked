@@ -72,6 +72,6 @@ export async function buildRecentScansText(phone, env) {
     lines.push(`${symbolFor(row.verdict)} ${row.product_name}`);
   }
   lines.push('');
-  lines.push(`Say "why" after any fresh scan for details, or "kitchen report" for the bigger picture.`);
+  lines.push(`Say "why" after any fresh scan for details.`);
   return lines.join('\n');
 }

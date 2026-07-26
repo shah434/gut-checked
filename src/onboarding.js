@@ -44,8 +44,7 @@ You can also ask me to:
 • Swap ingredients — onion, garlic, gelatin & more
 • Check medicines — if they are vegetarian
 • Find veg-friendly restaurants nearby
-• Show "my scans" — a quick list of what you've checked recently
-• Show your "kitchen report" — a summary of what you've scanned`;
+• Show "my scans" — a quick list of what you've checked recently`;
   const buttonLabel = 'See what else to ask';
   // Tithi/pachkhan are Jain-specific (community-gated elsewhere) — dropped
   // from this DEFAULT menu since every new user starts in general disclosure

@@ -8,6 +8,13 @@
 // nothing here ever chases a user who doesn't continue.
 // ============================================
 
+// Temporarily disabled (2026-07-26, explicit request) — every send site
+// (the invite in pending-registry.js, the progress hint + completion report
+// in rebuild-food.js) gates on this one flag. Flip back to true to resume;
+// nothing else needs to change. Proactive surfacing only — this doesn't
+// touch any typed command.
+export const PANTRY_CHECK_ENABLED = false;
+
 export const PANTRY_CHECK_INVITE =
   `Quick idea: grab 3 things from your kitchen — a snack, a sauce, and a brand you always trust — and send me a photo of each. I'll tell you exactly what's really in them 🙏🏾`;
 

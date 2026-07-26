@@ -14,11 +14,16 @@
               "id": { "type": "string" },
               "title": { "type": "string" }
             }
-          }
+          },
+          "__example__": [
+            { "id": "potato", "title": "potato" },
+            { "id": "honey", "title": "honey" }
+          ]
         },
         "initial_selected": {
           "type": "array",
-          "items": { "type": "string" }
+          "items": { "type": "string" },
+          "__example__": ["potato"]
         }
       },
       "layout": {
@@ -41,7 +46,7 @@
                 "name": "allowed_tags",
                 "label": "Ingredients",
                 "data-source": "${data.checkbox_options}",
-                "init-value": "${data.initial_selected}",
+                "init-values": "${data.initial_selected}",
                 "required": false
               },
               {

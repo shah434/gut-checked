@@ -26,8 +26,13 @@ describe('nextFooterHint', () => {
     expect(() => nextFooterHint(-5)).not.toThrow();
   });
 
-  it('mentions "why" at least once across the rotation (the most load-bearing hint stays in the pool)', () => {
+  // 2026-07-25: "Reply "why" for details" removed from the rotation (and
+  // from every hardcoded verdict hint) per explicit user request — it was
+  // showing up on every verdict regardless of relevance. "why"/"details"
+  // still work as commands; they just aren't advertised in the footer
+  // anymore.
+  it('never mentions "why" — removed from the rotation per user request', () => {
     const all = [0, 1, 2, 3].map((n) => nextFooterHint(n)).join(' ');
-    expect(all.toLowerCase()).toContain('why');
+    expect(all.toLowerCase()).not.toContain('why');
   });
 });

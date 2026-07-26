@@ -22,14 +22,14 @@ describe('evaluateVerdict — disclosure mode (no diet)', () => {
     );
     expect(out.mode).toBe('disclosure');
     expect(out.vegCall).toEqual({ verdict: 'not_safe', deciding: { name: 'gelatin', detail: 'animal-derived' } });
-    expect(out.notable).toContainEqual({ category: 'gluten_free', text: 'Gluten: contains maida' });
+    expect(out.notable).toContainEqual({ category: 'gluten_free', name: 'maida' });
     expect(out.profileLabel).toBeNull();
   });
 
   it('a clean vegetarian product gets a safe veg call, no false NOT-SAFE', () => {
     const out = evaluateVerdict([ing('milk', 'milk_solids'), ing('salt', null)], null);
     expect(out.vegCall.verdict).toBe('safe');
-    expect(out.notable).toContainEqual({ category: 'dairy_free', text: 'Dairy: contains milk' });
+    expect(out.notable).toContainEqual({ category: 'dairy_free', name: 'milk' });
   });
 
   it('surfaces cross-contamination as a caution and flags allergy self-check (P1-13, P1-29b)', () => {
@@ -47,19 +47,19 @@ describe('evaluateVerdict — disclosure mode (no diet)', () => {
   // 'nong' used to be (2026-07-23, NONG retirement).
   it('onion surfaces under the shared Onion/Garlic/Potato disclosure bullet', () => {
     const out = evaluateVerdict([ing('onion powder', 'onion')], null);
-    expect(out.notable).toContainEqual({ category: 'onion_garlic_potato', text: 'Onion/Garlic/Potato: contains onion powder' });
+    expect(out.notable).toContainEqual({ category: 'onion_garlic_potato', name: 'onion powder' });
   });
 
   it('potato surfaces under the same shared bullet as onion/garlic', () => {
     const out = evaluateVerdict([ing('aloo', 'potato')], null);
-    expect(out.notable).toContainEqual({ category: 'onion_garlic_potato', text: 'Onion/Garlic/Potato: contains aloo' });
+    expect(out.notable).toContainEqual({ category: 'onion_garlic_potato', name: 'aloo' });
   });
 
   it('onion and potato in the same scan only produce ONE bullet (deduped by group, first hit wins)', () => {
     const out = evaluateVerdict([ing('onion powder', 'onion'), ing('aloo', 'potato')], null);
     const hits = out.notable.filter((n) => n.category === 'onion_garlic_potato');
     expect(hits).toHaveLength(1);
-    expect(hits[0].text).toBe('Onion/Garlic/Potato: contains onion powder');
+    expect(hits[0].name).toBe('onion powder');
   });
 });
 
@@ -186,6 +186,50 @@ describe('evaluateVerdict — verdict mode', () => {
     expect(out.cautions).toHaveLength(1);
     expect(out.hasAllergyTag).toBe(true);
   });
+
+  // 2026-07-25: "Why?" in the redesigned verdict now names EVERY violating
+  // ingredient, not just the first — `deciding` stays single (other callers
+  // need exactly one tag), but `violations` carries the full list.
+  it('violations lists EVERY hard-hit ingredient, not just the first (deciding stays the first, for back-compat callers)', () => {
+    const out = evaluateVerdict(
+      [ing('gelatin', 'gelatin'), ing('milk solids', 'milk_solids')],
+      profile('Vegan', [restriction('vegan', 'Vegan', veganTags)])
+    );
+    expect(out.deciding.name).toBe('gelatin');
+    expect(out.violations.map((v) => v.name)).toEqual(['gelatin', 'milk solids']);
+    expect(out.violations.every((v) => v.violates === 'Vegan')).toBe(true);
+  });
+
+  // 2026-07-25 live-testing follow-up: a confirmed Peanut-allergy user
+  // scanning peanuts saw "Dry Roasted Peanuts" in BOTH Why? and Note —
+  // redundant, since the main verdict already catches anything the user
+  // confirmed. `allergens` now excludes any tag already covered by a
+  // confirmed restriction; a genuinely OTHER allergy-tier ingredient (one
+  // the user never told us about) still gets named, and cross-contamination
+  // cautions are never filtered (P1-13: always-warn, regardless of profile).
+  it('allergens excludes tags already covered by a confirmed restriction, but keeps other allergy-tier ingredients and cross-contamination cautions', () => {
+    const out = evaluateVerdict(
+      [
+        ing('peanut butter', 'peanut'), // already a confirmed restriction — excluded
+        ing('sesame seeds', 'sesame'), // allergy-tier, NOT confirmed — kept
+        ing('sesame seeds', 'sesame'), // duplicate name — deduped
+        ing('may contain tree nuts', 'cross_contamination:tree_nut'), // caution — always kept
+      ],
+      profile('Peanut allergy', [restriction('peanut', 'Peanut allergy', ['peanut'])])
+    );
+    expect(out.allergens).toEqual([
+      { name: 'sesame seeds', detail: null },
+      { name: 'may contain tree nuts', detail: 'shared facility' },
+    ]);
+  });
+
+  it('allergens is empty when nothing allergy-tier is present', () => {
+    const out = evaluateVerdict(
+      [ing('sugar', null)],
+      profile('Vegan', [restriction('vegan', 'Vegan', veganTags)])
+    );
+    expect(out.allergens).toEqual([]);
+  });
 });
 
 describe('evaluate → renderVerdict pipeline', () => {
@@ -195,8 +239,9 @@ describe('evaluate → renderVerdict pipeline', () => {
       profile('Vegan', [restriction('vegan', 'Vegan', ['gelatin'])])
     );
     const msg = renderVerdict({ ...evald, productName: 'Gummy Bears', hint: 'Reply "why" for details' });
-    expect(msg.split('\n')[0]).toBe('Gummy Bears is ❌ Better skip this — contains gelatin (animal-derived), which isn\'t Vegan');
-    expect(msg).toContain('checked against: Vegan');
+    expect(msg.split('\n')[0]).toBe('❌ Gummy Bears');
+    expect(msg).toContain('_Not suitable for your Vegan diet_');
+    expect(msg).toContain('🚫 Contains: gelatin (animal-derived).');
   });
 
   it('fresh user + gelatin+wheat renders the disclosure message (F2 acceptance)', () => {
@@ -205,9 +250,10 @@ describe('evaluate → renderVerdict pipeline', () => {
       null
     );
     const msg = renderVerdict({ ...evald, productName: 'Mystery Snack' });
-    expect(msg.split('\n')[0]).toBe('Mystery Snack is ❌ Not vegetarian — contains gelatin (animal-derived)');
-    expect(msg).toContain('• Gluten: contains maida');
-    expect(msg).toContain('checked against: no diet set — say "change my diet" anytime');
+    expect(msg.split('\n')[0]).toBe('Mystery Snack - checked!');
+    expect(msg).toContain('Diet Compatibility:\n\n• Not vegetarian ❌');
+    expect(msg).toContain('Contains:\n\n• gelatin (animal-derived)\n• maida');
+    expect(msg).toContain('🔍 I checked against your preferences:\n\n• No dietary preferences saved yet');
   });
 });
 

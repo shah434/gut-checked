@@ -14,7 +14,6 @@
 // ============================================
 
 const HINTS = [
-  'Reply "why" for details',
   'Say "my profile" to see everything I know about you',
   'Say "menu" to see everything I can do',
   'Say "kitchen report" for a summary of what you\'ve checked',

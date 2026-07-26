@@ -14,32 +14,30 @@
 
 import { findTagByAlias, TIERS } from './watchlist.js';
 
-// The only four symbols. No decorative emoji anywhere in a verdict (P1-21).
+// Five sanctioned symbols. No decorative emoji anywhere in a verdict (P1-21).
 //
 // Item 5 (UX review #6) flagged not_safe's ❌ as possibly reading "scolding"
 // against the product's otherwise warm voice — considered and DELIBERATELY
 // KEPT as-is, not softened. Reasons: (1) this is a safety-critical signal
 // for religious/allergy diets — a hard stop needs to read as unambiguous at
 // a glance, and every softer alternative (a face emoji, a colored circle)
-// trades that clarity for a nicer feeling; (2) P1-21's ban on decorative
-// emoji is itself a locked decision (see verdict-copy-decisions memory,
-// 2026-07-21) — the intended source of warmth is word choice, not the
-// symbol (VERDICT_PHRASE below already carries that: "Better skip this",
-// not "WRONG" or "Blocked"); (3) changing a symbol a returning user has
-// already learned to trust is its own cost, and the review's own concern
-// was tone, which the copy already addresses without touching the symbol.
+// trades that clarity for a nicer feeling; (2) the intended source of warmth
+// is word choice, not the symbol; (3) changing a symbol a returning user has
+// already learned to trust is its own cost, and the review's own concern was
+// tone, which the copy already addresses without touching the symbol.
+//
+// `contains` (🚫, added 2026-07-26) is a DELIBERATE exception to "one symbol
+// per verdict" — not_safe's header ❌ and the "Contains:" line used to repeat
+// the same symbol, which read as redundant rather than emphatic once both
+// appeared in the same message. 🚫 marks "the specific reason," distinct
+// from ❌'s "the overall call," so the two lines read as cause-and-effect
+// instead of the same fact stated twice.
 export const SYMBOL = {
   safe: '✅',
   not_safe: '❌',
   caution: '⚠️',
   uncertain: '❓',
-};
-
-// Line-1 verdict phrase per verdict kind.
-const VERDICT_PHRASE = {
-  safe: 'Safe for you',
-  not_safe: 'Better skip this',
-  uncertain: "Can't say for sure",
+  contains: '🚫',
 };
 
 // Non-negotiable, same status as the medicine disclaimer (P1-29b): SOME
@@ -89,19 +87,8 @@ export function receiptLine(productName, profileLabel) {
   return productName ? `${productName} · ${against}` : against;
 }
 
-// Personalized variant: only when a diet IS set AND the user has at least
-// one of their own customizations on top of it (restricted_ingredients or
-// an override — see profiles.js effectiveRestrictions' customizedCount).
-// Callers with zero customizations keep the standard receiptLine() above —
-// "customized to you" would be misleading for someone on the stock template.
-function personalizedReceiptLine(productName, profileLabel, customizedCount) {
-  const n = customizedCount || 0;
-  const body = `I checked against your ${profileLabel} diet and ${n} ingredient${n === 1 ? '' : 's'} customized to you`;
-  return productName ? `${productName} · ${body}` : body;
-}
-
 // Order a caller's notable-ingredient list into the P1-22 disclosure sequence.
-// Each item: { category, text }. Stable; unknown categories keep input order
+// Each item: { category, name }. Stable; unknown categories keep input order
 // after the known ones.
 export function orderNotable(notable) {
   const rank = (c) => {
@@ -112,16 +99,6 @@ export function orderNotable(notable) {
     .map((item, idx) => ({ item, idx }))
     .sort((a, b) => rank(a.item.category) - rank(b.item.category) || a.idx - b.idx)
     .map(({ item }) => item);
-}
-
-// A single deciding clause: "gelatin (animal-derived), which isn't Vegan".
-// `detail` and `violates` are both optional.
-function decidingClause(deciding) {
-  if (!deciding) return '';
-  let s = deciding.name;
-  if (deciding.detail) s += ` (${deciding.detail})`;
-  if (deciding.violates) s += `, which isn't ${deciding.violates}`;
-  return s;
 }
 
 // Join non-empty parts with single blank lines, trimming trailing whitespace so
@@ -141,98 +118,201 @@ function assemble(parts) {
 //
 //   -- verdict mode --
 //   verdict       'safe' | 'not_safe' | 'uncertain' (required in verdict mode)
-//   deciding      { name, detail?, violates? } | null  (the ✅/❌ ingredient)
-//   cautions      [{ name, detail? }]                (⚠️ lines, e.g. cross-contam)
+//   deciding      { name, detail?, violates? } | null  (the single most relevant
+//                 violation — kept for variance-ask.js/rebuild-food.js's
+//                 auto-lookup, which need exactly one tag, not a list)
+//   violations    [{ name, detail?, violates? }]     (2026-07-25 — EVERY
+//                 violating ingredient, for the verdict renderer's "Why?"
+//                 line; falls back to [deciding] if absent)
+//   cautions      [{ name, detail? }]                (cross-contam, folds into `allergens`)
+//   allergens     [{ name, detail? }]                (2026-07-25 — every allergy-tier
+//                 ingredient present, verdict-mode only; drives "Note -
+//                 Other allergens detected")
 //   uncertain     { reason, nextAction }             (required when verdict==='uncertain', P1-24)
 //
 //   -- disclosure mode --
 //   vegCall       { verdict:'safe'|'not_safe', deciding? }  (the one allowed call, P1-22)
-//   notable       [{ category, text }]               (already ordered, or pass through orderNotable)
+//   notable       [{ category, name }]               (already ordered, or pass through orderNotable)
+//
+//   suppressDietCta boolean  (2026-07-25) — true when the caller is about to
+//     append the actual diet-ask picklist onto this same turn (see
+//     rebuild-food.js's sendVerdictWithOptionalDietAsk) — avoids two
+//     competing "set your diet" CTAs back to back in one message. Has no
+//     effect when profileLabel is set (the CTA never shows then anyway).
 //
 // Returns the assembled WhatsApp message string.
+//
+// Disclosure mode (no diet set) is UNCHANGED from the previous redesign —
+// "{name} - checked!" then "Diet Compatibility:"/"Contains:" bullet
+// sections — its only real value is surfacing notable ingredients since
+// there's no personal preference to call "compatible" or "in conflict"
+// (2026-07-25 design discussion, kept deliberately as-is).
+//
+// Verdict mode (confirmed diet) is a deliberately minimal shape (2026-07-26
+// v7): "{symbol} {product}" (plain, no period) then an italic one-line diet
+// call ("_Not suitable for your {violated diet} diet_" / "_Suitable for your
+// {primary diet} diet_" / "_Can't say for sure_"), then — ❌ only — either a
+// single inline "🚫 Contains: {ingredient}." (exactly one violation) or a
+// 🚫-prefixed "Contains ingredients like:" bullet list naming up to 2
+// violations, with a "details" bullet only when a 3rd+ exists (not a
+// repeated ❌ — see SYMBOL.contains), then "🔍 I checked this based on your
+// preferences:" naming the FULL profileLabel (unfiltered, including whatever
+// was just named in the diet call — 2026-07-26 call: a complete list read as
+// more trustworthy than one that quietly drops an entry), then — only when
+// allergy-tier ingredients are present — "⚠️ I also found:" plus a 💡
+// self-serve invite modeling the actual "flag {ingredient}" trigger phrase
+// (a bare-word reply doesn't match RE_EDIT_SIGNAL in commands.js, so the CTA
+// must demonstrate working phrasing, not just say "type which ones"). No
+// dashed divider in verdict mode — a blank line separates sections;
+// disclosure mode keeps the divider and its own, differently-shaped
+// preferences section (disclosurePrefBlock).
 export function renderVerdict(v) {
-  const lines = [];
-
-  // Allergy-line prominence (see ALLERGY_SELFCHECK above). "Confident safe"
-  // = a ✅ verdict, or a disclosure whose veg call came back clean. Anything
-  // else (❌, ❓, or a disclosure that already found an animal-derived
-  // ingredient) is a read where being wrong has consequences, so the line
-  // gets promoted into the body instead of the footer.
-  const confidentSafe = v.mode === 'disclosure'
-    ? v.vegCall?.verdict === 'safe'
-    : v.verdict === 'safe';
-  const allergyProminent = !!v.hasAllergyTag && !confidentSafe;
-  const allergyCalm = !!v.hasAllergyTag && confidentSafe;
-
-  // Subject for line 1 — the product name when known, folded straight into
-  // the verdict sentence ("Tillamook is ✅ Vegetarian") instead of living
-  // only in the receipt line (2026-07-24, product decision). Falls back to
-  // "This is" when productName is null (a bare food question, no label).
-  const subject = v.productName ? `${v.productName} is` : 'This is';
+  const body = [];
+  // Disclosure-mode-only: whether the footer gets the calm allergy variant
+  // (see the disclosure branch below for why verdict mode doesn't use this —
+  // it shows named allergens in the body instead).
+  let allergyCalm = false;
 
   if (v.mode === 'disclosure') {
-    // Line 1 is the veg call — the only ✅/❌ we make without a profile.
+    // Allergy-line prominence (see ALLERGY_SELFCHECK above). "Confident safe"
+    // = a disclosure whose veg call came back clean. Anything else (❌, or a
+    // disclosure that already found an animal-derived ingredient) is a read
+    // where being wrong has consequences, so the line gets promoted into the
+    // body instead of the footer.
+    const confidentSafe = v.vegCall?.verdict === 'safe';
+    const allergyProminent = !!v.hasAllergyTag && !confidentSafe;
+    allergyCalm = !!v.hasAllergyTag && confidentSafe;
+
+    const sym = v.vegCall ? SYMBOL[v.vegCall.verdict] : '';
+    body.push(`${v.productName || 'This'} - checked!`);
+
+    const compatBullets = [];
     if (v.vegCall) {
-      const sym = SYMBOL[v.vegCall.verdict];
-      const clause = decidingClause(v.vegCall.deciding);
-      const label = v.vegCall.verdict === 'not_safe' ? 'Not vegetarian' : 'Vegetarian';
-      lines.push(clause ? `${subject} ${sym} ${label} — contains ${clause}` : `${subject} ${sym} ${label}`);
+      compatBullets.push(v.vegCall.verdict === 'not_safe' ? 'Not vegetarian' : 'Vegetarian');
     }
-    // The rest is disclosure only — no verdict symbols (P1-22).
-    for (const n of (v.notable || [])) {
-      lines.push(`• ${n.text}`);
-    }
-  } else {
-    // Verdict mode.
-    const sym = SYMBOL[v.verdict];
-    const phrase = VERDICT_PHRASE[v.verdict];
-
-    if (v.verdict === 'uncertain') {
-      // ❓ always names its reason + one next action (P1-24).
-      const reason = v.uncertain?.reason ? ` — ${v.uncertain.reason}` : '';
-      lines.push(`${subject} ${sym} ${phrase}${reason}`);
-      if (v.uncertain?.nextAction) lines.push(v.uncertain.nextAction);
-    } else {
-      const clause = decidingClause(v.deciding);
-      if (v.verdict === 'not_safe') {
-        lines.push(clause ? `${subject} ${sym} ${phrase} — contains ${clause}` : `${subject} ${sym} ${phrase}`);
-      } else {
-        lines.push(clause ? `${subject} ${sym} ${phrase} — ${clause}` : `${subject} ${sym} ${phrase} — nothing flagged`);
-      }
+    if (compatBullets.length) {
+      body.push('', 'Diet Compatibility:', '', ...compatBullets.map((c) => `• ${c} ${sym}`.trim()));
     }
 
-    // ⚠️ caution lines (cross-contamination etc.), after line 1.
-    for (const c of (v.cautions || [])) {
-      const detail = c.detail ? ` (${c.detail})` : '';
-      lines.push(`${SYMBOL.caution} Heads up: ${c.name}${detail}`);
+    const named = (d) => (d.detail ? `${d.name} (${d.detail})` : d.name);
+    const containsBullets = [];
+    if (v.vegCall?.verdict === 'not_safe' && v.vegCall.deciding) containsBullets.push(named(v.vegCall.deciding));
+    for (const n of (v.notable || [])) containsBullets.push(n.name);
+    if (containsBullets.length) {
+      body.push('', 'Contains:', '', ...containsBullets.map((c) => `• ${c}`));
     }
+
+    // Promoted allergy line sits WITH the body — this is the "we might be
+    // wrong and it matters" case.
+    if (allergyProminent) body.push('', ALLERGY_SELFCHECK);
+    return finishVerdict(v, body, allergyCalm, disclosurePrefBlock(v));
   }
 
-  // Promoted allergy line sits WITH the cautions (body), not in the footer —
-  // this is the "we might be wrong and it matters" case.
-  if (allergyProminent) lines.push(ALLERGY_SELFCHECK);
+  // -- Verdict mode (confirmed diet): minimal shape (2026-07-26 v6) -----------
+  // Line 1 is a plain "{symbol} {product}" (no bold, no trailing period),
+  // then an italic one-line diet call ("_Not suitable for your {diet} diet_"),
+  // then — for a ❌ only — a 🚫-prefixed "contains ingredients like:" bullet
+  // list (up to 2 named, a 3rd bullet points at "details" only when there
+  // ARE more than 2 — 2026-07-26: reopens the earlier "name only one, always
+  // say 'and more'" call, now that the bullet format reads as complete on
+  // its own instead of an obviously-truncated sentence). Then the full
+  // preferences line (ALL of profileLabel, unfiltered — 2026-07-26: also
+  // reopens the earlier "exclude whatever's already named" call; showing
+  // the complete list read as more trustworthy than a list that quietly
+  // drops the one diet just named above it). Then, only when allergy-tier
+  // ingredients are present, "⚠️ I also found:" plus a 💡 self-serve invite
+  // modeling the ACTUAL "flag {ingredient}" trigger phrase — a bare-word
+  // reply matches none of RE_EDIT_SIGNAL's tokens (commands.js) and would
+  // silently fall through to normal routing, so the CTA must demonstrate
+  // working phrasing, not just say "type which ones."
+  const named = (d) => (d.detail ? `${d.name} (${d.detail})` : d.name);
+  const prefParts = v.profileLabel ? v.profileLabel.split(', ') : [];
 
-  // Receipt line — blank line then the receipt, on every verdict. productName
-  // is NEVER passed here — it's already in line 1's subject above, and
-  // repeating it would be redundant. Diet set + at least one personal
-  // customization gets the personalized phrasing; everyone else (no diet, or
-  // diet with zero customizations) gets the standard receipt.
-  const receipt = (v.profileLabel && v.customizedCount > 0)
-    ? personalizedReceiptLine(null, v.profileLabel, v.customizedCount)
-    : receiptLine(null, v.profileLabel);
+  if (v.verdict === 'not_safe') {
+    const violations = (v.violations && v.violations.length) ? v.violations : (v.deciding ? [v.deciding] : []);
+    // Prefer `deciding` (the canonical single "most relevant" violation —
+    // see verdict-eval.js) but fall back to violations[0] so a caller that
+    // only passes `violations` still gets the diet line right.
+    const violatedLabel = v.deciding?.violates || violations[0]?.violates || null;
+    body.push(`❌ ${v.productName || 'This'}`);
+    if (violatedLabel) body.push('', `_Not suitable for your ${violatedLabel} diet_`);
+    if (violations.length === 1) {
+      body.push('', `🚫 Contains: ${named(violations[0])}.`);
+    } else if (violations.length > 1) {
+      const shown = violations.slice(0, 2).map((viol) => `• ${named(viol)}`);
+      body.push('', '🚫 Contains ingredients like:', ...shown);
+      // "details" (aliased to "why" in commands.js) is where the full
+      // breakdown lives — only pointed at when there's genuinely more to see.
+      if (violations.length > 2) body.push('• Type "details" to see the rest.');
+    }
+  } else if (v.verdict === 'uncertain') {
+    body.push(`❓ ${v.productName || 'This'}`);
+    body.push('', `_Can't say for sure_`);
+    if (v.uncertain?.reason) body.push('', `❓ Why: ${v.uncertain.reason}`);
+    if (v.uncertain?.nextAction) body.push(v.uncertain.nextAction);
+  } else {
+    // Safe: name the user's primary diet pick. profileLabel's parts are in
+    // construction order (base_diet/overlay categories first, personal
+    // allergy flags last — profiles.js), so the first part is reliably the
+    // user's own top-level diet identity, not a personal add-on.
+    const dietLabel = prefParts[0] || null;
+    body.push(`✅ ${v.productName || 'This'}`);
+    if (dietLabel) body.push('', `_Suitable for your ${dietLabel} diet_`);
+  }
 
-  // Footer stack: the calm allergy variant (confident ✅ only), then at most
-  // one rotating hint.
+  if (prefParts.length) {
+    body.push('', `🔍 I checked this based on your preferences: ${prefParts.join(', ')}.`);
+  }
+
+  // Only lists allergens the user HASN'T already told us about —
+  // evaluateWithProfile already excludes anything covered by a confirmed
+  // restriction, so whatever's left here is genuinely new information, not
+  // a repeat of the diet-clause violation named above.
+  if (v.allergens && v.allergens.length) {
+    const first = v.allergens[0].name.toLowerCase();
+    body.push('', '⚠️ I also found:', ...v.allergens.map((a) => `• ${named(a)}`));
+    body.push('', `💡 Type "flag ${first}" (or whichever ones apply) if you'd like me to remember ${first} for future scans.`);
+  }
+
+  // No dashed divider in verdict mode (2026-07-26) — a blank line separates
+  // sections just as clearly without the heavier visual rule; disclosure
+  // mode keeps it (see finishVerdict's default). Preferences/allergens/CTA
+  // now live in `body` itself (ordering matters relative to each other), so
+  // finishVerdict gets no separate prefBlock/extra for this mode.
+  return finishVerdict(v, body, allergyCalm, '', { divider: false });
+}
+
+// Shared tail: the calm allergy footer variant, the rotating hint, the
+// "no diet set" CTA, and the dashed separator + preferences block. Split
+// out so both mode branches above (disclosure/verdict) can build their own
+// body + preferences block independently, then converge on identical
+// footer logic.
+function disclosurePrefBlock(v) {
+  const prefBullets = v.profileLabel
+    ? v.profileLabel.split(', ')
+    : ['No dietary preferences saved yet'];
+  return ['🔍 I checked against your preferences:', '', ...prefBullets.map((p) => `• ${p}`)].join('\n');
+}
+
+function finishVerdict(v, body, allergyCalm, prefBlock, opts = {}) {
+  const { divider = true } = opts;
+  // Footer stack: the calm allergy variant (confident ✅ only), the rotating
+  // hint, then — permanent, zero-cost (2026-07-24 affordance, moved from the
+  // receipt line into the footer, then reworded 2026-07-25) — the "no diet
+  // set" prompt. Only when no diet is set at all AND the caller isn't about
+  // to append the real diet-ask picklist onto this same message (that would
+  // be two competing CTAs back to back — see suppressDietCta above).
   const footer = [];
   if (allergyCalm) footer.push(ALLERGY_SELFCHECK_CALM);
   if (v.hint) footer.push(v.hint);
+  if (!v.profileLabel && !v.suppressDietCta) footer.push('💡 Customize further by typing "change my diet"');
 
-  return assemble([
-    lines.join('\n'),
-    '',
-    receipt,
-    footer.length ? footer.join('\n') : '',
-  ]);
+  return [
+    body.join('\n'),
+    divider ? '--------------------' : '',
+    prefBlock,
+    footer.join('\n'),
+  ].filter(Boolean).join('\n\n').replace(/\s+$/, '');
 }
 
 // ── "why" (P1-25) ────────────────────────────────────────────────────────────
@@ -271,12 +351,28 @@ function ingredientLine(ing) {
   return `· ${ing.name}`;
 }
 
+// Violations first (2026-07-25, live-testing feedback) — a long ingredient
+// list could bury the ❌ lines deep in scan order; leading with what
+// actually matters means the user doesn't have to scroll to find it.
+// Stable within each group (rank ties keep their original relative order):
+// ❌ violates → ⚠️ alwaysWarn → ✅ overridden → · everything else.
+function rankIngredient(ing) {
+  if (ing.violates) return 0;
+  if (ing.alwaysWarn) return 1;
+  if (ing.overridden) return 2;
+  return 3;
+}
+
 export function renderWhyExplanation({ evald, explained, productName, profileLabel }) {
   const lines = [reasoningLine(evald)];
   if (explained.length) {
+    const ordered = explained
+      .map((ing, idx) => ({ ing, idx }))
+      .sort((a, b) => rankIngredient(a.ing) - rankIngredient(b.ing) || a.idx - b.idx)
+      .map(({ ing }) => ing);
     lines.push('');
     lines.push('Full ingredient list:');
-    for (const ing of explained) lines.push(ingredientLine(ing));
+    for (const ing of ordered) lines.push(ingredientLine(ing));
   }
   return assemble([
     lines.join('\n'),

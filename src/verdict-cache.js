@@ -40,10 +40,35 @@ function profileFingerprint(profile) {
   return `${profile.profileLabel || 'none'}|${restrictions}|${overrides}`;
 }
 
+// Bump whenever the SHAPE of a cached evald object changes (new/renamed
+// fields renderVerdict or evaluateVerdict depend on) — a stored object from
+// an old shape is silently wrong under the new code (e.g. notable's
+// {category, text} → {category, name} rename, 2026-07-25, produced literal
+// "undefined" bullets on a cache hit), never an error you'd notice without
+// this. Bumping changes every key, so old entries just age out unread
+// instead of being misread.
+//
+// v2 → v3 (2026-07-25, verdict-mode minimal redesign): added `violations`
+// (every violating ingredient, not just `deciding`) and `allergens` (every
+// allergy-tier ingredient present) to evaluateWithProfile's output.
+// renderVerdict degrades gracefully without them (falls back to `deciding`
+// alone, omits the "Note" section) rather than crashing — but silently
+// omitting "Note" would mean a stale-cached verdict drops the P1-29b
+// non-negotiable allergy self-check entirely, not just show it differently.
+// That's a correctness gap, not just a cosmetic one, so bump anyway.
+//
+// v3 → v4 (same day, live-testing follow-up): `allergens`' CONTENT changed,
+// not just its presence — it now excludes tags already covered by a
+// confirmed restriction (previously included them, duplicating the Why?
+// line). A v3-cached entry from the few minutes between those two deploys
+// would still show the over-inclusive list, so bump again rather than let a
+// handful of scans serve the pre-fix behavior until they age out.
+const CACHE_SCHEMA_VERSION = 'v4';
+
 export async function buildCacheKey(productName, taggedIngredients, profile) {
   const identity = await sha256Hex(productIdentity(productName, taggedIngredients));
   const fingerprint = await sha256Hex(profileFingerprint(profile));
-  return `verdictcache:${identity.slice(0, 16)}:${fingerprint.slice(0, 16)}`;
+  return `verdictcache:${CACHE_SCHEMA_VERSION}:${identity.slice(0, 16)}:${fingerprint.slice(0, 16)}`;
 }
 
 // 90 days — long enough that "the same product" stays consistent across

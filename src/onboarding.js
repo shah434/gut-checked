@@ -96,7 +96,7 @@ export function getStrictnessDetails(community) {
 // This connects the two causally, in the message that immediately follows
 // that first disclosure.
 export const DIET_PICKLIST = {
-  body: "That's what's *in* it — but I can do better. Tell me your diet and I'll tell you what's actually *safe for you*, on every scan from here. What do you follow?",
+  body: '💡 Want more personalized scans?\n\nTell me your diet and any allergies. Just type it — like "vegetarian, allergic to peanuts and sesame" — or pick below.',
   buttonLabel: 'Choose your diet',
   rows: [
     { id: '1', title: 'Vegetarian' },
@@ -112,7 +112,7 @@ export const DIET_PICKLIST = {
   // watchlist.js): every onion/garlic-avoiding user picks Jain or
   // Swaminarayan now, never a separate third option.
   fallbackText:
-    "That's what's *in* it — but I can do better. Tell me your diet and I'll tell you what's actually *safe for you*, on every scan from here. What do you follow?\n\n"
+    '💡 Want more personalized scans?\n\nTell me your diet and any allergies. Just type it — like "vegetarian, allergic to peanuts and sesame" — or pick below.\n\n'
     + '1 — Vegetarian\n2 — Eggetarian\n3 — Vegan\n4 — Jain\n'
     + '5 — Halal\n6 — Swaminarayan\n7 — Non-vegetarian\n8 — Skip for now',
 };

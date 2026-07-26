@@ -138,7 +138,7 @@ function evaluateDisclosure(taggedIngredients) {
       if (!NOTABLE_LABEL[cat] || seen.has(cat)) continue;
       if (ing === vegViolator) continue;
       seen.add(cat);
-      notable.push({ category: cat, text: `${NOTABLE_LABEL[cat]}: contains ${ing.name}` });
+      notable.push({ category: cat, name: ing.name });
     }
   }
 
@@ -163,8 +163,41 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
   const cautions = collectCautions(taggedIngredients);
   const hasAllergyTag = taggedIngredients.some((i) => isAllergyTag(i.tag)) || cautions.length > 0;
 
-  let hardHit = null;      // { ing, restriction } → drives ❌
-  let uncertainHit = null; // { ing, restriction } → drives ❓ when no hard hit
+  // Every OTHER allergy-tier ingredient present, named — "other" meaning not
+  // already something the user told us about. A tag the user has ALREADY
+  // confirmed as a restriction (e.g. a confirmed Peanut allergy) is excluded
+  // here: the main verdict's Why/violations already catches it whenever
+  // present (it's in profile.restrictions, so evaluateWithProfile's hardHit
+  // loop below sees it too), so re-flagging it in "Note" would just repeat
+  // the headline conflict (2026-07-25, live-testing finding — a confirmed
+  // Peanut-allergy user scanning peanuts saw "Dry Roasted Peanuts" in both
+  // Why? AND Note). Cross-contamination cautions are the one exception —
+  // NOT filtered here, since P1-13 treats "may contain X" as always-warn
+  // regardless of profile, a genuinely separate risk from a direct
+  // ingredient match. Deduped by name (OCR sometimes repeats an ingredient
+  // line), in scan order. Cautions are applied as a second pass that
+  // OVERRIDES the detail (never the map's key order) — a cross-contamination
+  // hit's "shared facility" detail must win over the plainer tagDetail() the
+  // first pass would otherwise set for the same name, without moving it to
+  // the end of the list just because it was touched twice.
+  const restrictedTags = new Set((profile.restrictions || []).flatMap((r) => r.violatingTags || []));
+  const allergenMap = new Map();
+  for (const ing of taggedIngredients) {
+    if (ing.tag && isAllergyTag(ing.tag) && !restrictedTags.has(ing.tag) && !allergenMap.has(ing.name)) {
+      allergenMap.set(ing.name, { name: ing.name, detail: tagDetail(ing.tag) });
+    }
+  }
+  for (const c of cautions) {
+    if (allergenMap.has(c.name)) {
+      allergenMap.get(c.name).detail = c.detail;
+    } else {
+      allergenMap.set(c.name, { name: c.name, detail: c.detail });
+    }
+  }
+  const allergens = [...allergenMap.values()];
+
+  const hardHits = [];     // ALL { ing, restriction } hard violations, not just the first
+  let uncertainHit = null; // { ing, restriction } → drives ❓ when no hard hit at all
 
   for (const restriction of profile.restrictions) {
     const forbidden = new Set(restriction.violatingTags);
@@ -174,26 +207,34 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
       if (resolvedSafe.has(ing.tag)) continue; // OFF-corroborated, treat like an override
       if (isUncertainOnly(ing)) {
         uncertainHit = uncertainHit || { ing, restriction };
-      } else {
-        // First hard hit wins the deciding line (restrictions are already in
-        // the user's priority order from effectiveRestrictions).
-        hardHit = hardHit || { ing, restriction };
+      } else if (!hardHits.some((h) => h.ing === ing)) {
+        // Each distinct ingredient counts once, attributed to whichever
+        // restriction it matched first in priority order (restrictions are
+        // already in the user's priority order from effectiveRestrictions) —
+        // but unlike before, we no longer stop after the first ingredient:
+        // "Why?" now names every violating ingredient, not just one
+        // (2026-07-25, verdict redesign — user explicitly wanted the full
+        // list rather than a single representative).
+        hardHits.push({ ing, restriction });
       }
     }
-    if (hardHit) break;
   }
 
-  if (hardHit) {
+  if (hardHits.length) {
+    const violations = hardHits.map((h) => ({
+      name: h.ing.name, tag: h.ing.tag, detail: tagDetail(h.ing.tag), violates: h.restriction.label,
+    }));
     return {
       mode: 'verdict', verdict: 'not_safe', profileLabel: profile.profileLabel,
       customizedCount: profile.customizedCount,
-      deciding: {
-        name: hardHit.ing.name,
-        tag: hardHit.ing.tag,
-        detail: tagDetail(hardHit.ing.tag),
-        violates: hardHit.restriction.label,
-      },
-      cautions, hasAllergyTag,
+      // `deciding` stays the FIRST violation only — other callers
+      // (variance-ask.js's findVariancePointToAsk, rebuild-food.js's
+      // uncertainty auto-lookup) key off "the one tag that just decided this
+      // verdict" and must keep seeing exactly one. `violations` is the new,
+      // additive full list the verdict renderer uses for "Why?".
+      deciding: violations[0],
+      violations,
+      cautions, hasAllergyTag, allergens,
     };
   }
 
@@ -212,14 +253,14 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
         category: uncertainHit.restriction.category,
         source: uncertainHit.ing.source,
       },
-      cautions, hasAllergyTag,
+      cautions, hasAllergyTag, allergens,
     };
   }
 
   return {
     mode: 'verdict', verdict: 'safe', profileLabel: profile.profileLabel,
     customizedCount: profile.customizedCount,
-    deciding: null, cautions, hasAllergyTag,
+    deciding: null, cautions, hasAllergyTag, allergens,
   };
 }
 

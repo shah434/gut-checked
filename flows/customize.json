@@ -38,11 +38,11 @@
             "children": [
               {
                 "type": "TextHeading",
-                "text": "Anything here you don't want to eat?"
+                "text": "Any ingredients to avoid?"
               },
               {
                 "type": "TextBody",
-                "text": "These are checked because I flag them for you by default. Uncheck anything that's actually fine to eat — I'll stop flagging it from here on."
+                "text": "We've pre-selected these based on your profile. Adjust the checkboxes below to customize your restrictions."
               },
               {
                 "type": "CheckboxGroup",

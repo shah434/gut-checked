@@ -13,7 +13,7 @@
 
 import { callClaude } from './claude.js';
 import {
-  TAGS, findTagByAlias, findCategoryByAlias, categoriesMentionedIn, allTriggersForCategory,
+  TAGS, findTagByAlias, findCategoryByAlias, categoryMentionedForTag,
 } from './watchlist.js';
 import { canUnflag, categoryRuleId, CATEGORY_RULE_PREFIX } from './profile-edit.js';
 import { extractAllergyClauseTerms, extractTrailingAllergyClauseTerms, resolveRestrictionTerm } from './diet-allergy-parser.js';
@@ -61,7 +61,13 @@ function splitClauseTerms(clause) {
 function resolveClauseTerm(term) {
   const categoryId = findCategoryByAlias(term);
   if (categoryId) return categoryRuleId(categoryId);
-  return findTagByAlias(term)?.id || null;
+  const tagId = findTagByAlias(term)?.id || null;
+  if (!tagId) return null;
+  // Same exact-vs-fuzzy asymmetry resolveRestrictionTerm has to correct: the
+  // category lookup above is exact, this one is containment, so "flag all milk
+  // products and peanut for me" landed on the milk_solids TAG (2026-07-27).
+  const widened = categoryMentionedForTag(term, tagId);
+  return widened ? categoryRuleId(widened) : tagId;
 }
 
 // Returns { tags: [tagId,...], unresolvedTerms: [term,...] } — tags deduped,
@@ -155,8 +161,7 @@ function tryMultiUnflagClause(text, user) {
 // — but I'll still flag wheat, because it's part of your Gluten-free
 // profile"), which is a correct, if wordy, answer rather than a silent one.
 function widenToNamedCategory(text, tag) {
-  const categoryId = categoriesMentionedIn(text)
-    .find((c) => allTriggersForCategory(c).includes(tag));
+  const categoryId = categoryMentionedForTag(text, tag);
   return categoryId ? categoryRuleId(categoryId) : tag;
 }
 

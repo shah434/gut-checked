@@ -27,7 +27,13 @@
 // isolation first.
 // ============================================
 
-import { TAG_LIST, TAGS, TIERS, findTagByAlias, findCategoryByAlias } from './watchlist.js';
+import {
+  TAG_LIST, TAGS, TIERS, findTagByAlias, findCategoryByAlias, categoryMentionedForTag,
+} from './watchlist.js';
+// categoryRuleId only — profile-edit.js owns the 'category:' prefix convention
+// and this module must not re-spell it. No cycle: profile-edit.js imports only
+// profiles.js and watchlist.js, neither of which reaches back here.
+import { categoryRuleId } from './profile-edit.js';
 import { DIET_PICK_MAP } from './onboarding.js';
 import { callClaude } from './claude.js';
 
@@ -148,11 +154,23 @@ export function resolveAllergyTerm(term) {
 // user would have got by TAPPING "Dairy-free", which is the asymmetry this
 // closes. Everything else falls through to the existing tag path unchanged,
 // so peanut/sesame/soy/shellfish/egg keep resolving to their tag.
+// The exact-alias lookup above is not enough on its own, because the TAG
+// lookup underneath it is fuzzy containment while this one is exact: any
+// phrasing that isn't a verbatim alias sails past the category and lands on a
+// narrow tag. Live on staging 2026-07-27 via the sibling Haiku path, and
+// reproduced here with no Claude call at all —
+//   "allergic to all milk products" -> the milk_solids TAG
+// which left ghee, paneer, whey and lactose reading SAFE for a declared milk
+// allergy. categoryMentionedForTag re-checks the user's own words against the
+// tag we landed on and widens only when the tag is genuinely inside the
+// category they named. See watchlist.js for why both halves are required.
 export function resolveRestrictionTerm(term) {
   const categoryId = findCategoryByAlias(term);
   if (categoryId) return { kind: 'category', id: categoryId };
   const tagId = resolveAllergyTerm(term);
-  return tagId ? { kind: 'tag', id: tagId } : null;
+  if (!tagId) return null;
+  const widened = categoryMentionedForTag(term, tagId);
+  return widened ? { kind: 'category', id: widened } : { kind: 'tag', id: tagId };
 }
 
 // Pure, no I/O. Given raw free text, resolves whatever the dictionary can
@@ -234,8 +252,12 @@ Reply with JSON only.`;
 // whole message — keeps the prompt small and keeps this call skippable
 // entirely when the dictionary already resolved everything.
 //
-// Returns [{ term, tag }] in the SAME order as `terms`, tag is a real tag id
-// or null (never invented, never a guess between two candidates — matches
+// Returns [{ term, tag }] in the SAME order as `terms`. `tag` is a real tag id,
+// a `category:` RULE id when the term names a whole category (this prompt lists
+// tag ids only, so "any dairy" comes back as one arbitrary member tag —
+// widened here by the same rule the dictionary path uses, since a caller
+// feeding this to planAddRules must not get the narrow reading), or null
+// (never invented, never a guess between two candidates — matches
 // edit-parser.js's discipline). Returns `terms.map(term => ({term, tag:
 // null}))` on any API/parse failure — same null-means-fall-back-gracefully
 // contract as callClaude itself, just shaped as "nothing resolved" rather
@@ -267,7 +289,11 @@ export async function resolveUnresolvedAllergyTerms(terms, env) {
       const valid = tagId && TAGS[tagId] && TAGS[tagId].tier === TIERS.ALLERGY;
       byTerm.set(entry.term, valid ? tagId : null);
     }
-    return terms.map((term) => ({ term, tag: byTerm.has(term) ? byTerm.get(term) : null }));
+    return terms.map((term) => {
+      const tag = byTerm.has(term) ? byTerm.get(term) : null;
+      const widened = categoryMentionedForTag(term, tag);
+      return { term, tag: widened ? categoryRuleId(widened) : tag };
+    });
   } catch (err) {
     console.log(`[diet-allergy-parser] residue_parse_fail err=${err.message}`);
     return fallback();

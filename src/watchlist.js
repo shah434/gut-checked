@@ -411,6 +411,30 @@ export function findCategoryByAlias(text) {
 // the promotion fires just when a tag the parser ALREADY resolved falls inside
 // the named category, so a product claim ("gluten free oats") can't confirm a
 // category on its own. Do not use this as a standalone resolver.
+// The ONE guarded widening rule, shared by every path that resolves a
+// restriction word (2026-07-27). Its two callers had drifted into the same
+// bug from opposite directions:
+//
+//   findCategoryByAlias is EXACT-match; findTagByAlias is fuzzy containment.
+//   So any phrasing that isn't a verbatim category alias sails past the
+//   category and lands on a narrow tag -- "all milk products" resolved to the
+//   milk_solids TAG, leaving ghee/paneer/whey/lactose reading safe. The Haiku
+//   paths had the same hole for a different reason (their prompts list tag ids
+//   only, so "dairy" came back as an arbitrary member tag).
+//
+// Given the user's own words and a tag something already resolved to: if the
+// words name a category and the tag lives inside it, the category is the
+// honest reading. BOTH halves are required -- the tag alone would over-widen
+// a deliberate narrow request, and the words alone would let a product claim
+// ("gluten free oats") confirm a category.
+//
+// Returns a category id or null. Callers own the rule-id prefix (that's
+// profile-edit.js's convention, which this module deliberately doesn't know).
+export function categoryMentionedForTag(text, tag) {
+  if (!tag) return null;
+  return categoriesMentionedIn(text).find((c) => allTriggersForCategory(c).includes(tag)) || null;
+}
+
 export function categoriesMentionedIn(text) {
   // Punctuation → spaces, so "dairy," and "(milk)" still match, and pad the
   // ends so a leading/trailing alias has a boundary on both sides. Hyphens

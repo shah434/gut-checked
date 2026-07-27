@@ -138,6 +138,21 @@ describe('resolveUnresolvedAllergyTerms — the residue Claude call', () => {
       .toEqual([{ term: 'prawns', tag: 'shellfish' }]);
   });
 
+  // Same hole as the edit parser's (staging, 2026-07-27): this prompt lists
+  // ALLERGY TAG ids only, so a term naming a whole category comes back as one
+  // arbitrary member — and the caller feeds this straight to planAddRules.
+  it('widens a category-worded term Claude answered with a single member tag', async () => {
+    mockClaudeReply('[{"term":"any dairy","tag":"milk_solids"}]');
+    expect(await resolveUnresolvedAllergyTerms(['any dairy'], env))
+      .toEqual([{ term: 'any dairy', tag: 'category:dairy_free' }]);
+  });
+
+  it('leaves a term that names no category exactly as resolved', async () => {
+    mockClaudeReply('[{"term":"prawn crackers","tag":"shellfish"}]');
+    expect(await resolveUnresolvedAllergyTerms(['prawn crackers'], env))
+      .toEqual([{ term: 'prawn crackers', tag: 'shellfish' }]);
+  });
+
   it('keeps an ambiguous term as null rather than guessing', async () => {
     mockClaudeReply('[{"term":"nuts","tag":null}]');
     expect(await resolveUnresolvedAllergyTerms(['nuts'], env))
@@ -252,6 +267,24 @@ describe('resolveRestrictionTerm — category vs tag', () => {
 
   it('returns null for something genuinely unknown', () => {
     expect(resolveRestrictionTerm('celery')).toBeNull();
+  });
+
+  // The alias lookup is EXACT while the tag lookup underneath it is fuzzy
+  // containment, so a phrasing that isn't a verbatim alias used to sail past
+  // the category onto a narrow tag: "all milk products" resolved to the
+  // milk_solids TAG, leaving ghee/paneer/whey/lactose reading safe for a
+  // declared milk allergy (2026-07-27, no Claude call involved).
+  it('widens a non-verbatim phrasing that still names a category', () => {
+    for (const term of ['all milk products', 'milk and dairy', 'all dairy']) {
+      expect(resolveRestrictionTerm(term)).toEqual({ kind: 'category', id: 'dairy_free' });
+    }
+  });
+
+  // The widening needs the tag to be INSIDE the category named — a category
+  // word sitting next to an unrelated allergen must not drag it in.
+  it('does not widen a tag that is outside the category named', () => {
+    expect(resolveRestrictionTerm('peanut')).toEqual({ kind: 'tag', id: 'peanut' });
+    expect(resolveRestrictionTerm('buttermilk').id).not.toBe('dairy_free');
   });
 
   it('parseDietAndAllergiesLocally reports categories separately from tags', () => {

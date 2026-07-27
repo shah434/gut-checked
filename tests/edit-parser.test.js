@@ -250,6 +250,18 @@ describe('parseProfileEdit — the Claude fallback', () => {
 // wheat/barley/rye fix closed for the dictionary paths, still open on the
 // Haiku one, and round 4's avoidance patterns are what made this phrasing
 // reach the parser at all.
+// The multi-term clause resolver had the same exact-vs-fuzzy asymmetry as
+// resolveRestrictionTerm — no Claude call involved, so this one was reachable
+// entirely offline.
+describe('parseProfileEdit — multi-term clause widens a category phrasing', () => {
+  it('"flag all milk products and peanut for me" stores the dairy category', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    expect(await parseProfileEdit('flag all milk products and peanut for me', env, {}))
+      .toEqual(edit({ flag: ['category:dairy_free', 'peanut'] }));
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
 describe('parseProfileEdit — Haiku single tag widens to a category the user named', () => {
   it('"I\'m sensitive to dairy" stores the whole dairy category, not one tag', async () => {
     mockClaudeReply('{"action":"flag","tag":"whey_casein"}');

@@ -218,6 +218,17 @@ the category.
 
 - `gluten`/`dairy` are the other direction: category-only, no tag can express
   them, resolved via `CATEGORY_ALIASES` in watchlist.js.
+- **`findCategoryByAlias` is EXACT-match; `findTagByAlias` is fuzzy
+  containment.** That asymmetry is a bug generator: any phrasing that isn't a
+  verbatim alias sails past the category and lands on a narrow tag.
+  `categoryMentionedForTag(text, tag)` (watchlist.js) is the one correction —
+  widen to the category when the user's words name it AND the resolved tag is
+  inside it. Both halves are required. Applied at all four resolvers
+  (`resolveRestrictionTerm`, `resolveClauseTerm`, the Haiku edit path, the
+  residue resolver); found live 2026-07-27 when "I'm sensitive to dairy"
+  flagged `whey_casein` alone and left ghee/paneer/milk-solids/lactose SAFE.
+  **FLAG direction only** — widening a flag errs safe, widening an unflag
+  strips protection the user didn't ask to remove.
 - **`lactose` is NOT a category** — it's a tag inside `dairy_free`, and stays
   narrow on purpose. That distinction is exactly what the category ask's
   "Lactose-free (certified dairy OK)" row exists for.
@@ -275,9 +286,12 @@ Still open, roughly by severity:
    categories are vegetarian/vegan, and there's no `fish` CATEGORY entry.
    Giving fish its own category (with cross_contamination:fish) is the
    content-team-shaped follow-up.
-5. A typed single-term category removal ("remove gluten") still goes to Haiku,
+5. A typed single-term category REMOVAL ("remove gluten") still goes to Haiku,
    which only knows tag ids. Both pickers and the multi-term clause handle it,
-   and a tag-worded one ("remove peanut") works via canUnflag.
+   and a tag-worded one ("remove peanut") works via canUnflag. Deliberately NOT
+   given the `categoryMentionedForTag` widening the flag side got: widening a
+   removal strips more protection than asked. It fails honestly instead —
+   planUnflag deletes the tag rule and reports that the category rule survived.
 6. `customizedCount` (profiles.js) is DEAD — computed, threaded through all
    three of evaluateWithProfile's return shapes, and rendered by nothing since
    the "N ingredients customized to you" line was dropped 2026-07-25 (there's

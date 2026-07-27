@@ -1,0 +1,207 @@
+# MEMORY.md — durable context across sessions
+
+**Purpose:** things that are expensive to rediscover. Decisions and their
+reasons, environment traps, open questions, and what was deliberately NOT done.
+
+**This is not documentation.** Architecture lives in `ARCHITECTURE.md`, commands
+in `CLAUDE.md`, product in `PRODUCT.md`. Do not duplicate them here — a stale
+copy is worse than no copy.
+
+**Updating:** append to the relevant section, date anything time-sensitive, and
+delete entries once they stop being true. Prune aggressively; length is the
+enemy of this file being read.
+
+**Last updated:** 2026-07-26
+
+---
+
+## 1. Working preferences
+
+- Be skeptical, not agreeable. Lead with the weakest part of an idea.
+- Warn before anything token-heavy.
+- Concise. Cut words that don't change the meaning.
+- Don't relitigate a point once it's been settled — it wastes a turn and is
+  irritating.
+- Numbers over adjectives. "11.3s → 8.4s", not "much faster".
+
+---
+
+## 2. Environment traps
+
+Every one of these cost real time. Check here first.
+
+**Line endings are mixed and committed that way.** Most files are LF in git;
+`src/rebuild-food.js` is committed as **CRLF**. The working tree is CRLF
+throughout. Consequence: `git status` shows all ~133 files modified.
+
+- **Never `git add .` or `-A`** — stage named files only, or you commit a
+  19,000-line noise diff.
+- After editing a file, match its committed ending or the diff shows the whole
+  file.
+- Not yet fixed. The fix is `.gitattributes` with `* text=auto eol=lf` plus
+  `git add --renormalize .` as its own standalone commit.
+
+**Claude's sandbox cannot write to `.git`.** Any `git` command run from the
+sandbox may leave a stale `.git/index.lock` that only Anish can delete
+(`del ".git\index.lock"`). Claude should read the repo but let Anish run git.
+
+**Claude cannot deploy.** Wrangler is installed in the sandbox but there is no
+Cloudflare auth and `wrangler login` needs a browser. Anish runs all deploys.
+
+**Tests are slow in the sandbox.** ~30s startup per vitest invocation; the full
+suite tends to stall. Run targeted files. Also needs
+`npm i @rollup/rollup-linux-x64-gnu --no-save` once per session (node_modules
+was installed on Windows).
+
+**No local dev server.** The worker only runs on Cloudflare. Live behaviour is
+tested by deploying to staging and messaging the WhatsApp number.
+
+---
+
+## 3. Security — outstanding
+
+**Live secrets in a shared Google Sheet** ("Samta Agent - Tech", in the
+`Samta - Whatsapp` Drive folder): Anthropic API key, WhatsApp permanent tokens,
+Supabase **service-role** JWTs, Cloudflare API token, Brave keys. The
+service-role JWT bypasses row-level security on the production user database.
+
+Should be rotated and moved to `wrangler secret`. Raised 2026-07-26, not yet
+actioned.
+
+Also flagged in `docs/CODE_ANALYSIS_2026-07-26.md` §5.1: `APP_SECRET` unset.
+
+---
+
+## 4. Current state
+
+**Branch:** `feature/off-name-ingredient-lookup`. Deployed to staging and
+live-validated. **Not merged to prod.**
+
+The image pipeline was rewritten on 2026-07-26 — see
+`docs/CHANGES_IMAGE_PIPELINE_2026-07-26.md` for the full write-up (that doc is
+written for someone with no prior context; read it before touching this area).
+
+Headline: 4 Claude calls per scan → 1 or 2. Front-of-pack 11.3s → 8.4s.
+Back-label 5.8s → 4.8s. Cost $0.0110 → $0.0063.
+
+---
+
+## 5. Decisions and why
+
+Reasons matter more than the decisions. Don't reverse one without reading why.
+
+**A readable label always outranks a database lookup.** It's the actual
+formulation of the actual package in the user's hand. A lookup can return a
+different regional variant or a reformulated recipe. Never let a lookup override
+ingredients read off the photo.
+
+**Product matching is exact, not best-match** (`productNamesExactlyMatch`).
+Brand must agree, every variant word must be present, and significant tokens
+must be **equal as a set**. Anish's call, 2026-07-26: "best match on name is not
+acceptable."
+
+- Not literal string equality — that would reject "Parle-G Gold" vs "Parle-G
+  Gold Biscuits". Equality is over tokens that distinguish products, after
+  removing brands, marketing words and category nouns.
+- **It produces false negatives on purpose.** A false negative asks the user; a
+  false positive gives someone a confident verdict from a different product's
+  ingredients. If answer rate is too low, fix name capture or candidate data —
+  **do not loosen this back to "one token in common."**
+- There's a test recording an accepted false negative so it isn't "fixed" later.
+
+**Verdicts are computed in code, never taken from model prose.**
+`evaluateVerdict` + `renderVerdict` from tags. Both image branches now use
+structured extraction and generate no prose at all. Historically the code asked
+for prose *and* tags, then discarded the prose.
+
+**Never dead-end.** On partial failure, ask for the specific missing thing.
+Never state what a photo shows from an assumption — use the extracted `kind`.
+This came from a real bug: a back-label photo was told "I can see the front of
+the package, send the back label."
+
+**Don't render verdicts from web-search snippets.** Brave returns marketing copy
+("plant-based", "allergy-friendly"), not ingredient panels. The extractor
+refuses these deliberately. Asking is the honest outcome.
+
+**Be polite to OpenFoodFacts.** It's a free public API and it's flaky (~40% of
+individual requests fail). A first version of query-widening fired up to 12
+requests per scan; now bounded at 3, retries on the primary query only.
+
+**Don't downscale images.** Considered for speed, rejected: both fine ingredient
+text and barcode legibility depend on resolution, and resolution failures are
+already the main cause of falling back to lookups.
+
+---
+
+## 6. Open questions — unmeasured, and they gate real decisions
+
+**Branch A vs branch B split in production.** Never measured. Grep prod logs for
+`[image] branch=A` vs `branch=B`. Anish's position is that branch B (front of
+pack) dominates, because users photograph what they see on the shelf without
+picking the product up. Reasonable, but unconfirmed.
+
+**OpenFoodFacts coverage on Indian brands.** Unknown and it matters — Parle-G,
+MDH, Haldiram, Gits are plausibly a large share of scans. Test: 30 barcodes from
+an Indian grocery through `lookupByUpc`, report hit rate. Low coverage means
+most front-of-pack scans fall to Brave, which is an accuracy problem as much as
+a latency one.
+
+**Repeat rate across users.** From `scan_history`: how concentrated are scans
+across distinct products? Decides whether an ingredient cache is the biggest
+remaining win or nearly worthless.
+
+**Do users actually abandon?** The 11.5s wait was assumed intolerable, never
+measured. The `events` table could answer it (a scan with no follow-up).
+
+---
+
+## 7. Known issues
+
+**Vision cannot read barcodes.** The same 88 Acres barcode read three different
+ways across three scans (`100351107979`, `10035110079`, `100351107379`). The
+checksum rejects the bad ones so nothing wrong reaches a user, but we
+effectively never get a usable barcode. This also means recording barcodes in
+`scan_history` currently yields nothing.
+
+**Product names read inconsistently.** One cookie packet came back as "Glucoe
+Cook Cookies", "Glucose cook (cookies)", and "G Gluco Cook". Harmless for
+verdicts; breaks any name-keyed cache into fragments.
+
+**`variant` is sometimes empty** on products that have one, which weakens the
+variant gate (set equality still applies).
+
+**Prompt cache has two prefixes now** — one with tool definitions, one without.
+Any schema change forces a fresh `cache_w` at 2× rate. At low traffic the 1h TTL
+may expire between users.
+
+---
+
+## 8. Next, in order
+
+1. **Fetch the real product page from Brave results** instead of using SERP
+   snippets. Highest-value remaining lever on answer rate.
+2. **Own the ingredient data.** Write every successful label read into a
+   product-keyed table; hand-curate the top ~100-200 SKUs. Only fix that
+   compounds — OFF's coverage won't improve, ours would. Needs a stable key,
+   which needs barcodes to work (below).
+3. **Local WASM barcode decode** (zxing). Verify bundle size against the Workers
+   script limit first. Does nothing for front-of-pack, but it's the only way to
+   get a barcode at all given the above.
+4. Verdict-call streaming, so the verdict line can send before the full
+   response completes.
+
+Deliberately deprioritised: parallelising the old calls 2 and 3 (deleted),
+reordering the OFF lookup ahead of the barcode call (obsolete),
+prompt-compliance iteration (structured output made it moot).
+
+---
+
+## 9. Reference docs
+
+| File | What it is |
+|---|---|
+| `docs/CHANGES_IMAGE_PIPELINE_2026-07-26.md` | The pipeline rewrite, written for a colleague with no context |
+| `docs/LOOKUP_ARCHITECTURE_2026-07-26.md` | Pipeline design: extract → resolve → verdict |
+| `docs/PERF_LATENCY_PLAN_2026-07-26.md` | Latency analysis, options, what was rejected |
+| `docs/PERF_FRONT_OF_PACK_2026-07-26.md` | Original measurement (pre-rewrite; historical) |
+| `docs/CODE_ANALYSIS_2026-07-26.md` | Broader audit incl. security items |

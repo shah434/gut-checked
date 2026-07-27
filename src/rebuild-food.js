@@ -7,13 +7,17 @@ import { sendMessage, sendList, sendButtons } from './whatsapp.js';
 import { updateUser } from './database.js';
 import { buildSystemPrompt, buildHistoryMessages, buildHistoryUpdate, stripTags, stripLevelMenu, stripLeadingFalseVerdict } from './utils.js';
 import { searchProductIngredients } from './search.js';
-import { validateUpcChecksum, productNamesRoughlyMatch, lookupByUpc, resolveUncertainVeganStatus } from './off-lookup.js';
+import { validateUpcChecksum, productNamesRoughlyMatch, lookupByUpc, lookupIngredientsByName, resolveUncertainVeganStatus } from './off-lookup.js';
 import { serializePending } from './pending.js';
 import { DIET_PICKLIST, getCapabilitiesMenu, getWelcomeMessage } from './onboarding.js';
 import { incrementFlagHits, findTriggeredCategory, buildCategoryAsk } from './category-ask.js';
 import { findVariancePointToAsk, buildVarianceAsk } from './variance-ask.js';
 import { effectiveRestrictions, hasConfirmedAllergy } from './profiles.js';
-import { INGREDIENTS_JSON_INSTRUCTION, PREPARED_FOOD_INSTRUCTION } from './prompts.js';
+// INGREDIENTS_JSON_INSTRUCTION is no longer used here — both image branches
+// get ingredients from structured tool output (identify.js) rather than a
+// JSON block appended to prose. Left exported in prompts.js for now; the
+// parse path (parseIngredientsJson) still runs as a defensive no-op.
+import { identifyImage, extractIngredientsFromLookup } from './identify.js';
 import { parseIngredientsJson, parseProductNameLine, retagAgainstWatchlist } from './ingredient-tagging.js';
 import { findTagByExactAlias } from './watchlist.js';
 import { evaluateVerdict } from './verdict-eval.js';
@@ -215,6 +219,10 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   let scanBranch = null;
   let productName = null;
   let upcUsed = null; // set to the barcode digits when the OFF fast-path resolved (P1-29f)
+  // A barcode observed on the package but NOT used to resolve ingredients —
+  // branch A reads the label directly, which outranks any lookup. Recorded for
+  // scan_history so scans still carry a durable product key.
+  let scannedUpc = null;
   // Shared by every scan_history write below — 'barcode' when the UPC
   // fast-path resolved this scan, else the existing branch-based kind.
   const inputKind = () => (upcUsed ? 'barcode' : (scanBranch === 'B' ? 'product_front' : 'label_photo'));
@@ -224,30 +232,22 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // results are available; text path uses this directly.
   let system = buildSystemPrompt(user, calendarData, '', null);
 
+  // Set by Stage 1 when the photo's ingredient list was legible — bypasses the
+  // prose INGREDIENTS_JSON parse further down. See docs/LOOKUP_ARCHITECTURE.
+  let preExtractedIngredients = null;
+
   if (messageType === 'image') {
     try {
       const { base64, mimeType } = await imagePromise;
       console.log(`[perf] image_ready=${Date.now() - t0}ms`);
 
-      // Single Claude call: identify whether the ingredient list is visible AND
-      // analyse it if so. Branch A (label visible) returns the full verdict here,
-      // eliminating the separate identification round-trip. Branch B (product
-      // front) returns "PRODUCT: <name>" and we fall through to a Brave search
-      // followed by a second Claude call with the text-only search snippets.
-      const identifyPrompt = (text
-        ? `${text}\n\nIMPORTANT: If the full ingredient list is NOT visible in this image, your ENTIRE reply must be exactly this format and nothing else:\nPRODUCT: [full product name and brand]\nBARCODE: [the barcode digits, ONLY if clearly legible in the photo — omit this line entirely otherwise, never guess digits]\nDo NOT explain. Do NOT ask questions. Do NOT say anything else.`
-        : `If the full ingredient list is visible in this image, scan it and assess each ingredient for my diet.\n\nIMPORTANT: If only the product front is visible (no ingredient list), your ENTIRE reply must be exactly:\nPRODUCT: [full product name and brand]\nBARCODE: [the barcode digits, ONLY if clearly legible in the photo — omit this line entirely otherwise, never guess digits]\nNothing else — no explanation, no questions, just those lines.`)
-        + INGREDIENTS_JSON_INSTRUCTION
-        + PREPARED_FOOD_INSTRUCTION;
-
+      // -- STAGE 1: extract everything visible, one structured call ----------
+      // Replaces the old three-call prose-branching tree (see identify.js).
+      // Returns every field it can determine; no field can make another
+      // unreachable, which is what made a legible barcode invisible whenever
+      // name extraction happened to fail.
       console.log(`[perf] claude_start=${Date.now() - t0}ms`);
-      const firstReply = await callClaude([{
-        role: 'user',
-        content: [
-          { type: 'image', source: { type: 'base64', media_type: mimeType, data: base64 } },
-          { type: 'text', text: identifyPrompt }
-        ]
-      }], system, env, 900, ctx);
+      const scan = await identifyImage({ base64, mimeType, caption: text, system, env, ctx });
       console.log(`[perf] claude_done=${Date.now() - t0}ms`);
 
       // API failure. NOT a bare apology (UX review): the user is usually
@@ -255,54 +255,20 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       // strands them there. Route to the cheaper paths we already have —
       // a re-shot photo, or a typed product name, which goes through
       // OpenFoodFacts/search grounding instead of a vision call.
-      if (firstReply === null) {
+      if (scan === null) {
         await sendMessage(phone, SCAN_FAILED_RETRY, env);
         return true;
       }
 
-      // Fallback: Claude sometimes ignores the PRODUCT: format and writes a
-      // conversational response instead. If it mentions it can't read the ingredient
-      // list but named the product, extract the name and continue as Branch B.
-      let resolvedFirstReply = firstReply;
-      const cantReadIngredients = /back (panel|label|photo)|ingredient[^.]*not.*(?:visible|readable|clear)|can'?t (?:see|read).*ingredient|send.*(?:back|clearer)|clearer (?:image|photo)/i.test(firstReply);
-      if (cantReadIngredients && !firstReply.trim().toUpperCase().startsWith('PRODUCT:')) {
-        const nameMatch = firstReply.match(/(?:this is (?:a )?|it'?s (?:a )?|see (?:this is (?:a )?)?|recognize[^a-z]*(?:as (?:a )?)?)([A-Z][A-Za-z0-9®™\s'-]{4,80})/);
-        if (nameMatch) {
-          resolvedFirstReply = `PRODUCT: ${nameMatch[1].trim()}`;
-          console.log(`[image] format_fallback extracted="${nameMatch[1].trim()}"`);
-        } else {
-          // Regex couldn't extract the name from the conversational response.
-          // Make a focused second call — just identify the product, nothing else.
-          console.log(`[image] name_extract_retry latency=${Date.now() - t0}ms`);
-          const retryReply = await callClaude([{
-            role: 'user',
-            content: [
-              { type: 'image', source: { type: 'base64', media_type: mimeType, data: base64 } },
-              { type: 'text', text: 'What product is shown in this image? Reply in exactly this format and nothing else:\nPRODUCT: [full product name and brand]\nBARCODE: [the barcode digits, ONLY if clearly legible — omit this line entirely otherwise]' }
-            ]
-          }], system, env, 60, ctx);
-          if (retryReply && retryReply.trim().toUpperCase().startsWith('PRODUCT:')) {
-            resolvedFirstReply = retryReply.trim();
-            console.log(`[image] name_extract_retry success="${retryReply.trim()}"`);
-          } else {
-            console.log(`[image] name_extract_retry failed response="${(retryReply || '').trim()}" latency=${Date.now() - t0}ms`);
-            await sendMessage(phone, `I can see the front of the package but not the ingredient list 🙏🏾\n\nSend a photo of the back label — or just type the product name and I'll look it up instead.`, env);
-            return true;
-          }
-        }
-      }
+      productName = scan.productName;
 
-      if (resolvedFirstReply.trim().toUpperCase().startsWith('DISH:')) {
+      if (scan.kind === 'prepared_food' && !scan.ingredientsLegible) {
         // Branch C (P1-29a): prepared/cooked food, not a packaged label. Render
         // immediately — deterministic, always uncertain, no second Claude call,
         // no evaluateVerdict (renderPreparedFoodVerdict never touches it, so
         // there's no path to a hard ✅/❌ here even if parsing gives odd input).
-        const dishMatch = resolvedFirstReply.match(/DISH:\s*(.+?)\s*(?:\n|$)/i);
-        const typicalMatch = resolvedFirstReply.match(/TYPICAL:\s*(.+)/i);
-        const dishName = dishMatch ? dishMatch[1].trim() : 'This dish';
-        const typicalConcerns = typicalMatch
-          ? typicalMatch[1].split(',').map((s) => s.trim()).filter(Boolean)
-          : [];
+        const dishName = scan.dishName || 'This dish';
+        const typicalConcerns = scan.typicalConcerns;
         console.log(`[image] branch=C dish="${dishName}" concerns=${typicalConcerns.length} latency=${Date.now() - t0}ms`);
 
         const msg = renderPreparedFoodVerdict({
@@ -336,57 +302,52 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         return true;
       }
 
-      if (resolvedFirstReply.trim().toUpperCase().startsWith('PRODUCT:')) {
-        // Branch B: product front — search for ingredients then call Claude again
+      if (scan.ingredientsLegible) {
+        // Branch A: the ingredient list was readable in the photo. This is the
+        // strongest source there is — it's the actual formulation of the actual
+        // package in the user's hand, not a database's guess at which regional
+        // variant they're holding. Nothing below may override it.
+        //
+        // No second call: the verdict is computed in code from these tags by
+        // evaluateVerdict/renderVerdict further down. The old flow asked Claude
+        // for prose here too (max_tokens 900) and then discarded it whenever
+        // tagging succeeded — the rendered verdict never used it.
+        scanBranch = 'A';
+        preExtractedIngredients = scan.ingredients;
+        response = '';
+        // A barcode read off the same photo is NOT used for the verdict — the
+        // label in hand outranks any database. But it is the durable product
+        // key, so record it for scan_history. Kept separate from upcUsed so
+        // inputKind() still reports this as a label photo, not a barcode scan.
+        if (scan.barcode && validateUpcChecksum(scan.barcode)) scannedUpc = scan.barcode;
+        console.log(`[image] branch=A ingredients=${scan.ingredients.length} upc=${scannedUpc || 'none'} latency=${Date.now() - t0}ms`);
+      } else {
+        // Branch B: no readable ingredient list. Resolve them from an external
+        // source, ranked by identity strength — a barcode is exact, a name is
+        // fuzzy, a web snippet is marketing copy.
         scanBranch = 'B';
-        // Only the first line — Claude sometimes appends an explanation paragraph
-        // after the "PRODUCT: <name>" line, which would pollute the search query.
-        productName = resolvedFirstReply.trim().slice(8).split('\n')[0].trim() || null;
-        console.log(`[image] branch=B product="${productName}" latency=${Date.now() - t0}ms`);
+        console.log(`[image] branch=B product="${productName || ''}" barcode=${scan.barcode || 'none'} latency=${Date.now() - t0}ms`);
 
-        // -- UPC fast-path (P1-29f) --------------------------------------
-        // Try OpenFoodFacts BEFORE the Brave search, but only trust it past
-        // two safeguards: a checksum-valid barcode (catches most misreads
-        // for free, no API call) AND OpenFoodFacts' own product name
-        // roughly matching what Claude independently identified (catches a
-        // checksum-valid-but-wrong-product collision). Any failure at any
-        // step falls straight through to the existing Brave path below,
-        // completely unchanged — Brave stays the universal fallback.
         let snippets = null;
-        const barcodeMatch = resolvedFirstReply.match(/BARCODE:\s*(\d+)/i);
-        let barcode = barcodeMatch ? barcodeMatch[1].trim() : null;
 
-        // Compound "PRODUCT + BARCODE" instructions are unreliable — Claude
-        // often goes fully conversational instead (the existing
-        // format_fallback/name_extract_retry paths above exist for exactly
-        // this reason, pre-dating this feature). Same fix as those: a
-        // dedicated, single-purpose follow-up call, only when the main
-        // reply didn't already give us a barcode. Cheap (tiny max_tokens,
-        // no re-analysis) — the cost this whole feature is trying to save
-        // is the Brave search + noisy-snippet verdict call, not this.
-        if (!barcode) {
-          const barcodeReply = await callClaude([{
-            role: 'user',
-            content: [
-              { type: 'image', source: { type: 'base64', media_type: mimeType, data: base64 } },
-              { type: 'text', text: 'Is there a barcode (UPC/EAN) visible in this image? If yes and the digits are clearly legible, reply with ONLY the digits, nothing else. If no barcode is visible or the digits are not clearly legible, reply with exactly: NONE' }
-            ]
-          }], system, env, 20, ctx);
-          const digits = (barcodeReply || '').trim().replace(/\D/g, '');
-          if (digits && digits === (barcodeReply || '').trim()) {
-            barcode = digits;
-            console.log(`[upc] dedicated_call_found upc=${barcode}`);
-          } else {
-            console.log(`[upc] dedicated_call_none response="${(barcodeReply || '').trim().slice(0, 20)}"`);
-          }
-        }
-
+        // -- Rank 2: OFF by barcode ---------------------------------------
+        // Reachable now on ANY photo carrying a barcode, not only one that
+        // also yielded a product name. That nesting is what made a legible
+        // barcode invisible when name extraction failed (2026-07-26).
+        const barcode = scan.barcode;
         if (barcode && validateUpcChecksum(barcode)) {
           const offResult = await lookupByUpc(barcode, env);
-          if (offResult && productNamesRoughlyMatch(offResult.productName, productName)) {
+          // The name cross-check only applies when we HAVE a name to check
+          // against. On a barcode-only photo there's nothing to compare, and
+          // the checksum plus OFF's own record is the identity — refusing it
+          // for lack of a second signal would reject the strongest input the
+          // user can give us.
+          const nameOk = !productName || productNamesRoughlyMatch(offResult?.productName, productName);
+          if (offResult && nameOk) {
             console.log(`[upc] hit upc=${barcode} product="${offResult.productName}"`);
             snippets = offResult.ingredientsText;
             upcUsed = barcode;
+            productName = productName || offResult.productName;
           } else {
             console.log(`[upc] miss upc=${barcode} reason=${offResult ? 'name_mismatch' : 'off_miss'}`);
           }
@@ -394,36 +355,82 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           console.log(`[upc] miss upc=${barcode} reason=checksum_failed`);
         }
 
+        // -- Rank 4: OFF by name, strict gate ------------------------------
+        // Gated on the STRICT brand+token matcher, not the loose one the
+        // barcode path uses — here the name is the only identity signal, so a
+        // loose match would render another product's label as this one's.
+        let offNameUsed = false;
+        if (!snippets && productName) {
+          const byName = await lookupIngredientsByName(productName, env, scan.variant);
+          if (byName) {
+            snippets = byName.ingredientsText;
+            offNameUsed = true;
+            console.log(`[off] name_sourced product="${byName.productName}" code=${byName.code || 'n/a'}`);
+          }
+        }
+
+        // -- Rank 5: Brave web snippets ------------------------------------
         if (!snippets) {
           snippets = productName ? await searchProductIngredients(productName, env) : null;
         }
+
+        // -- Nothing resolved: degrade, don't dead-end ---------------------
+        // The ask names what was actually established. The message this
+        // replaces claimed "I can see the front of the package" for ANY
+        // failure here — including, on 2026-07-26, a photo of the BACK, which
+        // then told the user to go photograph the side they'd already sent.
+        // Never state what the photo shows from an assumption; use scan.kind.
         if (!snippets) {
+          let ask;
+          if (productName) {
+            ask = `I found *${productName}* but couldn't get its ingredient list 🙏🏾\n\nSend a photo of the back label and I'll read it directly.`;
+          } else if (scan.kind === 'ingredient_panel') {
+            ask = `That's the ingredient panel, but it's too blurry for me to read 🙏🏾\n\nTry a closer shot of just the ingredients — or type the product name and I'll look it up.`;
+          } else if (scan.barcode || scan.kind === 'barcode') {
+            ask = `I can see a barcode but couldn't match it to a product 🙏🏾\n\nSend a photo of the ingredients list — or type the product name instead.`;
+          } else {
+            ask = `I couldn't make out the product 🙏🏾\n\nTry a closer, steadier photo of the ingredients list — or just type the product name and I'll look it up.`;
+          }
+          console.log(`[image] unresolved kind=${scan.kind} name="${productName || ''}" barcode=${scan.barcode || 'none'} latency=${Date.now() - t0}ms`);
+          await sendMessage(phone, ask, env);
+          return true;
+        }
+
+        // -- Structured extraction from the lookup text --------------------
+        // Not a prose verdict call. Branch B renders through the same code
+        // path as branch A, so any prose generated here was discarded anyway —
+        // and asking for it cost a truncated 700-token response taking 5.0s
+        // (staging, 2026-07-26). Only the ingredient list is actually needed.
+        searchSnippets = snippets;
+        console.log(`[perf] extract_start=${Date.now() - t0}ms`);
+        const extracted = await extractIngredientsFromLookup({
+          productName, snippets, system, env, ctx,
+        });
+        console.log(`[perf] extract_done=${Date.now() - t0}ms`);
+
+        if (extracted === null) {
+          await sendMessage(phone, SCAN_FAILED_RETRY, env);
+          return true;
+        }
+
+        // No reliable ingredient list in what came back. This is the common
+        // outcome when OpenFoodFacts misses and Brave returns marketing copy
+        // ("plant-based", "allergy-friendly") rather than an ingredient panel.
+        // Asking is the only honest option — rendering a verdict from SERP
+        // prose is precisely the wrong-ruling risk this product cannot take.
+        if (!extracted.ingredients.length) {
+          console.log(`[image] branch=B no_reliable_ingredients product="${productName}" latency=${Date.now() - t0}ms`);
           await sendMessage(phone,
-            `I couldn't find ingredient info for ${productName || 'this product'} online. Can you send a photo of the back label or ingredients panel? 🙏🏾`,
+            `I found *${productName}* but couldn't get a reliable ingredient list for it 🙏🏾\n\n` +
+            `Send a photo of the back label and I'll read it directly.`,
             env);
           return true;
         }
-        searchSnippets = upcUsed
-          ? `PRODUCT LOOKUP RESULTS — ${productName}\n` +
-            `User sent a photo of the product front (no ingredient list visible). ` +
-            `Ingredients resolved from a barcode lookup:\n\n${snippets}\n\n` +
-            `Use this to identify ingredients. Do not invent ingredients.`
-          : `PRODUCT SEARCH RESULTS — ${productName}\n` +
-            `User sent a photo of the product front (no ingredient list visible).\n` +
-            `Web snippets retrieved to identify ingredients:\n\n${snippets}\n\n` +
-            `Use these to identify likely ingredients. If no clear ingredient list, ask for the back label. Do not invent ingredients.`;
-        system = buildSystemPrompt(user, calendarData, '', searchSnippets);
-        claudeMessages = [{
-          role: 'user',
-          content: (text || `Please check if ${productName} is safe for my diet based on the search results provided.`)
-            + INGREDIENTS_JSON_INSTRUCTION
-        }];
-        // response will be set by the main callClaude below
-      } else {
-        // Branch A: ingredient list visible — first reply IS the full analysis
-        scanBranch = 'A';
-        console.log(`[image] branch=A latency=${Date.now() - t0}ms`);
-        response = firstReply;
+
+        productName = extracted.productName || productName;
+        preExtractedIngredients = extracted.ingredients;
+        response = '';
+        console.log(`[image] branch=B ingredients=${extracted.ingredients.length} source=${upcUsed ? 'upc' : offNameUsed ? 'off_name' : 'brave'} latency=${Date.now() - t0}ms`);
       }
     } catch (err) {
       console.log('Image processing error:', err.message);
@@ -434,10 +441,13 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     claudeMessages = [...buildHistoryMessages(user), { role: 'user', content: text }];
   }
 
-  // -- Second Claude call for branch B and all text messages -----------------
-  if (!response) {
+  // -- Claude call for TEXT messages only ------------------------------------
+  // Both image branches now set response to '' — their verdicts are computed in
+  // code from structured extraction, so neither reaches this. `undefined`, not
+  // falsy: a `!response` test would re-introduce the call this change removes.
+  if (response === undefined) {
     console.log(`[perf] claude_start=${Date.now() - t0}ms`);
-    response = await callClaude(claudeMessages, system, env, scanBranch === 'B' ? 700 : 250, ctx);
+    response = await callClaude(claudeMessages, system, env, 250, ctx);
     console.log(`[perf] claude_done=${Date.now() - t0}ms`);
   }
 
@@ -465,7 +475,11 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   const { productName: parsedProductName, stripped: nameStrippedResponse } = parseProductNameLine(response);
   productName = productName || parsedProductName;
   const { ingredients: parsedIngredients, stripped: strippedResponse } = parseIngredientsJson(nameStrippedResponse);
-  const taggedIngredients = retagAgainstWatchlist(parsedIngredients);
+  // Branch A supplies ingredients from the structured extraction and produces
+  // no prose to parse. Everything else still parses the INGREDIENTS_JSON block.
+  // Both arrive in the same shape, so retagAgainstWatchlist is unchanged and
+  // the watchlist remains the tagging authority either way.
+  const taggedIngredients = retagAgainstWatchlist(preExtractedIngredients || parsedIngredients);
   response = strippedResponse;
   if (taggedIngredients?.length) {
     const tagged = taggedIngredients.filter(t => t.tag).length;
@@ -494,7 +508,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
 
     logScanHistory(env, ctx, phone, {
       input_kind: inputKind(),
-      upc: upcUsed,
+      upc: upcUsed || scannedUpc,
       product_name: productName,
       flagged_tags: [...new Set((taggedIngredients || []).map((t) => t.tag).filter(Boolean))],
       verdict: 'disclosure_only',
@@ -682,7 +696,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // scan_history (P1-26) — one row per scan. Deferred, never blocks the reply.
     logScanHistory(env, ctx, phone, {
       input_kind: inputKind(),
-      upc: upcUsed,
+      upc: upcUsed || scannedUpc,
       product_name: productName,
       flagged_tags: [...new Set(taggedIngredients.map((t) => t.tag).filter(Boolean))],
       verdict: evald.mode === 'disclosure' ? 'disclosure_only' : evald.verdict,
@@ -948,7 +962,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       : 'uncertain';
     logScanHistory(env, ctx, phone, {
       input_kind: inputKind(),
-      upc: upcUsed,
+      upc: upcUsed || scannedUpc,
       product_name: productName,
       flagged_tags: [...new Set((taggedIngredients || []).map((t) => t.tag).filter(Boolean))],
       verdict: legacyVerdict,

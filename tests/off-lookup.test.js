@@ -4,8 +4,11 @@
 // (same convention as search.js's searchProductIngredients and
 // verdict-cache.js's get/set) — exercised live, not unit tested here.
 // ============================================
-import { describe, it, expect } from 'vitest';
-import { validateUpcChecksum, productNamesRoughlyMatch } from '../src/off-lookup.js';
+import { describe, it, expect, afterEach } from 'vitest';
+import {
+  validateUpcChecksum, productNamesRoughlyMatch,
+  productNamesExactlyMatch, lookupIngredientsByName, buildSearchQueries,
+} from '../src/off-lookup.js';
 
 describe('validateUpcChecksum', () => {
   it('accepts a known-real EAN-13', () => {
@@ -63,5 +66,324 @@ describe('productNamesRoughlyMatch', () => {
     expect(productNamesRoughlyMatch('', 'Parle-G Gold')).toBe(false);
     expect(productNamesRoughlyMatch('Parle-G Gold', '')).toBe(false);
     expect(productNamesRoughlyMatch(null, undefined)).toBe(false);
+  });
+
+  // Documents WHY the strict matcher below exists. These are not bugs in this
+  // function — it is only ever used to gate an upgrade-only corroboration on
+  // the barcode path, where a checksum-valid UPC already established identity.
+  // They are the exact reason it must NOT be reused to source ingredients.
+  it('is too loose to source ingredients — matches on one generic word', () => {
+    expect(productNamesRoughlyMatch('88 Acres Cookies & Cream Seed Bar', 'Nature Valley Oat Bar')).toBe(true);
+    expect(productNamesRoughlyMatch('Oreo Cookies', "Trader Joe's Cookies")).toBe(true);
+  });
+});
+
+describe('productNamesExactlyMatch (gates ingredient sourcing)', () => {
+  it('matches the real 88 Acres case that motivated this path', () => {
+    expect(productNamesExactlyMatch(
+      '88 Acres Cookies & Cream Real Food Seed & Oat Bar',
+      'Cookies and cream seed + oat bar',
+      '88 Acres',
+    )).toBe(true);
+  });
+
+  it('rejects the generic-word false positives the loose matcher accepts', () => {
+    expect(productNamesExactlyMatch(
+      '88 Acres Cookies & Cream Seed Bar', 'Nature Valley Oat Bar', 'Nature Valley',
+    )).toBe(false);
+    expect(productNamesExactlyMatch(
+      'Oreo Cookies', "Trader Joe's Cookies", "Trader Joe's",
+    )).toBe(false);
+  });
+
+  it('rejects a brand match with no distinctive product-name overlap', () => {
+    // Same brand, different product — brand alone must never be enough.
+    expect(productNamesExactlyMatch(
+      '88 Acres Dark Chocolate Sea Salt Bar', 'Original seed bar', '88 Acres',
+    )).toBe(false);
+  });
+
+  it('fails closed when OFF has no brand recorded', () => {
+    expect(productNamesExactlyMatch(
+      '88 Acres Cookies & Cream Bar', 'Cookies and cream seed + oat bar', '',
+    )).toBe(false);
+    expect(productNamesExactlyMatch(
+      '88 Acres Cookies & Cream Bar', 'Cookies and cream seed + oat bar', null,
+    )).toBe(false);
+  });
+
+  it('handles a comma-separated brands list', () => {
+    expect(productNamesExactlyMatch(
+      'Parle-G Gold Biscuits', 'Parle G Gold', 'Parle, Parle-G',
+    )).toBe(true);
+  });
+
+  // OFF's legacy endpoint returns brands as a comma-separated string; their
+  // newer search service returns an array (probe, 2026-07-26). Without array
+  // handling this throws inside the caller's try/catch and degrades to a
+  // silent "not found".
+  it('accepts brands as an array, not just a string', () => {
+    expect(productNamesExactlyMatch(
+      '88 Acres Cookies & Cream Seed + Oat Bar',
+      'Cookies and cream seed + oat bar',
+      ['88 Acres'],
+    )).toBe(true);
+  });
+
+  it('does not throw on unexpected brand types', () => {
+    expect(() => productNamesExactlyMatch('x y z', 'x y z', 42)).not.toThrow();
+    expect(() => productNamesExactlyMatch('x y z', 'x y z', {})).not.toThrow();
+  });
+
+  it('returns false for empty or missing input rather than throwing', () => {
+    expect(productNamesExactlyMatch('', 'x', 'y')).toBe(false);
+    expect(productNamesExactlyMatch(null, undefined, undefined)).toBe(false);
+  });
+});
+
+describe('lookupIngredientsByName', () => {
+  const kv = () => ({ get: async () => null, put: async () => {} });
+  const withFetch = (payload, ok = true) => {
+    globalThis.fetch = async () => ({ ok, json: async () => payload });
+  };
+  afterEach(() => { delete globalThis.fetch; });
+
+  it('returns the ingredients when a candidate clears the strict gate', async () => {
+    withFetch({ products: [{
+      product_name: 'Cookies and cream seed + oat bar',
+      brands: '88 Acres',
+      code: '0810035110793',
+      ingredients_text: 'Oats, pumpkin seeds, sunflower seeds.',
+    }] });
+    const r = await lookupIngredientsByName('88 Acres Cookies & Cream Seed + Oat Bar', { KV: kv() });
+    expect(r.ingredientsText).toBe('Oats, pumpkin seeds, sunflower seeds.');
+    expect(r.code).toBe('0810035110793');
+  });
+
+  it('returns null rather than a different product when only the loose match would pass', async () => {
+    withFetch({ products: [{
+      product_name: 'Nature Valley Oat Bar',
+      brands: 'Nature Valley',
+      code: '0000000000000',
+      ingredients_text: 'Oats, honey, peanuts.',
+    }] });
+    const r = await lookupIngredientsByName('88 Acres Cookies & Cream Seed Bar', { KV: kv() });
+    expect(r).toBe(null);
+  });
+
+  it('skips candidates with no ingredients_text and takes a later valid one', async () => {
+    withFetch({ products: [
+      { product_name: 'Cookies and cream seed + oat bar', brands: '88 Acres', code: '1', ingredients_text: '' },
+      { product_name: 'Cookies and cream seed + oat bar', brands: '88 Acres', code: '2', ingredients_text: 'Oats, cocoa.' },
+    ] });
+    const r = await lookupIngredientsByName('88 Acres Cookies & Cream Seed + Oat Bar', { KV: kv() });
+    expect(r.code).toBe('2');
+  });
+
+  it('returns null on an HTTP error without throwing', async () => {
+    withFetch({}, false);
+    expect(await lookupIngredientsByName('anything', { KV: kv() })).toBe(null);
+  });
+
+  it('returns null on a network throw without propagating', async () => {
+    globalThis.fetch = async () => { throw new Error('network down'); };
+    expect(await lookupIngredientsByName('anything', { KV: kv() })).toBe(null);
+  });
+
+  it('returns null for a missing product name without calling the network', async () => {
+    let called = false;
+    globalThis.fetch = async () => { called = true; return { ok: true, json: async () => ({}) }; };
+    expect(await lookupIngredientsByName('', { KV: kv() })).toBe(null);
+    expect(called).toBe(false);
+  });
+});
+
+// OFF's cgi/search.pl failed 2 of 5 identical sequential requests when measured
+// (2026-07-26) — interleaved, not sustained, so retrying genuinely recovers.
+describe('lookupIngredientsByName — retry on OFF flakiness', () => {
+  const kv = () => ({ get: async () => null, put: async () => {} });
+  const hit = { products: [{
+    product_name: 'Cookies and cream seed + oat bar',
+    brands: '88 Acres', code: '0810035110793',
+    ingredients_text: 'Oats, pumpkin seeds.',
+  }] };
+  afterEach(() => { delete globalThis.fetch; });
+
+  it('recovers from a 503 and returns the result on a later attempt', async () => {
+    let n = 0;
+    globalThis.fetch = async () => {
+      n++;
+      if (n < 3) return { ok: false, status: 503, json: async () => ({}) };
+      return { ok: true, status: 200, json: async () => hit };
+    };
+    const r = await lookupIngredientsByName('88 Acres Cookies & Cream Seed + Oat Bar', { KV: kv() });
+    expect(r?.code).toBe('0810035110793');
+    expect(n).toBe(3);
+  });
+
+  it('gives up after the attempt budget rather than hanging', async () => {
+    let n = 0;
+    globalThis.fetch = async () => { n++; return { ok: false, status: 503, json: async () => ({}) }; };
+    expect(await lookupIngredientsByName('anything at all', { KV: kv() })).toBe(null);
+    expect(n).toBe(3);
+  });
+
+  it('does NOT retry a 4xx — that is a real answer, not flakiness', async () => {
+    let n = 0;
+    globalThis.fetch = async () => { n++; return { ok: false, status: 404, json: async () => ({}) }; };
+    expect(await lookupIngredientsByName('anything at all', { KV: kv() })).toBe(null);
+    expect(n).toBe(1);
+  });
+
+  it('retries a network throw, not just an HTTP status', async () => {
+    let n = 0;
+    globalThis.fetch = async () => {
+      n++;
+      if (n === 1) throw new Error('socket hang up');
+      return { ok: true, status: 200, json: async () => hit };
+    };
+    const r = await lookupIngredientsByName('88 Acres Cookies & Cream Seed + Oat Bar', { KV: kv() });
+    expect(r?.code).toBe('0810035110793');
+    expect(n).toBe(2);
+  });
+
+  it('does not RETRY a successful response that simply has no match', async () => {
+    // A 200 with no results is a real answer, not flakiness — the primary
+    // query must not be repeated. It does trigger the widen (below), so the
+    // assertion is on total requests staying within the query budget, not on
+    // a single request.
+    let n = 0;
+    globalThis.fetch = async () => { n++; return { ok: true, status: 200, json: async () => ({ products: [] }) }; };
+    expect(await lookupIngredientsByName('anything at all', { KV: kv() })).toBe(null);
+    expect(n).toBeLessThanOrEqual(3); // primary + at most 2 widen queries, no retries
+  });
+
+  it('widens to shorter queries when the primary returns nothing usable', async () => {
+    // OFF starves on long names (staging: full name -> candidates=0, short
+    // name -> hit). The widen is what recovers that.
+    const urls = [];
+    globalThis.fetch = async (url) => {
+      urls.push(String(url));
+      const isPrimary = urls.length === 1;
+      return {
+        ok: true, status: 200,
+        json: async () => ({
+          products: isPrimary ? [] : [{
+            product_name: 'Cookies and cream seed + oat bar',
+            brands: '88 Acres', code: '0810035110793',
+            ingredients_text: 'Oats, cocoa.',
+          }],
+        }),
+      };
+    };
+    const r = await lookupIngredientsByName(
+      '88 Acres Cookies & Cream Real Food Seed & Oat Bar', { KV: kv() }, 'Cookies & Cream',
+    );
+    expect(r?.code).toBe('0810035110793');
+    expect(urls.length).toBeGreaterThan(1);
+  });
+
+  it('does not widen once the primary already found a match', async () => {
+    let n = 0;
+    globalThis.fetch = async () => {
+      n++;
+      return {
+        ok: true, status: 200,
+        json: async () => ({ products: [{
+          product_name: 'Cookies and cream seed + oat bar',
+          brands: '88 Acres', code: '0810035110793',
+          ingredients_text: 'Oats, cocoa.',
+        }] }),
+      };
+    };
+    await lookupIngredientsByName('88 Acres Cookies & Cream Seed + Oat Bar', { KV: kv() });
+    expect(n).toBe(1);
+  });
+});
+
+// ── Exact-variant matching (2026-07-26) ─────────────────────────────────────
+// "Best match" is not acceptable for a safety verdict. These lock the
+// behaviour that motivated the change: same brand + same category + one
+// shared word must NOT be treated as the same product.
+describe('productNamesExactlyMatch — variant safety', () => {
+  it('rejects a generic listing matching a flavoured product (the staging bug)', () => {
+    // Claude read "88 Acres Seed Bar"; OFF offered "Seed + Oat Bar". The old
+    // gate accepted this on the single token "seed" — but the bar in the
+    // user's hand was Cookies & Cream, a different recipe and allergen set.
+    expect(productNamesExactlyMatch(
+      '88 Acres Seed Bar', 'Seed + Oat Bar', '88 Acres',
+    )).toBe(false);
+  });
+
+  it('rejects on the variant gate even when the names would otherwise agree', () => {
+    expect(productNamesExactlyMatch(
+      '88 Acres Seed Oat Bar', 'Seed + Oat Bar', '88 Acres', 'Cookies & Cream',
+    )).toBe(false);
+  });
+
+  it('accepts when the variant is present in the candidate', () => {
+    expect(productNamesExactlyMatch(
+      '88 Acres Cookies & Cream Seed & Oat Bar',
+      'Cookies and cream seed + oat bar',
+      '88 Acres',
+      'Cookies & Cream',
+    )).toBe(true);
+  });
+
+  it('rejects two flavours of the same product line', () => {
+    expect(productNamesExactlyMatch(
+      'Lays Masala Chips', 'Lays Classic Chips', 'Lays',
+    )).toBe(false);
+  });
+
+  it('still ignores category nouns so a true match is not lost', () => {
+    expect(productNamesExactlyMatch(
+      'Parle-G Gold Biscuits', 'Parle G Gold', 'Parle, Parle-G',
+    )).toBe(true);
+  });
+
+  it('fails closed when neither side has a distinguishing word', () => {
+    expect(productNamesExactlyMatch('Lays', 'Lays', 'Lays')).toBe(false);
+  });
+
+  // THE COST OF THIS GATE, recorded deliberately rather than discovered later.
+  //
+  // A package front often prints a shorter name than OFF records. Here the
+  // front says "Cookies & Cream Bar" while OFF holds "Cookies and cream seed +
+  // oat bar" — almost certainly the same product, and this REJECTS it.
+  //
+  // That is the accepted trade: a false negative falls through to the next
+  // source or asks the user, whereas a false positive renders a confident
+  // verdict from another product's ingredients. If the answer rate proves too
+  // low in practice, the fix is better name capture upstream (identify.js
+  // requires the complete printed name) or richer candidate data — NOT
+  // loosening this back to "one token in common".
+  it('rejects a partial front-of-pack name against a fuller listing (accepted false negative)', () => {
+    expect(productNamesExactlyMatch(
+      '88 Acres Cookies & Cream Bar', 'Cookies and cream seed + oat bar', '88 Acres',
+    )).toBe(false);
+  });
+});
+
+describe('buildSearchQueries — OFF starves on long names', () => {
+  it('derives shorter fallbacks from a full printed name', () => {
+    // Staging: the full name returned candidates=0 while a short one hit.
+    const qs = buildSearchQueries('88 Acres Cookies & Cream Real Food Seed & Oat Bar', 'Cookies & Cream');
+    expect(qs[0]).toBe('88 Acres Cookies & Cream Real Food Seed & Oat Bar');
+    expect(qs.length).toBeGreaterThan(1);
+    expect(qs.length).toBeLessThanOrEqual(4);
+    // Marketing words must be gone from the derived queries.
+    expect(qs.slice(1).join(' ')).not.toMatch(/real food/i);
+  });
+
+  it('de-duplicates and tolerates a short name', () => {
+    const qs = buildSearchQueries('Oreo');
+    expect(new Set(qs).size).toBe(qs.length);
+    expect(qs.length).toBeGreaterThan(0);
+  });
+
+  it('returns nothing for an empty name rather than querying blindly', () => {
+    expect(buildSearchQueries('')).toEqual([]);
+    expect(buildSearchQueries(null)).toEqual([]);
   });
 });

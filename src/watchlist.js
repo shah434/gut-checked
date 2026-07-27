@@ -356,6 +356,30 @@ export const CATEGORIES = {
     pickerRows: ['Shellfish allergy', 'None — just this ingredient'],
     variancePoints: [],
   },
+  // A DECLARED egg allergy, as distinct from the `eggless` a diet drags in
+  // (2026-07-27). cross_contamination:egg already existed but sat only under
+  // `eggless`, so it was reachable by a VEGAN and not by someone who had
+  // explicitly said "I'm allergic to egg" — that user got SAFE on a "may
+  // contain egg" label while every other declared allergy got a hard no. The
+  // same asymmetry peanut/sesame/soy/shellfish were given their own category
+  // to fix; egg was simply never given one.
+  //
+  // `extends` rather than a re-listed trigger set: egg's tags are exactly
+  // eggless's, and allTriggersForCategory walks the extends chain, so this
+  // cannot drift from TAG_LIST the way a hand-copied list would.
+  //
+  // Deliberately NOT added to PRIORITY (ask-queue.js): `eggless` already owns
+  // the egg-triggered ask, offering Eggetarian/Vegan. This category is a
+  // storage-and-enforcement target for an allergy the user DECLARES, not a
+  // second ask competing for the same discriminator.
+  egg: {
+    label: 'Egg allergy',
+    extends: ['eggless'],
+    discriminators: ['egg'],
+    minConfirmed: 1,
+    pickerRows: ['Egg allergy', 'None — just this ingredient'],
+    variancePoints: [],
+  },
 };
 
 // ── Free-text category aliases (2026-07-27) ────────────────────────────────

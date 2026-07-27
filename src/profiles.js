@@ -233,7 +233,11 @@ export function effectiveRestrictions(user) {
 // silently pulled in by BASE_DIET_CATEGORIES or any overlay — they only
 // ever land in confirmed_profiles/restricted_ingredients via an explicit
 // allergy ask or edit, so their presence is an unambiguous signal.
-export const ALLERGY_ONLY_CATEGORIES = ['peanut', 'tree_nut', 'sesame', 'soy', 'shellfish', 'gluten_free'];
+// 'egg' joined 2026-07-27 — it is a tag id AND a category id like the five
+// above, so promoteToCategoryRule stores a declared egg allergy as the
+// CATEGORY, which is what reaches cross_contamination:egg. Before that, "may
+// contain egg" came back SAFE for a declared egg allergy.
+export const ALLERGY_ONLY_CATEGORIES = ['peanut', 'tree_nut', 'sesame', 'soy', 'shellfish', 'egg', 'gluten_free'];
 
 // Categories that only ever land in confirmed_profiles by an EXPLICIT user act
 // — an allergy ask, or a typed declaration — never as a side effect of picking

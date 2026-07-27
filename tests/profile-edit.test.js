@@ -250,13 +250,14 @@ describe('category rules', () => {
   });
 
   it('planAddRules sends a category to confirmed_profiles and a tag to restricted_ingredients', () => {
-    // 'egg' is allergy-tier but has no same-named category, so it stays a tag.
-    const plan = planAddRules(vegetarian(), [categoryRuleId('gluten_free'), 'egg']);
+    // 'lactose' is allergy-tier but has no same-named category, so it stays a
+    // tag. (This used to use 'egg', which gained its own category 2026-07-27.)
+    const plan = planAddRules(vegetarian(), [categoryRuleId('gluten_free'), 'lactose']);
     expect(plan.fields.confirmed_profiles).toEqual(['vegetarian', 'gluten_free']);
     expect(plan.fields.restricted_ingredients).toEqual([
-      expect.objectContaining({ tag: 'egg' }),
+      expect.objectContaining({ tag: 'lactose' }),
     ]);
-    expect(plan.added).toEqual(['egg', categoryRuleId('gluten_free')]);
+    expect(plan.added).toEqual(['lactose', categoryRuleId('gluten_free')]);
   });
 
   // peanut/tree_nut/sesame/soy/shellfish are each a tag id AND a category id.
@@ -266,15 +267,31 @@ describe('category rules', () => {
   // "may contain peanuts" returning SAFE. Promotion is applied centrally so
   // every entry point (dictionary clause, Haiku fallback, diet ask) matches.
   it('promotes an allergen that is its own category to the category rule', () => {
-    for (const id of ['peanut', 'tree_nut', 'sesame', 'soy', 'shellfish']) {
+    // 'egg' joined this list 2026-07-27 — it was the one top-9 allergen with
+    // no category of its own, so a declared egg allergy never reached
+    // cross_contamination:egg and "may contain egg" came back SAFE.
+    for (const id of ['peanut', 'tree_nut', 'sesame', 'soy', 'shellfish', 'egg']) {
       expect(promoteToCategoryRule(id)).toBe(categoryRuleId(id));
     }
     // lactose is a TAG inside dairy_free, not a category of its own — it must
     // stay narrow, which is exactly what the category ask's own
     // "Lactose-free (certified dairy OK)" row writes.
-    for (const id of ['lactose', 'egg', 'wheat', 'milk_solids', 'onion']) {
+    for (const id of ['lactose', 'wheat', 'milk_solids', 'onion']) {
       expect(promoteToCategoryRule(id)).toBe(id);
     }
+  });
+
+  // The actual point of giving egg a category: the cross-contamination tag
+  // already existed but hung off `eggless`, so it was reachable by a VEGAN and
+  // not by someone who had explicitly declared an egg allergy.
+  it('a declared egg allergy covers "may contain egg"', () => {
+    const plan = planAddRules(vegetarian(), ['egg']);
+    const user = { ...vegetarian(), ...plan.fields };
+    expect(plan.added).toEqual([categoryRuleId('egg')]);
+    expect(isRestricted(user, 'cross_contamination:egg')).toBe(true);
+    // and the ordinary egg tags still covered, via the extends chain
+    expect(isRestricted(user, 'egg')).toBe(true);
+    expect(isRestricted(user, 'mayonnaise')).toBe(true);
   });
 
   it('a declared peanut allergy makes "may contain peanuts" a hard fail, like tapping it does', () => {
@@ -425,6 +442,19 @@ describe('rule_added_at', () => {
     const user = { ...migrated(), restricted_ingredients: [{ tag: 'lactose', confirmed_at: then }] };
     expect(ruleAddedAt(user, 'lactose')).toBe(then);
     expect(ruleAddedAt(user, categoryRuleId('peanut'))).toBeNull();
+  });
+
+  // Migration 018's post-backfill state: the category was added, the original
+  // tag entry (and its confirmed_at) deliberately left in place. The date must
+  // come from that entry, or a years-old allergy renders undated.
+  it('dates a promoted category from the original tag entry when there is one', () => {
+    const then = '2026-03-04T00:00:00.000Z';
+    const user = {
+      base_diet: 'vegetarian', confirmed_profiles: ['vegetarian', 'egg'],
+      restricted_ingredients: [{ tag: 'egg', confirmed_at: then }],
+      ingredient_overrides: [], [RULE_DATES_FIELD]: {},
+    };
+    expect(ruleAddedAt(user, categoryRuleId('egg'))).toBe(then);
   });
 
   it('readRuleDates tolerates a missing or malformed column', () => {

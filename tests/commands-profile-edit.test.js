@@ -237,6 +237,10 @@ describe('every bucket of one edit is reported, none silently dropped', () => {
     expect(await handleCommand(phone, 'allergic to gluten and egg', 'text', user, env, track, null)).toBe(true);
     const msgs = waMessages(calls).join('\n');
     expect(msgs).toMatch(/Gluten-free/);
-    expect(msgs).toMatch(/egg/);
+    // "Egg allergy", not a bare "egg": egg gained its own category 2026-07-27,
+    // so it now confirms back with the same proper label peanut/sesame do.
+    expect(msgs).toMatch(/Egg allergy/);
+    const all = mergedPatch(calls);
+    expect(all.confirmed_profiles).toEqual(expect.arrayContaining(['gluten_free', 'egg']));
   });
 });

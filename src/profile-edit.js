@@ -86,11 +86,16 @@ function planDateStamp(user, ruleIds, now) {
 // tag entry's own confirmed_at so rules written before migration 017 keep the
 // date they already had.
 export function ruleAddedAt(user, ruleId) {
-  const { kind, id } = parseRuleId(ruleId);
-  if (kind === 'tag') {
-    const entry = readRestrictedRules(user).find((r) => r.tag === id);
-    if (entry?.confirmed_at) return entry.confirmed_at;
-  }
+  const { id } = parseRuleId(ruleId);
+  // Same-named tag entry first, for BOTH kinds. A category rule looks one up
+  // too because the promoted allergens (peanut/egg/sesame/…) are a tag id and
+  // a category id at once: a rule declared before promotion existed — or
+  // backfilled by migration 018 — still has its ORIGINAL confirmed_at sitting
+  // in restricted_ingredients, and that is the honest date. Without this, a
+  // years-old egg allergy would render undated, or later re-date to whenever
+  // the row happened to be touched.
+  const entry = readRestrictedRules(user).find((r) => r.tag === id);
+  if (entry?.confirmed_at) return entry.confirmed_at;
   return readRuleDates(user)[ruleId] || null;
 }
 

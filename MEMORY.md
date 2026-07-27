@@ -233,6 +233,16 @@ the category.
   narrow on purpose. That distinction is exactly what the category ask's
   "Lactose-free (certified dairy OK)" row exists for.
 
+**Egg is its own CATEGORY** (2026-07-27), `extends: ['eggless']` so its
+trigger set stays derived rather than hand-copied. `cross_contamination:egg`
+always existed but hung off `eggless` alone, so a VEGAN was protected from
+"may contain egg" while someone who had explicitly declared an egg allergy got
+**safe** — the declared-allergy path was the unprotected one. Egg is in
+`ALLERGY_ONLY_CATEGORIES` now, so `promoteToCategoryRule` stores it as the
+category like peanut/sesame. Deliberately NOT in `PRIORITY` (ask-queue.js):
+`eggless` already owns the egg-triggered ask, and a second category on the same
+discriminator would compete with it. Existing users need migration 018.
+
 **Permission is enforced at READ time**, in `effectiveRestrictions` — an
 `allow` override the user isn't entitled to hold is dropped when the profile
 resolves, not merely refused when written. Enforcing it only on write let an
@@ -284,8 +294,9 @@ Still open, roughly by severity:
    ambiguous between two tags, same treatment as "nuts" (peanut vs tree_nut).
 4. A fish allergy isn't counted by `hasConfirmedAllergy`: fish_derivatives'
    categories are vegetarian/vegan, and there's no `fish` CATEGORY entry.
-   Giving fish its own category (with cross_contamination:fish) is the
-   content-team-shaped follow-up.
+   Giving fish its own category is the content-team-shaped follow-up — and
+   unlike egg (fixed 2026-07-27, below) there is no `cross_contamination:fish`
+   TAG either, so it's real content work, not a rewiring.
 5. A typed single-term category REMOVAL ("remove gluten") still goes to Haiku,
    which only knows tag ids. Both pickers and the multi-term clause handle it,
    and a tag-worded one ("remove peanut") works via canUnflag. Deliberately NOT

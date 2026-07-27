@@ -108,7 +108,7 @@ export function canUnflag(user, tag) {
 // legacy community/strictness columns from BOTH staging and prod (verified
 // 2026-07-24), so there's no cross-schema fallback to carry here anymore.
 export function effectiveRestrictions(user) {
-  const empty = { hasProfile: false, profileLabel: null, restrictions: [], overrides: {}, strictness: null, customizedCount: 0 };
+  const empty = { hasProfile: false, profileLabel: null, restrictions: [], overrides: {}, strictness: null };
   if (!user) return empty;
 
   const overlay = user.religious_overlay;
@@ -122,7 +122,6 @@ export function effectiveRestrictions(user) {
   // any allow/block override — as distinct from restrictions inherited from
   // the diet/overlay template itself. Drives the "N ingredients customized
   // to you" receipt line (verdict.js) — only meaningful once hasProfile.
-  const customizedCount = restrictedIngredients.length + overrideList.length;
 
   // No active confirmation of ANY kind → disclosure mode. base_diet defaults
   // to 'vegetarian' in the DB for everyone, so it is NOT a confirmation signal
@@ -218,7 +217,7 @@ export function effectiveRestrictions(user) {
   )];
   const profileLabel = labelParts.length ? labelParts.join(', ') : null;
 
-  return { hasProfile: true, profileLabel, restrictions, overrides, strictness, customizedCount };
+  return { hasProfile: true, profileLabel, restrictions, overrides, strictness };
 }
 
 // The categories that can ONLY ever mean "the user confirmed a real

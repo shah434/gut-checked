@@ -30,28 +30,40 @@ enemy of this file being read.
 
 Every one of these cost real time. Check here first.
 
-**Line endings are mixed and committed that way.** Most files are LF in git;
-`src/rebuild-food.js` is committed as **CRLF**. The working tree is CRLF
-throughout. Consequence: `git status` shows all ~133 files modified.
+**Line endings are mixed and committed that way.** Exactly FIVE files are
+committed as CRLF; everything else is LF:
 
-- **Never `git add .` or `-A`** — stage named files only, or you commit a
-  19,000-line noise diff.
-- After editing a file, match its committed ending or the diff shows the whole
-  file.
-- Not yet fixed. The fix is `.gitattributes` with `* text=auto eol=lf` plus
-  `git add --renormalize .` as its own standalone commit.
+```
+CLAUDE.md   docs/PERF_FRONT_OF_PACK_2026-07-26.md
+src/off-lookup.js   src/rebuild-food.js   tests/off-lookup.test.js
+```
 
-**Claude's sandbox cannot write to `.git`.** Any `git` command run from the
-sandbox may leave a stale `.git/index.lock` that only Anish can delete
-(`del ".git\index.lock"`). Claude should read the repo but let Anish run git.
+- Check before committing: `grep -c $'\r' <file>`. A file that comes back 0 is
+  LF and must stay LF; the five above must stay CRLF. An editing pass silently
+  converted CLAUDE.md to LF once (2026-07-27) — caught before staging and
+  restored with `perl -i -pe 's/\r?\n/\r\n/' CLAUDE.md`.
+- Still not fixed properly. The fix is `.gitattributes` with `* text=auto
+  eol=lf` plus `git add --renormalize .` as its own standalone commit.
+- **Corrected 2026-07-27:** this entry used to say the working tree was CRLF
+  throughout and that `git status` showed ~133 files modified, so `git add -A`
+  was banned. That is no longer true — `git status` is clean apart from real
+  edits, and scoped `git add -A <paths>` produced clean diffs all session.
 
-**Claude cannot deploy.** Wrangler is installed in the sandbox but there is no
-Cloudflare auth and `wrangler login` needs a browser. Anish runs all deploys.
+**Claude CAN run git and deploy** (verified 2026-07-27, replacing three
+entries that said otherwise). This session ran `git commit`/`merge`/`push`,
+`wrangler deploy --env staging` repeatedly and `wrangler deploy` to PROD, with
+no `.git/index.lock` and no auth problem — `wrangler whoami` shows an
+authenticated OAuth token (account "Ask Samta", `asksamtahelper@gmail.com`)
+with `workers:write`. If a future session hits the OLD symptoms, the
+environment regressed; don't assume the old warning is accurate without
+checking.
 
-**Tests are slow in the sandbox.** ~30s startup per vitest invocation; the full
-suite tends to stall. Run targeted files. Also needs
-`npm i @rollup/rollup-linux-x64-gnu --no-save` once per session (node_modules
-was installed on Windows).
+**Tests are fast.** The full suite is ~6s on macOS / node 26 (`npx vitest
+run`). The old entry claimed ~30s startup, a stalling suite and a required
+`npm i @rollup/rollup-linux-x64-gnu` — that was a Linux sandbox with
+Windows-installed node_modules, not this machine. Do run the suite more than
+once when adding concurrent code: a genuinely flaky test was found on
+2026-07-27 only by running it three times.
 
 **No local dev server.** The worker only runs on Cloudflare. Live behaviour is
 tested by deploying to staging and messaging the WhatsApp number.
@@ -74,8 +86,15 @@ Also flagged in `docs/CODE_ANALYSIS_2026-07-26.md` §5.1: `APP_SECRET` unset.
 
 ## 4. Current state
 
-**Branch:** `feature/off-name-ingredient-lookup`. Deployed to staging and
-live-validated. **Not merged to prod.**
+**`main` is deployed to PRODUCTION** (2026-07-27, worker `asksamta-ingredient`,
+version `359dccee`). That deploy carried two things at once: the profile-edit
+consolidation from the earlier session (committed to `main` but never shipped)
+and the nine commits that followed it. Migrations 017/018/019 were run in both
+Supabase projects by Anish, and the staging smoke test was walked before the
+promotion.
+
+Everything the profile-edit review opened is now closed except the items in
+§7b's "still open" list, none of which is a known defect.
 
 The image pipeline was rewritten on 2026-07-26 — see
 `docs/CHANGES_IMAGE_PIPELINE_2026-07-26.md` for the full write-up (that doc is
@@ -83,8 +102,6 @@ written for someone with no prior context; read it before touching this area).
 
 Headline: 4 Claude calls per scan → 1 or 2. Front-of-pack 11.3s → 8.4s.
 Back-label 5.8s → 4.8s. Cost $0.0110 → $0.0063.
-
----
 
 ## 5. Decisions and why
 
@@ -329,16 +346,16 @@ Still open, roughly by severity:
    Giving fish its own category is the content-team-shaped follow-up — and
    unlike egg (fixed 2026-07-27, below) there is no `cross_contamination:fish`
    TAG either, so it's real content work, not a rewiring.
-3. A typed single-term category REMOVAL ("remove gluten") still goes to Haiku,
-   which only knows tag ids. Both pickers and the multi-term clause handle it,
-   and a tag-worded one ("remove peanut") works via canUnflag. Deliberately NOT
-   given the `categoryMentionedForTag` widening the flag side got: widening a
-   removal strips more protection than asked. It fails honestly instead —
-   planUnflag deletes the tag rule and reports that the category rule survived.
-4. `customizedCount` (profiles.js) is DEAD — computed, threaded through all
-   three of evaluateWithProfile's return shapes, and rendered by nothing since
-   the "N ingredients customized to you" line was dropped 2026-07-25 (there's
-   a test pinning it dropped). Delete it rather than fix it.
+3. ~~A typed single-term category REMOVAL still goes to Haiku~~ — FIXED
+   2026-07-27. `tryUnflagClause` takes one term as readily as several, so
+   "remove gluten" resolves from the dictionary and never reaches a parser
+   that cannot express the word. It used to come back REFUSED for `wheat`.
+4. ~~`customizedCount` is DEAD code~~ — REMOVED 2026-07-27 from `profiles.js`
+   and all three `evaluateWithProfile` return shapes. `tests/verdict.test.js`'s
+   regression test still passes the field in and asserts it is never rendered,
+   which is still worth keeping. `CACHE_SCHEMA_VERSION` deliberately NOT bumped
+   — the field was unread, so a stale cached verdict carrying it is not
+   misread.
 
 ## 8. Next, in order
 

@@ -6,21 +6,34 @@ etc.).** It is written to be read cold, by a human or a future Claude
 session with zero prior context on this thread.
 
 ```yaml
-status: shipped_to_staging_not_prod
-commit: b81db728f6fdb3010672ed3b66686f2162f68f78
+status: shipped_to_prod              # updated 2026-07-27 (later same day)
+commit: b81db728f6fdb3010672ed3b66686f2162f68f78   # rounds 1-4; see "Round 5+" below
 branch: main
 pushed_to_origin: true
 deployed_to:
-  staging: true      # asksamta-ingredient-staging, deployed 2026-07-27
-  prod:    false      # NOT deployed — needs a deliberate decision, see "To promote to prod" below
-tests: "44 files, 936 passing, 0 failing"
-db_migration_required: false   # no new columns; only how existing columns are used
+  staging: true
+  prod:    true      # worker asksamta-ingredient, version 359dccee, 2026-07-27
+tests: "45 files, 979 passing, 0 failing"
+db_migration_required: true          # 017/018/019 — ALL RUN in both projects
+migrations:
+  017_rule_added_at:        run      # dates on personal rules
+  018_egg_allergy_backfill: run      # existing declared egg allergies -> category
+  019_profile_edit_events:  run      # per-rule edit telemetry + 2 views
 new_files:
   - src/profile-edit.js
+  - src/edit-events.js
   - tests/profile-edit.test.js
   - tests/commands-profile-edit.test.js
+  - tests/edit-events.test.js
 entry_point_for_resuming: "MEMORY.md section '7b. Profile-edit surface'"
 ```
+
+> **This document describes rounds 1–4 only.** Everything after them — the
+> diet-switch fix, the dairy/gluten widening, the egg category, rule dates,
+> per-rule telemetry, and the last writers moving into the module — landed the
+> same day and is recorded in MEMORY.md §7b, which is the authoritative list.
+> The "still open" section below (§5) has been kept current; the round-by-round
+> narrative has not been extended past round 5.
 
 ---
 
@@ -421,10 +434,11 @@ carrying it is not misread). If that task chip is still pending when you
 read this, do not start the same work again from scratch — check its status
 first.
 
-## 7. To promote this to production
+## 7. Promoting to production — DONE 2026-07-27
 
-Not done as part of this session — needs a deliberate decision, not an
-automatic next step. When ready:
+Left undone by the session that wrote this document; carried out later the
+same day, after migrations 017/018/019 were run in both Supabase projects and
+the staging smoke test below was walked. Recorded here for the next promotion:
 
 ```bash
 git status                    # confirm working tree matches commit b81db72, nothing else pending

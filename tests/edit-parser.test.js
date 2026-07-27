@@ -223,16 +223,20 @@ describe('parseProfileEdit — the Claude fallback', () => {
     expect(await parseProfileEdit('x', env, {})).toBeNull();
   });
 
+  // "I eat X now" rather than "remove X": since 2026-07-27 a single-term
+  // "remove gelatin" resolves from the dictionary and never reaches Claude, so
+  // it can no longer exercise the null sentinel. This phrasing is Claude-only
+  // by design (per-item tense varies too much for a comma split to be safe).
   it('returns null on API failure (null sentinel propagates, never crashes)', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
       status: 529, json: async () => ({ error: { type: 'overloaded_error' } }),
     }));
-    expect(await parseProfileEdit('remove gelatin', env, {})).toBeNull();
+    expect(await parseProfileEdit('I eat gelatin now', env, {})).toBeNull();
   });
 
   it('returns null on a network error, never throws', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network down')));
-    await expect(parseProfileEdit('remove gelatin', env, {})).resolves.toBeNull();
+    await expect(parseProfileEdit('I eat gelatin now', env, {})).resolves.toBeNull();
   });
 
   it('handles extra prose around the JSON block', async () => {
@@ -384,6 +388,48 @@ describe('parseProfileEdit — canUnflag safety guard (the actual safety fix)', 
 // and shellfish" used to silently keep only the first tag via Claude's
 // single-tag contract. canUnflag is still applied per tag — a multi-item
 // request can resolve to a mix of allowed/refused/unresolved all at once.
+// The single-term category removal that used to be refused (2026-07-27).
+describe('parseProfileEdit — a single-term removal resolves without Claude', () => {
+  const user = {
+    base_diet: 'vegetarian', confirmed_profiles: ['vegetarian', 'gluten_free', 'peanut'],
+    restricted_ingredients: [], ingredient_overrides: [],
+  };
+
+  it('"remove gluten" drops the category, where it used to refuse a member tag', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    expect(await parseProfileEdit('remove gluten', env, user))
+      .toEqual(edit({ unflag: ['category:gluten_free'] }));
+    // Claude cannot express "gluten" — its prompt lists tag ids only, which is
+    // exactly why this used to come back as a refusal for `wheat`.
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('works for dairy too, and still for a plain tag', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    expect((await parseProfileEdit('remove dairy', env, user)).unflag)
+      .toEqual(['category:dairy_free']);
+    expect((await parseProfileEdit('remove peanut', env, user)).unflag).toEqual(['peanut']);
+  });
+
+  // The guard that keeps this from swallowing unrelated messages: a term the
+  // dictionary can't place resolves nothing, so the caller falls through to
+  // Claude exactly as before rather than claiming the message.
+  it('does NOT claim a removal that names no known food', async () => {
+    mockClaudeReply('{"action":"unclear","tag":"","reason":"not_an_edit"}');
+    const out = await parseProfileEdit('remove my reminders', env, user);
+    expect(out).toEqual(edit({ reason: 'not_an_edit' }));
+    expect(fetch).toHaveBeenCalled();
+  });
+
+  // Still refuses what it should: a core rule of the confirmed profile.
+  it('still refuses a core template rule', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    const jain = { religious_overlay: 'jain', restricted_ingredients: [], ingredient_overrides: [] };
+    expect(await parseProfileEdit('remove onion', env, jain))
+      .toEqual(edit({ refused: ['onion'] }));
+  });
+});
+
 describe('parseProfileEdit — multi-target unflag (2026-07-25 fix)', () => {
   it('"remove X and Y" resolves BOTH tags when both are unflaggable, zero Claude calls', async () => {
     vi.stubGlobal('fetch', vi.fn());

@@ -101,7 +101,7 @@ function tryMultiFlagClause(text) {
 // it: without it, "I eat gelatin now" would silently turn a hard religious/
 // allergy ❌ into ✅ for every future scan.
 
-// Multi-target unflag (2026-07-25 fix, same bug class as the flag side
+// Dictionary unflag (2026-07-25 fix, same bug class as the flag side
 // above): "remove peanut and shellfish"/"I don't have peanut or shellfish
 // allergies anymore" used to silently keep only ONE tag via Claude's
 // single-tag contract. Bounded to the clear, unambiguous verb triggers
@@ -115,13 +115,28 @@ function tryMultiFlagClause(text) {
 // safety posture as the single-tag path, just partitioned three ways
 // instead of two: allowed to unflag, refused (core tag, no override
 // mechanism), or unresolved (no matching tag at all).
+//
+// It takes ONE term as readily as several (2026-07-27). It used to require
+// two, which sent every single-term removal to Claude — whose prompt lists
+// TAG ids only, so it cannot express "gluten" or "dairy" at all and answers
+// with an arbitrary member tag instead. The result was a removal that got
+// REFUSED for naming a rule the user is perfectly entitled to drop:
+//
+//   "remove gluten and peanut" -> unflag [category:gluten_free, peanut]  (right)
+//   "remove gluten"            -> refused [wheat]                        (wrong)
+//
+// The 2+ bound is right on the FLAG side, where it exists so a single-item
+// "flag honey for me" keeps Claude's broader alias understanding. Removal is
+// different: the verbs above are unambiguous, and a term the dictionary can't
+// place still falls through to Claude untouched, because the caller only takes
+// this path when something actually resolved.
 const UNFLAG_CLAUSE_RE = /\b(?:remove|unflag|stop flagging|don'?t flag|no longer flag)\b\s*(.+)$/i;
 
-function tryMultiUnflagClause(text, user) {
+function tryUnflagClause(text, user) {
   const match = (text || '').match(UNFLAG_CLAUSE_RE);
   if (!match) return null;
   const terms = splitClauseTerms(match[1]);
-  if (terms.length < 2) return null;
+  if (!terms.length) return null;
   const allowedTags = [];
   const refusedTags = [];
   const unresolvedTerms = [];
@@ -261,7 +276,7 @@ export async function parseProfileEdit(text, env, user) {
     if (multiFlag && multiFlag.tags.length) {
       return { ...emptyEdit(), flag: multiFlag.tags, unresolved: multiFlag.unresolvedTerms };
     }
-    const multiUnflag = tryMultiUnflagClause(text, user);
+    const multiUnflag = tryUnflagClause(text, user);
     if (multiUnflag && (multiUnflag.allowedTags.length || multiUnflag.refusedTags.length)) {
       return {
         ...emptyEdit(),

@@ -176,7 +176,10 @@ describe('planFlag', () => {
     expect(plan.flagged).toEqual([]);
     expect(plan.alreadyFlagged).toEqual(['lactose']);
     expect(plan.fields.restricted_ingredients).toHaveLength(1);
-    expect(effectiveRestrictions({ ...user, ...plan.fields }).customizedCount).toBe(1);
+    // The rule is present exactly once, not twice (customizedCount, which this
+    // used to count, was dead and is gone as of 2026-07-27).
+    expect(readRestrictedRules({ ...user, ...plan.fields }).filter((r) => r.tag === 'lactose'))
+      .toHaveLength(1);
   });
 
   it('dedupes repeats within one request', () => {

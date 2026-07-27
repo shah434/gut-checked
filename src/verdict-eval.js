@@ -226,7 +226,6 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
     }));
     return {
       mode: 'verdict', verdict: 'not_safe', profileLabel: profile.profileLabel,
-      customizedCount: profile.customizedCount,
       // `deciding` stays the FIRST violation only — other callers
       // (variance-ask.js's findVariancePointToAsk, rebuild-food.js's
       // uncertainty auto-lookup) key off "the one tag that just decided this
@@ -241,7 +240,6 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
   if (uncertainHit) {
     return {
       mode: 'verdict', verdict: 'uncertain', profileLabel: profile.profileLabel,
-      customizedCount: profile.customizedCount,
       uncertain: {
         reason: `${uncertainHit.ing.name} — source isn't specified for ${uncertainHit.restriction.label}`,
         nextAction: 'Want me to check the manufacturer, or is the label clearer up close?',
@@ -259,7 +257,6 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
 
   return {
     mode: 'verdict', verdict: 'safe', profileLabel: profile.profileLabel,
-    customizedCount: profile.customizedCount,
     deciding: null, cautions, hasAllergyTag, allergens,
   };
 }

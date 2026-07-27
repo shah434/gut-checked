@@ -2,6 +2,14 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Read MEMORY.md first
+
+`MEMORY.md` carries cross-session context: decisions and the reasons behind
+them, environment traps that will otherwise cost you time (mixed line endings,
+git and deploy limits), open questions that are unmeasured, and what was
+deliberately not done. Read it before starting work, and update it when a
+decision is made or an assumption is disproved.
+
 ## Commands
 
 ```bash

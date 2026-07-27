@@ -242,6 +242,15 @@ describe('buildSystemPrompt — the user\'s own allergy/ingredient rules', () =>
     expect(text).toContain('none declared');
   });
 
+  // History is replayed as real assistant turns, so a reply from before a rule
+  // changed sits in context for three more messages. Every "Done — peanut
+  // unflagged" leaves an earlier turn behind still asserting the allergy.
+  it('tells Claude the block wins over anything asserted in history', () => {
+    for (const user of [JAIN_NO_ALLERGIES, { ...JAIN_NO_ALLERGIES, confirmed_profiles: ['vegetarian', 'peanut'] }]) {
+      expect(dynamic(user)).toMatch(/ignore any claim in an\s*\n?earlier turn that contradicts it/);
+    }
+  });
+
   it('never throws on an empty or malformed user', () => {
     expect(() => dynamic({})).not.toThrow();
     expect(dynamic({})).toContain('none declared');

@@ -222,6 +222,17 @@ ${allowed.length ? `Personally allowed for this user (their own override — do 
 // avoids. The empty case is stated OUT LOUD rather than omitted: silence is
 // what Claude filled in with an invented allergy, and "none declared" is the
 // one sentence that makes inventing one obviously wrong.
+// Conversation history is replayed as real assistant turns
+// (buildHistoryMessages), so a reply from BEFORE a rule changed is still in
+// the context window for the next three messages. That is not an edge case
+// now that removal is a first-class flow: every "Done — peanut unflagged"
+// leaves an earlier turn behind that still asserts the allergy. Same
+// discipline as the tithi block's HISTORY WARNING — name which source wins.
+const HISTORY_PRECEDENCE =
+  'Conversation history may mention rules this user has since added or removed. '
+  + 'This block is the current, authoritative list — ignore any claim in an '
+  + 'earlier turn that contradicts it.';
+
 function buildPersonalRulesNote(dietProfile, overlayCategoryId, describeTag) {
   const allowedTags = new Set(
     Object.entries(dietProfile.overrides).filter(([, action]) => action === 'allow').map(([tag]) => tag)
@@ -236,7 +247,8 @@ function buildPersonalRulesNote(dietProfile, overlayCategoryId, describeTag) {
   if (!own.length) {
     return `
 THIS USER'S OWN ALLERGY / INGREDIENT RULES: none declared.
-Do not state or imply that they have an allergy or ingredient rule. If they ask whether they can eat something, judge it on their diet and tradition above and say plainly that they have no allergy on file — never invent one.`;
+Do not state or imply that they have an allergy or ingredient rule. If they ask whether they can eat something, judge it on their diet and tradition above and say plainly that they have no allergy on file — never invent one.
+${HISTORY_PRECEDENCE}`;
   }
 
   const lines = own.map((r) => {
@@ -250,7 +262,8 @@ Do not state or imply that they have an allergy or ingredient rule. If they ask 
   if (!lines.length) {
     return `
 THIS USER'S OWN ALLERGY / INGREDIENT RULES: none declared.
-Do not state or imply that they have an allergy or ingredient rule. If they ask whether they can eat something, judge it on their diet and tradition above and say plainly that they have no allergy on file — never invent one.`;
+Do not state or imply that they have an allergy or ingredient rule. If they ask whether they can eat something, judge it on their diet and tradition above and say plainly that they have no allergy on file — never invent one.
+${HISTORY_PRECEDENCE}`;
   }
 
   return `
@@ -259,7 +272,8 @@ text questions exactly as much as to label scans. These are IN ADDITION to
 their diet and tradition:
 ${lines.join('\n')}
 Anything not on this list is not one of their rules — do not invent or assume
-a restriction they have not declared.`;
+a restriction they have not declared.
+${HISTORY_PRECEDENCE}`;
 }
 
 export function buildSystemPrompt(user, calendarData, sunData, searchSnippets = null) {

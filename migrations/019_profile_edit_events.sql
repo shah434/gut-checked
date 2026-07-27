@@ -39,7 +39,7 @@ create or replace view untrackable_terms as
 select edit_rule as term,
        count(*)                  as times_named,
        count(distinct phone_hash) as users,
-       max(created_at)           as last_seen
+       max(ts)                   as last_seen
 from events
 where journey = 'profile_edit' and edit_action = 'untrackable'
 group by 1

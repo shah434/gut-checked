@@ -303,3 +303,4 @@ prompt-compliance iteration (structured output made it moot).
 | `docs/PERF_LATENCY_PLAN_2026-07-26.md` | Latency analysis, options, what was rejected |
 | `docs/PERF_FRONT_OF_PACK_2026-07-26.md` | Original measurement (pre-rewrite; historical) |
 | `docs/CODE_ANALYSIS_2026-07-26.md` | Broader audit incl. security items |
+| `docs/HANDOFF_PROFILE_EDIT_2026-07-27.md` | Profile-edit consolidation (§7b below): every fix verified, files touched, what's still open. Read this first if resuming §7b work — machine-readable status block at the top. |

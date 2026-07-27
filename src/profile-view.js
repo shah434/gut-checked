@@ -162,8 +162,8 @@ Just scan a label, or say "change my diet" to pick one — and I'll remember it 
   const bodyParts = [headerLines.join('\n')];
   bodyParts.push(
     allRuleLines.length
-      ? `Allergy / Ingredient flagged:\n${allRuleLines.join('\n')}`
-      : `Allergy / Ingredient flagged: none set`
+      ? `Allergy & ingredients flagged:\n${allRuleLines.join('\n')}`
+      : `Allergy & ingredients flagged: none set`
   );
   bodyParts.push(`City: ${user?.city || 'not set'}`);
 

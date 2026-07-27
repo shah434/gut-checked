@@ -14,12 +14,21 @@ describe('PRIORITY ordering', () => {
     expect(Math.max(...allergyIdx)).toBeLessThan(Math.min(...otherIdx));
   });
 
-  it('religious categories (jain/baps/halal) outrank lifestyle categories', () => {
-    const religiousIdx = ['jain', 'baps', 'halal'].map((c) => PRIORITY.indexOf(c));
+  it('religious categories (jain/baps) outrank lifestyle categories', () => {
+    const religiousIdx = ['jain', 'baps'].map((c) => PRIORITY.indexOf(c));
     expect(religiousIdx.every((i) => i >= 0)).toBe(true); // every category is actually present
     const lifestyleIdx = ['vegetarian', 'eggless', 'vegan', 'dairy_free', 'gluten_free']
       .map((c) => PRIORITY.indexOf(c));
     expect(Math.max(...religiousIdx)).toBeLessThan(Math.min(...lifestyleIdx));
+  });
+
+  // 2026-07-27 (Anish): this is a vegetarian app — halal is never offered or
+  // suggested. findTriggeredCategory iterates PRIORITY, so absence here is
+  // what stops a pork/alcohol scan from asking "are you Halal?". The category
+  // itself still exists, so an existing halal profile is unaffected.
+  it('never asks about halal — it is not in the queue at all', () => {
+    expect(PRIORITY).not.toContain('halal');
+    expect(highestPriority(['halal'])).toBeNull();
   });
 });
 

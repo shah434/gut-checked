@@ -171,6 +171,28 @@ already the main cause of falling back to lookups.
 
 ---
 
+**Halal and non-vegetarian are never OFFERED** (2026-07-27, Anish). This is a
+vegetarian app. Removed from every surface that could suggest them: the
+`DIET_PICKLIST` rows and its fallback text, `PRIORITY` in ask-queue.js (which
+is what stopped a pork/alcohol scan from asking "are you Halal?"), and the
+places `prompts.js` let Claude volunteer either — plus an explicit CORE_IDENTITY
+rule never to recommend a meat/fish dish or present either as an option.
+
+The MACHINERY stays on purpose, and the distinction matters: not offering
+something is not the same as not understanding it. `DIET_PICK_MAP[5]`/`[7]`
+still resolve, the parser still recognizes "halal"/"non-veg" typed, the `halal`
+CATEGORY and its ROW_ACTIONS still exist, and `profile-view.js` still renders
+both labels — a user who already holds one keeps it, sees it stated honestly,
+and gets answers judged against it. The prompt says so explicitly, so Claude
+doesn't treat an existing halal profile as something to talk the user out of.
+
+Picker ids are NOT renumbered (5 and 7 are simply absent, so the visible ids
+run 1,2,3,4,6,8). A row id is the token a tap sends and a `diet_pick` pending
+lives 24h — renumbering would have given a user who tapped a list sent before
+the deploy a different diet than the one they tapped. The text fallback
+switched to NAMES for the same reason it did in the rule picker: gappy numbers
+read as a bug, and the typed path already understands every word.
+
 ## 6. Open questions — unmeasured, and they gate real decisions
 
 **Branch A vs branch B split in production.** Never measured. Grep prod logs for

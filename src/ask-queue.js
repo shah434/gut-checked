@@ -29,9 +29,15 @@
 // garlic hit could still trigger AN ask even before Jain's own minConfirmed:2
 // threshold; 'baps' now fills that same immediate-responsiveness role
 // (also minConfirmed:1) instead of a bare onion/garlic hit going un-asked.
+// 'halal' is deliberately absent (2026-07-27, Anish — this is a vegetarian
+// app, so we never offer or suggest it). findTriggeredCategory iterates
+// PRIORITY, so dropping it here is what stops a pork/alcohol scan from
+// proactively asking "are you Halal?" — the category itself, its rows and its
+// ROW_ACTIONS all still exist, so an existing halal profile is unaffected and
+// nothing else needed touching.
 export const PRIORITY = [
   'peanut', 'tree_nut', 'sesame', 'soy', 'shellfish',
-  'jain', 'baps', 'halal',
+  'jain', 'baps',
   'vegetarian', 'eggless', 'vegan', 'dairy_free', 'gluten_free',
 ];
 

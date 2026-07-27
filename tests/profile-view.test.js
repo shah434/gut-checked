@@ -33,11 +33,11 @@ describe('getProfileViewText — header', () => {
   });
 });
 
-describe('getProfileViewText — personal rules (one combined "Allergy / Ingredient flagged" section)', () => {
+describe('getProfileViewText — personal rules (one combined "Allergy & ingredients flagged" section)', () => {
   it('shows "none set" and no leftover "Your own rules" heading when there are no personal rules at all', () => {
     const text = getProfileViewText({ base_diet: 'vegetarian', religious_overlay: 'jain' });
     expect(text).not.toContain('Your own rules');
-    expect(text).toContain('Allergy / Ingredient flagged: none set');
+    expect(text).toContain('Allergy & ingredients flagged: none set');
   });
 
   it('lists an ingredient_overrides allow entry under the combined section, with just a date, no source phrase, no separate heading', () => {
@@ -47,7 +47,7 @@ describe('getProfileViewText — personal rules (one combined "Allergy / Ingredi
     };
     const text = getProfileViewText(user);
     expect(text).not.toContain('Your own rules');
-    expect(text).toContain('Allergy / Ingredient flagged:\n• potato — allowed for you (Jul 22)');
+    expect(text).toContain('Allergy & ingredients flagged:\n• potato — allowed for you (Jul 22)');
     expect(text).not.toMatch(/It's fine for me/);
   });
 
@@ -80,7 +80,7 @@ describe('getProfileViewText — personal rules (one combined "Allergy / Ingredi
       restricted_ingredients: [{ tag: 'peanut', source: 'category_ask', confirmed_at: '2026-07-20T10:00:00Z' }],
     };
     const text = getProfileViewText(user);
-    expect(text).toContain('Allergy / Ingredient flagged:\n• peanut (Jul 20)');
+    expect(text).toContain('Allergy & ingredients flagged:\n• peanut (Jul 20)');
     expect(text).not.toContain('peanut allergy');
     expect(text).not.toContain('peanut — flagged');
   });
@@ -105,7 +105,7 @@ describe('getProfileViewText — personal rules (one combined "Allergy / Ingredi
     const text = getProfileViewText(user);
     expect(text).not.toContain('peanut allergy');
     expect(text).not.toContain('sesame allergy');
-    expect(text).not.toContain('Allergy / Ingredient flagged: none set');
+    expect(text).not.toContain('Allergy & ingredients flagged: none set');
     // Still shown, under the same combined section, as the explicit personal allow.
     expect(text).not.toContain('Your own rules');
     expect(text).toContain('peanut — allowed for you (Jul 26)');
@@ -152,7 +152,7 @@ describe('getProfileViewText — City is always the last line, edit-pointer sent
     expect(text.trim().endsWith('City: Mumbai')).toBe(true);
   });
 
-  it('City appears after the combined "Allergy / Ingredient flagged" section when personal rules exist', () => {
+  it('City appears after the combined "Allergy & ingredients flagged" section when personal rules exist', () => {
     const user = {
       base_diet: 'vegetarian', confirmed_profiles: ['vegetarian'], city: 'Mumbai',
       restricted_ingredients: [{ tag: 'onion', source: 'category_ask', confirmed_at: '2026-07-20T10:00:00Z' }],
@@ -277,7 +277,7 @@ describe('PROFILE_EDIT_BUTTONS', () => {
 // ============================================
 // Confirmed categories in the view (2026-07-27). A user who tapped
 // "Gluten-free" had gluten enforced on every scan while this view said
-// `Allergy / Ingredient flagged: none set`, and no picker or typed edit
+// `Allergy & ingredients flagged: none set`, and no picker or typed edit
 // could turn it off. Enforced-but-invisible-and-unmanageable.
 // ============================================
 describe('confirmed categories', () => {

@@ -251,6 +251,25 @@ to Jain → onion kept passing, unremovable because no picker listed it).
 `canUnflag` lives in `profiles.js` for this reason and is re-exported from
 `profile-edit.js`; do not add a second copy.
 
+**Every writer now goes through `profile-edit.js`** (completed 2026-07-27).
+The last five were the category ask, `resolveVariancePick`,
+`resolveJainCustomizePick`, the Customize Flow reply and `resolveResetConfirm`.
+Two functions absorbed them:
+
+- `planVariance(user, { allow, avoid }, source)` — the overlay pickers.
+  Override-ONLY: these tags belong to the template, and the sanctioned way to
+  switch a template rule off is the `allow` override, never a personal
+  `restricted_ingredients` entry (which is what `planFlag` would add if a
+  caller reached for it to mean "go back to avoiding"). Takes the FULL picture,
+  not a delta, because a checkbox submission is one. It applies `canUnflag`,
+  which none of the three hand-rolled versions did — so a pending armed under
+  BAPS and answered after switching to Jain is now refused at write instead of
+  stored and silently dropped at read. There is a test for exactly that.
+- `planResetRules(user)` — the wipe. It lives here because this module owns the
+  list of what a personal rule consists OF: keeping that list in the handler is
+  why `rule_added_at` was missed the day it was added, which would have left
+  stale dates for first-added-wins to resurrect onto a re-added rule.
+
 **Every profile edit logs one row PER RULE** (`edit-events.js`, migration
 019): `journey='profile_edit'`, `edit_action` (flagged/unflagged/still_flagged/
 refused/untrackable/already_active), `edit_rule`, `edit_source`. Rationale: the
@@ -303,25 +322,20 @@ every parser unit test passed.
 
 Still open, roughly by severity:
 
-1. Remaining un-migrated writers: `resolveVariancePick`,
-   `resolveJainCustomizePick`, the Customize Flow reply, `resolveResetConfirm`.
-   (The category ASK was a 5th, migrated 2026-07-27 — it had to be, to date
-   what it writes.) All four are override-only writers on the user's own
-   overlay variance points, which read-time `canUnflag` already backstops.
-2. `seafood` is deliberately unresolved — it spans fish AND shellfish, so it's
+1. `seafood` is deliberately unresolved — it spans fish AND shellfish, so it's
    ambiguous between two tags, same treatment as "nuts" (peanut vs tree_nut).
-3. A fish allergy isn't counted by `hasConfirmedAllergy`: fish_derivatives'
+2. A fish allergy isn't counted by `hasConfirmedAllergy`: fish_derivatives'
    categories are vegetarian/vegan, and there's no `fish` CATEGORY entry.
    Giving fish its own category is the content-team-shaped follow-up — and
    unlike egg (fixed 2026-07-27, below) there is no `cross_contamination:fish`
    TAG either, so it's real content work, not a rewiring.
-4. A typed single-term category REMOVAL ("remove gluten") still goes to Haiku,
+3. A typed single-term category REMOVAL ("remove gluten") still goes to Haiku,
    which only knows tag ids. Both pickers and the multi-term clause handle it,
    and a tag-worded one ("remove peanut") works via canUnflag. Deliberately NOT
    given the `categoryMentionedForTag` widening the flag side got: widening a
    removal strips more protection than asked. It fails honestly instead —
    planUnflag deletes the tag rule and reports that the category rule survived.
-5. `customizedCount` (profiles.js) is DEAD — computed, threaded through all
+4. `customizedCount` (profiles.js) is DEAD — computed, threaded through all
    three of evaluateWithProfile's return shapes, and rendered by nothing since
    the "N ingredients customized to you" line was dropped 2026-07-25 (there's
    a test pinning it dropped). Delete it rather than fix it.

@@ -58,7 +58,7 @@ import { buildKitchenReportText } from './kitchen-report.js';
 import { removableRules, buildAllergyRemovePicker, buildRemovableRulesPicker, ruleTitle } from './profile-view.js';
 import {
   planFlag, planUnflag, planAddRules, planConfirmCategory, ruleLabel, categoryRuleId,
-  flaggableRestrictions,
+  flaggableRestrictions, planVariance, planResetRules, readOverrides,
 } from './profile-edit.js';
 import { parseProfileEdit, shouldTryProfileEdit, isActionableEdit } from './edit-parser.js';
 import { logAsk } from './ask-events.js';
@@ -382,9 +382,7 @@ async function resolveResetConfirm({ phone, text, messageType, user, env, track 
       base_diet: 'vegetarian',
       religious_overlay: null,
       overlay_strictness: null,
-      confirmed_profiles: [],
-      restricted_ingredients: [],
-      ingredient_overrides: [],
+      ...planResetRules(user).fields,
       declined_asks: [],
       // Back to TRUE disclosure mode — a reset user re-earns the P1-39
       // diet ask and starts the P1-55 pantry-check mission fresh, same
@@ -951,19 +949,28 @@ async function resolveVariancePick({ phone, trimmed, messageType, user, env, ctx
     }, env);
     await sendMessage(phone, `Got it — I'll flag that for you 🙏🏾`, env);
   } else {
-    const existing = Array.isArray(user.ingredient_overrides) ? user.ingredient_overrides : [];
-    await updateUser(phone, {
-      pending_action: null,
-      ingredient_overrides: [...existing.filter((o) => o?.tag !== tag), {
-        tag, action: 'allow', source: 'variance_ask', confirmed_at: new Date().toISOString(),
-      }],
-    }, env);
-    await sendMessage(phone, `Got it — I won't flag that for you anymore. If that ever changes, just tell me 🙏🏾`, env);
+    // planVariance, not a hand-rolled merge (2026-07-27): it applies canUnflag,
+    // so a pending armed under one overlay can't write an override the user's
+    // CURRENT overlay doesn't sanction — this ask can sit for 24h, and a diet
+    // switch in between used to leave the stale row applying anyway.
+    const plan = planVariance(user, { allow: [tag] }, 'variance_ask');
+    await updateUser(phone, { pending_action: null, ...plan.fields }, env);
+    Object.assign(user, plan.fields);
+    logProfileEdit(env, waitCtx, phone, 'variance_ask', {
+      unflagged: plan.allowed, refused: plan.refused,
+    });
+    await sendMessage(
+      phone,
+      plan.allowed.length
+        ? `Got it — I won't flag that for you anymore. If that ever changes, just tell me 🙏🏾`
+        : `That one's part of your profile's core rules, so I'll keep flagging it 🙏🏾`,
+      env
+    );
   }
   return true;
 }
 
-async function resolveJainCustomizePick({ phone, trimmed, user, env, pending }) {
+async function resolveJainCustomizePick({ phone, trimmed, user, env, pending, ctx: waitCtx }) {
   const norm = trimmed.toLowerCase();
   // Multiple ingredients in one reply (2026-07-26, explicit request):
   // WhatsApp's list UI has no native multi-select, so typing several digits
@@ -977,20 +984,19 @@ async function resolveJainCustomizePick({ phone, trimmed, user, env, pending }) 
   if (!picked.length) return false;
   const tags = picked.map((i) => pending.choices[i]);
 
-  const existing = Array.isArray(user.ingredient_overrides) ? user.ingredient_overrides : [];
-  const existingAllowed = new Set(existing.filter((o) => o?.action === 'allow').map((o) => o.tag));
-  let updatedOverrides = existing;
-  const nowAllowed = [];
-  const nowAvoided = [];
-  for (const tag of tags) {
-    const wasAllowed = existingAllowed.has(tag);
-    updatedOverrides = wasAllowed
-      ? updatedOverrides.filter((o) => o?.tag !== tag)
-      : [...updatedOverrides.filter((o) => o?.tag !== tag), {
-          tag, action: 'allow', source: 'self_serve', confirmed_at: new Date().toISOString(),
-        }];
-    (wasAllowed ? nowAvoided : nowAllowed).push(tag);
-  }
+  const existingAllowed = new Set(
+    readOverrides(user).filter((o) => o.action === 'allow').map((o) => o.tag)
+  );
+  // Each picked row TOGGLES, so split the batch by current state and hand both
+  // directions to planVariance in one call — it owns the merge, and applies
+  // canUnflag to the allow side (a refusal here means the row was stale).
+  const plan = planVariance(user, {
+    allow: tags.filter((t) => !existingAllowed.has(t)),
+    avoid: tags.filter((t) => existingAllowed.has(t)),
+  }, 'self_serve');
+  const updatedOverrides = plan.fields.ingredient_overrides;
+  const nowAllowed = plan.allowed;
+  const nowAvoided = plan.avoided;
   // Mirrors the row's own action verbs ("Tap to allow"/"Tap to avoid") so
   // the confirmation doesn't switch framing mid-flow — combines both
   // directions into one line when a batch toggles some ingredients on and
@@ -998,7 +1004,16 @@ async function resolveJainCustomizePick({ phone, trimmed, user, env, pending }) 
   const parts = [];
   if (nowAllowed.length) parts.push(`allow ${nowAllowed.map(varianceLabel).join(', ')}`);
   if (nowAvoided.length) parts.push(`go back to avoiding ${nowAvoided.map(varianceLabel).join(', ')}`);
-  const confirmLine = `Got it — I'll ${parts.join(', and ')} for you 🙏🏾`;
+  let confirmLine = parts.length
+    ? `Got it — I'll ${parts.join(', and ')} for you 🙏🏾`
+    : `Nothing changed there 🙏🏾`;
+  // Never confirm a toggle that didn't take.
+  if (plan.refused.length) {
+    confirmLine += `\n\nI'll keep flagging ${plan.refused.map(varianceLabel).join(', ')} — that's a core rule for your profile 🙏🏾`;
+  }
+  logProfileEdit(env, waitCtx, phone, 'self_serve', {
+    unflagged: plan.allowed, flagged: plan.avoided, refused: plan.refused,
+  });
   // Spread the real user so overlayCategoryFor (inside
   // buildOverlayCustomizePicker) can still resolve religious_overlay/
   // community — only ingredient_overrides needs the just-toggled values.

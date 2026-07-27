@@ -402,7 +402,13 @@ describe('resolvePending — variance_pick (PROFILE_ASK_NEEDS group)', () => {
 // database.js), so these read the actual Supabase PATCH body, same as any
 // other write-verifying test in this file would need to.
 describe('resolvePending — jain_customize_pick (PROFILE_ASK_NEEDS group), multi-toggle', () => {
-  const customizePending = (choices = ['potato', 'honey', 'onion']) => ({
+  // These must be REAL jain variance points: buildOverlayCustomizePicker only
+  // ever offers CATEGORIES.jain.variancePoints, and since 2026-07-27
+  // planVariance refuses an allow for anything outside them (canUnflag). The
+  // fixture used to list 'onion', which is a BAPS variance point and is
+  // deliberately NOT a Jain one — so it was asserting behaviour the real
+  // picker could not produce. See the stale-row test at the end of this block.
+  const customizePending = (choices = ['potato', 'honey', 'other_root_veg']) => ({
     need: 'jain_customize_pick', intent: intent(), choices,
   });
   const patchedOverrides = (calls) => {
@@ -428,7 +434,7 @@ describe('resolvePending — jain_customize_pick (PROFILE_ASK_NEEDS group), mult
     expect(confirmMsg).not.toContain('honey');
   });
 
-  it('"1, 3" toggles both potato and onion in one reply, one combined confirmation', async () => {
+  it('"1, 3" toggles both tags in one reply, one combined confirmation', async () => {
     const calls = mockFetch();
     const pending = customizePending();
     const params = baseParams({
@@ -436,9 +442,28 @@ describe('resolvePending — jain_customize_pick (PROFILE_ASK_NEEDS group), mult
       user: { religious_overlay: 'jain', ingredient_overrides: [] },
     });
     expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
-    expect(patchedOverrides(calls).map((o) => o.tag).sort()).toEqual(['onion', 'potato']);
+    expect(patchedOverrides(calls).map((o) => o.tag).sort()).toEqual(['other_root_veg', 'potato']);
     const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
-    expect(waMessages.some((b) => b.includes('allow potato, onion'))).toBe(true);
+    expect(waMessages.some((b) => b.includes('allow potato'))).toBe(true);
+  });
+
+  // The reason planVariance applies canUnflag rather than trusting the row.
+  // This pending can sit for 24h: a BAPS user arms it (onion IS a BAPS
+  // variance point), switches to Jain, then taps the row. Before 2026-07-27
+  // the override was written anyway — effectiveRestrictions dropped it at READ
+  // time, so no verdict was wrong, but it sat in the column displayed nowhere
+  // and removable by nothing. Now it is refused at write, and SAID.
+  it('refuses a stale row naming a tag the CURRENT overlay does not vary', async () => {
+    const calls = mockFetch();
+    const pending = customizePending(['onion']); // armed under BAPS
+    const params = baseParams({
+      pending, text: '1',
+      user: { religious_overlay: 'jain', ingredient_overrides: [] }, // now Jain
+    });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(patchedOverrides(calls)).toEqual([]);
+    const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(waMessages.some((b) => b.includes('keep flagging'))).toBe(true);
   });
 
   it('a mixed batch (one already-allowed tag going back to avoided, one newly allowed) combines both directions in one message', async () => {

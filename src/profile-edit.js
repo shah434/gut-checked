@@ -343,6 +343,67 @@ export function planAddRules(user, ruleIds, source = 'conversational_edit') {
   };
 }
 
+// Switch documented VARIANCE POINTS on and off — the overlay pickers (the
+// variance ask's "that's fine for me", the Jain/BAPS customize list, the
+// Customize Flow's checkbox group). Those three hand-rolled this write until
+// 2026-07-27, each with its own idea of the merge, and NONE of them checked
+// whether the user was entitled to the override at all.
+//
+// Override-ONLY, deliberately. These tags belong to the overlay template, and
+// the sanctioned way to switch a template rule off is an 'allow' override —
+// never a personal restricted_ingredients entry, which is what planFlag would
+// add if a caller reached for it to express "go back to avoiding this". Going
+// back to avoiding is the ABSENCE of the override, since every overlay
+// defaults to its strictest ruleset.
+//
+// Takes the full picture ({ allow, avoid }) rather than a delta, because the
+// checkbox group submits one: treating a submission as a delta leaves a stale
+// allow behind for anything the user re-checked.
+//
+// `refused` is the new part — canUnflag decides, so a tag that is not a
+// variance point for THIS user's current overlay can no longer be allowed by
+// tapping a stale picker row. effectiveRestrictions already drops such an
+// override at read time; refusing it here means it never gets stored either.
+export function planVariance(user, { allow = [], avoid = [] } = {}, source = 'self_serve') {
+  const now = new Date().toISOString();
+  let overrides = readOverrides(user);
+  const allowed = [];
+  const avoided = [];
+  const refused = [];
+
+  for (const tag of new Set(avoid)) {
+    const had = overrides.some((o) => o.tag === tag && o.action === 'allow');
+    overrides = overrides.filter((o) => !(o.tag === tag && o.action === 'allow'));
+    if (had) avoided.push(tag);
+  }
+  for (const tag of new Set(allow)) {
+    if (!canUnflag(user, tag)) { refused.push(tag); continue; }
+    overrides = [
+      ...overrides.filter((o) => o.tag !== tag),
+      { tag, action: 'allow', source, confirmed_at: now },
+    ];
+    allowed.push(tag);
+  }
+
+  return { fields: { ingredient_overrides: overrides }, allowed, avoided, refused };
+}
+
+// Wipe every personal rule — "reset my profile". The one write whose whole
+// job is to clear these columns, so it belongs here for the same reason the
+// others do: this module owns the list of what a personal rule consists OF.
+// Keeping the list in the handler meant `rule_added_at` was missed the day it
+// was added (2026-07-27), which would have left stale dates behind for
+// planDateStamp's first-added-wins to resurrect onto a re-added rule.
+export function planResetRules(user) {
+  const fields = {
+    confirmed_profiles: [],
+    restricted_ingredients: [],
+    ingredient_overrides: [],
+  };
+  if (user?.[RULE_DATES_FIELD] !== undefined) fields[RULE_DATES_FIELD] = {};
+  return { fields };
+}
+
 // Turn rules OFF, defined by outcome. Accepts tag ids and/or category rule
 // ids ('category:gluten_free'). Returns:
 //   fields       — { restricted_ingredients, ingredient_overrides }

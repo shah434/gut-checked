@@ -22,6 +22,7 @@
 
 import { CATEGORIES } from './watchlist.js';
 import { overlayCategoryFor } from './profiles.js';
+import { planVariance } from './profile-edit.js';
 import { varianceLabelCapitalized } from './variance-ask.js';
 
 // True if this user's overlay even has variance points to customize —
@@ -72,16 +73,19 @@ export function buildCustomizeFlowData(user) {
 // showed.
 export function applyCustomizeFlowResponse(user, checkedTags) {
   const categoryId = overlayCategoryFor(user);
-  const variancePoints = new Set(CATEGORIES[categoryId]?.variancePoints || []);
+  const variancePoints = [...(CATEGORIES[categoryId]?.variancePoints || [])];
   const stillFlagged = new Set(Array.isArray(checkedTags) ? checkedTags : []);
-  const existing = Array.isArray(user?.ingredient_overrides) ? user.ingredient_overrides : [];
-  const now = new Date().toISOString();
 
-  const untouched = existing.filter((o) => !variancePoints.has(o?.tag));
-  // Unchecked (not in stillFlagged) = "fine to eat" = gets the allow override.
-  const newAllows = [...variancePoints]
-    .filter((tag) => !stillFlagged.has(tag))
-    .map((tag) => ({ tag, action: 'allow', source: 'customize_flow', confirmed_at: now }));
+  // planVariance (profile-edit.js) owns the merge as of 2026-07-27 — this was
+  // the last of three places that hand-rolled the same override write, each
+  // with its own idea of it and none applying canUnflag. It takes the full
+  // picture, which is what a checkbox submission IS, so the full-replace
+  // semantics this function has always needed come for free rather than being
+  // re-derived here.
+  const { fields } = planVariance(user, {
+    allow: variancePoints.filter((tag) => !stillFlagged.has(tag)),
+    avoid: variancePoints.filter((tag) => stillFlagged.has(tag)),
+  }, 'customize_flow');
 
-  return [...untouched, ...newAllows];
+  return fields.ingredient_overrides;
 }

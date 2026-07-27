@@ -121,7 +121,12 @@ export function isRestricted(user, tag) {
 export function restrictionHolding(user, tag) {
   const profile = effectiveRestrictions(user);
   const hit = (profile.restrictions || []).find((r) => (r.violatingTags || []).includes(tag));
-  return hit ? hit.label : null;
+  // Humanized (2026-07-27): a rule the user added by hand has no profile of
+  // its own, so effectiveRestrictions labels it with the raw tag id — which
+  // reached the user verbatim as "part of your whey_casein profile". Callers
+  // phrase this as "your X rules", never "your X profile", for the same
+  // reason: the holder is sometimes a diet, sometimes just another rule.
+  return hit ? String(hit.label).replace(/_/g, ' ') : null;
 }
 
 // ── Rules: a tag OR a whole category ────────────────────────────────────────
@@ -499,7 +504,21 @@ export function planUnflag(user, ruleIds, { source = 'conversational_edit' } = {
     // Dropping the category doesn't necessarily stop the flagging: a vegan
     // who removes "Dairy-free" is still covered by Vegan for every dairy tag.
     // Report that rather than implying the ingredients are now allowed.
-    const survivor = allTriggersForCategory(cat).find((t) => isRestricted(next, t));
+    //
+    // Tested against the category's DISCRIMINATORS, not every trigger it
+    // carries (2026-07-27). Trigger sets overlap for reasons that have nothing
+    // to do with the category being removed: `gluten_free` carries
+    // `hing_compounded`, which is restricted for every Jain user — so a Jain
+    // user removing "Gluten-free" was told "I'll still flag Gluten-free,
+    // because it's part of your Jain profile", which is simply false. Jain
+    // restricts hing; it does not restrict gluten. The discriminators are the
+    // tags that DEFINE the category, so they're the honest test of whether the
+    // thing the user asked about is still being flagged. Falls back to the
+    // full trigger set for any category that declares no discriminators.
+    const defining = CATEGORIES[cat]?.discriminators?.length
+      ? CATEGORIES[cat].discriminators
+      : allTriggersForCategory(cat);
+    const survivor = defining.find((t) => isRestricted(next, t));
     if (survivor) stillFlagged.push({ rule, heldBy: restrictionHolding(next, survivor) });
     else removed.push(rule);
   }

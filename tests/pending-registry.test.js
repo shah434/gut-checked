@@ -9,7 +9,7 @@
 // ============================================
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import {
-  resolvePending, EARLY_NEEDS, PROFILE_ASK_NEEDS, REGISTERED_NEEDS, resolveDietPickFreeText, applyUnflag,
+  resolvePending, EARLY_NEEDS, PROFILE_ASK_NEEDS, REGISTERED_NEEDS, resolveDietPickFreeText, applyUnflag, applyRuleUndo,
 } from '../src/pending-registry.js';
 
 const env = {
@@ -621,7 +621,7 @@ describe('resolvePending — rule_remove_pick applies immediately, no confirmati
   it('an allergy-tier tag applies immediately', async () => {
     const calls = mockFetch();
     const pending = { need: 'rule_remove_pick', intent: intent(), choices: ['peanut'] };
-    const params = baseParams({ pending, text: '1', user: { restricted_ingredients: [{ tag: 'peanut' }] } });
+    const params = baseParams({ pending, text: 'peanut', user: { restricted_ingredients: [{ tag: 'peanut' }] } });
     expect(await resolvePending(params)).toBe(true);
     const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
     expect(waMessages.some((b) => b.includes('unflagged'))).toBe(true);
@@ -631,7 +631,7 @@ describe('resolvePending — rule_remove_pick applies immediately, no confirmati
   it('a non-allergy tag applies immediately too', async () => {
     const calls = mockFetch();
     const pending = { need: 'rule_remove_pick', intent: intent(), choices: ['potato'] };
-    const params = baseParams({ pending, text: '1', user: { religious_overlay: 'jain' } });
+    const params = baseParams({ pending, text: 'potato', user: { religious_overlay: 'jain' } });
     expect(await resolvePending(params)).toBe(true);
     const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
     expect(waMessages.some((b) => b.includes('unflagged'))).toBe(true);
@@ -645,7 +645,7 @@ describe('resolvePending — rule_remove_pick applies immediately, no confirmati
     const calls = mockFetch();
     const pending = { need: 'rule_remove_pick', intent: intent(), choices: ['peanut'] };
     const params = baseParams({
-      pending, text: '1',
+      pending, text: 'peanut',
       user: { restricted_ingredients: [{ tag: 'peanut' }, { tag: 'shellfish' }] },
     });
     expect(await resolvePending(params)).toBe(true);
@@ -659,7 +659,7 @@ describe('resolvePending — rule_remove_pick applies immediately, no confirmati
     const calls = mockFetch();
     const pending = { need: 'rule_remove_pick', intent: intent(), choices: ['peanut'] };
     const params = baseParams({
-      pending, text: '1',
+      pending, text: 'peanut',
       user: { restricted_ingredients: [{ tag: 'peanut' }, { tag: 'shellfish' }] },
     });
     expect(await resolvePending(params)).toBe(true);
@@ -670,7 +670,7 @@ describe('resolvePending — rule_remove_pick applies immediately, no confirmati
   it('does NOT offer another when none remain', async () => {
     const calls = mockFetch();
     const pending = { need: 'rule_remove_pick', intent: intent(), choices: ['peanut'] };
-    const params = baseParams({ pending, text: '1', user: { restricted_ingredients: [{ tag: 'peanut' }] } });
+    const params = baseParams({ pending, text: 'peanut', user: { restricted_ingredients: [{ tag: 'peanut' }] } });
     expect(await resolvePending(params)).toBe(true);
     const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
     expect(waMessages.some((b) => b.includes('remove another allergy'))).toBe(false);
@@ -689,7 +689,7 @@ describe('resolvePending — rule_remove_pick applies immediately, no confirmati
     const calls = mockFetch();
     const pending = { need: 'rule_remove_pick', intent: intent(), choices: ['potato'] };
     const params = baseParams({
-      pending, text: '1',
+      pending, text: 'potato',
       user: { religious_overlay: 'jain', restricted_ingredients: [{ tag: 'peanut' }] },
     });
     expect(await resolvePending(params)).toBe(true);
@@ -701,7 +701,7 @@ describe('resolvePending — rule_remove_pick applies immediately, no confirmati
     const calls = mockFetch();
     const pending = { need: 'rule_remove_pick', intent: intent(), choices: ['peanut'] };
     const params = baseParams({
-      pending, text: '1',
+      pending, text: 'peanut',
       user: {
         religious_overlay: 'jain',
         restricted_ingredients: [{ tag: 'peanut' }, { tag: 'sesame' }, { tag: 'potato' }],
@@ -728,7 +728,7 @@ describe('resolvePending — rule_remove_pick: 2+ remaining goes straight to the
     const calls = mockFetch();
     const pending = { need: 'rule_remove_pick', intent: intent(), choices: ['peanut'] };
     const params = baseParams({
-      pending, text: '1',
+      pending, text: 'peanut',
       user: { restricted_ingredients: [{ tag: 'peanut' }, { tag: 'sesame' }, { tag: 'shellfish' }] },
     });
     expect(await resolvePending(params)).toBe(true);
@@ -742,7 +742,7 @@ describe('resolvePending — rule_remove_pick: 2+ remaining goes straight to the
     const calls = mockFetch();
     const pending = { need: 'rule_remove_pick', intent: intent(), choices: ['peanut'] };
     const params = baseParams({
-      pending, text: '1',
+      pending, text: 'peanut',
       user: { restricted_ingredients: [{ tag: 'peanut' }, { tag: 'shellfish' }] },
     });
     expect(await resolvePending(params)).toBe(true);
@@ -964,5 +964,225 @@ describe('resolvePending — diet_switch_confirm', () => {
     expect(await resolvePending(params)).toBe(false);
     const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
     expect(waMessages.some((b) => b.includes('sticking with what you had'))).toBe(false);
+  });
+});
+
+// ============================================
+// Removal picker without row numbers (2026-07-27). The digit reply is gone
+// entirely: it was clunky to type, a typo landed on a DIFFERENT rule, row 10
+// was unreachable because of the single-digit parse, and a bare digit sent
+// for any unrelated reason could resolve against an armed picker and silently
+// remove a safety rule.
+// ============================================
+describe('resolvePending — rule_remove_pick resolves by rule id or typed name', () => {
+  const withPeanut = { restricted_ingredients: [{ tag: 'peanut' }] };
+
+  it('a tap (the row id) resolves', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'rule_remove_pick', intent: intent(), choices: ['peanut'] };
+    expect(await resolvePending(baseParams({ pending, text: 'peanut', user: withPeanut }))).toBe(true);
+    const wa = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(wa.some((b) => b.includes('unflagged'))).toBe(true);
+  });
+
+  it('the typed NAME resolves too — the most natural reply to "which one?"', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'rule_remove_pick', intent: intent(), choices: ['category:gluten_free'] };
+    const user = { confirmed_profiles: ['vegetarian', 'gluten_free'], base_diet: 'vegetarian' };
+    expect(await resolvePending(baseParams({ pending, text: 'Gluten-free', user }))).toBe(true);
+    const wa = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(wa.some((b) => b.includes('unflagged'))).toBe(true);
+  });
+
+  it('a bare digit no longer removes anything', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'rule_remove_pick', intent: intent(), choices: ['peanut'] };
+    expect(await resolvePending(baseParams({ pending, text: '1', user: withPeanut }))).toBe(false);
+    const wa = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(wa.some((b) => b.includes('unflagged'))).toBe(false);
+  });
+
+  it('a name that is not on THIS list falls through unclaimed', async () => {
+    const pending = { need: 'rule_remove_pick', intent: intent(), choices: ['peanut'] };
+    mockFetch();
+    expect(await resolvePending(baseParams({ pending, text: 'sesame', user: withPeanut }))).toBe(false);
+  });
+
+  // An image whose caption happens to name a rule is a SCAN, not a picker
+  // reply. A list tap arrives normalized to 'text', so this rejects only
+  // genuine non-text messages.
+  it('an image caption never resolves the picker', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'rule_remove_pick', intent: intent(), choices: ['peanut'] };
+    const params = baseParams({ pending, text: 'peanut', messageType: 'image', user: withPeanut });
+    expect(await resolvePending(params)).toBe(false);
+    const wa = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(wa.some((b) => b.includes('unflagged'))).toBe(false);
+  });
+
+  it('the Done row ends the loop without changing anything', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'rule_remove_pick', intent: intent(), choices: ['peanut', 'sesame'] };
+    const params = baseParams({ pending, text: '__done__', user: withPeanut });
+    expect(await resolvePending(params)).toBe(true);
+    const wa = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(wa.some((b) => b.includes('leaving the rest'))).toBe(true);
+    expect(wa.some((b) => b.includes('unflagged'))).toBe(false);
+  });
+});
+
+// Bulk clear is the ONE place a confirmation survives: it's several rules at
+// once, and clearing an allergy stored as a category also drops its
+// cross-contamination coverage — a consequence invisible in the rule's name.
+describe('resolvePending — clear all allergies', () => {
+  const threeAllergies = {
+    restricted_ingredients: [{ tag: 'peanut' }, { tag: 'sesame' }, { tag: 'tree_nut' }],
+  };
+
+  it('the picker row clears exactly the rules THAT list showed', async () => {
+    const calls = mockFetch();
+    // A Jain user's list holds allergies AND variance points; the Clear-all
+    // row inside it must offer to clear all of them, not the allergy subset.
+    const pending = {
+      need: 'rule_remove_pick', intent: intent(), choices: ['peanut', 'potato', 'honey'],
+    };
+    const user = { religious_overlay: 'jain', restricted_ingredients: [{ tag: 'peanut' }] };
+    const params = baseParams({ pending, text: '__clear_allergies__', user });
+    expect(await resolvePending(params)).toBe(true);
+    const wa = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    const confirm = wa.find((b) => b.includes('Clear all'));
+    expect(confirm).toContain('Potato');
+    expect(confirm).toContain('Honey');
+  });
+
+  it('the picker row arms a confirmation rather than clearing immediately', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'rule_remove_pick', intent: intent(), choices: ['peanut', 'sesame', 'tree_nut'] };
+    const params = baseParams({ pending, text: '__clear_allergies__', user: threeAllergies });
+    expect(await resolvePending(params)).toBe(true);
+    const wa = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(wa.some((b) => b.includes('Clear all 3 of these rules'))).toBe(true);
+    expect(wa.some((b) => b.includes('may contain'))).toBe(true);
+    expect(wa.some((b) => b.includes('unflagged'))).toBe(false);
+  });
+
+  it('YES clears the set that was CONFIRMED, not a freshly recomputed one', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'rule_clear_confirm', intent: intent(), choices: ['peanut', 'sesame'] };
+    const params = baseParams({ pending, text: 'YES', user: threeAllergies });
+    expect(await resolvePending(params)).toBe(true);
+    const wa = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    const confirmation = wa.find((b) => b.includes('unflagged'));
+    expect(confirmation).toContain('peanut');
+    expect(confirmation).toContain('sesame');
+    expect(confirmation).not.toContain('tree nut');
+  });
+
+  it('cancel changes nothing', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'rule_clear_confirm', intent: intent(), choices: ['peanut'] };
+    expect(await resolvePending(baseParams({ pending, text: 'cancel', user: threeAllergies }))).toBe(true);
+    const wa = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(wa.some((b) => b.includes('as they were'))).toBe(true);
+    expect(wa.some((b) => b.includes('unflagged'))).toBe(false);
+  });
+
+  // Same swallow-the-next-message discipline as every other confirm here.
+  it('an unrelated message falls through unclaimed', async () => {
+    mockFetch();
+    const pending = { need: 'rule_clear_confirm', intent: intent(), choices: ['peanut'] };
+    expect(await resolvePending(baseParams({ pending, text: 'is maggi ok', user: threeAllergies }))).toBe(false);
+  });
+});
+
+// Removal stays instant — the tap IS the deliberate act — but instant AND
+// irreversible is the wrong pair on a safety rule.
+describe('applyUnflag — undo', () => {
+  it('offers Undo on the confirmation, in the message it was already sending', async () => {
+    const calls = mockFetch();
+    const user = { restricted_ingredients: [{ tag: 'peanut' }] };
+    await applyUnflag('15551234567', user, 'peanut', { ...env, KV: makeKV() });
+    const wa = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    const confirmation = wa.find((b) => b.includes('unflagged'));
+    expect(confirmation).toContain('rule_undo');
+    expect(confirmation).toContain('"title":"Undo"');
+  });
+
+  it('stashes what came off so it can be put back', async () => {
+    mockFetch();
+    const kv = makeKV();
+    const user = { restricted_ingredients: [{ tag: 'peanut' }] };
+    await applyUnflag('15551234567', user, 'peanut', { ...env, KV: kv });
+    expect(kv.put).toHaveBeenCalledWith(
+      'undo:15551234567', JSON.stringify(['peanut']), expect.anything()
+    );
+  });
+
+  // Restored through planAddRules, the same front door a typed "flag peanut"
+  // uses — so a declared allergy comes back as its CATEGORY (which is what
+  // carries the cross-contamination tags), not as the bare tag it may have
+  // been stored as before. Undo restores the canonical, stricter form; on a
+  // safety rule that is the right direction to round.
+  it('applyRuleUndo puts the rule back and clears the stash', async () => {
+    const calls = mockFetch();
+    const kv = makeKV({ 'undo:15551234567': JSON.stringify(['peanut']) });
+    const user = { restricted_ingredients: [], ingredient_overrides: [], confirmed_profiles: [] };
+    await applyRuleUndo('15551234567', user, { ...env, KV: kv });
+    expect(user.confirmed_profiles).toContain('peanut');
+    expect(kv.delete).toHaveBeenCalledWith('undo:15551234567');
+    const wa = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(wa.some((b) => b.includes('Put back'))).toBe(true);
+  });
+
+  // A variance point came off via an 'allow' OVERRIDE, so undo is removing
+  // that override — not adding a personal rule the user never had.
+  it('undoes a variance point by dropping the override, not by adding a personal rule', async () => {
+    mockFetch();
+    const kv = makeKV({ 'undo:15551234567': JSON.stringify(['potato']) });
+    const user = {
+      religious_overlay: 'jain', restricted_ingredients: [],
+      ingredient_overrides: [{ tag: 'potato', action: 'allow', source: 'picker' }],
+    };
+    await applyRuleUndo('15551234567', user, { ...env, KV: kv });
+    expect(user.ingredient_overrides.some((o) => o.tag === 'potato')).toBe(false);
+    expect((user.restricted_ingredients || []).some((r) => r.tag === 'potato')).toBe(false);
+  });
+
+  it('says so plainly when there is nothing to undo', async () => {
+    const calls = mockFetch();
+    await applyRuleUndo('15551234567', {}, { ...env, KV: makeKV() });
+    const wa = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(wa.some((b) => b.includes('Nothing recent to undo'))).toBe(true);
+  });
+});
+
+// The follow-up offer is UNPROMPTED and writes pending_action wholesale, so
+// it must never overwrite a question the user is already being asked.
+describe('applyUnflag — the follow-up offer never talks over an open question', () => {
+  it('skips the offer when an unrelated pending is armed', async () => {
+    const calls = mockFetch();
+    const user = {
+      restricted_ingredients: [{ tag: 'peanut' }, { tag: 'sesame' }, { tag: 'gelatin' }],
+      pending_action: JSON.stringify({
+        need: 'city', intent: intent('sunset'), created_at: Date.now(),
+      }),
+    };
+    await applyUnflag('15551234567', user, 'peanut', { ...env, KV: makeKV() });
+    const wa = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(wa.some((b) => b.includes('unflagged'))).toBe(true);
+    expect(wa.some((b) => b.includes('"type":"list"'))).toBe(false);
+  });
+
+  it('still offers when the armed pending is the removal flow\'s own', async () => {
+    const calls = mockFetch();
+    const user = {
+      restricted_ingredients: [{ tag: 'peanut' }, { tag: 'sesame' }, { tag: 'gelatin' }],
+      pending_action: JSON.stringify({
+        need: 'rule_remove_pick', intent: intent(), choices: ['peanut'], created_at: Date.now(),
+      }),
+    };
+    await applyUnflag('15551234567', user, 'peanut', { ...env, KV: makeKV() });
+    const wa = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(wa.some((b) => b.includes('"type":"list"'))).toBe(true);
   });
 });

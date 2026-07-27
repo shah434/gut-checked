@@ -44,12 +44,12 @@ const ALLOWED_JOURNEYS = new Set([
 // (remove_confirm removed 2026-07-26 — allergy-tier unflagging no longer
 // gets an extra Yes/Cancel step; picking it from a removal list IS the
 // confirmation now.)
-const ALLOWED_NEEDS = new Set(['city', 'strictness', 'city_pick', 'fast_pick', 'tithi_followup', 'tithi_food_followup', 'food_followup', 'upvas_pick', 'delete_confirm', 'reminder_confirm', 'diet_pick', 'category_pick', 'variance_pick', 'jain_customize_pick', 'reset_confirm', 'kitchen_report_offer', 'rule_remove_pick', 'diet_switch_confirm', 'rule_remove_more']);
+const ALLOWED_NEEDS = new Set(['city', 'strictness', 'city_pick', 'fast_pick', 'tithi_followup', 'tithi_food_followup', 'food_followup', 'upvas_pick', 'delete_confirm', 'reminder_confirm', 'diet_pick', 'category_pick', 'variance_pick', 'jain_customize_pick', 'reset_confirm', 'kitchen_report_offer', 'rule_remove_pick', 'diet_switch_confirm', 'rule_remove_more', 'rule_clear_confirm']);
 // ── Serialize ───────────────────────────────────────────────────────────────
 // Build the JSON string to store in users.pending_action.
 // Returns null if the input is structurally invalid — callers should treat a
 // null return as "don't set a pending record" rather than storing garbage.
-export function serializePending({ need, intent, choices, reminder, categoryId, tag, text }) {
+export function serializePending({ need, intent, choices, reminder, categoryId, tag, text, auto }) {
   if (!ALLOWED_NEEDS.has(need)) {
     console.log(`[pending] refuse_serialize bad_need=${need}`);
     return null;
@@ -84,6 +84,10 @@ export function serializePending({ need, intent, choices, reminder, categoryId, 
     console.log(`[pending] refuse_serialize rule_remove_pick_invalid`);
     return null;
   }
+  if (need === 'rule_clear_confirm' && !isValidTagChoices(choices)) {
+    console.log(`[pending] refuse_serialize rule_clear_confirm_invalid`);
+    return null;
+  }
   // diet_switch_confirm (2026-07-25) — holds the ORIGINAL free-text message
   // ("im vegetarian") so a "Yes" confirmation can just re-run it through the
   // same resolveDietPickFreeText parser that would have applied it directly,
@@ -103,6 +107,10 @@ export function serializePending({ need, intent, choices, reminder, categoryId, 
   if (need === 'variance_pick') record.tag = tag;
   if (need === 'jain_customize_pick') record.choices = choices;
   if (need === 'rule_remove_pick') record.choices = choices;
+  if (need === 'rule_clear_confirm') record.choices = choices;
+  // Marks the picker the app offered UNPROMPTED (the removal loop) as opposed
+  // to one the user opened. Only affects how long it stays live — see TTL_MS.
+  if (need === 'rule_remove_pick' && auto) record.auto = true;
   if (need === 'diet_switch_confirm') record.text = text;
 
   try {
@@ -168,6 +176,10 @@ export function readPending(storedValue) {
     console.log(`[pending] event=corrupt reason=rule_remove_pick_invalid`);
     return null;
   }
+  if (parsed.need === 'rule_clear_confirm' && !isValidTagChoices(parsed.choices)) {
+    console.log(`[pending] event=corrupt reason=rule_clear_confirm_invalid`);
+    return null;
+  }
   if (parsed.need === 'diet_switch_confirm' && (typeof parsed.text !== 'string' || !parsed.text)) {
     console.log(`[pending] event=corrupt reason=diet_switch_confirm_without_text`);
     return null;
@@ -183,6 +195,8 @@ export function readPending(storedValue) {
   if (parsed.need === 'variance_pick') clean.tag = parsed.tag;
   if (parsed.need === 'jain_customize_pick') clean.choices = parsed.choices;
   if (parsed.need === 'rule_remove_pick') clean.choices = parsed.choices;
+  if (parsed.need === 'rule_clear_confirm') clean.choices = parsed.choices;
+  if (parsed.need === 'rule_remove_pick' && parsed.auto === true) clean.auto = true;
   if (parsed.need === 'diet_switch_confirm') clean.text = parsed.text;
 
   // Expire stale records so ghost pending can't intercept unrelated messages.
@@ -203,11 +217,21 @@ export function readPending(storedValue) {
     rule_remove_pick:    30 * 60 * 1000,           // 30 min — a settings-browse session, same as jain_customize_pick
     diet_switch_confirm: 10 * 60 * 1000,           // 10 min — a "yes" must be prompt, mirrors reset_confirm
     rule_remove_more: 10 * 60 * 1000,             // 10 min — a "yes/no" nudge, same convention as the other confirms
+    rule_clear_confirm: 10 * 60 * 1000,           // 10 min — high stakes (bulk), mirrors delete_confirm/reset_confirm
     strictness:          7 * 24 * 60 * 60 * 1000, // 7 days
     city:                7 * 24 * 60 * 60 * 1000,
     city_pick:           7 * 24 * 60 * 60 * 1000,
   };
-  const ttl = TTL_MS[clean.need];
+  // The UNPROMPTED picker (the removal loop's "here's what's left" offer)
+  // expires far sooner than one the user opened. Silence is the intended way
+  // to end that loop — but a pending sitting armed for half an hour after the
+  // user walked away is a live tripwire, not a quiet exit: it resolves ahead
+  // of every other handler (EARLY_NEEDS), so anything that happened to match
+  // a rule name landed on it instead of being answered normally.
+  const AUTO_PICKER_TTL_MS = 5 * 60 * 1000;
+  const ttl = clean.need === 'rule_remove_pick' && clean.auto
+    ? AUTO_PICKER_TTL_MS
+    : TTL_MS[clean.need];
   if (ttl && parsed.created_at && (Date.now() - parsed.created_at) > ttl) {
     console.log(`[pending] event=expired need=${clean.need} age_ms=${Date.now() - parsed.created_at}`);
     return null;

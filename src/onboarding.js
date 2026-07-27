@@ -94,26 +94,39 @@ export function getStrictnessDetails(community) {
 // said so, and from their side the first scan read as a dodged question.
 // This connects the two causally, in the message that immediately follows
 // that first disclosure.
+const DIET_PICKLIST_BODY =
+  '💡 Want more personalized scans?\n\nTell me your diet and any allergies. Just type it — like "vegetarian, allergic to peanuts and sesame" — or pick below.';
+
 export const DIET_PICKLIST = {
-  body: '💡 Want more personalized scans?\n\nTell me your diet and any allergies. Just type it — like "vegetarian, allergic to peanuts and sesame" — or pick below.',
+  body: DIET_PICKLIST_BODY,
   buttonLabel: 'Choose your diet',
+  // Halal (5) and Non-vegetarian (7) are deliberately NOT offered
+  // (2026-07-27, Anish): this is a vegetarian app, and the picker is the
+  // place it says so. The machinery behind both stays — DIET_PICK_MAP still
+  // resolves them, the parser still recognizes them typed, and any user who
+  // already has one keeps it and sees it rendered honestly in their profile.
+  // The ids are NOT renumbered on purpose. A row id is the token a tap sends,
+  // and a diet_pick pending lives 24h — renumbering would mean a user who
+  // taps a list sent before this deploy silently gets a DIFFERENT diet than
+  // the one they tapped.
   rows: [
     { id: '1', title: 'Vegetarian' },
     { id: '2', title: 'Eggetarian' },
     { id: '3', title: 'Vegan' },
     { id: '4', title: 'Jain' },
-    { id: '5', title: 'Halal' },
     { id: '6', title: 'Swaminarayan' },
-    { id: '7', title: 'Non-vegetarian' },
     { id: '8', title: 'Skip for now' },
   ],
   // No standalone "No onion-garlic" row (2026-07-23, NONG retirement — see
   // watchlist.js): every onion/garlic-avoiding user picks Jain or
   // Swaminarayan now, never a separate third option.
-  fallbackText:
-    '💡 Want more personalized scans?\n\nTell me your diet and any allergies. Just type it — like "vegetarian, allergic to peanuts and sesame" — or pick below.\n\n'
-    + '1 — Vegetarian\n2 — Eggetarian\n3 — Vegan\n4 — Jain\n'
-    + '5 — Halal\n6 — Swaminarayan\n7 — Non-vegetarian\n8 — Skip for now',
+  //
+  // Names, not numbers: the ids above are non-contiguous now, and a fallback
+  // reading "1, 2, 3, 4, 6, 8" looks like a bug. The typed path already
+  // understands every one of these words (parseDietAndAllergiesLocally), so
+  // asking for the name is both cleaner and the same code path.
+  fallbackText: DIET_PICKLIST_BODY
+    + '\n\nVegetarian · Eggetarian · Vegan · Jain · Swaminarayan\n\nOr say "skip for now".',
 };
 
 // Re-pick body ("change my diet" from the profile view) — same rows, but a
@@ -130,6 +143,10 @@ export const DIET_PICK_MAP = {
   2: { base_diet: 'eggetarian', label: 'Eggetarian' },
   3: { base_diet: 'vegan', label: 'Vegan' },
   4: { base_diet: 'vegetarian', religious_overlay: 'jain', label: 'Jain' },
+  // 5 and 7 are no longer OFFERED (see DIET_PICKLIST above) but stay
+  // resolvable: a user who types "I'm halal" or "non-veg" still gets an
+  // honest answer rather than being told we don't understand them, and any
+  // existing profile carrying one keeps working unchanged.
   5: { base_diet: 'vegetarian', religious_overlay: 'halal', label: 'Halal' },
   6: { base_diet: 'vegetarian', religious_overlay: 'swaminarayan', label: 'Swaminarayan' },
   7: { base_diet: 'non_vegetarian', label: 'Non-vegetarian' },

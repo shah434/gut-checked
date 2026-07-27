@@ -171,6 +171,28 @@ already the main cause of falling back to lookups.
 
 ---
 
+**Halal and non-vegetarian are never OFFERED** (2026-07-27, Anish). This is a
+vegetarian app. Removed from every surface that could suggest them: the
+`DIET_PICKLIST` rows and its fallback text, `PRIORITY` in ask-queue.js (which
+is what stopped a pork/alcohol scan from asking "are you Halal?"), and the
+places `prompts.js` let Claude volunteer either — plus an explicit CORE_IDENTITY
+rule never to recommend a meat/fish dish or present either as an option.
+
+The MACHINERY stays on purpose, and the distinction matters: not offering
+something is not the same as not understanding it. `DIET_PICK_MAP[5]`/`[7]`
+still resolve, the parser still recognizes "halal"/"non-veg" typed, the `halal`
+CATEGORY and its ROW_ACTIONS still exist, and `profile-view.js` still renders
+both labels — a user who already holds one keeps it, sees it stated honestly,
+and gets answers judged against it. The prompt says so explicitly, so Claude
+doesn't treat an existing halal profile as something to talk the user out of.
+
+Picker ids are NOT renumbered (5 and 7 are simply absent, so the visible ids
+run 1,2,3,4,6,8). A row id is the token a tap sends and a `diet_pick` pending
+lives 24h — renumbering would have given a user who tapped a list sent before
+the deploy a different diet than the one they tapped. The text fallback
+switched to NAMES for the same reason it did in the rule picker: gappy numbers
+read as a bug, and the typed path already understands every word.
+
 ## 6. Open questions — unmeasured, and they gate real decisions
 
 **Branch A vs branch B split in production.** Never measured. Grep prod logs for
@@ -356,6 +378,105 @@ Still open, roughly by severity:
    which is still worth keeping. `CACHE_SCHEMA_VERSION` deliberately NOT bumped
    — the field was unread, so a stale cached verdict carrying it is not
    misread.
+
+## 7c. Rule REMOVAL surface (rebuilt 2026-07-27)
+
+The engine was always fine — `planUnflag` takes a list and reports outcomes
+per rule. Everything wrong here was presentation, so this is a UI rebuild on
+an unchanged model.
+
+**Row numbers are gone.** A picker row's `id` IS the rule id
+(`peanut`, `category:gluten_free`), and a list tap sends the row id back as
+text — so tap and typed name are the same token and `resolveRuleRemovePick`
+does membership, not index arithmetic. What the digit parse cost us: row 10
+was unreachable (`/^[1-9]$/`), a typo landed on a DIFFERENT rule, a typed
+ingredient NAME — the most natural reply to "which one?" — fell through to the
+food journey, and worst, a bare digit sent for any unrelated reason could
+resolve against an armed picker and silently remove a safety rule.
+`matchRuleReply` refuses an AMBIGUOUS typed name rather than guessing.
+
+**The loop stays; its exit got cheaper.** Anish built the auto-re-offer
+deliberately (a Yes/No gate between removals was annoying) on the premise that
+silence ends it. Silence was NOT free: `rule_remove_pick` sits in
+`EARLY_NEEDS`, so a stale one outranked every other handler. The UNPROMPTED
+picker now carries `auto: true` and expires in **5 min** vs 30 for one the
+user opened, and carries a `Done ✅` row. It also refuses to overwrite a
+pending it doesn't own — the offer used to discard an in-flight city/food ask.
+
+**Undo, not a confirm step.** Removal stays instant (the tap IS the deliberate
+act — live feedback, twice). The confirmation the app already sends now
+carries an `Undo` button; payload in KV (`undo:<phone>`, 15 min), NOT in
+`pending_action`, because the "remove another" picker owns that field and
+would always win. Undo routes variance points through `planVariance.avoid`
+(dropping the `allow` override) and everything else through `planAddRules` —
+using the latter for both would give a variance point a personal
+`restricted_ingredients` entry it never had. Note it restores a declared
+allergy as its CATEGORY (`promoteToCategoryRule`), i.e. slightly stricter than
+whatever shape it was in; on a safety rule that is the right way to round.
+
+**Bulk clear without a taxonomy.** Splitting the profile into allergy vs
+ingredient sections with three edit buttons was CONSIDERED AND REJECTED
+(2026-07-27): peanut/sesame/soy/tree_nut/shellfish are each a tag id AND a
+category id, so "is peanut an allergy or an ingredient?" has no user-facing
+answer and picking wrong is a dead end. The combined profile list stayed for
+the same reason a split was reverted on 2026-07-26 — two headings read as two
+competing kinds of thing. Instead the bulk path is a ROW inside the picker
+already being sent (`__clear_allergies__`, shown at 3+ allergy rules), plus
+the typed "clear all my allergies". Rows are cheap; messages are expensive.
+That row is the ONE place a confirmation survives: it is several rules at
+once, and clearing an allergy stored as a category also drops its
+`cross_contamination` coverage — invisible in the rule's name, so it is said
+out loud.
+
+**The picker no longer offers what it cannot deliver.** Rows dry-run
+`planUnflag` and carry the caveat as a row description ("Also part of your
+Vegetarian profile — I'd still flag it"). A vegetarian tapping "Shellfish" used
+to get told, after the fact, that the rule stays. Also: the 10-row cap is now
+handled in the builder (truncates BOTH rows and `choices`, and says "Showing 9
+of 11") — `sendList` used to slice silently while the text fallback listed all
+of them.
+
+**Four live bugs found on staging, 2026-07-27 (Parth), all now fixed:**
+
+1. **One list, not two.** "Change my allergies" opened an ALLERGY-TIER-ONLY
+   picker under a body promising "allergy/ingredient" — so a Jain user's
+   potato/honey/root-veg rules were absent from the one screen that exists to
+   change them. `buildAllergyRemovePicker`/`presentAllergyRemovePicker` are
+   DELETED; every entry point opens `buildRemovableRulesPicker`. `allergyRules`
+   survives as the set the typed "clear all my allergies" acts on.
+2. **"Change my restrictions" was a dead end** — matched nothing, fell to
+   Claude's canned "say my profile or change my diet" line. `restrictions?`
+   and `ingredients?` added to `RE_ALLERGY_REMOVE_BARE`.
+3. **`stillFlagged` was lying, and had been all along** — the row descriptions
+   just surfaced it before the tap instead of after. Two defects: (a) the
+   category branch treated ANY surviving trigger as "still flagged", and
+   trigger sets overlap for unrelated reasons — `gluten_free` carries
+   `hing_compounded`, so a Jain user removing "Gluten-free" was told it was
+   "part of your Jain profile". Jain restricts hing, not gluten. Now tested
+   against the category's DISCRIMINATORS. (b) `restrictionHolding` returns the
+   raw tag id for a personal rule, producing "part of your whey_casein
+   profile". Humanized, and the copy is "your X rules" everywhere now, since
+   the holder is sometimes a diet and sometimes just another rule.
+4. **Mixed dates are data vintage, not a code bug.** `rule_added_at` only
+   started being written when the last hand-rolled `confirmed_profiles`
+   writers moved to `planConfirmCategory` (commit 4e6a27a, same day), so
+   anything confirmed before that has no date and never can — the column it
+   would come from doesn't exist. Dates are ALL-OR-NOTHING now: one undated
+   rule suppresses the column for the whole list. Inventing a date for when a
+   user set a safety rule was not an option.
+
+Also: `removableRules` returns CATEGORIES FIRST. With tags first, a Jain user's
+six variance points pushed Peanut/Soy/Egg past the 10-row cap — hiding the
+rules people most want to manage behind potato and yeast. And the picker's
+bulk row is scoped to the list it sits in ("Clear all of these"), not to an
+invisible allergy subset of it.
+
+**Still open:** the real fix for 3+ rules is a hosted multi-select form opened
+from a link (WhatsApp in-app browser) — the worker can serve it itself, no Meta
+Flow asset and no business verification, which Flows would need and the
+business does not have. Deferred, not rejected. `resolveJainCustomizePick`
+still uses digit replies; it was out of scope here.
+
 
 ## 8. Next, in order
 

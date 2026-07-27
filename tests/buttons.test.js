@@ -56,26 +56,45 @@ describe('DIET_PICKLIST — shape + every non-skip id maps to a real pick (P1-39
     expect(DIET_PICKLIST.fallbackText).toContain(DIET_PICKLIST.body);
   });
 
-  it('has exactly 8 rows: 7 real picks + Skip for now', () => {
-    expect(DIET_PICKLIST.rows).toHaveLength(8);
-    expect(DIET_PICKLIST.rows.map((r) => r.id)).toEqual(['1', '2', '3', '4', '5', '6', '7', '8']);
-    expect(DIET_PICKLIST.rows[7].title).toBe('Skip for now');
+  // 2026-07-27 (Anish): this is a vegetarian app, so Halal (5) and
+  // Non-vegetarian (7) are no longer OFFERED. Their ids are deliberately not
+  // reused or renumbered — a row id is the token a tap sends and a diet_pick
+  // pending lives 24h, so renumbering would give a user who taps a list sent
+  // before the deploy a different diet than the one they tapped.
+  it('has exactly 6 rows: 5 real picks + Skip for now', () => {
+    expect(DIET_PICKLIST.rows).toHaveLength(6);
+    expect(DIET_PICKLIST.rows.map((r) => r.id)).toEqual(['1', '2', '3', '4', '6', '8']);
+    expect(DIET_PICKLIST.rows[5].title).toBe('Skip for now');
   });
 
-  it('every row id 1-7 has a DIET_PICK_MAP entry with a base_diet and a label', () => {
-    for (let i = 1; i <= 7; i++) {
-      const pick = DIET_PICK_MAP[i];
-      expect(pick, `no DIET_PICK_MAP entry for id ${i}`).toBeDefined();
+  it('offers neither halal nor a non-vegetarian diet', () => {
+    const titles = DIET_PICKLIST.rows.map((r) => r.title.toLowerCase()).join(' ');
+    expect(titles).not.toContain('halal');
+    expect(titles).not.toContain('non-vegetarian');
+    expect(DIET_PICKLIST.fallbackText.toLowerCase()).not.toContain('halal');
+    expect(DIET_PICKLIST.fallbackText.toLowerCase()).not.toContain('non-vegetarian');
+  });
+
+  it('every offered non-skip row has a DIET_PICK_MAP entry whose label matches it', () => {
+    for (const row of DIET_PICKLIST.rows) {
+      if (row.title === 'Skip for now') continue;
+      const pick = DIET_PICK_MAP[row.id];
+      expect(pick, `no DIET_PICK_MAP entry for id ${row.id}`).toBeDefined();
       expect(pick.base_diet).toBeTruthy();
-      expect(pick.label).toBeTruthy();
-      // the map's label must match the row's title exactly (id 8/Skip has no map entry)
-      expect(pick.label).toBe(DIET_PICKLIST.rows[i - 1].title);
+      expect(pick.label).toBe(row.title);
     }
   });
 
-  it('religious-overlay picks (Jain, Halal, Swaminarayan) set religious_overlay', () => {
+  // The machinery stays: a user who TYPES "I'm halal" or "non-veg", or who
+  // already has one stored, must still be handled honestly. Not offering it
+  // and not understanding it are different things.
+  it('keeps the un-offered picks resolvable for typed input and existing profiles', () => {
+    expect(DIET_PICK_MAP[5]).toEqual({ base_diet: 'vegetarian', religious_overlay: 'halal', label: 'Halal' });
+    expect(DIET_PICK_MAP[7].base_diet).toBe('non_vegetarian');
+  });
+
+  it('religious-overlay picks (Jain, Swaminarayan) set religious_overlay', () => {
     expect(DIET_PICK_MAP[4].religious_overlay).toBe('jain');
-    expect(DIET_PICK_MAP[5].religious_overlay).toBe('halal');
     expect(DIET_PICK_MAP[6].religious_overlay).toBe('swaminarayan');
     // base-diet-only picks must NOT set an overlay
     for (const id of [1, 2, 3, 7]) expect(DIET_PICK_MAP[id].religious_overlay).toBeUndefined();

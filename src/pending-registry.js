@@ -45,7 +45,7 @@
 //      before (diet_pick, category_pick, variance_pick, jain_customize_pick).
 // ============================================
 
-import { serializePending } from './pending.js';
+import { serializePending, readPending } from './pending.js';
 import { sendMessage, sendButtons, sendList } from './whatsapp.js';
 import { updateUser, deleteUser } from './database.js';
 import { DIET_PICK_MAP } from './onboarding.js';
@@ -55,10 +55,14 @@ import { buildOverlayCustomizePicker, buildVarianceAsk, buildVarianceReask, vari
 import { interpretPendingReply } from './pending-interpreter.js';
 import { classifyYesNo } from './yes-no.js';
 import { buildKitchenReportText } from './kitchen-report.js';
-import { removableRules, buildAllergyRemovePicker, buildRemovableRulesPicker, ruleTitle } from './profile-view.js';
+import {
+  removableRules, allergyRules, buildAllergyRemovePicker, buildRemovableRulesPicker,
+  ruleTitle, rulePickerFallbackText, CLEAR_ALLERGIES_ROW_ID, DONE_ROW_ID,
+} from './profile-view.js';
 import {
   planFlag, planUnflag, planAddRules, planConfirmCategory, ruleLabel, categoryRuleId,
   flaggableRestrictions, planVariance, planResetRules, readOverrides,
+  parseRuleId, isVariancePoint,
 } from './profile-edit.js';
 import { parseProfileEdit, shouldTryProfileEdit, isActionableEdit } from './edit-parser.js';
 import { logAsk } from './ask-events.js';
@@ -177,7 +181,19 @@ export async function applyUnflag(phone, user, tags, env, { waitCtx, source = 'c
       + `${heldBy ? ` ${heldBy}` : ''} profile, not something I can turn off by chat 🙏🏾`
     );
   }
-  if (lines.length) await sendMessage(phone, lines.join('\n\n'), env);
+  // Undo, offered on the confirmation the app is already sending — no extra
+  // message, no extra step. Removal stays instant (the tap IS the deliberate
+  // act, confirmed by live feedback twice), but instant AND irreversible is
+  // the wrong pair on a safety rule: a mis-tap could previously only be walked
+  // back by knowing to type the ingredient's name again.
+  if (plan.removed.length) {
+    await stashUndo(phone, plan.removed, env);
+    await sendButtons(phone, lines.join('\n\n'), [
+      { id: RULE_UNDO_TOKEN, title: 'Undo' },
+    ], env);
+  } else if (lines.length) {
+    await sendMessage(phone, lines.join('\n\n'), env);
+  }
 
   // Offer to remove another rule — regardless of HOW this got here
   // (conversational "remove peanut", the generic "Remove ingredient"
@@ -192,6 +208,78 @@ export async function applyUnflag(phone, user, tags, env, { waitCtx, source = 'c
   // generic picker already listed. maybeOfferAnotherRule itself no-ops
   // when nothing remains, so this is always safe to call unconditionally.
   await maybeOfferAnotherRule(phone, user, env, waitCtx);
+}
+
+// ── Undo ────────────────────────────────────────────────────────────────────
+// Deliberately KV, not a pending_action. A removal is immediately followed by
+// the "remove another" picker, which OWNS pending_action — so parking undo
+// there would mean the two affordances could not coexist, and the picker
+// (arriving second) would always win. KV also lets the Undo button stay live
+// across whatever the user does in between.
+export const RULE_UNDO_TOKEN = 'rule_undo';
+const UNDO_TTL_SECONDS = 15 * 60;
+const undoKey = (phone) => `undo:${phone}`;
+
+async function stashUndo(phone, rules, env) {
+  try {
+    await env.KV.put(undoKey(phone), JSON.stringify(rules), { expirationTtl: UNDO_TTL_SECONDS });
+  } catch (err) {
+    // Best-effort, exactly like the spend counters: losing an undo offer is
+    // survivable, failing the removal reply over it is not.
+    console.log(`[undo] stash_error err=${err.message}`);
+  }
+}
+
+// Put back exactly what the last removal took off. Two mechanisms, because
+// that's how the rules came off: a VARIANCE POINT was switched off with an
+// 'allow' override (so undo is removing that override — planVariance's
+// `avoid` side), while everything else was a rule the user owned (so undo is
+// re-adding it — planAddRules). Using planAddRules for both would leave a
+// variance point with a personal restricted_ingredients entry it never had,
+// which planUnflag's own docs call out as the thing not to do.
+export async function applyRuleUndo(phone, user, env, waitCtx) {
+  let rules = null;
+  try {
+    const raw = await env.KV.get(undoKey(phone));
+    rules = raw ? JSON.parse(raw) : null;
+  } catch {
+    rules = null;
+  }
+  if (!Array.isArray(rules) || !rules.length) {
+    await sendMessage(phone, `Nothing recent to undo — say "my profile" to see your rules 🙏🏾`, env);
+    return;
+  }
+  try { await env.KV.delete(undoKey(phone)); } catch {}
+
+  const variance = rules.filter((r) => parseRuleId(r).kind === 'tag' && isVariancePoint(user, r));
+  const owned = rules.filter((r) => !variance.includes(r));
+
+  if (variance.length) {
+    const plan = planVariance(user, { avoid: variance }, 'undo');
+    await updateUser(phone, plan.fields, env);
+    Object.assign(user, plan.fields);
+  }
+  if (owned.length) {
+    const plan = planAddRules(user, owned, 'undo');
+    if (Object.keys(plan.fields).length) {
+      await updateUser(phone, plan.fields, env);
+      Object.assign(user, plan.fields);
+    }
+  }
+
+  // Undo also cancels whatever the removal armed — the picker offered off the
+  // back of a change the user has just taken back.
+  if (readPending(user.pending_action)?.need?.startsWith('rule_remove')) {
+    await updateUser(phone, { pending_action: null }, env);
+    user.pending_action = null;
+  }
+
+  logProfileEdit(env, waitCtx, phone, 'undo', { flagged: rules });
+  await sendMessage(
+    phone,
+    `Put back — I'll keep flagging ${rules.map(ruleLabel).join(', ')} for you. 🙏🏾`,
+    env
+  );
 }
 
 // Run the conversational edit parser over one message and apply everything it
@@ -324,38 +412,73 @@ export async function presentAllergyRemovePicker(phone, user, env, waitCtx) {
     await applyUnflag(phone, user, picker.tags[0], env, { waitCtx, source: 'picker' });
     return;
   }
+  await sendRulePicker(phone, user, picker, env, { auto: false });
+}
+
+// One send path for both pickers. `auto` marks the UNPROMPTED offer (the
+// removal loop) — it gets a much shorter TTL, because the user never asked a
+// question and their next message is far more likely to be something else
+// entirely (see pending.js's TTL table).
+async function sendRulePicker(phone, user, picker, env, { auto = false } = {}) {
   const rec = serializePending({
-    need: 'rule_remove_pick', intent: { journey: 'food', params: {} }, choices: picker.tags,
+    need: 'rule_remove_pick', intent: { journey: 'food', params: {} }, choices: picker.tags, auto,
   });
-  if (rec) {
-    await updateUser(phone, { pending_action: rec }, env);
-    await sendList(phone, picker.body, picker.buttonLabel, picker.rows, env,
-      `${picker.body}\n\n${picker.rows.map((r) => `${r.id} — ${r.title}`).join('\n')}`);
+  if (!rec) return;
+  await updateUser(phone, { pending_action: rec }, env);
+  user.pending_action = rec;
+  await sendList(phone, picker.body, picker.buttonLabel, picker.rows, env,
+    rulePickerFallbackText(picker));
+}
+
+// Bulk clear gets the one confirmation step in this whole flow. Two reasons a
+// single tap doesn't: it's several rules at once (so a mis-tap costs more than
+// one undo), and clearing an allergy stored as a CATEGORY also drops its
+// cross_contamination coverage — "may contain peanuts" goes from a hard ❌ back
+// to fine. That consequence is invisible in the rule's name, so it gets said
+// out loud here rather than discovered on a later scan.
+export async function armClearAllergiesConfirmation(phone, user, env) {
+  const rules = allergyRules(user);
+  if (!rules.length) {
+    await sendMessage(phone, `You don't have any allergy rules to clear 🙏🏾`, env);
+    return;
   }
+  const rec = serializePending({
+    need: 'rule_clear_confirm', intent: { journey: 'food', params: {} }, choices: rules,
+  });
+  if (!rec) return;
+  await updateUser(phone, { pending_action: rec }, env);
+  user.pending_action = rec;
+  await sendButtons(
+    phone,
+    `Clear all ${rules.length} allergy rules?\n\n${rules.map((r) => `• ${ruleTitle(r)}`).join('\n')}\n\n`
+    + `I'll stop flagging these, including "may contain" warnings for them. Your diet stays as it is.`,
+    [
+      { id: 'YES', title: 'Yes, clear them' },
+      { id: 'cancel', title: 'Cancel' },
+    ],
+    env
+  );
 }
 
 // Same shape as presentAllergyRemovePicker above, but over the FULL
 // removable-rule set (allergy AND non-allergy) — shared by commands.js's
 // generic "Remove ingredient" button and the "want to remove another?"
 // follow-up below, so both entry points show the exact same remaining list.
-export async function presentRemovableRulesPicker(phone, user, env, waitCtx) {
-  const picker = buildRemovableRulesPicker(user);
+export async function presentRemovableRulesPicker(phone, user, env, waitCtx, { auto = false } = {}) {
+  const picker = buildRemovableRulesPicker(user, { offerDone: auto });
   if (!picker.tags.length) {
     await sendMessage(phone, `You don't have any rules I can turn off right now 🙏🏾`, env);
     return;
   }
-  if (picker.tags.length === 1) {
+  // Applying a single remaining rule outright is right when the user OPENED
+  // this picker (they asked to remove something and there's only one thing to
+  // remove), and wrong for the unprompted follow-up offer — there, nothing has
+  // been chosen yet, so it falls through to the list/Yes-No path instead.
+  if (picker.tags.length === 1 && !auto) {
     await applyUnflag(phone, user, picker.tags[0], env, { waitCtx, source: 'picker' });
     return;
   }
-  const rec = serializePending({
-    need: 'rule_remove_pick', intent: { journey: 'food', params: {} }, choices: picker.tags,
-  });
-  if (rec) {
-    await updateUser(phone, { pending_action: rec }, env);
-    await sendList(phone, picker.body, picker.buttonLabel, picker.rows, env,
-      `${picker.body}\n\n${picker.rows.map((r) => `${r.id} — ${r.title}`).join('\n')}`);
-  }
+  await sendRulePicker(phone, user, picker, env, { auto });
 }
 
 // ── Handlers ────────────────────────────────────────────────────────────────
@@ -432,8 +555,17 @@ async function maybeOfferAnotherRule(phone, user, env, waitCtx) {
   const remaining = removableRules(user);
   if (!remaining.length) return;
 
+  // Never talk over a question already on the table. This offer is
+  // UNPROMPTED, and it writes pending_action wholesale — so a conversational
+  // "remove peanut" sent while some other ask was open (a city ask, a food
+  // follow-up) used to discard that ask silently and leave the user answering
+  // a question the app had forgotten. A rule_remove_* pending is ours to
+  // replace; anything else outranks an offer nobody asked for.
+  const open = readPending(user.pending_action);
+  if (open && !open.need.startsWith('rule_remove')) return;
+
   if (remaining.length >= 2) {
-    await presentRemovableRulesPicker(phone, user, env, waitCtx);
+    await presentRemovableRulesPicker(phone, user, env, waitCtx, { auto: true });
     return;
   }
 
@@ -484,10 +616,55 @@ async function resolveDietSwitchConfirm({ phone, text, messageType, user, env, t
   return true;
 }
 
-async function resolveRuleRemovePick({ phone, text, user, env, track, ctx: waitCtx, pending }) {
-  const norm = text.trim().toLowerCase();
-  const idx = /^[1-9]$/.test(norm) ? Number(norm) - 1 : -1;
-  const tag = idx >= 0 ? pending.choices[idx] : null;
+// Match a reply against the rules THIS picker offered. Two ways in, both
+// exact-ish and both closed over pending.choices:
+//   - the row id itself (what a tap sends — row ids ARE rule ids now)
+//   - the rule's own name, typed ("peanut", "gluten-free", "Peanut allergy")
+// Nothing else resolves. Row numbers are gone entirely (2026-07-27): they were
+// clunky to type, easy to mistype into a DIFFERENT rule, unreachable past 9
+// because of the single-digit parse, and — worst — a bare digit sent for any
+// unrelated reason could land on an armed picker and silently remove an
+// allergy rule.
+//
+// An ambiguous typed name resolves to NOTHING rather than guessing. On a
+// safety rule, removing the wrong one is worse than not understanding.
+function matchRuleReply(reply, choices) {
+  const norm = (s) => (s || '').trim().toLowerCase().replace(/[-_\s]+/g, ' ');
+  const target = norm(reply);
+  if (!target) return null;
+
+  if (choices.includes(reply.trim())) return reply.trim();
+
+  const hits = choices.filter((rule) => {
+    const { id } = parseRuleId(rule);
+    return [ruleTitle(rule), ruleLabel(rule), id].some((name) => norm(name) === target);
+  });
+  return hits.length === 1 ? hits[0] : null;
+}
+
+async function resolveRuleRemovePick({ phone, text, messageType, user, env, track, ctx: waitCtx, pending }) {
+  // A list tap arrives normalized to 'text' (worker.js), so this rejects only
+  // genuine non-text messages — notably an image whose CAPTION happens to name
+  // a rule, which must be scanned, not treated as a picker reply.
+  if (messageType !== 'text') return false;
+
+  // The typed word too, not just the row — "done" is the obvious thing to
+  // write, and it must not fall through to be answered as a food question.
+  if (text.trim() === DONE_ROW_ID || /^(?:done|that'?s all|nothing else)[.!]*$/i.test(text.trim())) {
+    track('rule_remove_done');
+    await updateUser(phone, { pending_action: null }, env);
+    user.pending_action = null;
+    await sendMessage(phone, `Okay — leaving the rest as they are. 🙏🏾`, env);
+    return true;
+  }
+
+  if (text.trim() === CLEAR_ALLERGIES_ROW_ID) {
+    track('rule_clear_allergies_asked');
+    await armClearAllergiesConfirmation(phone, user, env);
+    return true;
+  }
+
+  const tag = matchRuleReply(text, pending.choices);
   if (!tag) return false; // unrecognized reply — never blocks the conversation
   track('rule_remove_pick');
   await updateUser(phone, { pending_action: null }, env);
@@ -499,6 +676,30 @@ async function resolveRuleRemovePick({ phone, text, user, env, track, ctx: waitC
   // applyUnflag itself decides whether to offer removing another allergy —
   // uniform across every entry point, not just this one.
   await applyUnflag(phone, user, tag, env, { waitCtx, source: 'picker' });
+  return true;
+}
+
+// The one confirmation step left in the removal flow — see
+// armClearAllergiesConfirmation for why bulk earns one and a single tap
+// doesn't. Same discipline as delete_confirm: only an explicit yes/no
+// resolves it, so an unrelated next message isn't read as a decline.
+async function resolveRuleClearConfirm({ phone, text, messageType, user, env, track, ctx: waitCtx, pending }) {
+  if (messageType !== 'text') return false;
+  const trimmed = text.trim();
+  const answer = trimmed.toLowerCase() === 'cancel' ? 'no' : classifyYesNo(trimmed);
+  if (!answer) return false;
+  track('rule_clear_confirm');
+  await updateUser(phone, { pending_action: null }, env);
+  user.pending_action = null;
+  if (answer !== 'yes') {
+    await sendMessage(phone, `No changes — your allergy rules are as they were. 🙏🏾`, env);
+    return true;
+  }
+  // The rules stored at ARM time, not a fresh list: the user confirmed the
+  // set they were shown, and anything added since is not what they agreed to.
+  // applyUnflag reports per rule, so a member of the set that can't fully come
+  // off still gets its honest line.
+  await applyUnflag(phone, user, pending.choices, env, { waitCtx, source: 'clear_all' });
   return true;
 }
 
@@ -1044,6 +1245,7 @@ const HANDLERS = {
   jain_customize_pick: resolveJainCustomizePick,
   diet_switch_confirm: resolveDietSwitchConfirm,
   rule_remove_more: resolveRuleRemoveMore,
+  rule_clear_confirm: resolveRuleClearConfirm,
 };
 
 // The needs this registry actually owns — pending.js's ALLOWED_NEEDS can be
@@ -1059,7 +1261,7 @@ export const REGISTERED_NEEDS = Object.keys(HANDLERS);
 // diet_pick pending exactly as it could before, because diet_pick is only
 // even LOOKED UP after those journey claims run. Collapsing both groups
 // into a single early call would silently change that precedence.
-export const EARLY_NEEDS = ['delete_confirm', 'reset_confirm', 'rule_remove_pick', 'kitchen_report_offer', 'diet_switch_confirm', 'rule_remove_more'];
+export const EARLY_NEEDS = ['delete_confirm', 'reset_confirm', 'rule_remove_pick', 'kitchen_report_offer', 'diet_switch_confirm', 'rule_remove_more', 'rule_clear_confirm'];
 export const PROFILE_ASK_NEEDS = ['diet_pick', 'category_pick', 'variance_pick', 'jain_customize_pick'];
 
 // params: { phone, text, trimmed?, messageType, user, env, ctx, track, pending }

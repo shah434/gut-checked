@@ -357,6 +357,70 @@ Still open, roughly by severity:
    — the field was unread, so a stale cached verdict carrying it is not
    misread.
 
+## 7c. Rule REMOVAL surface (rebuilt 2026-07-27)
+
+The engine was always fine — `planUnflag` takes a list and reports outcomes
+per rule. Everything wrong here was presentation, so this is a UI rebuild on
+an unchanged model.
+
+**Row numbers are gone.** A picker row's `id` IS the rule id
+(`peanut`, `category:gluten_free`), and a list tap sends the row id back as
+text — so tap and typed name are the same token and `resolveRuleRemovePick`
+does membership, not index arithmetic. What the digit parse cost us: row 10
+was unreachable (`/^[1-9]$/`), a typo landed on a DIFFERENT rule, a typed
+ingredient NAME — the most natural reply to "which one?" — fell through to the
+food journey, and worst, a bare digit sent for any unrelated reason could
+resolve against an armed picker and silently remove a safety rule.
+`matchRuleReply` refuses an AMBIGUOUS typed name rather than guessing.
+
+**The loop stays; its exit got cheaper.** Anish built the auto-re-offer
+deliberately (a Yes/No gate between removals was annoying) on the premise that
+silence ends it. Silence was NOT free: `rule_remove_pick` sits in
+`EARLY_NEEDS`, so a stale one outranked every other handler. The UNPROMPTED
+picker now carries `auto: true` and expires in **5 min** vs 30 for one the
+user opened, and carries a `Done ✅` row. It also refuses to overwrite a
+pending it doesn't own — the offer used to discard an in-flight city/food ask.
+
+**Undo, not a confirm step.** Removal stays instant (the tap IS the deliberate
+act — live feedback, twice). The confirmation the app already sends now
+carries an `Undo` button; payload in KV (`undo:<phone>`, 15 min), NOT in
+`pending_action`, because the "remove another" picker owns that field and
+would always win. Undo routes variance points through `planVariance.avoid`
+(dropping the `allow` override) and everything else through `planAddRules` —
+using the latter for both would give a variance point a personal
+`restricted_ingredients` entry it never had. Note it restores a declared
+allergy as its CATEGORY (`promoteToCategoryRule`), i.e. slightly stricter than
+whatever shape it was in; on a safety rule that is the right way to round.
+
+**Bulk clear without a taxonomy.** Splitting the profile into allergy vs
+ingredient sections with three edit buttons was CONSIDERED AND REJECTED
+(2026-07-27): peanut/sesame/soy/tree_nut/shellfish are each a tag id AND a
+category id, so "is peanut an allergy or an ingredient?" has no user-facing
+answer and picking wrong is a dead end. The combined profile list stayed for
+the same reason a split was reverted on 2026-07-26 — two headings read as two
+competing kinds of thing. Instead the bulk path is a ROW inside the picker
+already being sent (`__clear_allergies__`, shown at 3+ allergy rules), plus
+the typed "clear all my allergies". Rows are cheap; messages are expensive.
+That row is the ONE place a confirmation survives: it is several rules at
+once, and clearing an allergy stored as a category also drops its
+`cross_contamination` coverage — invisible in the rule's name, so it is said
+out loud.
+
+**The picker no longer offers what it cannot deliver.** Rows dry-run
+`planUnflag` and carry the caveat as a row description ("Also part of your
+Vegetarian profile — I'd still flag it"). A vegetarian tapping "Shellfish" used
+to get told, after the fact, that the rule stays. Also: the 10-row cap is now
+handled in the builder (truncates BOTH rows and `choices`, and says "Showing 9
+of 11") — `sendList` used to slice silently while the text fallback listed all
+of them.
+
+**Still open:** the real fix for 3+ rules is a hosted multi-select form opened
+from a link (WhatsApp in-app browser) — the worker can serve it itself, no Meta
+Flow asset and no business verification, which Flows would need and the
+business does not have. Deferred, not rejected. `resolveJainCustomizePick`
+still uses digit replies; it was out of scope here.
+
+
 ## 8. Next, in order
 
 1. **Fetch the real product page from Brave results** instead of using SERP

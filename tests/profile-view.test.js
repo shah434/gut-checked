@@ -2,7 +2,8 @@
 import { describe, it, expect } from 'vitest';
 import {
   getProfileViewText, removableRules, buildRemovableRulesPicker, PROFILE_EDIT_BUTTONS,
-  allergyRules, buildAllergyRemovePicker,
+  allergyRules, buildAllergyRemovePicker, rulePickerFallbackText,
+  CLEAR_ALLERGIES_ROW_ID, DONE_ROW_ID,
 } from '../src/profile-view.js';
 
 describe('getProfileViewText — disclosure mode (no profile at all)', () => {
@@ -208,13 +209,17 @@ describe('removableRules — same permission set as canUnflag, currently-flagged
 });
 
 describe('buildRemovableRulesPicker', () => {
-  it('rows and tags share the same order, ids are the typed tokens', () => {
+  // Row ids ARE rule ids (2026-07-27). A tap sends the row id back as text, so
+  // this is what makes the reply self-describing — no row numbers to type,
+  // mistype, or reinterpret against a stale pending.
+  it('rows and tags share the same order, and each id is its own rule id', () => {
     const { rows, tags } = buildRemovableRulesPicker({ religious_overlay: 'jain' });
     expect(rows).toHaveLength(tags.length);
-    rows.forEach((row, i) => expect(row.id).toBe(String(i + 1)));
+    rows.forEach((row, i) => expect(row.id).toBe(tags[i]));
+    expect(rows.every((r) => !/^\d+$/.test(r.id))).toBe(true);
   });
 
-  it('capitalizes the row title, no description underneath', () => {
+  it('capitalizes the row title, and adds no description when the rule comes off cleanly', () => {
     const { rows } = buildRemovableRulesPicker({ restricted_ingredients: [{ tag: 'peanut' }] });
     expect(rows[0].title).toBe('Peanut');
     expect(rows[0].description).toBeUndefined();
@@ -246,10 +251,10 @@ describe('allergyRules — same removable set, allergy tier only', () => {
 });
 
 describe('buildAllergyRemovePicker', () => {
-  it('rows and tags share the same order, ids are the typed tokens', () => {
+  it('rows and tags share the same order, and each id is its own rule id', () => {
     const { rows, tags } = buildAllergyRemovePicker({ restricted_ingredients: [{ tag: 'peanut' }, { tag: 'tree_nut' }] });
     expect(rows).toHaveLength(tags.length);
-    rows.forEach((row, i) => expect(row.id).toBe(String(i + 1)));
+    rows.forEach((row, i) => expect(row.id).toBe(tags[i]));
   });
 
   it('returns no rows for a user with no allergy-tier flags', () => {
@@ -321,7 +326,7 @@ describe('confirmed categories', () => {
 
   it('offers the category in the removal picker, with its real label', () => {
     expect(removableRules(glutenUser)).toEqual(['category:gluten_free']);
-    expect(buildRemovableRulesPicker(glutenUser).rows).toEqual([{ id: '1', title: 'Gluten-free' }]);
+    expect(buildRemovableRulesPicker(glutenUser).rows).toEqual([{ id: 'category:gluten_free', title: 'Gluten-free' }]);
   });
 
   it('includes the category in the allergy-scoped picker too', () => {
@@ -348,5 +353,74 @@ describe('unentitled overrides are not displayed', () => {
   it('lists the same override for the overlay that documents it', () => {
     expect(getProfileViewText({ ...stale, religious_overlay: 'swaminarayan' }))
       .toMatch(/onion — allowed for you/);
+  });
+});
+
+// ============================================
+// Removal picker, 2026-07-27 rebuild. Row numbers are gone: the row id IS the
+// rule id, so a tap and a typed name are the same token. The rest of these
+// cover the three things the numbered picker got wrong in the same message —
+// offering rules it could not actually remove, silently truncating past
+// WhatsApp's 10-row cap, and having no bulk or exit affordance.
+// ============================================
+describe('removal picker rows', () => {
+  it('warns on a row the removal cannot fully honour', () => {
+    // shellfish is in the vegetarian template, so deleting the personal rule
+    // does not stop the flagging — the picker must say so BEFORE the tap.
+    const { rows } = buildRemovableRulesPicker({
+      base_diet: 'vegetarian', confirmed_profiles: ['vegetarian'],
+      restricted_ingredients: [{ tag: 'shellfish' }],
+    });
+    expect(rows[0].title).toBe('Shellfish');
+    expect(rows[0].description).toMatch(/still flag it/i);
+  });
+
+  it('offers a bulk clear once there are enough allergy rules to be worth it', () => {
+    const three = {
+      restricted_ingredients: [{ tag: 'peanut' }, { tag: 'sesame' }, { tag: 'tree_nut' }],
+    };
+    const ids = buildAllergyRemovePicker(three).rows.map((r) => r.id);
+    expect(ids).toContain(CLEAR_ALLERGIES_ROW_ID);
+  });
+
+  it('does NOT offer a bulk clear for one or two rules — tapping them is the same effort', () => {
+    const two = { restricted_ingredients: [{ tag: 'peanut' }, { tag: 'sesame' }] };
+    const ids = buildAllergyRemovePicker(two).rows.map((r) => r.id);
+    expect(ids).not.toContain(CLEAR_ALLERGIES_ROW_ID);
+  });
+
+  it('offers a Done row ONLY on the unprompted follow-up picker', () => {
+    const user = { restricted_ingredients: [{ tag: 'peanut' }, { tag: 'sesame' }] };
+    expect(buildRemovableRulesPicker(user).rows.map((r) => r.id)).not.toContain(DONE_ROW_ID);
+    expect(buildRemovableRulesPicker(user, { offerDone: true }).rows.map((r) => r.id))
+      .toContain(DONE_ROW_ID);
+  });
+
+  // Live bug (2026-07-27): an 11th rule was invisible AND unreachable, while
+  // the text fallback listed all 11 — the two renderings disagreed about what
+  // existed, and nothing said the list had been cut.
+  it('never exceeds WhatsApp\'s 10-row cap, and says when it truncated', () => {
+    const many = {
+      religious_overlay: 'jain',
+      confirmed_profiles: ['peanut', 'sesame', 'soy', 'tree_nut', 'gluten_free', 'dairy_free'],
+      restricted_ingredients: [{ tag: 'gelatin' }, { tag: 'msg' }],
+    };
+    const picker = buildRemovableRulesPicker(many);
+    expect(removableRules(many).length).toBeGreaterThan(10);
+    expect(picker.rows.length).toBeLessThanOrEqual(10);
+    expect(picker.body).toMatch(/Showing \d+ of \d+/);
+    // choices must be exactly what was SHOWN — a rule the user never saw must
+    // not be resolvable by a typed name either.
+    expect(picker.tags).toHaveLength(picker.rows.filter((r) => !r.id.startsWith('__')).length);
+  });
+
+  it('the text fallback names the rules instead of numbering them', () => {
+    const picker = buildAllergyRemovePicker({
+      restricted_ingredients: [{ tag: 'peanut' }, { tag: 'sesame' }],
+    });
+    const text = rulePickerFallbackText(picker);
+    expect(text).toContain('• Peanut');
+    expect(text).toContain('reply with the name');
+    expect(text).not.toMatch(/^\d+ —/m);
   });
 });

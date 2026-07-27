@@ -24,7 +24,8 @@ import { overlayCategoryFor } from './profiles.js';
 import {
   armDeleteConfirmation, armResetConfirmation, applyConversationalEdit,
   applyDietStatement, armDietSwitchConfirmation, presentAllergyRemovePicker,
-  presentRemovableRulesPicker,
+  presentRemovableRulesPicker, applyRuleUndo, RULE_UNDO_TOKEN,
+  armClearAllergiesConfirmation,
 } from './pending-registry.js';
 
 // The vin family/goodbye/stay images used to accompany this flow lived in a
@@ -232,6 +233,17 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
     return true;
   }
 
+  // -- "Undo" button on a removal confirmation ------------------------------
+  // Handled here rather than as a pending because the removal confirmation is
+  // immediately followed by the "remove another" picker, which owns
+  // pending_action — the two affordances have to be able to coexist. The undo
+  // payload lives in KV with its own TTL (applyRuleUndo).
+  if (messageType === 'text' && text.trim() === RULE_UNDO_TOKEN) {
+    track('rule_undo');
+    await applyRuleUndo(phone, user, env, ctx);
+    return true;
+  }
+
   // -- Quick-edit button: "Change my diet" ---------------------------------
   // Re-fires the diet picklist with returning-user copy (DIET_REPICK_BODY);
   // the reply resolves through worker.js's existing diet_pick handler, so
@@ -258,6 +270,20 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
     return true;
   }
 
+  // -- Bare "clear all my allergies" — the bulk path -----------------------
+  // Distinct from "reset my profile", which also clears diet, tradition and
+  // scan history. Someone who wants their allergy rules gone shouldn't have
+  // to give up the rest of their profile to get there. Same confirmation the
+  // "Clear all allergies" picker row arms, so both entry points land in one
+  // place. Checked BEFORE the picker phrase below, which "clear/remove all my
+  // allergies" would otherwise not match at all.
+  const RE_ALLERGY_CLEAR_ALL = /^(?:clear|remove|delete|turn off)\s+(?:all\s+)?(?:my\s+|of\s+my\s+)?(?:allerg(?:y|ies)|allergy rules?)(?:\s+rules?)?[?.!]*$/i;
+  if (messageType === 'text' && /\ball\b/i.test(text) && RE_ALLERGY_CLEAR_ALL.test(text.trim())) {
+    track('rule_clear_allergies_asked');
+    await armClearAllergiesConfirmation(phone, user, env);
+    return true;
+  }
+
   // -- Bare "change my allergies"/"change my rule" keyword (list to remove) -
   // Live bug: unlike "change my diet" (which reopens a real picklist),
   // "change my allergies" names no specific allergen, so RE_EDIT_SIGNAL's
@@ -271,7 +297,9 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
   // one applies immediately (no extra confirmation step). "add" is handled
   // separately below — that's a request for a NEW allergen, not a list of
   // existing ones.
-  const RE_ALLERGY_REMOVE_BARE = /^(?:change|update|edit|set|remove|delete)\s+(?:my\s+|an?\s+)?(?:allerg(?:y|ies)|rules?)[?.!]*$/i;
+  // "clear" is here as well as in the bulk phrase above: without "all" it
+  // reads as "let me sort out my allergies", which is the picker, not a wipe.
+  const RE_ALLERGY_REMOVE_BARE = /^(?:change|update|edit|set|remove|delete|clear)\s+(?:my\s+|an?\s+)?(?:allerg(?:y|ies)|rules?)[?.!]*$/i;
   if (messageType === 'text' && RE_ALLERGY_REMOVE_BARE.test(text.trim())) {
     track('allergy_edit_bare');
     await presentAllergyRemovePicker(phone, user, env, ctx);

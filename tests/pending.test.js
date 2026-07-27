@@ -153,6 +153,38 @@ describe('pending — round trip', () => {
     expect(serializePending({ need: 'rule_remove_pick', intent: intent('food'), choices: [] })).toBeNull();
   });
 
+  it('rule_clear_confirm round-trips WITH the rules it confirmed', () => {
+    const stored = serializePending({
+      need: 'rule_clear_confirm', intent: intent('food'), choices: ['peanut', 'category:gluten_free'],
+    });
+    const back = readPending(stored);
+    expect(back.need).toBe('rule_clear_confirm');
+    expect(back.choices).toEqual(['peanut', 'category:gluten_free']);
+  });
+
+  it('refuses rule_clear_confirm with no rules to clear', () => {
+    expect(serializePending({ need: 'rule_clear_confirm', intent: intent('food') })).toBeNull();
+  });
+
+  // The UNPROMPTED picker (the removal loop's offer) expires in 5 minutes
+  // rather than 30. Silence is the intended way to leave that loop, but a
+  // pending armed for half an hour after the user walked away is a tripwire,
+  // not a quiet exit — it resolves ahead of every other handler.
+  it('the auto-offered picker expires far sooner than one the user opened', () => {
+    const twentyMinsAgo = Date.now() - 20 * 60 * 1000;
+    const asked = JSON.parse(serializePending({
+      need: 'rule_remove_pick', intent: intent('food'), choices: ['peanut'],
+    }));
+    const offered = JSON.parse(serializePending({
+      need: 'rule_remove_pick', intent: intent('food'), choices: ['peanut'], auto: true,
+    }));
+    expect(offered.auto).toBe(true);
+    expect(asked.auto).toBeUndefined();
+
+    expect(readPending(JSON.stringify({ ...asked, created_at: twentyMinsAgo }))).not.toBeNull();
+    expect(readPending(JSON.stringify({ ...offered, created_at: twentyMinsAgo }))).toBeNull();
+  });
+
   it('rule_remove_more round-trips with just need + intent', () => {
     const stored = serializePending({ need: 'rule_remove_more', intent: intent('food') });
     expect(stored).not.toBeNull();

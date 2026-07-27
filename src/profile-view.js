@@ -19,6 +19,7 @@ import { effectiveRestrictions, overlayCategoryFor } from './profiles.js';
 import { CATEGORIES, TAGS, TIERS } from './watchlist.js';
 import {
   confirmedRemovableCategories, categoryRuleId, parseRuleId, ruleLabel, ruleAddedAt,
+  planUnflag,
 } from './profile-edit.js';
 
 const BASE_DIET_LABELS = {
@@ -217,25 +218,100 @@ export function removableRules(user) {
   return [...tagRules, ...confirmedRemovableCategories(user).map(categoryRuleId)];
 }
 
-// List-message payload for the removable rules. Returns `tags` alongside
-// `rows` in the SAME order so the caller stores it as pending.choices and
-// the reply resolves against THIS list, not a recomputed one (same
-// discipline as category_pick / jain_customize_pick).
-// No description on these rows (matches buildAllergyRemovePicker) — just
-// the capitalized name, nothing else underneath. Picking a row applies the
-// removal directly, no extra confirmation step.
-export function buildRemovableRulesPicker(user) {
-  const tags = removableRules(user);
-  const rows = tags.map((rule, i) => ({
-    id: String(i + 1),
-    title: ruleTitle(rule),
-  }));
+// WhatsApp's hard cap on interactive list rows. Anything past this is not
+// merely ugly — it is INVISIBLE (sendList slices), so the builders below have
+// to know about it rather than discovering it at send time (live bug,
+// 2026-07-27: an 11th rule was silently unreachable, and the plain-text
+// fallback listed all 11, so the two renderings disagreed about what existed).
+const WA_LIST_MAX_ROWS = 10;
+
+// Sentinel row ids. Deliberately not parseable as rule ids (no bare tag or
+// `category:` prefix ever looks like this), so resolveRuleRemovePick can tell
+// an action row from a rule row without a second field in the pending record.
+export const CLEAR_ALLERGIES_ROW_ID = '__clear_allergies__';
+export const DONE_ROW_ID = '__done__';
+
+// Only worth its own row when there's a real bulk to clear — with one or two
+// allergies, tapping them is the same number of taps and needs no confirm.
+const CLEAR_ALL_MIN_RULES = 3;
+
+// Why this rule can't come all the way off, if it can't. planUnflag is the one
+// definition of what removing a rule DOES, so the picker asks it rather than
+// re-deriving the answer (live: a vegetarian tapped "Shellfish" from a list
+// headed "Which ingredient should I stop applying for you?" and was told the
+// rule stays, because shellfish is in the vegetarian template — the offer was
+// one the app could not honour). Runs per row against the CURRENT user, so it
+// can never drift from what the tap will actually do.
+function rowCaveat(user, rule) {
+  const { stillFlagged, refused } = planUnflag(user, rule);
+  const entry = stillFlagged[0] || refused[0];
+  if (!entry) return null;
+  const held = entry.heldBy ? `your ${entry.heldBy} profile` : 'your diet';
+  return refused[0]
+    ? `Can't turn off — part of ${held}`.slice(0, 72)
+    : `Also part of ${held} — I'd still flag it`.slice(0, 72);
+}
+
+// Shared builder for both removal pickers. Returns `tags` alongside `rows` in
+// the SAME order so the caller stores it as pending.choices and the reply
+// resolves against THIS list, not a recomputed one (same discipline as
+// category_pick / jain_customize_pick).
+//
+// Row ids are the RULE IDS themselves, not row numbers (2026-07-27). A list
+// tap sends the row id back as text, so a rule-id row id makes the reply
+// self-describing: no index arithmetic, nothing to keep in step with the
+// stored order, and no bare digit that a stale pending could reinterpret
+// weeks later. It also means the typed reply and the tapped reply are the
+// same token.
+function buildRulePicker(user, rules, body, { offerClearAllergies = false, offerDone = false } = {}) {
+  const extraRows = (offerClearAllergies ? 1 : 0) + (offerDone ? 1 : 0);
+  const capacity = WA_LIST_MAX_ROWS - extraRows;
+  const shown = rules.slice(0, capacity);
+  const hidden = rules.length - shown.length;
+
+  const rows = shown.map((rule) => {
+    const description = rowCaveat(user, rule);
+    return { id: rule, title: ruleTitle(rule), ...(description ? { description } : {}) };
+  });
+  if (offerClearAllergies) {
+    rows.push({
+      id: CLEAR_ALLERGIES_ROW_ID,
+      title: 'Clear all allergies',
+      description: 'Turn off every allergy rule at once',
+    });
+  }
+  if (offerDone) {
+    rows.push({ id: DONE_ROW_ID, title: "Done ✅", description: 'Leave the rest as they are' });
+  }
+
   return {
-    body: 'Which ingredient should I stop applying for you?',
+    // Say so when the list is truncated. Silence here is what made the cap a
+    // bug rather than a limit.
+    body: hidden > 0
+      ? `${body}\n\n(Showing ${shown.length} of ${rules.length} — remove a few and I'll show the rest.)`
+      : body,
     buttonLabel: 'Pick one',
     rows,
-    tags,
+    // Only what was actually SHOWN — a choice the user never saw must not be
+    // resolvable by a typed name either.
+    tags: shown,
   };
+}
+
+// The generic "Remove ingredient" picker — every removable rule, allergy tier
+// or not. `offerDone` is set by the unprompted follow-up offer (the removal
+// loop), where the user never asked a question and deserves a one-tap exit
+// that also clears the pending; the picker they opened themselves doesn't
+// need one, since leaving it alone is already the natural end.
+export function buildRemovableRulesPicker(user, opts = {}) {
+  const rules = removableRules(user);
+  return buildRulePicker(
+    user, rules, 'Which ingredient should I stop applying for you?',
+    {
+      offerClearAllergies: allergyRules(user).length >= CLEAR_ALL_MIN_RULES,
+      offerDone: !!opts.offerDone,
+    }
+  );
 }
 
 // Same removable-tag set as buildRemovableRulesPicker, scoped to ALLERGY
@@ -251,18 +327,25 @@ export function allergyRules(user) {
   });
 }
 
-// No description on these rows — "Peanut" and nothing else underneath.
-// Picking a row applies the removal directly, no extra confirmation step.
+// Picking a row applies the removal directly, no extra confirmation step —
+// the tap IS the deliberate act (live feedback, twice). "Clear all allergies"
+// is the one exception: it's bulk and it drops cross-contamination coverage,
+// so pending-registry.js confirms that one.
 export function buildAllergyRemovePicker(user) {
-  const tags = allergyRules(user);
-  const rows = tags.map((rule, i) => ({
-    id: String(i + 1),
-    title: ruleTitle(rule),
-  }));
-  return {
-    body: 'Which allergy/ingredient should I stop flagging for you?',
-    buttonLabel: 'Pick one',
-    rows,
-    tags,
-  };
+  const rules = allergyRules(user);
+  return buildRulePicker(
+    user, rules, 'Which allergy/ingredient should I stop flagging for you?',
+    { offerClearAllergies: rules.length >= CLEAR_ALL_MIN_RULES }
+  );
+}
+
+// The plain-text rendering used when sendList fails. Names, not numbers —
+// there are no row numbers anymore, and resolveRuleRemovePick matches a typed
+// name against the same choices the list offered.
+export function rulePickerFallbackText(picker) {
+  const named = picker.rows
+    .filter((r) => r.id !== CLEAR_ALLERGIES_ROW_ID && r.id !== DONE_ROW_ID)
+    .map((r) => `• ${r.title}`)
+    .join('\n');
+  return `${picker.body}\n\n${named}\n\nJust reply with the name.`;
 }

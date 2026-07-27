@@ -84,20 +84,16 @@ Just scan a label, or say "change my diet" to pick one — and I'll remember it 
     headerLines.push(`Diet: ${profile.profileLabel}`);
   }
 
-  // Personal rules: ingredient_overrides ('allow' entries — things the
-  // template would flag but this user personally allows) and
-  // restricted_ingredients (things THEY added on top of the template,
-  // e.g. a lactose-only allergy pick). Both carry the same provenance
-  // shape ({tag, source, confirmed_at}) at the two live call sites, so
-  // one render path covers both.
-  // profile.overrides, not the raw column (2026-07-27): effectiveRestrictions
-  // drops an 'allow' the user isn't entitled to hold, and listing one here
-  // that the verdict doesn't honour would put this view back in the business
-  // of contradicting the scans it's meant to explain.
-  const overrides = Array.isArray(user?.ingredient_overrides) ? user.ingredient_overrides : [];
-  const allowedRules = overrides
-    .filter((o) => o?.tag && o?.action === 'allow' && profile.overrides[o.tag] === 'allow')
-    .map((o) => ({ text: `${humanizeTag(o.tag)} — allowed for you`, date: formatDate(o.confirmed_at) }));
+  // 'allow' overrides are NOT listed (2026-07-27, Anish). The heading says
+  // FLAGGED, and every "— allowed for you" bullet under it said the opposite
+  // of the heading it sat beneath: a Jain user who'd exempted potato read
+  // "Allergy & ingredients flagged: … potato — allowed for you". This list is
+  // now exactly one thing — what I will flag — and an ingredient that isn't
+  // flagged simply isn't on it.
+  //
+  // Trade-off, deliberately accepted: an exempted ingredient is now invisible
+  // here. The removal picker already excluded it (an allow isn't a rule to
+  // remove), so the only way back is to say "flag potato" again, which works.
 
   // Whole categories the user confirmed ("Gluten-free", "Dairy-free", a
   // tapped allergy). These are enforced on every scan but appeared NOWHERE in
@@ -144,11 +140,9 @@ Just scan a label, or say "change my diet" to pick one — and I'll remember it 
     .map((r) => ({ text: humanizeTag(r.tag), date: formatDate(r.confirmed_at) }));
 
   // One combined section (2026-07-26 fix) — a separate "Your own rules"
-  // heading right below "Allergy / Ingredient flagged" read as two competing
-  // lists of the same kind of thing and confused users. Each bullet already
-  // self-describes (— flagged / — allowed for you / allergy), so folding
-  // them into one list loses no information, just the redundant heading.
-  const entries = [...categoryRules, ...allergyRules, ...flaggedRules, ...allowedRules];
+  // heading right below the flagged list read as two competing lists of the
+  // same kind of thing and confused users.
+  const entries = [...categoryRules, ...allergyRules, ...flaggedRules];
 
   // Dates are ALL-OR-NOTHING (2026-07-27). Live: a real profile rendered
   // "Gluten-free / Sesame allergy / Dairy-free / Egg allergy" bare and

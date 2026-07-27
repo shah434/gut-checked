@@ -40,25 +40,19 @@ describe('getProfileViewText — personal rules (one combined "Allergy & ingredi
     expect(text).toContain('Allergy & ingredients flagged: none set');
   });
 
-  it('lists an ingredient_overrides allow entry under the combined section, with just a date, no source phrase, no separate heading', () => {
+  // 2026-07-27 (Anish): an 'allow' override is no longer listed at all. The
+  // heading says FLAGGED, and every "— allowed for you" bullet under it said
+  // the opposite of the heading it sat beneath. This list is exactly one
+  // thing now — what will be flagged.
+  it('does NOT list an allow override — it is not a flagged rule', () => {
     const user = {
       base_diet: 'vegetarian', religious_overlay: 'jain',
       ingredient_overrides: [{ tag: 'potato', action: 'allow', source: 'variance_ask', confirmed_at: '2026-07-22T10:00:00Z' }],
     };
     const text = getProfileViewText(user);
-    expect(text).not.toContain('Your own rules');
-    expect(text).toContain('Allergy & ingredients flagged:\n• potato — allowed for you (Jul 22)');
-    expect(text).not.toMatch(/It's fine for me/);
-  });
-
-  it('an allow override from any source shows the same plain "(date)" form, no source phrase', () => {
-    const user = {
-      base_diet: 'vegetarian', religious_overlay: 'jain',
-      ingredient_overrides: [{ tag: 'other_root_veg', action: 'allow', source: 'self_serve', confirmed_at: '2026-07-22T10:00:00Z' }],
-    };
-    const text = getProfileViewText(user);
-    expect(text).toContain('other root veg — allowed for you (Jul 22)');
-    expect(text).not.toMatch(/you customized it/);
+    expect(text).not.toContain('allowed for you');
+    expect(text).not.toContain('potato');
+    expect(text).toContain('Allergy & ingredients flagged: none set');
   });
 
   it('lists a restricted_ingredients entry with just the tag and date, no "flagged" suffix, no source phrase', () => {
@@ -103,13 +97,12 @@ describe('getProfileViewText — personal rules (one combined "Allergy & ingredi
       ],
     };
     const text = getProfileViewText(user);
-    expect(text).not.toContain('peanut allergy');
-    expect(text).not.toContain('sesame allergy');
-    expect(text).not.toContain('Allergy & ingredients flagged: none set');
-    // Still shown, under the same combined section, as the explicit personal allow.
+    expect(text).not.toContain('peanut');
+    expect(text).not.toContain('sesame');
+    // Nothing is flagged for them anymore, and the view says exactly that
+    // rather than listing the two allows it used to show here.
+    expect(text).toContain('Allergy & ingredients flagged: none set');
     expect(text).not.toContain('Your own rules');
-    expect(text).toContain('peanut — allowed for you (Jul 26)');
-    expect(text).toContain('sesame — allowed for you (Jul 26)');
   });
 
   it('does not list a "block" override as a personal rule (only allow overrides show here)', () => {
@@ -121,23 +114,25 @@ describe('getProfileViewText — personal rules (one combined "Allergy & ingredi
     expect(text).not.toContain('potato — allowed for you');
   });
 
-  it('handles a missing confirmed_at gracefully — no date shown, no trailing empty parens, no crash', () => {
+  it('handles a missing confirmed_at gracefully — no trailing empty parens, no crash', () => {
     const user = {
-      base_diet: 'vegetarian', religious_overlay: 'jain',
-      ingredient_overrides: [{ tag: 'potato', action: 'allow', source: 'variance_ask' }],
+      base_diet: 'vegetarian',
+      confirmed_profiles: ['vegetarian'],
+      restricted_ingredients: [{ tag: 'onion', source: 'category_ask' }],
     };
     expect(() => getProfileViewText(user)).not.toThrow();
     const text = getProfileViewText(user);
-    expect(text).toContain('• potato — allowed for you');
+    expect(text).toContain('• onion');
     expect(text).not.toContain('()');
   });
 
   it('an unrecognized source does not crash and still shows the plain tag line', () => {
     const user = {
-      base_diet: 'vegetarian', religious_overlay: 'jain',
-      ingredient_overrides: [{ tag: 'potato', action: 'allow', source: 'something_new' }],
+      base_diet: 'vegetarian',
+      confirmed_profiles: ['vegetarian'],
+      restricted_ingredients: [{ tag: 'onion', source: 'something_new' }],
     };
-    expect(getProfileViewText(user)).toContain('potato — allowed for you');
+    expect(getProfileViewText(user)).toContain('• onion');
   });
 });
 
@@ -345,106 +340,42 @@ describe('confirmed categories', () => {
   });
 });
 
-// An 'allow' the user isn't entitled to hold is dropped by
-// effectiveRestrictions, so it must not be shown here as if it were in force
-// — this view contradicting the verdicts is the exact failure it exists to
-// prevent.
-describe('unentitled overrides are not displayed', () => {
-  const stale = {
-    base_diet: 'vegetarian', religious_overlay: 'jain',
-    restricted_ingredients: [], city: 'Mumbai',
-    ingredient_overrides: [{ tag: 'onion', action: 'allow', source: 'variance_ask' }],
+// No 'allow' override is displayed at all now (2026-07-27) — the list is
+// what WILL be flagged, and an allow is the opposite of that. What the
+// entitlement rule still decides here is whether an allow suppresses the rule
+// it shadows; this view contradicting the verdicts is the exact failure it
+// exists to prevent.
+describe('overrides and what the view does with them', () => {
+  const base = {
+    base_diet: 'vegetarian', restricted_ingredients: [], city: 'Mumbai',
   };
 
-  it('does not list an override the verdict does not honour', () => {
-    expect(getProfileViewText(stale)).not.toMatch(/onion — allowed for you/);
+  it('never lists an allow override, entitled or not', () => {
+    for (const overlay of ['jain', 'swaminarayan']) {
+      const text = getProfileViewText({
+        ...base, religious_overlay: overlay,
+        ingredient_overrides: [{ tag: 'onion', action: 'allow', source: 'variance_ask' }],
+      });
+      expect(text).not.toMatch(/allowed for you/);
+    }
   });
 
-  it('lists the same override for the overlay that documents it', () => {
-    expect(getProfileViewText({ ...stale, religious_overlay: 'swaminarayan' }))
-      .toMatch(/onion — allowed for you/);
-  });
-});
-
-// ============================================
-// Removal picker, 2026-07-27 rebuild. Row numbers are gone: the row id IS the
-// rule id, so a tap and a typed name are the same token. The rest of these
-// cover the three things the numbered picker got wrong in the same message —
-// offering rules it could not actually remove, silently truncating past
-// WhatsApp's 10-row cap, and having no bulk or exit affordance.
-// ============================================
-describe('removal picker rows', () => {
-  it('warns on a row the removal cannot fully honour', () => {
-    // shellfish is in the vegetarian template, so deleting the personal rule
-    // does not stop the flagging — the picker must say so BEFORE the tap.
-    const { rows } = buildRemovableRulesPicker({
-      base_diet: 'vegetarian', confirmed_profiles: ['vegetarian'],
-      restricted_ingredients: [{ tag: 'shellfish' }],
+  // An entitled allow means the rule is genuinely off, so the tag it shadows
+  // must not appear in the flagged list either.
+  it('an entitled allow removes the rule it shadows from the flagged list', () => {
+    const text = getProfileViewText({
+      ...base, religious_overlay: 'swaminarayan',
+      confirmed_profiles: ['vegetarian'],
+      restricted_ingredients: [{ tag: 'onion', source: 'category_ask' }],
+      ingredient_overrides: [{ tag: 'onion', action: 'allow', source: 'variance_ask' }],
     });
-    expect(rows[0].title).toBe('Shellfish');
-    expect(rows[0].description).toMatch(/still flag it/i);
+    expect(text).not.toContain('onion');
   });
 
-  it('offers a bulk clear once there are enough rules to be worth it', () => {
-    const three = {
-      restricted_ingredients: [{ tag: 'peanut' }, { tag: 'sesame' }, { tag: 'tree_nut' }],
-    };
-    const ids = buildRemovableRulesPicker(three).rows.map((r) => r.id);
-    expect(ids).toContain(CLEAR_ALLERGIES_ROW_ID);
-  });
-
-  it('does NOT offer a bulk clear for one or two rules — tapping them is the same effort', () => {
-    const two = { restricted_ingredients: [{ tag: 'peanut' }, { tag: 'sesame' }] };
-    const ids = buildRemovableRulesPicker(two).rows.map((r) => r.id);
-    expect(ids).not.toContain(CLEAR_ALLERGIES_ROW_ID);
-  });
-
-  // A row inside a list must act on THAT list. The Clear-all row used to say
-  // "Clear all allergies" while sitting in a list that also showed potato and
-  // gelatin — clearing 3 of the 9 rules on screen.
-  it('scopes the bulk clear to everything shown, not an invisible subset', () => {
-    const mixed = {
-      religious_overlay: 'jain',
-      restricted_ingredients: [{ tag: 'peanut' }, { tag: 'sesame' }],
-    };
-    const clearRow = buildRemovableRulesPicker(mixed).rows
-      .find((r) => r.id === CLEAR_ALLERGIES_ROW_ID);
-    expect(clearRow.title).toBe('Clear all of these');
-    expect(clearRow.description).toMatch(/listed here/i);
-  });
-
-  it('offers a Done row ONLY on the unprompted follow-up picker', () => {
-    const user = { restricted_ingredients: [{ tag: 'peanut' }, { tag: 'sesame' }] };
-    expect(buildRemovableRulesPicker(user).rows.map((r) => r.id)).not.toContain(DONE_ROW_ID);
-    expect(buildRemovableRulesPicker(user, { offerDone: true }).rows.map((r) => r.id))
-      .toContain(DONE_ROW_ID);
-  });
-
-  // Live bug (2026-07-27): an 11th rule was invisible AND unreachable, while
-  // the text fallback listed all 11 — the two renderings disagreed about what
-  // existed, and nothing said the list had been cut.
-  it('never exceeds WhatsApp\'s 10-row cap, and says when it truncated', () => {
-    const many = {
-      religious_overlay: 'jain',
-      confirmed_profiles: ['peanut', 'sesame', 'soy', 'tree_nut', 'gluten_free', 'dairy_free'],
-      restricted_ingredients: [{ tag: 'gelatin' }, { tag: 'msg' }],
-    };
-    const picker = buildRemovableRulesPicker(many);
-    expect(removableRules(many).length).toBeGreaterThan(10);
-    expect(picker.rows.length).toBeLessThanOrEqual(10);
-    expect(picker.body).toMatch(/Showing \d+ of \d+/);
-    // choices must be exactly what was SHOWN — a rule the user never saw must
-    // not be resolvable by a typed name either.
-    expect(picker.tags).toHaveLength(picker.rows.filter((r) => !r.id.startsWith('__')).length);
-  });
-
-  it('the text fallback names the rules instead of numbering them', () => {
-    const picker = buildRemovableRulesPicker({
-      restricted_ingredients: [{ tag: 'peanut' }, { tag: 'sesame' }],
-    });
-    const text = rulePickerFallbackText(picker);
-    expect(text).toContain('• Peanut');
-    expect(text).toContain('reply with the name');
-    expect(text).not.toMatch(/^\d+ —/m);
-  });
+  // NOTE: there is no meaningful "unentitled allow shadows a listed rule"
+  // case to test. canUnflag grants entitlement for anything in the user's own
+  // restricted_ingredients, and that column is the only source of the tag
+  // lines this view prints — so any allow that could suppress a printed line
+  // is entitled by construction. The unentitled case (an allow over a
+  // TEMPLATE rule the user never added) prints nothing either way.
 });

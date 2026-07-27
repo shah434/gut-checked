@@ -40,7 +40,7 @@
 // diet_pick pending exactly as it could before; this refactor changes HOW
 // each need's logic is organized, not WHEN in the request it runs):
 //   1. Early, before other keyword commands (delete_confirm, reset_confirm,
-//      rule_remove_pick, kitchen_report_offer, allergy_remove_more).
+//      rule_remove_pick, kitchen_report_offer, rule_remove_more).
 //   2. After journey-claim checks, where the profile-building asks resolved
 //      before (diet_pick, category_pick, variance_pick, jain_customize_pick).
 // ============================================
@@ -55,7 +55,7 @@ import { buildOverlayCustomizePicker, buildVarianceAsk, buildVarianceReask, vari
 import { interpretPendingReply } from './pending-interpreter.js';
 import { classifyYesNo } from './yes-no.js';
 import { buildKitchenReportText } from './kitchen-report.js';
-import { allergyRuleTags, buildAllergyRemovePicker, humanizeTagCapitalized } from './profile-view.js';
+import { allergyRuleTags, removableRuleTags, buildAllergyRemovePicker, buildRemovableRulesPicker, humanizeTagCapitalized } from './profile-view.js';
 import { TAGS, TIERS } from './watchlist.js';
 import { logAsk } from './ask-events.js';
 import { PANTRY_CHECK_INVITE, PANTRY_CHECK_ENABLED } from './pantry-check.js';
@@ -156,18 +156,19 @@ export async function applyUnflag(phone, user, tags, env) {
   user.ingredient_overrides = updatedOverrides;
   user.restricted_ingredients = updatedRestricted;
 
-  // If any tag just removed was allergy-tier, offer to remove another —
-  // regardless of HOW this got here (conversational "remove peanut", the
-  // generic "Remove a rule" picker, or the "change my allergies" picker).
-  // Previously this only fired via one specific entry point (a `scope`
-  // flag threaded through the pending record), so removing an allergy via
-  // the generic picker silently skipped the nudge — inconsistent, and not
-  // what was actually asked for ("if user has multiple allergies... ask to
-  // remove any others", no entry-point caveat). maybeOfferAnotherAllergy
-  // itself no-ops when nothing remains, so this is always safe to call.
-  if (tagList.some((t) => TAGS[t]?.tier === TIERS.ALLERGY)) {
-    await maybeOfferAnotherAllergy(phone, user, env);
-  }
+  // Offer to remove another rule — regardless of HOW this got here
+  // (conversational "remove peanut", the generic "Remove ingredient"
+  // picker, or the "change my allergies" picker) and regardless of whether
+  // the tag just removed was allergy-tier. Previously this only fired when
+  // the JUST-REMOVED tag was allergy-tier, AND only re-offered the
+  // allergy-tier remainder — live bug (2026-07-27): unflagging peanut (an
+  // allergy) left sesame (allergy) AND potato (a Jain variance-point rule,
+  // non-allergy) still active, but the nudge named only sesame, silently
+  // never mentioning potato at all, because it filtered the remaining list
+  // to allergy tier only rather than showing every removable rule the
+  // generic picker already listed. maybeOfferAnotherRule itself no-ops
+  // when nothing remains, so this is always safe to call unconditionally.
+  await maybeOfferAnotherRule(phone, user, env);
 }
 
 // Shared by the initial "change my allergies" bare-phrase handler
@@ -183,6 +184,30 @@ export async function presentAllergyRemovePicker(phone, user, env) {
   const picker = buildAllergyRemovePicker(user);
   if (!picker.tags.length) {
     await sendMessage(phone, `You don't have any allergy/ingredient rules to change 🙏🏾`, env);
+    return;
+  }
+  if (picker.tags.length === 1) {
+    await applyUnflag(phone, user, picker.tags[0], env);
+    return;
+  }
+  const rec = serializePending({
+    need: 'rule_remove_pick', intent: { journey: 'food', params: {} }, choices: picker.tags,
+  });
+  if (rec) {
+    await updateUser(phone, { pending_action: rec }, env);
+    await sendList(phone, picker.body, picker.buttonLabel, picker.rows, env,
+      `${picker.body}\n\n${picker.rows.map((r) => `${r.id} — ${r.title}`).join('\n')}`);
+  }
+}
+
+// Same shape as presentAllergyRemovePicker above, but over the FULL
+// removable-rule set (allergy AND non-allergy) — shared by commands.js's
+// generic "Remove ingredient" button and the "want to remove another?"
+// follow-up below, so both entry points show the exact same remaining list.
+export async function presentRemovableRulesPicker(phone, user, env) {
+  const picker = buildRemovableRulesPicker(user);
+  if (!picker.tags.length) {
+    await sendMessage(phone, `You don't have any rules I can turn off right now 🙏🏾`, env);
     return;
   }
   if (picker.tags.length === 1) {
@@ -256,24 +281,38 @@ async function resolveResetConfirm({ phone, text, messageType, user, env, track 
   return true;
 }
 
-// Called from applyUnflag whenever an allergy-tier tag was just removed
-// (any entry point) — no-ops if nothing allergy-tier remains flagged.
-async function maybeOfferAnotherAllergy(phone, user, env) {
-  const remaining = allergyRuleTags(user);
+// Called from applyUnflag after ANY tag is removed (any entry point) —
+// no-ops if nothing removable remains. Uses the FULL removable-rule set
+// (allergy AND non-allergy), not just allergy tier — live bug (2026-07-27):
+// naming only the allergy-tier remainder here silently dropped a still-
+// active non-allergy rule (e.g. a Jain variance-point tag) from the nudge
+// entirely, even though it was right there in the picker that led here.
+//
+// Live feedback (2026-07-27): with 2+ still removable, a Yes/No gate before
+// the picklist was an extra round-trip for no reason — if the user doesn't
+// want to remove anything else, they just leave the list alone, same as any
+// other picklist in the app. So 2+ goes straight to the picklist now, no
+// Yes/No first. Exactly one left still asks a plain yes/no naming that one
+// tag — a list with a single row is pointless, and presentRemovableRulesPicker's
+// single-tag path applies it immediately, which would be wrong for an
+// unprompted OFFER (the user hasn't chosen to remove it yet).
+async function maybeOfferAnotherRule(phone, user, env) {
+  const remaining = removableRuleTags(user);
   if (!remaining.length) return;
-  const rec = serializePending({ need: 'allergy_remove_more', intent: { journey: 'food', params: {} } });
+
+  if (remaining.length >= 2) {
+    await presentRemovableRulesPicker(phone, user, env);
+    return;
+  }
+
+  const rec = serializePending({
+    need: 'rule_remove_more', intent: { journey: 'food', params: {} },
+  });
   await updateUser(phone, { pending_action: rec }, env);
   user.pending_action = rec || null;
-  // Live feedback: with exactly one allergy left, "Want to remove another
-  // allergy?" alone gave no hint WHICH one — name it (and every remaining
-  // one, when there's more than one) directly in the question.
-  const labels = remaining.map(humanizeTagCapitalized);
-  const listText = labels.length === 1
-    ? labels[0]
-    : `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}`;
   await sendButtons(
     phone,
-    `Want to remove another allergy/ingredient? You still have: ${listText}`,
+    `Want to remove another allergy/ingredient? You still have: ${humanizeTagCapitalized(remaining[0])}`,
     [
       { id: 'YES', title: 'Yes' },
       { id: 'NO', title: 'No, I\'m done' },
@@ -282,11 +321,24 @@ async function maybeOfferAnotherAllergy(phone, user, env) {
   );
 }
 
+// Same swallow-the-next-message bug class as rule_remove_more (2026-07-27):
+// this fires reactively off the user's OWN spontaneous diet statement, but
+// their VERY NEXT message could still be something unrelated ("add peanut
+// allergy") — treating any non-"YES" text as an implicit decline discarded
+// it silently. Only a clear yes/no claims the reply now; anything else
+// falls through to normal dispatch, leaving the switch offer armed.
 async function resolveDietSwitchConfirm({ phone, text, messageType, user, env, track, pending }) {
+  if (messageType !== 'text') return false;
+  const trimmed = text.trim();
+  // 'cancel' is the "Keep current" button's own id (armDietSwitchConfirmation
+  // below) — not a word classifyYesNo recognizes as "no" on its own, so it
+  // needs its own explicit check alongside the general recognizer.
+  const answer = trimmed.toLowerCase() === 'cancel' ? 'no' : classifyYesNo(trimmed);
+  if (!answer) return false;
   track('diet_switch_confirm');
   await updateUser(phone, { pending_action: null }, env);
   user.pending_action = null;
-  if (messageType === 'text' && text.trim().toUpperCase() === 'YES') {
+  if (answer === 'yes') {
     await resolveDietPickFreeText({ phone, trimmed: pending.text, user, env });
   } else {
     await sendMessage(phone, `No changes — sticking with what you had. 🙏🏾`, env);
@@ -312,23 +364,51 @@ async function resolveRuleRemovePick({ phone, text, user, env, track, ctx: waitC
   return true;
 }
 
-async function resolveAllergyRemoveMore({ phone, text, messageType, user, env, track }) {
-  track('allergy_remove_more');
+// Live bug (2026-07-27): this used to treat ANY non-"YES" text as an
+// implicit "no" — cleared the pending, replied "Okay, done — nothing else
+// changed," and silently discarded whatever the user actually typed. Since
+// this nudge fires unprompted (the user didn't ask a question, the bot
+// offered), a genuinely unrelated next message ("add potato, peanut and
+// sesame as restriction") got swallowed by it instead of being processed.
+// Only a clear yes/no (classifyYesNo — the same tight, closed recognizer
+// used elsewhere) resolves here; anything else returns false and falls
+// through to normal dispatch UNCHANGED, leaving the pending armed so a
+// later bare "yes" can still land it (same discipline resolveRuleRemovePick
+// already uses for an unrecognized list reply).
+async function resolveRuleRemoveMore({ phone, text, messageType, user, env, track }) {
+  if (messageType !== 'text') return false;
+  const answer = classifyYesNo(text);
+  if (!answer) return false;
+  track('rule_remove_more');
   await updateUser(phone, { pending_action: null }, env);
   user.pending_action = null;
-  if (messageType === 'text' && text.trim().toUpperCase() === 'YES') {
-    await presentAllergyRemovePicker(phone, user, env);
+  if (answer === 'yes') {
+    await presentRemovableRulesPicker(phone, user, env);
   } else {
     await sendMessage(phone, `Okay, done — nothing else changed. 🙏🏾`, env);
   }
   return true;
 }
 
+// Same swallow-the-next-message bug class as rule_remove_more/
+// diet_switch_confirm (2026-07-27): this offer fires UNPROMPTED after a
+// scan — the user didn't ask a question, so their next message could be
+// anything. Treating any non-"kitchen_yes" text as a decline discarded it
+// silently. Only the button taps or a clear typed yes/no claim the reply;
+// anything else falls through, offer left armed (currently dormant —
+// KITCHEN_REPORT_OFFER_ENABLED is off in rebuild-food.js — but the same
+// fix belongs here for whenever it's re-enabled).
 async function resolveKitchenReportOffer({ phone, text, messageType, user, env, ctx: waitCtx, track, pending }) {
+  if (messageType !== 'text') return false;
+  const trimmed = text.trim();
+  const isYesTap = trimmed === 'kitchen_yes';
+  const isNoTap = trimmed === 'kitchen_no';
+  const answer = isYesTap ? 'yes' : isNoTap ? 'no' : classifyYesNo(trimmed);
+  if (!answer) return false;
   track('kitchen_report_offer');
   await updateUser(phone, { pending_action: null }, env);
   user.pending_action = null;
-  if (messageType === 'text' && text.trim() === 'kitchen_yes') {
+  if (answer === 'yes') {
     await sendMessage(phone, await buildKitchenReportText(phone, env), env);
     logAsk(env, waitCtx, phone, 'kitchen_report_offer', 'accepted');
   } else {
@@ -770,7 +850,7 @@ const HANDLERS = {
   variance_pick: resolveVariancePick,
   jain_customize_pick: resolveJainCustomizePick,
   diet_switch_confirm: resolveDietSwitchConfirm,
-  allergy_remove_more: resolveAllergyRemoveMore,
+  rule_remove_more: resolveRuleRemoveMore,
 };
 
 // The needs this registry actually owns — pending.js's ALLOWED_NEEDS can be
@@ -786,7 +866,7 @@ export const REGISTERED_NEEDS = Object.keys(HANDLERS);
 // diet_pick pending exactly as it could before, because diet_pick is only
 // even LOOKED UP after those journey claims run. Collapsing both groups
 // into a single early call would silently change that precedence.
-export const EARLY_NEEDS = ['delete_confirm', 'reset_confirm', 'rule_remove_pick', 'kitchen_report_offer', 'diet_switch_confirm', 'allergy_remove_more'];
+export const EARLY_NEEDS = ['delete_confirm', 'reset_confirm', 'rule_remove_pick', 'kitchen_report_offer', 'diet_switch_confirm', 'rule_remove_more'];
 export const PROFILE_ASK_NEEDS = ['diet_pick', 'category_pick', 'variance_pick', 'jain_customize_pick'];
 
 // params: { phone, text, trimmed?, messageType, user, env, ctx, track, pending }

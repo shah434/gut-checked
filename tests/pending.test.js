@@ -153,11 +153,11 @@ describe('pending — round trip', () => {
     expect(serializePending({ need: 'rule_remove_pick', intent: intent('food'), choices: [] })).toBeNull();
   });
 
-  it('allergy_remove_more round-trips with just need + intent', () => {
-    const stored = serializePending({ need: 'allergy_remove_more', intent: intent('food') });
+  it('rule_remove_more round-trips with just need + intent', () => {
+    const stored = serializePending({ need: 'rule_remove_more', intent: intent('food') });
     expect(stored).not.toBeNull();
     const back = readPending(stored);
-    expect(back.need).toBe('allergy_remove_more');
+    expect(back.need).toBe('rule_remove_more');
   });
 
   it('kitchen_report_offer round-trips (P1-56)', () => {

@@ -53,6 +53,31 @@ describe('effectiveRestrictions — disclosure vs verdict mode', () => {
     expect(r.restrictions.map((x) => x.category)).not.toContain('eggless');
   });
 
+  // Live bug (2026-07-27): an eggetarian user's verdict said "Suitable for
+  // your Vegetarian diet" and "I checked this based on your preferences:
+  // Vegetarian, Peanut allergy" — wrong diet name, even though base_diet was
+  // correctly 'eggetarian' in the DB (not a KV/Supabase sync issue). Root
+  // cause: eggetarian has no watchlist category of its own, so it expands to
+  // the 'vegetarian' category for MATCHING purposes (correct), but the label
+  // was read straight off that category too, so profileLabel called it
+  // "Vegetarian" instead of the user's actual diet.
+  it('profileLabel names an eggetarian user "Eggetarian", not "Vegetarian" (2026-07-27 fix)', () => {
+    const r = effectiveRestrictions({ base_diet: 'eggetarian', confirmed_profiles: ['eggetarian'] });
+    expect(r.profileLabel).toBe('Eggetarian');
+  });
+
+  it('an eggetarian user\'s personal allergy still shows alongside the corrected diet label', () => {
+    const r = effectiveRestrictions({
+      base_diet: 'eggetarian', confirmed_profiles: ['eggetarian'], restricted_ingredients: [{ tag: 'peanut' }],
+    });
+    expect(r.profileLabel).toBe('Eggetarian, Peanut allergy');
+  });
+
+  it('an eggetarian Jain user shows both corrected labels, not the underlying category name', () => {
+    const r = effectiveRestrictions({ base_diet: 'eggetarian', religious_overlay: 'jain', confirmed_profiles: ['eggetarian'] });
+    expect(r.profileLabel).toBe('Eggetarian, Jain');
+  });
+
   // Regression: a P1-39 staging test picked "Vegan" from the diet picklist,
   // base_diet was correctly written, but the user stayed in disclosure mode
   // on the next scan. Root cause: base_diet ALONE never signals confirmation

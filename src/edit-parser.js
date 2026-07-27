@@ -34,6 +34,16 @@ const VALID_ACTIONS = new Set(['flag', 'unflag', 'unclear']);
 const FLAG_CLAUSE_RE = /\bflag\b\s*(.+?)\s*\bfor me\b/i;
 const ALSO_FLAG_CLAUSE_RE = /\balso flag\b\s*(.+)$/i;
 
+// "add X, Y as/to (my) restriction(s)/profile/diet" (2026-07-26 fix): same
+// bug class as the two clauses above and the trailing-allergy form below —
+// "add peanut and sesame as restriction" matched none of them (no "flag"
+// verb, no "allergy" signal word) and fell straight through to Claude's
+// single-tag contract, which silently kept only "peanut". RE_EDIT_SIGNAL in
+// commands.js already treats `add ... restrictions?|profile|diet` as an edit
+// signal — this clause covers the same phrasing on the multi-term side so it
+// doesn't silently degrade to one tag once it gets here.
+const ADD_RESTRICTION_CLAUSE_RE = /\badd\b\s*(.+?)\s*(?:as|to)\s*(?:my\s+)?(?:restrictions?|profile|diet)\b/i;
+
 function splitClauseTerms(clause) {
   return clause
     .split(/,|\band\b|&|\+/i)
@@ -45,7 +55,9 @@ function splitClauseTerms(clause) {
 // in first-seen order. null when the clause has fewer than 2 terms (the
 // caller falls back to the single-tag Claude path unchanged).
 function tryMultiFlagClause(text) {
-  const match = (text || '').match(FLAG_CLAUSE_RE) || (text || '').match(ALSO_FLAG_CLAUSE_RE);
+  const match = (text || '').match(FLAG_CLAUSE_RE)
+    || (text || '').match(ALSO_FLAG_CLAUSE_RE)
+    || (text || '').match(ADD_RESTRICTION_CLAUSE_RE);
   if (!match) return null;
   const terms = splitClauseTerms(match[1]);
   if (terms.length < 2) return null;

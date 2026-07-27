@@ -44,7 +44,7 @@ const ALLOWED_JOURNEYS = new Set([
 // (remove_confirm removed 2026-07-26 — allergy-tier unflagging no longer
 // gets an extra Yes/Cancel step; picking it from a removal list IS the
 // confirmation now.)
-const ALLOWED_NEEDS = new Set(['city', 'strictness', 'city_pick', 'fast_pick', 'tithi_followup', 'tithi_food_followup', 'food_followup', 'upvas_pick', 'delete_confirm', 'reminder_confirm', 'diet_pick', 'category_pick', 'variance_pick', 'jain_customize_pick', 'reset_confirm', 'kitchen_report_offer', 'rule_remove_pick', 'diet_switch_confirm', 'allergy_remove_more']);
+const ALLOWED_NEEDS = new Set(['city', 'strictness', 'city_pick', 'fast_pick', 'tithi_followup', 'tithi_food_followup', 'food_followup', 'upvas_pick', 'delete_confirm', 'reminder_confirm', 'diet_pick', 'category_pick', 'variance_pick', 'jain_customize_pick', 'reset_confirm', 'kitchen_report_offer', 'rule_remove_pick', 'diet_switch_confirm', 'rule_remove_more']);
 // ── Serialize ───────────────────────────────────────────────────────────────
 // Build the JSON string to store in users.pending_action.
 // Returns null if the input is structurally invalid — callers should treat a
@@ -202,7 +202,7 @@ export function readPending(storedValue) {
     kitchen_report_offer: 24 * 60 * 60 * 1000,     // 24h — matches diet_pick/category_pick's WhatsApp session convention
     rule_remove_pick:    30 * 60 * 1000,           // 30 min — a settings-browse session, same as jain_customize_pick
     diet_switch_confirm: 10 * 60 * 1000,           // 10 min — a "yes" must be prompt, mirrors reset_confirm
-    allergy_remove_more: 10 * 60 * 1000,           // 10 min — a "yes/no" nudge, same convention as the other confirms
+    rule_remove_more: 10 * 60 * 1000,             // 10 min — a "yes/no" nudge, same convention as the other confirms
     strictness:          7 * 24 * 60 * 60 * 1000, // 7 days
     city:                7 * 24 * 60 * 60 * 1000,
     city_pick:           7 * 24 * 60 * 60 * 1000,

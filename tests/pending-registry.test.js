@@ -562,11 +562,29 @@ describe('resolvePending — kitchen_report_offer (EARLY_NEEDS group)', () => {
     expect(params.user.pending_action).toBeNull();
   });
 
-  it('declines gracefully on any other reply', async () => {
+  it('declines gracefully on the "No thanks" button tap', async () => {
     mockFetch();
     const pending = { need: 'kitchen_report_offer', intent: intent() };
     const params = baseParams({ pending, text: 'kitchen_no' });
     expect(await resolvePending(params)).toBe(true);
+  });
+
+  it('a typed "yes"/"no" also resolves it, not just the button ids', async () => {
+    mockFetch();
+    const pending = { need: 'kitchen_report_offer', intent: intent() };
+    expect(await resolvePending(baseParams({ pending, text: 'no thanks' }))).toBe(true);
+  });
+
+  // Same swallow-the-next-message bug class as rule_remove_more/
+  // diet_switch_confirm (2026-07-27, currently dormant since
+  // KITCHEN_REPORT_OFFER_ENABLED is off, but fixed for whenever it's back).
+  it('an unrelated message falls through unclaimed — does not swallow it as a decline', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'kitchen_report_offer', intent: intent() };
+    const params = baseParams({ pending, text: 'add potato as restriction' });
+    expect(await resolvePending(params)).toBe(false);
+    const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(waMessages.some((b) => b.includes('No worries'))).toBe(false);
   });
 });
 
@@ -633,7 +651,16 @@ describe('resolvePending — rule_remove_pick applies immediately, no confirmati
     expect(waMessages.some((b) => b.includes('remove another allergy'))).toBe(false);
   });
 
-  it('does NOT offer another for a non-allergy tag removal, even with allergies still flagged', async () => {
+  // Live bug (2026-07-27): removing peanut (allergy-tier) with potato (a
+  // Jain variance-point rule, non-allergy) still active offered to "remove
+  // another allergy" but named only the allergy-tier remainder (Sesame),
+  // silently never mentioning potato at all — even though the SAME generic
+  // picker that led here had listed peanut, sesame, AND potato together.
+  // The nudge must offer every remaining removable rule, allergy tier or
+  // not, matching what the picker itself already showed. With 2+ remaining
+  // (a Jain user has several variance points), that's the picklist itself,
+  // not a Yes/No naming them in prose (2026-07-27 follow-up fix — see below).
+  it('offers to remove another rule for a NON-allergy tag removal too, when an allergy is still flagged', async () => {
     const calls = mockFetch();
     const pending = { need: 'rule_remove_pick', intent: intent(), choices: ['potato'] };
     const params = baseParams({
@@ -642,27 +669,101 @@ describe('resolvePending — rule_remove_pick applies immediately, no confirmati
     });
     expect(await resolvePending(params)).toBe(true);
     const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
-    expect(waMessages.some((b) => b.includes('remove another allergy'))).toBe(false);
+    expect(waMessages.some((b) => b.includes('"title":"Peanut"'))).toBe(true);
+  });
+
+  it('names a remaining NON-allergy rule in the follow-up picklist, not just the remaining allergy-tier ones', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'rule_remove_pick', intent: intent(), choices: ['peanut'] };
+    const params = baseParams({
+      pending, text: '1',
+      user: {
+        religious_overlay: 'jain',
+        restricted_ingredients: [{ tag: 'peanut' }, { tag: 'sesame' }, { tag: 'potato' }],
+      },
+    });
+    expect(await resolvePending(params)).toBe(true);
+    const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    const picklist = waMessages.find((b) => b.includes('"type":"list"'));
+    expect(picklist).toBeTruthy();
+    expect(picklist).toContain('"title":"Sesame"');
+    expect(picklist).toContain('"title":"Potato"');
   });
 });
 
-describe('resolvePending — allergy_remove_more', () => {
-  it('YES re-presents the picker (single remaining allergy applies directly)', async () => {
+// Live feedback (2026-07-27): a Yes/No gate before the picklist, when there
+// were 2+ rules left to remove, was an extra round-trip for no reason — if
+// the user doesn't want to remove anything else, they just leave the list
+// alone (same as any other picklist), rather than having to explicitly tap
+// "No, I'm done" first. Only exactly ONE remaining still asks a plain
+// Yes/No (a list with a single row is pointless, and applying it
+// automatically would be wrong for an unprompted offer).
+describe('resolvePending — rule_remove_pick: 2+ remaining goes straight to the picklist, no Yes/No gate', () => {
+  it('shows the picklist directly (not a Yes/No nudge) when 2+ rules remain', async () => {
     const calls = mockFetch();
-    const pending = { need: 'allergy_remove_more', intent: intent() };
+    const pending = { need: 'rule_remove_pick', intent: intent(), choices: ['peanut'] };
+    const params = baseParams({
+      pending, text: '1',
+      user: { restricted_ingredients: [{ tag: 'peanut' }, { tag: 'sesame' }, { tag: 'shellfish' }] },
+    });
+    expect(await resolvePending(params)).toBe(true);
+    const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(waMessages.some((b) => b.includes('"type":"list"'))).toBe(true);
+    expect(waMessages.some((b) => b.includes('remove another allergy'))).toBe(false);
+    expect(waMessages.some((b) => b.includes('"title":"Yes"'))).toBe(false);
+  });
+
+  it('still asks a plain Yes/No when exactly ONE rule remains', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'rule_remove_pick', intent: intent(), choices: ['peanut'] };
+    const params = baseParams({
+      pending, text: '1',
+      user: { restricted_ingredients: [{ tag: 'peanut' }, { tag: 'shellfish' }] },
+    });
+    expect(await resolvePending(params)).toBe(true);
+    const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(waMessages.some((b) => b.includes('"type":"list"'))).toBe(false);
+    expect(waMessages.some((b) => b.includes('You still have: Shellfish'))).toBe(true);
+  });
+});
+
+describe('resolvePending — rule_remove_more', () => {
+  it('YES re-presents the picker (single remaining rule applies directly)', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'rule_remove_more', intent: intent() };
     const params = baseParams({ pending, text: 'YES', user: { restricted_ingredients: [{ tag: 'shellfish' }] } });
     expect(await resolvePending(params)).toBe(true);
     const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
     expect(waMessages.some((b) => b.includes('unflagged'))).toBe(true);
   });
 
-  it('anything else ends the loop without changing anything', async () => {
+  it('an explicit "no" ends the loop without changing anything', async () => {
     const calls = mockFetch();
-    const pending = { need: 'allergy_remove_more', intent: intent() };
+    const pending = { need: 'rule_remove_more', intent: intent() };
     const params = baseParams({ pending, text: 'NO' });
     expect(await resolvePending(params)).toBe(true);
     const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
     expect(waMessages.some((b) => b.includes('nothing else changed'))).toBe(true);
+  });
+
+  // Live bug (2026-07-27): this nudge is UNPROMPTED (the bot offered, the
+  // user didn't ask a question) — treating any non-"YES" text as an
+  // implicit "no" meant a genuinely unrelated next message ("add potato,
+  // peanut and sesame as restriction") got silently swallowed: pending
+  // cleared, "Okay, done — nothing else changed" sent, and the real request
+  // never processed at all. Only a clear yes/no should resolve here;
+  // anything else must fall through UNTOUCHED so normal dispatch (e.g.
+  // parseProfileEdit) actually handles it.
+  it('an unrelated message falls through unclaimed — does not swallow it as a "no"', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'rule_remove_more', intent: intent() };
+    const params = baseParams({
+      pending, text: 'add potato, peanut and sesame as restriction',
+      user: { restricted_ingredients: [{ tag: 'shellfish' }] },
+    });
+    expect(await resolvePending(params)).toBe(false);
+    const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(waMessages.some((b) => b.includes('nothing else changed'))).toBe(false);
   });
 });
 
@@ -724,7 +825,7 @@ describe('applyUnflag', () => {
     expect(waMessages.some((b) => b.includes('remove another allergy'))).toBe(true);
   });
 
-  it('does not offer to remove another when nothing allergy-tier remains', async () => {
+  it('does not offer to remove another when nothing removable remains at all', async () => {
     const calls = mockFetch();
     const kv = makeKV();
     const user = { restricted_ingredients: [{ tag: 'peanut' }] };
@@ -733,13 +834,20 @@ describe('applyUnflag', () => {
     expect(waMessages.some((b) => b.includes('remove another allergy'))).toBe(false);
   });
 
-  it('does not offer to remove another when the removed tag was not allergy-tier', async () => {
+  // Live bug (2026-07-27): this used to gate on the REMOVED tag's tier, not
+  // what's actually left — removing potato (non-allergy) while peanut
+  // (allergy) was still flagged silently skipped the nudge entirely, even
+  // though peanut was sitting right there, removable. The nudge must fire
+  // whenever ANYTHING removable remains, regardless of what was just removed.
+  it('still offers to remove another when an allergy remains, even though the just-removed tag was not allergy-tier', async () => {
     const calls = mockFetch();
     const kv = makeKV();
     const user = { religious_overlay: 'jain', restricted_ingredients: [{ tag: 'peanut' }] };
     await applyUnflag('15551234567', user, ['potato'], { ...env, KV: kv });
     const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
-    expect(waMessages.some((b) => b.includes('remove another allergy'))).toBe(false);
+    // A Jain user has several other variance points still removable
+    // alongside peanut, so this lands on the 2+ picklist path, not prose.
+    expect(waMessages.some((b) => b.includes('"title":"Peanut"'))).toBe(true);
   });
 
   // The "reissue last scan's verdict after an edit" feature (P1-35) was
@@ -781,7 +889,7 @@ describe('resolvePending — diet_switch_confirm', () => {
     expect(dietPatch.confirmed_profiles).not.toContain('vegan');
   });
 
-  it('anything else makes no changes at all', async () => {
+  it('the "Keep current" button (id: cancel) makes no changes at all', async () => {
     const calls = mockFetch();
     const pending = { need: 'diet_switch_confirm', intent: intent(), text: 'im vegetarian' };
     const params = baseParams({ pending, text: 'cancel', user: { base_diet: 'vegan', confirmed_profiles: ['vegan'] } });
@@ -794,5 +902,21 @@ describe('resolvePending — diet_switch_confirm', () => {
       expect(body.base_diet).toBeUndefined();
       expect(body.confirmed_profiles).toBeUndefined();
     }
+  });
+
+  // Same swallow-the-next-message bug class as rule_remove_more
+  // (2026-07-27): this offer fires off the user's OWN prior message, but
+  // their very next message could still be unrelated — it must not get
+  // silently treated as a decline.
+  it('an unrelated message falls through unclaimed — does not swallow it as a decline', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'diet_switch_confirm', intent: intent(), text: 'im vegetarian' };
+    const params = baseParams({
+      pending, text: 'add potato as restriction',
+      user: { base_diet: 'vegan', confirmed_profiles: ['vegan'] },
+    });
+    expect(await resolvePending(params)).toBe(false);
+    const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(waMessages.some((b) => b.includes('sticking with what you had'))).toBe(false);
   });
 });

@@ -33,6 +33,18 @@ const BASE_DIET_CATEGORIES = {
   non_vegetarian: [],
 };
 
+// DISPLAY label for base diets that have no watchlist category of their own.
+// eggetarian expands to the 'vegetarian' category (correct for matching — an
+// eggetarian avoids the same animal-derived ingredients, egg just lives in
+// the separate 'eggless' category they don't get), but the label was read
+// straight off that category, so profileLabel — and every receipt line built
+// from it — called an eggetarian user "Vegetarian" (live bug 2026-07-27:
+// "Suitable for your Vegetarian diet" for a user whose diet is Eggetarian).
+// Only affects the label; the restrictions/matching side is untouched.
+const BASE_DIET_DISPLAY_LABEL = {
+  eggetarian: 'Eggetarian',
+};
+
 // religious_overlay → the binary watchlist category it maps to. jain and
 // swaminarayan (BAPS) both resolve through the same watchlist evaluator as
 // everyone else — CATEGORIES.jain/CATEGORIES.baps each carry their own
@@ -156,8 +168,14 @@ export function effectiveRestrictions(user) {
   const catIds = restrictions.map((r) => r.category);
   const isSubsumedByAnother = (catId) =>
     catIds.some((other) => other !== catId && ancestorsOf(other).includes(catId));
+  // Substitute the user's real diet name for the category it expands to —
+  // see BASE_DIET_DISPLAY_LABEL above (eggetarian showing as "Vegetarian").
+  const dietLabelOverride = BASE_DIET_DISPLAY_LABEL[baseDiet] || null;
+  const baseDietCats = new Set(BASE_DIET_CATEGORIES[baseDiet] || []);
+  const displayLabel = (r) =>
+    dietLabelOverride && baseDietCats.has(r.category) ? dietLabelOverride : r.label;
   const labelParts = [...new Set(
-    restrictions.filter((r) => !isSubsumedByAnother(r.category)).map((r) => r.label)
+    restrictions.filter((r) => !isSubsumedByAnother(r.category)).map(displayLabel)
   )];
   const profileLabel = labelParts.length ? labelParts.join(', ') : null;
 

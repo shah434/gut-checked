@@ -33,18 +33,6 @@ const OVERLAY_LABELS = {
   satvik: 'Satvik',
 };
 
-// How a personal rule was set, in plain English — matches the `source`
-// values actually written by the two call sites that populate
-// ingredient_overrides/restricted_ingredients today. Falls back to a
-// generic phrase for anything else (defensive — new sources shouldn't
-// need a onboarding.js/commands.js round-trip just to display correctly).
-const SOURCE_LABELS = {
-  variance_ask:        'you tapped "It\'s fine for me"',
-  self_serve:          'you customized it',
-  category_ask:        'you confirmed on a scan',
-  conversational_edit: 'you told me',
-};
-
 function humanizeTag(tag) {
   return (tag || '').replace(/_/g, ' ');
 }
@@ -59,10 +47,6 @@ function formatDate(iso) {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return null;
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-}
-
-function describeSource(source) {
-  return SOURCE_LABELS[source] || 'you told me';
 }
 
 // Pure — no I/O. Returns the full message text.
@@ -90,7 +74,6 @@ Just scan a label, or say "change my diet" to pick one — and I'll remember it 
   if (!baseDietLabel && !overlayLabel && profile.profileLabel) {
     headerLines.push(`Diet: ${profile.profileLabel}`);
   }
-  headerLines.push(`City: ${user?.city || 'not set'}`);
 
   // Personal rules: ingredient_overrides ('allow' entries — things the
   // template would flag but this user personally allows) and
@@ -103,7 +86,7 @@ Just scan a label, or say "change my diet" to pick one — and I'll remember it 
     .filter((o) => o?.tag && o?.action === 'allow')
     .map((o) => {
       const date = formatDate(o.confirmed_at);
-      return `• ${humanizeTag(o.tag)} — allowed for you (${describeSource(o.source)}${date ? ` · ${date}` : ''})`;
+      return `• ${humanizeTag(o.tag)} — allowed for you${date ? ` (${date})` : ''}`;
     });
 
   // Live bug: "my allergies" kept listing peanut/sesame as flagged even
@@ -125,30 +108,30 @@ Just scan a label, or say "change my diet" to pick one — and I'll remember it 
     .filter((r) => TAGS[r.tag]?.tier === TIERS.ALLERGY)
     .map((r) => {
       const date = formatDate(r.confirmed_at);
-      return `• ${humanizeTag(r.tag)} allergy (${describeSource(r.source)}${date ? ` · ${date}` : ''})`;
+      return `• ${humanizeTag(r.tag)}${date ? ` (${date})` : ''}`;
     });
 
   const flaggedRules = flagged
     .filter((r) => TAGS[r.tag]?.tier !== TIERS.ALLERGY)
     .map((r) => {
       const date = formatDate(r.confirmed_at);
-      return `• ${humanizeTag(r.tag)} — flagged (${describeSource(r.source)}${date ? ` · ${date}` : ''})`;
+      return `• ${humanizeTag(r.tag)}${date ? ` (${date})` : ''}`;
     });
+
+  // One combined section (2026-07-26 fix) — a separate "Your own rules"
+  // heading right below "Allergy / Ingredient flagged" read as two competing
+  // lists of the same kind of thing and confused users. Each bullet already
+  // self-describes (— flagged / — allowed for you / allergy), so folding
+  // them into one list loses no information, just the redundant heading.
+  const allRuleLines = [...allergyRules, ...flaggedRules, ...allowedRules];
 
   const bodyParts = [headerLines.join('\n')];
   bodyParts.push(
-    allergyRules.length
-      ? `Allergy / Ingredient:\n${allergyRules.join('\n')}`
-      : `Allergy / Ingredient: none set`
+    allRuleLines.length
+      ? `Allergy / Ingredient flagged:\n${allRuleLines.join('\n')}`
+      : `Allergy / Ingredient flagged: none set`
   );
-
-  const otherLines = [...allowedRules, ...flaggedRules];
-  if (otherLines.length) {
-    bodyParts.push(`Your own rules:\n${otherLines.join('\n')}`);
-  }
-  bodyParts.push(
-    `To change anything, just tell me — e.g. "change my diet or allergies"`
-  );
+  bodyParts.push(`City: ${user?.city || 'not set'}`);
 
   return bodyParts.join('\n\n');
 }
@@ -160,7 +143,7 @@ Just scan a label, or say "change my diet" to pick one — and I'll remember it 
 // users never type), so the one screen a non-typer opens to see their
 // profile gave them no way to change it. These two buttons close that loop.
 export const PROFILE_EDIT_BUTTONS = [
-  { id: 'profile_remove_rule', title: 'Remove a rule' },
+  { id: 'profile_remove_rule', title: 'Remove ingredient' },
   { id: 'profile_change_diet', title: 'Change my diet' },
 ];
 
@@ -207,8 +190,8 @@ export function buildRemovableRulesPicker(user) {
     title: humanizeTagCapitalized(tag),
   }));
   return {
-    body: 'Which rule should I stop applying for you?',
-    buttonLabel: 'Pick a rule',
+    body: 'Which ingredient should I stop applying for you?',
+    buttonLabel: 'Pick one',
     rows,
     tags,
   };

@@ -25,6 +25,7 @@ import { TAGS, TIERS } from './watchlist.js';
 import {
   armDeleteConfirmation, armResetConfirmation, applyUnflag,
   resolveDietPickFreeText, armDietSwitchConfirmation, presentAllergyRemovePicker,
+  presentRemovableRulesPicker,
 } from './pending-registry.js';
 
 // The vin family/goodbye/stay images used to accompany this flow lived in a
@@ -200,7 +201,14 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
   // — "does this fit my diet" is a food question, not a profile-view
   // request, and must reach the food journey normally. Bare-phrase anchoring
   // is the same discipline RE_BARE_LEVEL uses in classify.js.
-  const RE_PROFILE_VIEW = /^(?:(?:what(?:'s| is| are) my |my |show me my |show my |view my |see my |check my )(?:profile|restrictions|diet|settings|allergies)|what do you know about me)[?.!]*$/i;
+  // Live bug (2026-07-26): a bare "profile" (no "my"/"show me"/etc. prefix)
+  // matched nothing here, fell through to classify.js's food journey, and
+  // Claude's general fallback answered with an invented, wrong-shaped
+  // summary ("Community: General" isn't a real field). "profile" alone is
+  // unambiguous — unlike "diet"/"settings"/"restrictions"/"allergies" bare
+  // (still prefix-gated below, since a bare "diet" or "allergies" could be a
+  // food comment) — so its leading phrase is optional, not just "profile".
+  const RE_PROFILE_VIEW = /^(?:(?:what(?:'s| is| are) my |my |show me my |show my |view my |see my |check my )?profile|(?:what(?:'s| is| are) my |my |show me my |show my |view my |see my |check my )(?:restrictions|diet|settings|allergies)|what do you know about me)[?.!]*$/i;
   if (messageType === 'text' && RE_PROFILE_VIEW.test(text.trim())) {
     track('profile_view');
     await sendMessage(phone, getProfileViewText(user), env);
@@ -221,19 +229,7 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
   // can't leave a stale row on screen.
   if (messageType === 'text' && text.trim() === 'profile_remove_rule') {
     track('profile_remove_rule');
-    const picker = buildRemovableRulesPicker(user);
-    if (!picker.tags.length) {
-      await sendMessage(phone, `You don't have any rules I can turn off right now 🙏🏾`, env);
-      return true;
-    }
-    const rec = serializePending({
-      need: 'rule_remove_pick', intent: { journey: 'food', params: {} }, choices: picker.tags,
-    });
-    if (rec) {
-      await updateUser(phone, { pending_action: rec }, env);
-      await sendList(phone, picker.body, picker.buttonLabel, picker.rows, env,
-        `${picker.body}\n\n${picker.rows.map((r) => `${r.id} — ${r.title}`).join('\n')}`);
-    }
+    await presentRemovableRulesPicker(phone, user, env);
     return true;
   }
 

@@ -32,53 +32,55 @@ describe('getProfileViewText — header', () => {
   });
 });
 
-describe('getProfileViewText — personal rules (template vs. personal, always separate)', () => {
-  it('omits the "Your own rules" section entirely when there are none', () => {
+describe('getProfileViewText — personal rules (one combined "Allergy / Ingredient flagged" section)', () => {
+  it('shows "none set" and no leftover "Your own rules" heading when there are no personal rules at all', () => {
     const text = getProfileViewText({ base_diet: 'vegetarian', religious_overlay: 'jain' });
     expect(text).not.toContain('Your own rules');
+    expect(text).toContain('Allergy / Ingredient flagged: none set');
   });
 
-  it('lists an ingredient_overrides allow entry as a personal rule with provenance and date', () => {
+  it('lists an ingredient_overrides allow entry under the combined section, with just a date, no source phrase, no separate heading', () => {
     const user = {
       base_diet: 'vegetarian', religious_overlay: 'jain',
       ingredient_overrides: [{ tag: 'potato', action: 'allow', source: 'variance_ask', confirmed_at: '2026-07-22T10:00:00Z' }],
     };
     const text = getProfileViewText(user);
-    expect(text).toContain('potato — allowed for you');
-    expect(text).toMatch(/It's fine for me/);
-    expect(text).toMatch(/Jul 22/);
+    expect(text).not.toContain('Your own rules');
+    expect(text).toContain('Allergy / Ingredient flagged:\n• potato — allowed for you (Jul 22)');
+    expect(text).not.toMatch(/It's fine for me/);
   });
 
-  it('lists a self_serve-sourced override with the self-serve provenance label', () => {
+  it('an allow override from any source shows the same plain "(date)" form, no source phrase', () => {
     const user = {
       base_diet: 'vegetarian', religious_overlay: 'jain',
       ingredient_overrides: [{ tag: 'other_root_veg', action: 'allow', source: 'self_serve', confirmed_at: '2026-07-22T10:00:00Z' }],
     };
     const text = getProfileViewText(user);
-    expect(text).toContain('other root veg — allowed for you');
-    expect(text).toMatch(/you customized it/);
+    expect(text).toContain('other root veg — allowed for you (Jul 22)');
+    expect(text).not.toMatch(/you customized it/);
   });
 
-  it('lists a restricted_ingredients entry as flagged, with provenance', () => {
+  it('lists a restricted_ingredients entry with just the tag and date, no "flagged" suffix, no source phrase', () => {
     const user = {
       base_diet: 'vegetarian',
       confirmed_profiles: ['vegetarian'],
       restricted_ingredients: [{ tag: 'onion', source: 'category_ask', confirmed_at: '2026-07-20T10:00:00Z' }],
     };
     const text = getProfileViewText(user);
-    expect(text).toContain('onion — flagged');
-    expect(text).toMatch(/you confirmed on a scan/);
-    expect(text).toMatch(/Jul 20/);
+    expect(text).toContain('• onion (Jul 20)');
+    expect(text).not.toContain('onion — flagged');
+    expect(text).not.toMatch(/you confirmed on a scan/);
   });
 
-  it('lists an allergy-tier restricted_ingredients entry under Allergies, not the generic rules list', () => {
+  it('lists an allergy-tier restricted_ingredients entry with just the tag and date, no "allergy" suffix', () => {
     const user = {
       base_diet: 'vegetarian',
       confirmed_profiles: ['vegetarian'],
       restricted_ingredients: [{ tag: 'peanut', source: 'category_ask', confirmed_at: '2026-07-20T10:00:00Z' }],
     };
     const text = getProfileViewText(user);
-    expect(text).toContain('Allergy / Ingredient:\n• peanut allergy');
+    expect(text).toContain('Allergy / Ingredient flagged:\n• peanut (Jul 20)');
+    expect(text).not.toContain('peanut allergy');
     expect(text).not.toContain('peanut — flagged');
   });
 
@@ -100,13 +102,13 @@ describe('getProfileViewText — personal rules (template vs. personal, always s
       ],
     };
     const text = getProfileViewText(user);
-    expect(text).not.toContain('Allergy / Ingredient:\n• peanut allergy');
     expect(text).not.toContain('peanut allergy');
     expect(text).not.toContain('sesame allergy');
-    expect(text).toContain('Allergy / Ingredient: none set');
-    // Still shown under "Your own rules" as the explicit personal allow.
-    expect(text).toContain('peanut — allowed for you');
-    expect(text).toContain('sesame — allowed for you');
+    expect(text).not.toContain('Allergy / Ingredient flagged: none set');
+    // Still shown, under the same combined section, as the explicit personal allow.
+    expect(text).not.toContain('Your own rules');
+    expect(text).toContain('peanut — allowed for you (Jul 26)');
+    expect(text).toContain('sesame — allowed for you (Jul 26)');
   });
 
   it('does not list a "block" override as a personal rule (only allow overrides show here)', () => {
@@ -118,28 +120,45 @@ describe('getProfileViewText — personal rules (template vs. personal, always s
     expect(text).not.toContain('potato — allowed for you');
   });
 
-  it('handles a missing confirmed_at gracefully — no date shown, no crash', () => {
+  it('handles a missing confirmed_at gracefully — no date shown, no trailing empty parens, no crash', () => {
     const user = {
       base_diet: 'vegetarian', religious_overlay: 'jain',
       ingredient_overrides: [{ tag: 'potato', action: 'allow', source: 'variance_ask' }],
     };
     expect(() => getProfileViewText(user)).not.toThrow();
-    expect(getProfileViewText(user)).toContain('potato — allowed for you');
+    const text = getProfileViewText(user);
+    expect(text).toContain('• potato — allowed for you');
+    expect(text).not.toContain('()');
   });
 
-  it('handles an unrecognized source without crashing — falls back to a generic phrase', () => {
+  it('an unrecognized source does not crash and still shows the plain tag line', () => {
     const user = {
       base_diet: 'vegetarian', religious_overlay: 'jain',
       ingredient_overrides: [{ tag: 'potato', action: 'allow', source: 'something_new' }],
     };
-    expect(getProfileViewText(user)).toContain('you told me');
+    expect(getProfileViewText(user)).toContain('potato — allowed for you');
   });
 });
 
-describe('getProfileViewText — always ends with an edit pointer', () => {
-  it('mentions how to change the profile', () => {
+describe('getProfileViewText — City is always the last line, edit-pointer sentence removed', () => {
+  it('does not mention the removed "just tell me" edit-pointer sentence (buttons cover it now)', () => {
     const text = getProfileViewText({ base_diet: 'vegetarian', confirmed_profiles: ['vegetarian'] });
-    expect(text).toMatch(/change my diet/i);
+    expect(text).not.toMatch(/to change anything/i);
+  });
+
+  it('ends the message with the City line', () => {
+    const text = getProfileViewText({ base_diet: 'vegetarian', confirmed_profiles: ['vegetarian'], city: 'Mumbai' });
+    expect(text.trim().endsWith('City: Mumbai')).toBe(true);
+  });
+
+  it('City appears after the combined "Allergy / Ingredient flagged" section when personal rules exist', () => {
+    const user = {
+      base_diet: 'vegetarian', confirmed_profiles: ['vegetarian'], city: 'Mumbai',
+      restricted_ingredients: [{ tag: 'onion', source: 'category_ask', confirmed_at: '2026-07-20T10:00:00Z' }],
+    };
+    const text = getProfileViewText(user);
+    expect(text.indexOf('• onion')).toBeLessThan(text.indexOf('City: Mumbai'));
+    expect(text.trim().endsWith('City: Mumbai')).toBe(true);
   });
 });
 

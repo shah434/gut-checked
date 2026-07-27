@@ -15,16 +15,15 @@ import { getCapabilitiesMenu, getWelcomeMessage, getStrictnessDetails, DIET_PICK
 import { getProfileViewText, buildRemovableRulesPicker, PROFILE_EDIT_BUTTONS } from './profile-view.js';
 import { buildKitchenReportText } from './kitchen-report.js';
 import { buildRecentScansText } from './scan-list.js';
-import { parseProfileEdit, shouldTryProfileEdit, isActionableEdit } from './edit-parser.js';
+import { shouldTryProfileEdit } from './edit-parser.js';
 import { hasSelfDeclaredDiet, parseDietAndAllergiesLocally } from './diet-allergy-parser.js';
 import { updateUser } from './database.js';
 import { explainIngredients, evaluateVerdict } from './verdict-eval.js';
 import { renderWhyExplanation } from './verdict.js';
 import { overlayCategoryFor } from './profiles.js';
-import { planAddRules, ruleLabel } from './profile-edit.js';
 import {
-  armDeleteConfirmation, armResetConfirmation, applyUnflag,
-  resolveDietPickFreeText, armDietSwitchConfirmation, presentAllergyRemovePicker,
+  armDeleteConfirmation, armResetConfirmation, applyConversationalEdit,
+  applyDietStatement, armDietSwitchConfirmation, presentAllergyRemovePicker,
   presentRemovableRulesPicker,
 } from './pending-registry.js';
 
@@ -324,76 +323,32 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
       track('diet_switch_confirm_asked');
       return true;
     }
-    const handled = await resolveDietPickFreeText({ phone, trimmed: text.trim(), user, env, waitCtx: ctx });
+    // applyDietStatement (pending-registry.js) applies the diet AND, when the
+    // diet parser consumed no restriction clause of its own, hands the rest of
+    // the message to the edit parser — "I'm vegan now, remove peanut" must not
+    // lose the removal. Same function the diet-switch confirmation replays its
+    // stored text through, so both paths treat one message identically.
+    const handled = await applyDietStatement({
+      phone, trimmed: text.trim(), user, env, waitCtx: ctx, track,
+    });
+    // Returns true whether or not the edit half turned out actionable: the
+    // message was claimed by the diet handler either way. Previously a
+    // non-actionable edit fell through to the food journey, which answered the
+    // same message a SECOND time on top of the diet confirmation — and the
+    // switch path can't fall through at all, so keeping that would have left
+    // the two paths behaving differently, which is the bug being fixed here.
     if (handled) {
       track('diet_declaration_spontaneous');
-      // One message can carry BOTH a diet statement and an edit the diet
-      // parser cannot see — it only recognizes "allergic to X" clauses, never
-      // an unflag. Returning unconditionally here dropped the second half
-      // outright: "I'm vegan now, remove peanut" set the diet and silently
-      // discarded the removal (live, 2026-07-27). Fall through to the edit
-      // parser ONLY when the diet parser found no restriction clause of its
-      // own, so "vegetarian, allergic to peanuts" — which it handles in full
-      // — still can't produce a duplicate second reply.
-      const dietParserTookRestrictions = preview.resolvedAllergyTags.length > 0
-        || preview.resolvedCategories.length > 0
-        || preview.unresolvedAllergyTerms.length > 0;
-      if (dietParserTookRestrictions || !shouldTryProfileEdit(text)) return true;
+      return true;
     }
   }
 
+  // The body of this moved to applyConversationalEdit (pending-registry.js) on
+  // 2026-07-27 so the diet-switch confirmation can apply an edit the same way.
+  // A false return means the parser failed or found nothing actionable —
+  // nothing written, nothing sent, fall through to normal routing.
   if (messageType === 'text' && !hasPendingDietPick && shouldTryProfileEdit(text)) {
-    const edit = await parseProfileEdit(text, env, user);
-    // null (API failure) or nothing actionable → fall through to normal
-    // routing; nothing was sent and nothing was written.
-    if (isActionableEdit(edit)) {
-      const parts = [];
-
-      // Removals first — applyUnflag sends its own confirmation, including an
-      // honest line for any rule that survived the edit.
-      if (edit.unflag.length) await applyUnflag(phone, user, edit.unflag, env);
-
-      let flagged = [];
-      let alreadyFlagged = [];
-      if (edit.flag.length) {
-        const plan = planAddRules(user, edit.flag, 'conversational_edit');
-        flagged = plan.added.map(ruleLabel);
-        alreadyFlagged = plan.alreadyActive.map(ruleLabel);
-        if (plan.added.length) {
-          await updateUser(phone, plan.fields, env);
-          // Keep the in-memory user in step — anything later in this same
-          // request (a re-issued verdict, the profile view) reads `user`.
-          Object.assign(user, plan.fields);
-          parts.push(`Done — I'll flag ${flagged.join(', ')} for you now. ✏️`);
-        }
-        if (alreadyFlagged.length) {
-          parts.push(plan.added.length
-            ? `(Already flagging ${alreadyFlagged.join(', ')}.)`
-            : `Already flagging ${alreadyFlagged.join(', ')} for you — nothing to change 🙏🏾`);
-        }
-      }
-
-      if (edit.refused.length) {
-        parts.push(`I'll keep flagging ${edit.refused.map(ruleLabel).join(', ')} — that's a core rule for your profile, not something I can turn off by chat 🙏🏾`);
-      }
-
-      // An edit naming a food we have no rule for must SAY SO. Staying silent
-      // meant the user believed they'd told us about an allergy we had in
-      // fact discarded (profiling audit, 2026-07-24).
-      if (edit.unresolved.length) {
-        const named = edit.unresolved.map((t) => `"${t}"`).join(', ');
-        parts.push(`I can't track ${named} yet — so I don't want to promise I'll catch it 🙏🏾\n\nRight now I can flag peanuts, tree nuts, sesame, soy, shellfish, fish, gluten, dairy and egg. Tell me any of those and I'll watch for them on every scan.`);
-      }
-
-      if (parts.length) await sendMessage(phone, parts.join('\n\n'), env);
-
-      // One event per outcome, most significant first.
-      if (flagged.length || edit.unflag.length) track('profile_edit_conversational');
-      else if (edit.refused.length) track('profile_edit_refused');
-      else if (edit.unresolved.length) track('profile_edit_untrackable');
-      else track('profile_edit_noop');
-      return true;
-    }
+    if (await applyConversationalEdit({ phone, user, text, env, track })) return true;
   }
 
   // -- "why" keyword — explain the last new-engine verdict (P1-25) --------

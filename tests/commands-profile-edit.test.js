@@ -9,6 +9,8 @@
 // ============================================
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { handleCommand } from '../src/commands.js';
+import { resolvePending } from '../src/pending-registry.js';
+import { readPending } from '../src/pending.js';
 
 const env = {
   SUPABASE_URL: 'https://example.test',
@@ -92,6 +94,73 @@ describe('a diet statement no longer swallows an edit in the same message', () =
     expect(calls.some((c) => c.url.includes('api.anthropic.com'))).toBe(false);
     const all = mergedPatch(calls);
     expect(all.confirmed_profiles).toEqual(expect.arrayContaining(['vegetarian', 'peanut', 'sesame']));
+  });
+});
+
+describe('a diet SWITCH carries the rest of the message through the confirmation', () => {
+  // The half of the fix above that was missed on 2026-07-27: when a diet is
+  // already confirmed, the statement doesn't apply directly — it arms a
+  // yes/no confirmation storing only the raw text, and the "Yes" path replayed
+  // that text through the diet parser ALONE. Everything the diet parser can't
+  // see was dropped a second time, one round trip later.
+  //
+  // Drives the real round trip: handleCommand arms it, resolvePending answers.
+  async function switchThenConfirm(text, claudeReply, user) {
+    const calls = mockAll(claudeReply);
+    expect(await handleCommand(phone, text, 'text', user, env, track, null)).toBe(true);
+    const armed = mergedPatch(calls).pending_action;
+    const pending = readPending(armed);
+    expect(pending?.need).toBe('diet_switch_confirm');
+    // Nothing about the profile itself may be written until the user confirms.
+    expect(mergedPatch(calls).base_diet).toBeUndefined();
+
+    const after = mockAll(claudeReply);
+    expect(await resolvePending({
+      phone, text: 'yes', messageType: 'text', user, env, track, pending,
+    })).toBe(true);
+    return after;
+  }
+
+  it('"I\'m vegan now, remove peanut" applies the removal after the Yes', async () => {
+    const user = {
+      base_diet: 'vegetarian', confirmed_profiles: ['vegetarian'],
+      restricted_ingredients: [{ tag: 'peanut' }], ingredient_overrides: [],
+    };
+    const calls = await switchThenConfirm(
+      "I'm vegan now, remove peanut", '{"action":"unflag","tag":"peanut"}', user
+    );
+    const all = mergedPatch(calls);
+    expect(all.base_diet).toBe('vegan');            // the switch itself
+    expect(all.restricted_ingredients).toEqual([]);  // the half that used to vanish
+    expect(waMessages(calls).join('\n')).toMatch(/unflagged/i);
+  });
+
+  // The severe direction: a dropped FLAG is a restriction the user declared
+  // and we then never enforce.
+  it('"I\'m vegan now, and sesame makes me sick" still records the sesame rule', async () => {
+    const user = {
+      base_diet: 'vegetarian', confirmed_profiles: ['vegetarian'],
+      restricted_ingredients: [], ingredient_overrides: [],
+    };
+    const calls = await switchThenConfirm(
+      "I'm vegan now, and sesame makes me sick", '{"action":"flag","tag":"sesame"}', user
+    );
+    const all = mergedPatch(calls);
+    expect(all.base_diet).toBe('vegan');
+    // Stored as the CATEGORY, per promoteToCategoryRule — that's what makes
+    // "may contain sesame" a hard no.
+    expect(all.confirmed_profiles).toEqual(expect.arrayContaining(['sesame']));
+    expect(waMessages(calls).join('\n')).toMatch(/I'll flag/i);
+  });
+
+  it('a switch whose message carries no edit makes no Haiku call', async () => {
+    const user = {
+      base_diet: 'vegetarian', confirmed_profiles: ['vegetarian'],
+      restricted_ingredients: [], ingredient_overrides: [],
+    };
+    const calls = await switchThenConfirm("I'm vegan now", '{"action":"unclear","tag":""}', user);
+    expect(mergedPatch(calls).base_diet).toBe('vegan');
+    expect(calls.some((c) => c.url.includes('api.anthropic.com'))).toBe(false);
   });
 });
 

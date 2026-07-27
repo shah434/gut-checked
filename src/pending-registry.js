@@ -57,6 +57,7 @@ import { classifyYesNo } from './yes-no.js';
 import { buildKitchenReportText } from './kitchen-report.js';
 import { removableRules, buildAllergyRemovePicker, buildRemovableRulesPicker, ruleTitle } from './profile-view.js';
 import { planFlag, planUnflag, planAddRules, ruleLabel, categoryRuleId } from './profile-edit.js';
+import { parseProfileEdit, shouldTryProfileEdit, isActionableEdit } from './edit-parser.js';
 import { logAsk } from './ask-events.js';
 import { PANTRY_CHECK_INVITE, PANTRY_CHECK_ENABLED } from './pantry-check.js';
 import { deleteScanHistory } from './scan-history.js';
@@ -91,7 +92,11 @@ export async function armDeleteConfirmation(phone, env) {
 // 2026-07-25 — a spontaneous diet statement ("im vegetarian") that DIFFERS
 // from a diet the user already has confirmed no longer applies silently.
 // `text` is the ORIGINAL message, stored so a "Yes" can just re-run it
-// through resolveDietPickFreeText exactly as if it had applied directly.
+// through applyDietStatement exactly as if it had applied directly — the same
+// entry point handleCommand uses, so a switch and a first-time declaration
+// treat one message identically. (It was resolveDietPickFreeText until
+// 2026-07-27, which is why the confirmation kept dropping anything the diet
+// parser can't see; see applyDietStatement.)
 export async function armDietSwitchConfirmation(phone, currentLabel, newLabel, text, env) {
   const rec = serializePending({ need: 'diet_switch_confirm', intent: { journey: 'food', params: {} }, text });
   await updateUser(phone, { pending_action: rec }, env);
@@ -175,6 +180,94 @@ export async function applyUnflag(phone, user, tags, env) {
   // generic picker already listed. maybeOfferAnotherRule itself no-ops
   // when nothing remains, so this is always safe to call unconditionally.
   await maybeOfferAnotherRule(phone, user, env);
+}
+
+// Run the conversational edit parser over one message and apply everything it
+// found. Lived inline in handleCommand until 2026-07-27; it moved here because
+// the diet-SWITCH confirmation needs the exact same treatment for the message
+// it replays, and a second copy of this is precisely how the "one bucket the
+// caller forgot to destructure" bug family kept reproducing.
+//
+// Caller decides WHETHER to try (shouldTryProfileEdit) — this decides whether
+// anything was actually claimed. Returns false when the parser failed (null,
+// an API error) or found nothing actionable: nothing was written and nothing
+// was sent, so the caller falls through to normal routing.
+export async function applyConversationalEdit({ phone, user, text, env, track = () => {} }) {
+  const edit = await parseProfileEdit(text, env, user);
+  if (!isActionableEdit(edit)) return false;
+
+  const parts = [];
+
+  // Removals first — applyUnflag sends its own confirmation, including an
+  // honest line for any rule that survived the edit.
+  if (edit.unflag.length) await applyUnflag(phone, user, edit.unflag, env);
+
+  let flagged = [];
+  let alreadyFlagged = [];
+  if (edit.flag.length) {
+    const plan = planAddRules(user, edit.flag, 'conversational_edit');
+    flagged = plan.added.map(ruleLabel);
+    alreadyFlagged = plan.alreadyActive.map(ruleLabel);
+    if (plan.added.length) {
+      await updateUser(phone, plan.fields, env);
+      // Keep the in-memory user in step — anything later in this same
+      // request (a re-issued verdict, the profile view) reads `user`.
+      Object.assign(user, plan.fields);
+      parts.push(`Done — I'll flag ${flagged.join(', ')} for you now. ✏️`);
+    }
+    if (alreadyFlagged.length) {
+      parts.push(plan.added.length
+        ? `(Already flagging ${alreadyFlagged.join(', ')}.)`
+        : `Already flagging ${alreadyFlagged.join(', ')} for you — nothing to change 🙏🏾`);
+    }
+  }
+
+  if (edit.refused.length) {
+    parts.push(`I'll keep flagging ${edit.refused.map(ruleLabel).join(', ')} — that's a core rule for your profile, not something I can turn off by chat 🙏🏾`);
+  }
+
+  // An edit naming a food we have no rule for must SAY SO. Staying silent
+  // meant the user believed they'd told us about an allergy we had in
+  // fact discarded (profiling audit, 2026-07-24).
+  if (edit.unresolved.length) {
+    const named = edit.unresolved.map((t) => `"${t}"`).join(', ');
+    parts.push(`I can't track ${named} yet — so I don't want to promise I'll catch it 🙏🏾\n\nRight now I can flag peanuts, tree nuts, sesame, soy, shellfish, fish, gluten, dairy and egg. Tell me any of those and I'll watch for them on every scan.`);
+  }
+
+  if (parts.length) await sendMessage(phone, parts.join('\n\n'), env);
+
+  // One event per outcome, most significant first.
+  if (flagged.length || edit.unflag.length) track('profile_edit_conversational');
+  else if (edit.refused.length) track('profile_edit_refused');
+  else if (edit.unresolved.length) track('profile_edit_untrackable');
+  else track('profile_edit_noop');
+  return true;
+}
+
+// Apply a self-declared diet statement AND whatever else the same message
+// carried. The diet parser only understands diet words and "allergic to X"
+// clauses; an unflag ("I'm vegan now, remove peanut") or an indirect flag
+// ("I'm vegan now, dairy makes me sick") is invisible to it, and returning
+// straight after the diet write silently discarded that half of the message
+// (live, 2026-07-27 — fixed in handleCommand then, but the diet-SWITCH
+// confirmation replayed the stored text through resolveDietPickFreeText alone
+// and kept dropping it; one function now, used by both).
+//
+// The edit parser only gets a turn when the diet parser consumed NO
+// restriction clause of its own — otherwise "vegetarian, allergic to peanuts",
+// which it handles in full, would produce a duplicate second reply.
+export async function applyDietStatement({ phone, trimmed, user, env, waitCtx, track = () => {} }) {
+  const preview = parseDietAndAllergiesLocally(trimmed);
+  const handled = await resolveDietPickFreeText({ phone, trimmed, user, env, waitCtx });
+  if (!handled) return false;
+
+  const dietParserTookRestrictions = preview.resolvedAllergyTags.length > 0
+    || preview.resolvedCategories.length > 0
+    || preview.unresolvedAllergyTerms.length > 0;
+  if (!dietParserTookRestrictions && shouldTryProfileEdit(trimmed)) {
+    await applyConversationalEdit({ phone, user, text: trimmed, env, track });
+  }
+  return true;
 }
 
 // Shared by the initial "change my allergies" bare-phrase handler
@@ -345,7 +438,13 @@ async function resolveDietSwitchConfirm({ phone, text, messageType, user, env, t
   await updateUser(phone, { pending_action: null }, env);
   user.pending_action = null;
   if (answer === 'yes') {
-    await resolveDietPickFreeText({ phone, trimmed: pending.text, user, env });
+    // applyDietStatement, not resolveDietPickFreeText directly: the stored
+    // text is the user's ORIGINAL message, which can carry an edit the diet
+    // parser cannot see ("I'm vegan now, remove peanut"). Replaying it through
+    // the diet parser alone dropped that half silently — including an indirect
+    // FLAG ("I'm vegan now, dairy makes me sick"), i.e. a declared restriction
+    // we'd never enforce (2026-07-27).
+    await applyDietStatement({ phone, trimmed: pending.text, user, env, track });
   } else {
     await sendMessage(phone, `No changes — sticking with what you had. 🙏🏾`, env);
   }
@@ -505,7 +604,11 @@ export async function resolveDietPickFreeText({ phone, trimmed, user, env, waitC
     namedRules = [...plan.added, ...plan.alreadyActive];
   }
   await updateUser(phone, fields, env);
-  user.pending_action = null;
+  // Keep the in-memory user in step, not just pending_action: applyDietStatement
+  // may hand this same object to the edit parser immediately afterwards, and a
+  // stale base_diet/confirmed_profiles there would have planUnflag judge
+  // "still flagged?" against the diet the user just LEFT.
+  Object.assign(user, fields);
 
   const parts = [];
   if (diet) parts.push(`you're set as ${diet.label}`);

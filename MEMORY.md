@@ -245,6 +245,19 @@ it toward firing. It covers indirect phrasing ("I'm sensitive to dairy", "we
 avoid gelatin", "my son cannot have nuts", "dairy makes me sick") that the old
 verb-only regex missed entirely, and skips anything ending in `?`.
 
+**One message = one diet statement + whatever else it carried.** The diet
+parser only sees diet words and "allergic to X"; an unflag ("I'm vegan now,
+remove peanut") or an indirect flag ("…and sesame makes me sick") is invisible
+to it. `applyDietStatement` (pending-registry.js) applies the diet and then —
+only when the diet parser consumed no restriction clause of its own — hands the
+same text to `applyConversationalEdit`. Both the spontaneous path
+(`handleCommand`) and the diet-SWITCH confirmation's "Yes" go through it;
+fixing only the first (2026-07-27 morning) left the switch replaying the stored
+text through `resolveDietPickFreeText` alone and dropping the edit a second
+time, one round trip later. `resolveDietPickFreeText` now `Object.assign`s its
+write into the in-memory user, because the edit parser runs against that object
+immediately afterwards and must judge "still flagged?" against the NEW diet.
+
 `commands.js` now has a test file (`tests/commands-profile-edit.test.js`) —
 it had none, which is why the caller could throw half a message away while
 every parser unit test passed.
@@ -256,20 +269,16 @@ Still open, roughly by severity:
 2. No telemetry on WHAT a profile edit wrote or dropped. The bug family here
    was silent drops and nothing in `events` would surface one — `track()`
    records the outcome NAME only, never the tags or the dropped terms.
-3. A diet SWITCH that also carries an edit ("I'm vegan now, remove peanut"
-   when a different diet is already confirmed) still drops the edit:
-   `armDietSwitchConfirmation` stores only the raw text and re-runs it through
-   `resolveDietPickFreeText` alone. The non-switch case is fixed and tested.
-4. `seafood` is deliberately unresolved — it spans fish AND shellfish, so it's
+3. `seafood` is deliberately unresolved — it spans fish AND shellfish, so it's
    ambiguous between two tags, same treatment as "nuts" (peanut vs tree_nut).
-5. A fish allergy isn't counted by `hasConfirmedAllergy`: fish_derivatives'
+4. A fish allergy isn't counted by `hasConfirmedAllergy`: fish_derivatives'
    categories are vegetarian/vegan, and there's no `fish` CATEGORY entry.
    Giving fish its own category (with cross_contamination:fish) is the
    content-team-shaped follow-up.
-6. A typed single-term category removal ("remove gluten") still goes to Haiku,
+5. A typed single-term category removal ("remove gluten") still goes to Haiku,
    which only knows tag ids. Both pickers and the multi-term clause handle it,
    and a tag-worded one ("remove peanut") works via canUnflag.
-7. `customizedCount` (profiles.js) is DEAD — computed, threaded through all
+6. `customizedCount` (profiles.js) is DEAD — computed, threaded through all
    three of evaluateWithProfile's return shapes, and rendered by nothing since
    the "N ingredients customized to you" line was dropped 2026-07-25 (there's
    a test pinning it dropped). Delete it rather than fix it.

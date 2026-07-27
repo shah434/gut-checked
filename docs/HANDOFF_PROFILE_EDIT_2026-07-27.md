@@ -256,7 +256,53 @@ reclassification). `seafood` was deliberately NOT added — it is
 ambiguous between fish and shellfish, same treatment as "nuts" (peanut vs
 tree_nut): left unresolved so the user gets asked rather than guessed at.
 
-## 3. Files touched (all committed in `b81db72`)
+### Round 5 — the diet-switch confirmation carries the whole message (2026-07-27, later)
+
+Round 4 fixed `"I'm vegan now, remove peanut"` only for a user with NO diet
+confirmed yet. When a diet IS already confirmed, the statement doesn't apply
+directly — `armDietSwitchConfirmation` stores the raw text and asks
+"switch to Vegan?". The "Yes" path replayed that text through
+`resolveDietPickFreeText` ALONE, so everything the diet parser cannot see was
+dropped again, one round trip later. Both directions were live:
+
+```
+"I'm vegan now, remove peanut"          -> diet switched, removal discarded
+"I'm vegan now, and sesame makes me sick" -> diet switched, ALLERGY discarded
+```
+
+The second is the severe one — a restriction the user declared and we then
+never enforce, the same false-negative class as round 2.5.
+
+**The fix is a de-duplication, not a patch.** The ~55-line conversational-edit
+block that lived inline in `handleCommand` is now
+`applyConversationalEdit({ phone, user, text, env, track })` in
+`pending-registry.js` (it goes there, not in `commands.js`, because
+`pending-registry.js` cannot import `commands.js` — it would be a cycle — and
+it already owns `applyUnflag`). On top of it,
+`applyDietStatement({ phone, trimmed, user, env, waitCtx, track })` applies a
+diet statement AND, when the diet parser consumed no restriction clause of its
+own, hands the same text to the edit parser. `handleCommand` and
+`resolveDietSwitchConfirm` both call that one function, so a switch and a
+first-time declaration cannot treat one message differently again.
+
+Two smaller things fixed alongside, both required for the above to be correct:
+
+- `resolveDietPickFreeText` now `Object.assign`s its write into the in-memory
+  `user`, not just `pending_action`. The edit parser runs against that object
+  microseconds later, and a stale `base_diet`/`confirmed_profiles` would have
+  made `planUnflag` judge "is this still flagged?" against the diet the user
+  just LEFT.
+- `handleCommand` now returns `true` after a handled diet statement whether or
+  not the edit half turned out actionable. It used to fall through to the food
+  journey in that case, which answered the same message a second time on top
+  of the diet confirmation — and the switch path has no such fall-through, so
+  keeping it would have preserved the very divergence being fixed.
+
+Three tests added to `tests/commands-profile-edit.test.js`, driving the real
+round trip (`handleCommand` arms → `resolvePending` answers "yes"). Verified
+they FAIL against the pre-fix line and pass after.
+
+## 3. Files touched (rounds 1–4 committed in `b81db72`; round 5 separately)
 
 ```
 NEW    src/profile-edit.js                  the write module (~330 lines)
@@ -335,15 +381,11 @@ for anything more recent than this handoff:
    entire bug class this session addressed was "a term silently
    disappears," this is the metric that would have caught every one of them
    without needing a user to notice and report it.
-3. **A diet SWITCH that also carries an edit still drops the edit.** Only
-   the NON-switch case was fixed and tested (see round 4). If a user
-   already has a different diet confirmed and says "I'm vegan now, remove
-   peanut," `armDietSwitchConfirmation` stores ONLY the raw text and
-   `resolveDietSwitchConfirm`'s "Yes" path re-runs it through
-   `resolveDietPickFreeText` alone — the removal is not carried through the
-   confirmation round-trip. Reproduce before fixing: get a user to a state
-   where `hasDietConfirmed(user)` is true and the message's diet differs
-   from the current one.
+3. ~~**A diet SWITCH that also carries an edit still drops the edit.**~~
+   **FIXED 2026-07-27 (round 5, below).** The conversational-edit block moved
+   out of `commands.js` into `applyConversationalEdit`
+   (`pending-registry.js`), and both the spontaneous path and the switch
+   confirmation's "Yes" now go through one `applyDietStatement`.
 4. **`seafood` is deliberately unresolved** (ambiguous fish/shellfish, same
    treatment as "nuts"). Not a bug — a discipline. Do not "fix" this by
    guessing one.

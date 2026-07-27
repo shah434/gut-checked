@@ -97,6 +97,65 @@ function currentDietLabel(user) {
 // Tries every keyword command in priority order. Returns true if one handled
 // the message (a reply was already sent — worker.js should return OK), false
 // to fall through to the rest of dispatch (location pin, classify, etc.).
+// ── Profile-command patterns ────────────────────────────────────────────────
+// Module-level, exported, and covered by tests/profile-commands.test.js.
+// They used to be inline consts inside handleCommand — rebuilt on every
+// message and impossible to test except by driving the whole handler, which
+// is how three of them shipped with gaps nobody noticed ("change my
+// restrictions" matched nothing at all, 2026-07-27).
+//
+// Every one is anchored to the WHOLE message. That is deliberate and load-
+// bearing: "does this fit my diet" is a food question, and a substring match
+// on "my diet" would swallow it. LEAD_IN is the one concession — a polite or
+// hedged opener ("can I", "I want to", "how do I") is the same request, and
+// anchoring the REST of the phrase keeps the food question out.
+const LEAD_IN = "(?:(?:i(?:'d| would)? (?:want|need|like|wanna)(?: to)?|can i|could i|how (?:do|can) i|let me|help me|i want to|please|pls)\\s+)?";
+
+// The noun a user reaches for when they mean "the things you flag for me".
+// Deliberately excludes anything with "diet" in it — that word means the
+// IDENTITY (vegetarian/vegan/Jain), which is a different picker. classify.js's
+// RE_STRICTNESS_MENU owns "change my dietary restrictions" for that reason.
+const RULE_NOUN = '(?:allerg(?:y|ies)|rules?|restrictions?|ingredients?|flags?|preferences?)';
+
+// "my profile" / "what do you know about me" — the read-only view.
+export const RE_PROFILE_VIEW = new RegExp(
+  `^${LEAD_IN}(?:(?:what(?:'s| is| are) my |my |show me my |show my |view my |see my |check my |see |show |view )?profile`
+  + `|(?:what(?:'s| is| are) my |my |show me my |show my |view my |see my |check my )(?:restrictions|diet|settings|allergies|rules|ingredients)`
+  + `|what (?:do|am) i (?:avoid|avoiding)|what do you (?:know about me|flag for me))[?.!]*$`,
+  'i'
+);
+
+// "reset my profile" — the FULL wipe (diet, tradition, every rule, scan
+// history), confirmation-gated. Deliberately narrow: "reset my allergies" and
+// "reset my rules" are NOT here, because this clears far more than the noun
+// they named. Those fall through to the picker below, where the user can see
+// what they're turning off. Widening a destructive verb is the one place to
+// be stingy.
+export const RE_PROFILE_RESET = new RegExp(
+  `^${LEAD_IN}reset (?:my )?(?:profile|settings|everything)[?.!]*$`, 'i'
+);
+
+// "clear all my allergies" — the bulk wipe of allergy-tier rules only.
+// Distinct from reset, which also clears diet, tradition and scan history.
+export const RE_ALLERGY_CLEAR_ALL = new RegExp(
+  `^${LEAD_IN}(?:clear|remove|delete|turn off|get rid of)\\s+(?:all\\s+)?(?:my\\s+|of\\s+my\\s+)?`
+  + `(?:allerg(?:y|ies)|allergy rules?|rules?|restrictions?|ingredients?)(?:\\s+rules?)?[?.!]*$`, 'i'
+);
+
+// "change my allergies" / "remove an ingredient" / "edit my rules" — opens the
+// ONE removal picker. Every noun in RULE_NOUN lands here; see profile-view.js
+// on why there is no longer a separate allergy-scoped list.
+export const RE_RULES_PICKER = new RegExp(
+  `^${LEAD_IN}(?:change|update|edit|set|remove|delete|clear|manage|fix|modify|reset|turn off|stop flagging)`
+  + `\\s+(?:my\\s+|an?\\s+|some\\s+|the\\s+)?${RULE_NOUN}[?.!]*$`, 'i'
+);
+
+// "add an allergy" — a request for a NEW allergen, so it asks for the name
+// rather than listing what already exists.
+export const RE_ALLERGY_ADD_BARE = new RegExp(
+  `^${LEAD_IN}add\\s+(?:my\\s+|an?\\s+|some\\s+)?(?:allerg(?:y|ies)|rules?|restrictions?|ingredients?)[?.!]*$`, 'i'
+);
+
 export async function handleCommand(phone, text, messageType, user, env, track, ctx) {
   // -- "kitchen report" keyword — reachable anytime after the first offer -
   const RE_KITCHEN_REPORT = /^(?:my )?kitchen report[?.!]*$/i;
@@ -208,7 +267,6 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
   // unambiguous — unlike "diet"/"settings"/"restrictions"/"allergies" bare
   // (still prefix-gated below, since a bare "diet" or "allergies" could be a
   // food comment) — so its leading phrase is optional, not just "profile".
-  const RE_PROFILE_VIEW = /^(?:(?:what(?:'s| is| are) my |my |show me my |show my |view my |see my |check my )?profile|(?:what(?:'s| is| are) my |my |show me my |show my |view my |see my |check my )(?:restrictions|diet|settings|allergies)|what do you know about me)[?.!]*$/i;
   if (messageType === 'text' && RE_PROFILE_VIEW.test(text.trim())) {
     track('profile_view');
     await sendMessage(phone, getProfileViewText(user), env);
@@ -263,7 +321,6 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
   // swallow an unrelated sentence that happens to contain "reset". Arms a
   // confirmation ask rather than acting immediately — this clears every
   // profile field, so it gets the same one-extra-step treatment as delete.
-  const RE_PROFILE_RESET = /^reset (?:my )?(?:profile|diet|restrictions|settings)[?.!]*$/i;
   if (messageType === 'text' && RE_PROFILE_RESET.test(text.trim())) {
     track('reset_profile_request');
     await armResetConfirmation(phone, env);
@@ -277,7 +334,6 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
   // "Clear all allergies" picker row arms, so both entry points land in one
   // place. Checked BEFORE the picker phrase below, which "clear/remove all my
   // allergies" would otherwise not match at all.
-  const RE_ALLERGY_CLEAR_ALL = /^(?:clear|remove|delete|turn off)\s+(?:all\s+)?(?:my\s+|of\s+my\s+)?(?:allerg(?:y|ies)|allergy rules?)(?:\s+rules?)?[?.!]*$/i;
   if (messageType === 'text' && /\ball\b/i.test(text) && RE_ALLERGY_CLEAR_ALL.test(text.trim())) {
     track('rule_clear_allergies_asked');
     await armClearAllergiesConfirmation(phone, user, env);
@@ -303,8 +359,7 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
   // matched NOTHING before (2026-07-27): "change my restrictions" fell through
   // to Claude, which replied with the canned "say my profile or change my
   // diet" line — a dead end pointing at a different command.
-  const RE_ALLERGY_REMOVE_BARE = /^(?:change|update|edit|set|remove|delete|clear)\s+(?:my\s+|an?\s+)?(?:allerg(?:y|ies)|rules?|restrictions?|ingredients?)[?.!]*$/i;
-  if (messageType === 'text' && RE_ALLERGY_REMOVE_BARE.test(text.trim())) {
+  if (messageType === 'text' && RE_RULES_PICKER.test(text.trim())) {
     track('allergy_edit_bare');
     // ONE list, whatever words the user used to ask for it — see
     // profile-view.js on why the allergy-scoped picker was deleted.
@@ -313,7 +368,6 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
   }
 
   // -- Bare "add my allergies" keyword (asks for the new allergen) --------
-  const RE_ALLERGY_ADD_BARE = /^add\s+(?:my\s+|an?\s+)?allerg(?:y|ies)[?.!]*$/i;
   if (messageType === 'text' && RE_ALLERGY_ADD_BARE.test(text.trim())) {
     track('allergy_edit_bare');
     await sendMessage(phone, `Tell me what you're allergic to — e.g. "I'm allergic to peanut" or "flag shellfish for me" and I'll add it right away 🙏🏾`, env);

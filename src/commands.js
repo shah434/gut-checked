@@ -228,7 +228,7 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
   // can't leave a stale row on screen.
   if (messageType === 'text' && text.trim() === 'profile_remove_rule') {
     track('profile_remove_rule');
-    await presentRemovableRulesPicker(phone, user, env);
+    await presentRemovableRulesPicker(phone, user, env, ctx);
     return true;
   }
 
@@ -274,7 +274,7 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
   const RE_ALLERGY_REMOVE_BARE = /^(?:change|update|edit|set|remove|delete)\s+(?:my\s+|an?\s+)?(?:allerg(?:y|ies)|rules?)[?.!]*$/i;
   if (messageType === 'text' && RE_ALLERGY_REMOVE_BARE.test(text.trim())) {
     track('allergy_edit_bare');
-    await presentAllergyRemovePicker(phone, user, env);
+    await presentAllergyRemovePicker(phone, user, env, ctx);
     return true;
   }
 
@@ -348,7 +348,7 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
   // A false return means the parser failed or found nothing actionable —
   // nothing written, nothing sent, fall through to normal routing.
   if (messageType === 'text' && !hasPendingDietPick && shouldTryProfileEdit(text)) {
-    if (await applyConversationalEdit({ phone, user, text, env, track })) return true;
+    if (await applyConversationalEdit({ phone, user, text, env, track, waitCtx: ctx })) return true;
   }
 
   // -- "why" keyword — explain the last new-engine verdict (P1-25) --------

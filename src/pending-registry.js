@@ -61,6 +61,7 @@ import {
 } from './profile-edit.js';
 import { parseProfileEdit, shouldTryProfileEdit, isActionableEdit } from './edit-parser.js';
 import { logAsk } from './ask-events.js';
+import { logProfileEdit } from './edit-events.js';
 import { PANTRY_CHECK_INVITE, PANTRY_CHECK_ENABLED } from './pantry-check.js';
 import { deleteScanHistory } from './scan-history.js';
 
@@ -143,12 +144,20 @@ export async function armResetConfirmation(phone, env) {
 // and sent "Done — shellfish unflagged" while every later scan still hard-
 // failed on it. planUnflag hands back exactly which tags came off and which
 // ones survived, and each gets its own honest line.
-export async function applyUnflag(phone, user, tags, env) {
+export async function applyUnflag(phone, user, tags, env, { waitCtx, source = 'conversational' } = {}) {
   const plan = planUnflag(user, tags);
   const label = ruleLabel;
 
   await updateUser(phone, plan.fields, env);
   Object.assign(user, plan.fields);
+
+  // What actually came off vs what survived (migration 019). stillFlagged and
+  // refused are the interesting rows: the user asked, and the rule is still on.
+  logProfileEdit(env, waitCtx, phone, source, {
+    unflagged: plan.removed,
+    still_flagged: plan.stillFlagged,
+    refused: plan.refused,
+  });
 
   const lines = [];
   if (plan.removed.length) {
@@ -181,7 +190,7 @@ export async function applyUnflag(phone, user, tags, env) {
   // to allergy tier only rather than showing every removable rule the
   // generic picker already listed. maybeOfferAnotherRule itself no-ops
   // when nothing remains, so this is always safe to call unconditionally.
-  await maybeOfferAnotherRule(phone, user, env);
+  await maybeOfferAnotherRule(phone, user, env, waitCtx);
 }
 
 // Run the conversational edit parser over one message and apply everything it
@@ -194,20 +203,28 @@ export async function applyUnflag(phone, user, tags, env) {
 // anything was actually claimed. Returns false when the parser failed (null,
 // an API error) or found nothing actionable: nothing was written and nothing
 // was sent, so the caller falls through to normal routing.
-export async function applyConversationalEdit({ phone, user, text, env, track = () => {} }) {
+export async function applyConversationalEdit({
+  phone, user, text, env, track = () => {}, waitCtx, source = 'conversational',
+}) {
   const edit = await parseProfileEdit(text, env, user);
   if (!isActionableEdit(edit)) return false;
 
   const parts = [];
 
   // Removals first — applyUnflag sends its own confirmation, including an
-  // honest line for any rule that survived the edit.
-  if (edit.unflag.length) await applyUnflag(phone, user, edit.unflag, env);
+  // honest line for any rule that survived the edit. It logs its own outcome.
+  if (edit.unflag.length) await applyUnflag(phone, user, edit.unflag, env, { waitCtx, source });
 
   let flagged = [];
   let alreadyFlagged = [];
+  // Rule IDS for telemetry, kept separate from the LABELS the reply uses —
+  // a group-by on "Peanut allergy" vs "peanut" would split the same rule.
+  let plannedAdded = [];
+  let plannedAlready = [];
   if (edit.flag.length) {
     const plan = planAddRules(user, edit.flag, 'conversational_edit');
+    plannedAdded = plan.added;
+    plannedAlready = plan.alreadyActive;
     flagged = plan.added.map(ruleLabel);
     alreadyFlagged = plan.alreadyActive.map(ruleLabel);
     if (plan.added.length) {
@@ -238,6 +255,16 @@ export async function applyConversationalEdit({ phone, user, text, env, track = 
 
   if (parts.length) await sendMessage(phone, parts.join('\n\n'), env);
 
+  // Per-rule rows (migration 019). `untrackable` is the one that names a word
+  // the user typed rather than a rule id — it is what tells us which foods to
+  // add to the watchlist next, and it is sanitized inside logProfileEdit.
+  logProfileEdit(env, waitCtx, phone, source, {
+    flagged: plannedAdded,
+    already_active: plannedAlready,
+    refused: edit.refused,
+    untrackable: edit.unresolved,
+  });
+
   // One event per outcome, most significant first.
   if (flagged.length || edit.unflag.length) track('profile_edit_conversational');
   else if (edit.refused.length) track('profile_edit_refused');
@@ -267,7 +294,7 @@ export async function applyDietStatement({ phone, trimmed, user, env, waitCtx, t
     || preview.resolvedCategories.length > 0
     || preview.unresolvedAllergyTerms.length > 0;
   if (!dietParserTookRestrictions && shouldTryProfileEdit(trimmed)) {
-    await applyConversationalEdit({ phone, user, text: trimmed, env, track });
+    await applyConversationalEdit({ phone, user, text: trimmed, env, track, waitCtx });
   }
   return true;
 }
@@ -281,14 +308,14 @@ export async function applyDietStatement({ phone, trimmed, user, env, waitCtx, t
 // picking a specific allergy from ITS OWN dedicated list, or from the
 // generic "Remove a rule" picker, IS the deliberate act; a second
 // confirmation step after that was redundant friction, not safety.
-export async function presentAllergyRemovePicker(phone, user, env) {
+export async function presentAllergyRemovePicker(phone, user, env, waitCtx) {
   const picker = buildAllergyRemovePicker(user);
   if (!picker.tags.length) {
     await sendMessage(phone, `You don't have any allergy/ingredient rules to change 🙏🏾`, env);
     return;
   }
   if (picker.tags.length === 1) {
-    await applyUnflag(phone, user, picker.tags[0], env);
+    await applyUnflag(phone, user, picker.tags[0], env, { waitCtx, source: 'picker' });
     return;
   }
   const rec = serializePending({
@@ -305,14 +332,14 @@ export async function presentAllergyRemovePicker(phone, user, env) {
 // removable-rule set (allergy AND non-allergy) — shared by commands.js's
 // generic "Remove ingredient" button and the "want to remove another?"
 // follow-up below, so both entry points show the exact same remaining list.
-export async function presentRemovableRulesPicker(phone, user, env) {
+export async function presentRemovableRulesPicker(phone, user, env, waitCtx) {
   const picker = buildRemovableRulesPicker(user);
   if (!picker.tags.length) {
     await sendMessage(phone, `You don't have any rules I can turn off right now 🙏🏾`, env);
     return;
   }
   if (picker.tags.length === 1) {
-    await applyUnflag(phone, user, picker.tags[0], env);
+    await applyUnflag(phone, user, picker.tags[0], env, { waitCtx, source: 'picker' });
     return;
   }
   const rec = serializePending({
@@ -397,12 +424,12 @@ async function resolveResetConfirm({ phone, text, messageType, user, env, track 
 // tag — a list with a single row is pointless, and presentRemovableRulesPicker's
 // single-tag path applies it immediately, which would be wrong for an
 // unprompted OFFER (the user hasn't chosen to remove it yet).
-async function maybeOfferAnotherRule(phone, user, env) {
+async function maybeOfferAnotherRule(phone, user, env, waitCtx) {
   const remaining = removableRules(user);
   if (!remaining.length) return;
 
   if (remaining.length >= 2) {
-    await presentRemovableRulesPicker(phone, user, env);
+    await presentRemovableRulesPicker(phone, user, env, waitCtx);
     return;
   }
 
@@ -467,7 +494,7 @@ async function resolveRuleRemovePick({ phone, text, user, env, track, ctx: waitC
   // Yes/Cancel step after that read as pointless double-checking).
   // applyUnflag itself decides whether to offer removing another allergy —
   // uniform across every entry point, not just this one.
-  await applyUnflag(phone, user, tag, env);
+  await applyUnflag(phone, user, tag, env, { waitCtx, source: 'picker' });
   return true;
 }
 
@@ -482,7 +509,7 @@ async function resolveRuleRemovePick({ phone, text, user, env, track, ctx: waitC
 // through to normal dispatch UNCHANGED, leaving the pending armed so a
 // later bare "yes" can still land it (same discipline resolveRuleRemovePick
 // already uses for an unrecognized list reply).
-async function resolveRuleRemoveMore({ phone, text, messageType, user, env, track }) {
+async function resolveRuleRemoveMore({ phone, text, messageType, user, env, track, ctx: waitCtx }) {
   if (messageType !== 'text') return false;
   const answer = classifyYesNo(text);
   if (!answer) return false;
@@ -490,7 +517,7 @@ async function resolveRuleRemoveMore({ phone, text, messageType, user, env, trac
   await updateUser(phone, { pending_action: null }, env);
   user.pending_action = null;
   if (answer === 'yes') {
-    await presentRemovableRulesPicker(phone, user, env);
+    await presentRemovableRulesPicker(phone, user, env, waitCtx);
   } else {
     await sendMessage(phone, `Okay, done — nothing else changed. 🙏🏾`, env);
   }
@@ -598,13 +625,20 @@ export async function resolveDietPickFreeText({ phone, trimmed, user, env, waitC
   // identity this same message just set.
   const ruleIds = [...allAllergyTags, ...resolvedCategories.map(categoryRuleId)];
   let namedRules = [];
+  let editLog = { untrackable: finalUnresolved };
   if (ruleIds.length > 0) {
     const plan = planAddRules({ ...user, ...fields }, ruleIds, 'diet_pick_freetext');
     Object.assign(fields, plan.fields);
     // Everything the user named, whether or not it was already in force —
     // confirming back only the NEW ones would read as having ignored the rest.
     namedRules = [...plan.added, ...plan.alreadyActive];
+    editLog = { flagged: plan.added, already_active: plan.alreadyActive, untrackable: finalUnresolved };
   }
+  // This path is how most allergies are first declared ("vegetarian, allergic
+  // to peanuts and sesame"), so it needs the same per-rule visibility as the
+  // conversational one — and finalUnresolved here is the richest source of
+  // "which foods do people name that we can't track" in the whole app.
+  logProfileEdit(env, waitCtx, phone, 'diet_pick', editLog);
   await updateUser(phone, fields, env);
   // Keep the in-memory user in step, not just pending_action: applyDietStatement
   // may hand this same object to the edit parser immediately afterwards, and a
@@ -810,7 +844,12 @@ async function resolveCategoryPickReply({ phone, trimmed, messageType, user, env
     // still appending to confirmed_profiles by hand — so it recorded no date
     // (migration 017) and cleared no stale 'allow' override, both of which the
     // typed path had been doing since the profile-edit consolidation.
-    Object.assign(fields, planConfirmCategory(user, action.confirmed_profiles).fields);
+    const catPlan = planConfirmCategory(user, action.confirmed_profiles);
+    Object.assign(fields, catPlan.fields);
+    logProfileEdit(env, waitCtx, phone, 'category_ask', {
+      flagged: catPlan.confirmed.map(categoryRuleId),
+      already_active: catPlan.alreadyConfirmed.map(categoryRuleId),
+    });
   }
   if (action.restricted_ingredient_tag) {
     // planFlag, not a bare append (2026-07-27): this was the one
@@ -822,7 +861,11 @@ async function resolveCategoryPickReply({ phone, trimmed, messageType, user, env
     // second identical lactose entry, which showed as a duplicate bullet in
     // the profile view and inflated the "N ingredients customized to you"
     // count to 2 for one ingredient.
-    Object.assign(fields, planFlag(user, [action.restricted_ingredient_tag], 'category_ask').fields);
+    const tagPlan = planFlag(user, [action.restricted_ingredient_tag], 'category_ask');
+    Object.assign(fields, tagPlan.fields);
+    logProfileEdit(env, waitCtx, phone, 'category_ask', {
+      flagged: tagPlan.flagged, already_active: tagPlan.alreadyFlagged,
+    });
   }
   await updateUser(phone, fields, env);
   await sendMessage(

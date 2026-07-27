@@ -251,6 +251,24 @@ to Jain → onion kept passing, unremovable because no picker listed it).
 `canUnflag` lives in `profiles.js` for this reason and is re-exported from
 `profile-edit.js`; do not add a second copy.
 
+**Every profile edit logs one row PER RULE** (`edit-events.js`, migration
+019): `journey='profile_edit'`, `edit_action` (flagged/unflagged/still_flagged/
+refused/untrackable/already_active), `edit_rule`, `edit_source`. Rationale: the
+only bug family this area has is "a term silently disappears", and `track()`
+records the outcome NAME only, so not one of the four instances found so far
+would have shown up in `events` — each was caught by a human reading a reply,
+days late. Two views ship with it: `untrackable_terms` (which foods do users
+name that we can't track — picks the next watchlist addition by evidence) and
+`profile_edit_outcomes` (per entry point, how much of what users say we
+actually apply).
+
+`untrackable` rows are the ONLY place a fragment of a user's own message
+reaches Supabase, and they are the point of the metric — you cannot fix
+coverage for a word you never see. `sanitizeTerm` whitelists it first:
+lowercase, ≤40 chars, letters/spaces/hyphens, ≤3 words, else the literal
+`(other)`. A whitelist because a blacklist's failure mode is that the one
+thing it didn't anticipate is the thing worth not storing.
+
 **parseProfileEdit returns ONE shape**, always:
 `{ flag, unflag, refused, unresolved, reason }` — arrays always present, or
 `null` on API failure. It used to return four shapes and every caller wrote
@@ -287,23 +305,23 @@ Still open, roughly by severity:
 
 1. Remaining un-migrated writers: `resolveVariancePick`,
    `resolveJainCustomizePick`, the Customize Flow reply, `resolveResetConfirm`.
-2. No telemetry on WHAT a profile edit wrote or dropped. The bug family here
-   was silent drops and nothing in `events` would surface one — `track()`
-   records the outcome NAME only, never the tags or the dropped terms.
-3. `seafood` is deliberately unresolved — it spans fish AND shellfish, so it's
+   (The category ASK was a 5th, migrated 2026-07-27 — it had to be, to date
+   what it writes.) All four are override-only writers on the user's own
+   overlay variance points, which read-time `canUnflag` already backstops.
+2. `seafood` is deliberately unresolved — it spans fish AND shellfish, so it's
    ambiguous between two tags, same treatment as "nuts" (peanut vs tree_nut).
-4. A fish allergy isn't counted by `hasConfirmedAllergy`: fish_derivatives'
+3. A fish allergy isn't counted by `hasConfirmedAllergy`: fish_derivatives'
    categories are vegetarian/vegan, and there's no `fish` CATEGORY entry.
    Giving fish its own category is the content-team-shaped follow-up — and
    unlike egg (fixed 2026-07-27, below) there is no `cross_contamination:fish`
    TAG either, so it's real content work, not a rewiring.
-5. A typed single-term category REMOVAL ("remove gluten") still goes to Haiku,
+4. A typed single-term category REMOVAL ("remove gluten") still goes to Haiku,
    which only knows tag ids. Both pickers and the multi-term clause handle it,
    and a tag-worded one ("remove peanut") works via canUnflag. Deliberately NOT
    given the `categoryMentionedForTag` widening the flag side got: widening a
    removal strips more protection than asked. It fails honestly instead —
    planUnflag deletes the tag rule and reports that the category rule survived.
-6. `customizedCount` (profiles.js) is DEAD — computed, threaded through all
+5. `customizedCount` (profiles.js) is DEAD — computed, threaded through all
    three of evaluateWithProfile's return shapes, and rendered by nothing since
    the "N ingredients customized to you" line was dropped 2026-07-25 (there's
    a test pinning it dropped). Delete it rather than fix it.

@@ -1,0 +1,365 @@
+// ============================================
+// profile-edit.js — the ONE place a personal dietary rule is written.
+//
+// Before this, EIGHT call sites hand-rolled their own merge into the same
+// two columns (restricted_ingredients, ingredient_overrides): the
+// conversational flag path in commands.js, applyUnflag, the diet-pick
+// free-text resolver, the category ask, the variance ask, the self-serve
+// picker, the Customize Flow reply, and the profile reset. They disagreed
+// on dedupe, on provenance, and — the expensive one — on what "turn this
+// off" even means. Each disagreement showed up as its own live bug.
+//
+// Two rules this module exists to enforce:
+//
+//   1. A write is described by its OUTCOME, not by which column it touches.
+//      "Unflag peanut" means "peanut is no longer restricted for this user
+//      when the next scan is evaluated" — not "delete a row" or "add an
+//      override," which are merely the two mechanisms available. Callers ask
+//      for the outcome; this module picks the mechanism and, crucially,
+//      reports back when the outcome could NOT be achieved.
+//
+//   2. isRestricted() mirrors verdict-eval.js's own check exactly (a tag is
+//      restricted when some restriction lists it AND no 'allow' override
+//      covers it). Anything that decides whether a rule is on must agree
+//      with the code that actually decides verdicts, or the app will keep
+//      telling users things that aren't true.
+//
+// The plan* functions are PURE: (user, tags) -> { fields, ...report }.
+// `fields` goes straight to updateUser; the report is structured, never
+// prose — wording stays with the caller, same split as verdict-eval.js
+// (judgment) vs verdict.js (words).
+// ============================================
+
+import {
+  effectiveRestrictions, overlayCategoryFor, canUnflag, REMOVABLE_CATEGORIES,
+} from './profiles.js';
+import { CATEGORIES, TAGS, TIERS, allTriggersForCategory } from './watchlist.js';
+
+// ── Reading ─────────────────────────────────────────────────────────────────
+
+// restricted_ingredients has carried TWO shapes historically — a bare tag
+// string and a { tag, source, confirmed_at } object. No writer produces the
+// bare string today, but half the readers in the app still branch on it and
+// half don't, so a string entry would be an ACTIVE restriction that the
+// profile view never lists (effectiveRestrictions accepts it; profile-view
+// drops it). Normalizing on read once, here, is what lets every caller stop
+// guessing.
+export function readRestrictedRules(user) {
+  const raw = Array.isArray(user?.restricted_ingredients) ? user.restricted_ingredients : [];
+  return raw
+    .map((r) => (typeof r === 'string' ? { tag: r } : r))
+    .filter((r) => r && typeof r.tag === 'string' && r.tag);
+}
+
+export function readOverrides(user) {
+  const raw = Array.isArray(user?.ingredient_overrides) ? user.ingredient_overrides : [];
+  return raw.filter((o) => o && typeof o.tag === 'string' && o.tag);
+}
+
+// Is this tag actually restricted for this user right now? Deliberately
+// derived from effectiveRestrictions + overrides in the SAME order
+// verdict-eval.js's evaluateWithProfile applies them, so "the app says it's
+// flagged" and "the verdict flags it" can never disagree.
+export function isRestricted(user, tag) {
+  if (!tag) return false;
+  const profile = effectiveRestrictions(user);
+  if (profile.overrides?.[tag] === 'allow') return false;
+  return (profile.restrictions || []).some((r) => (r.violatingTags || []).includes(tag));
+}
+
+// WHICH restriction is holding this tag on — the label to name when we have
+// to tell a user their rule survived the edit. Same first-match-in-priority-
+// order attribution evaluateWithProfile uses for `deciding`.
+export function restrictionHolding(user, tag) {
+  const profile = effectiveRestrictions(user);
+  const hit = (profile.restrictions || []).find((r) => (r.violatingTags || []).includes(tag));
+  return hit ? hit.label : null;
+}
+
+// ── Rules: a tag OR a whole category ────────────────────────────────────────
+// Most personal rules are one watchlist TAG. Some can only be expressed as a
+// whole CATEGORY — "gluten" spans wheat/barley/rye/…, "dairy" spans
+// milk_solids/ghee_butter_cream/… — and those live in `confirmed_profiles`,
+// which is what the category ask has always written when a user TAPS
+// "Gluten-free". A rule id is therefore either a bare tag id ('peanut') or a
+// prefixed category id ('category:gluten_free'), matching the `tag:` prefix
+// convention profiles.js already uses for synthetic restriction categories.
+// Bare tag ids stay unprefixed so every existing caller, picker and stored
+// pending choice keeps working untouched.
+export const CATEGORY_RULE_PREFIX = 'category:';
+
+export function categoryRuleId(categoryId) {
+  return `${CATEGORY_RULE_PREFIX}${categoryId}`;
+}
+
+export function parseRuleId(ruleId) {
+  const s = String(ruleId || '');
+  return s.startsWith(CATEGORY_RULE_PREFIX)
+    ? { kind: 'category', id: s.slice(CATEGORY_RULE_PREFIX.length) }
+    : { kind: 'tag', id: s };
+}
+
+// Display name for a rule id — a category's real label ("Gluten-free"), or a
+// tag id humanized ("tree nut"). One place, so a picker row, a confirmation
+// line and the profile view can't drift apart.
+export function ruleLabel(ruleId) {
+  const { kind, id } = parseRuleId(ruleId);
+  if (kind === 'category') return CATEGORIES[id]?.label || id.replace(/_/g, ' ');
+  return id.replace(/_/g, ' ');
+}
+
+// Defined in profiles.js (canUnflag needs it, and importing back from here
+// would be a cycle); re-exported so rule-side callers have one import site.
+export { REMOVABLE_CATEGORIES };
+
+// peanut/tree_nut/sesame/soy/shellfish are each a TAG id and a CATEGORY id at
+// once. A declared allergy must be stored as the CATEGORY: the category also
+// carries the matching cross_contamination:* tag, so confirming it is what
+// makes "may contain peanuts" a hard ❌ rather than only a ⚠️ caution.
+// Tapping "Peanut allergy" has always done this; typing "allergic to peanut"
+// wrote the bare tag and returned SAFE on a may-contain label — a false
+// negative on an allergen, against the zero-false-negative stance (P1-82).
+// Applied centrally in planAddRules so every entry point — the dictionary
+// clause, the Haiku single-tag fallback, the multi-term clauses and the diet
+// ask's typed path — lands in the same state.
+export function promoteToCategoryRule(ruleId) {
+  const { kind, id } = parseRuleId(ruleId);
+  return kind === 'tag' && REMOVABLE_CATEGORIES.includes(id) && CATEGORIES[id]
+    ? categoryRuleId(id)
+    : ruleId;
+}
+
+// The categories this user has confirmed that they're entitled to remove.
+// Drives both the profile view's rule list and the removal pickers — before
+// this, a confirmed category was enforced on every scan but appeared in
+// neither, so "my profile" told a user who had tapped "Gluten-free"
+// `Allergy / Ingredient flagged: none set` (verified 2026-07-27).
+export function confirmedRemovableCategories(user) {
+  const confirmed = Array.isArray(user?.confirmed_profiles) ? user.confirmed_profiles : [];
+  return confirmed.filter((c) => REMOVABLE_CATEGORIES.includes(c) && CATEGORIES[c]);
+}
+
+// A tag the user's own overlay documents as varying between families
+// (jain: potato/root veg/…; baps: onion/garlic). These are the ONLY
+// template-derived rules an 'allow' override may switch off.
+export function isVariancePoint(user, tag) {
+  const categoryId = overlayCategoryFor(user);
+  return !!categoryId && (CATEGORIES[categoryId]?.variancePoints || []).includes(tag);
+}
+
+// The 'unflag' permission rule. Defined in profiles.js (effectiveRestrictions
+// has to apply the same rule when resolving overrides, and importing back
+// from here would be a cycle) and re-exported so write-side callers —
+// edit-parser.js, profile-view.js, planUnflag below — have one import site
+// and there is exactly one implementation.
+export { canUnflag };
+
+// ── Writing ─────────────────────────────────────────────────────────────────
+
+// Add personal restrictions. Returns:
+//   fields         — { restricted_ingredients, ingredient_overrides }
+//   flagged        — tags newly written
+//   alreadyFlagged — tags that were already in force (nothing written)
+//
+// Runs against a RUNNING pair so tag N's already-flagged check sees tag
+// N-1's write within the same message.
+export function planFlag(user, tags, source = 'conversational_edit') {
+  const tagList = [...new Set((Array.isArray(tags) ? tags : [tags]).filter(Boolean))];
+  const now = new Date().toISOString();
+  let rules = readRestrictedRules(user);
+  let overrides = readOverrides(user);
+  const flagged = [];
+  const alreadyFlagged = [];
+
+  for (const tag of tagList) {
+    // Never store a rule for a tag the watchlist doesn't know: profiles.js
+    // ignores it when resolving restrictions (so it would never actually
+    // flag anything) but profile-view WOULD list it — a rule that reads as
+    // active and isn't.
+    if (!TAGS[tag]) continue;
+    const hadAllowOverride = overrides.some((o) => o.tag === tag && o.action === 'allow');
+    const alreadyPersonal = rules.some((r) => r.tag === tag);
+    const covered = isRestricted(
+      { ...user, restricted_ingredients: rules, ingredient_overrides: overrides }, tag
+    );
+    // An allergy-tier tag ALWAYS gets its own personal entry even when the
+    // user's diet already excludes it (shellfish for a vegetarian, milk for
+    // a vegan). "My diet happens to exclude this" and "I am allergic to
+    // this" are different facts, and only the second one belongs under "my
+    // allergies" or in the allergy-removal picker.
+    const isAllergyTier = TAGS[tag].tier === TIERS.ALLERGY;
+    if (!hadAllowOverride && (alreadyPersonal || (covered && !isAllergyTier))) {
+      alreadyFlagged.push(tag);
+      continue;
+    }
+    // One write covers both cases: clear any earlier 'allow' (re-flagging
+    // something previously allowed) AND ensure a personal entry exists.
+    overrides = overrides.filter((o) => o.tag !== tag);
+    rules = [...rules.filter((r) => r.tag !== tag), { tag, source, confirmed_at: now }];
+    flagged.push(tag);
+  }
+
+  return {
+    fields: { restricted_ingredients: rules, ingredient_overrides: overrides },
+    flagged,
+    alreadyFlagged,
+  };
+}
+
+// Confirm whole CATEGORIES ("allergic to gluten"). Writes confirmed_profiles
+// — the exact field the category ask writes when a user TAPS the same thing,
+// so typed and tapped land in one state with one set of downstream behaviours.
+// Returns { fields, confirmed, alreadyConfirmed }; `fields` is empty when
+// there is nothing to write, so the caller must skip the update.
+export function planConfirmCategory(user, categoryIds) {
+  const list = [...new Set((Array.isArray(categoryIds) ? categoryIds : [categoryIds]).filter(Boolean))]
+    .filter((c) => CATEGORIES[c]);
+  const confirmed = Array.isArray(user?.confirmed_profiles) ? user.confirmed_profiles : [];
+  const added = list.filter((c) => !confirmed.includes(c));
+  const alreadyConfirmed = list.filter((c) => confirmed.includes(c));
+  if (!added.length) return { fields: {}, confirmed: [], alreadyConfirmed };
+
+  const fields = { confirmed_profiles: [...confirmed, ...added] };
+  // Re-confirming clears any stale 'allow' on the tags this category covers,
+  // same rule planFlag applies per tag — declaring an allergy has to beat an
+  // earlier "that's fine for me".
+  const triggers = new Set(added.flatMap((c) => allTriggersForCategory(c)));
+  const overrides = readOverrides(user);
+  const kept = overrides.filter((o) => !(o.action === 'allow' && triggers.has(o.tag)));
+  if (kept.length !== overrides.length) fields.ingredient_overrides = kept;
+
+  return { fields, confirmed: added, alreadyConfirmed };
+}
+
+// Add rules of EITHER kind in one call — the front door for any "start
+// flagging this" request. Takes a flat list of rule ids and dispatches
+// internally, so a caller never has to know whether "gluten" happened to
+// need a category and "peanut" a tag. Deliberately one return shape: `added`
+// and `alreadyActive` are rule-id arrays, always. The four-different-shapes
+// habit on the parse side is exactly how terms got silently dropped, and
+// this side shouldn't repeat it.
+export function planAddRules(user, ruleIds, source = 'conversational_edit') {
+  const parsed = [...new Set((Array.isArray(ruleIds) ? ruleIds : [ruleIds]).filter(Boolean))]
+    .map(promoteToCategoryRule)
+    .map(parseRuleId);
+  const tagPlan = planFlag(user, parsed.filter((r) => r.kind === 'tag').map((r) => r.id), source);
+  // Evaluated against the state AFTER the tag writes, so a category confirm
+  // sees any override those just cleared.
+  const catPlan = planConfirmCategory(
+    { ...user, ...tagPlan.fields }, parsed.filter((r) => r.kind === 'category').map((r) => r.id)
+  );
+  return {
+    fields: { ...tagPlan.fields, ...catPlan.fields },
+    added: [...tagPlan.flagged, ...catPlan.confirmed.map(categoryRuleId)],
+    alreadyActive: [...tagPlan.alreadyFlagged, ...catPlan.alreadyConfirmed.map(categoryRuleId)],
+  };
+}
+
+// Turn rules OFF, defined by outcome. Accepts tag ids and/or category rule
+// ids ('category:gluten_free'). Returns:
+//   fields       — { restricted_ingredients, ingredient_overrides }
+//   removed      — tags that are genuinely no longer restricted afterwards
+//   stillFlagged — [{ tag, heldBy }] the user's OWN entry was removed, but a
+//                  diet/overlay template rule still covers the tag, and there
+//                  is no sanctioned way to switch that off. The caller MUST
+//                  say so: this is the case that used to send "Done — X
+//                  unflagged" while every later scan kept hard-failing on X
+//                  (live: any vegetarian removing a shellfish allergy, any
+//                  vegan removing a dairy one — shellfish/milk_solids are
+//                  in those diets' own trigger sets, so deleting the personal
+//                  entry changed nothing at all).
+//   refused      — [{ tag, heldBy }] nothing to remove and no override
+//                  permitted; the rule is untouched.
+//
+// Mechanism, per tag, in order:
+//   1. Delete the user's own restricted_ingredients entry — a rule they
+//      added is always theirs to delete.
+//   2. If the tag is STILL restricted after that and it's one of their
+//      overlay's variance points, write the 'allow' override — the one
+//      sanctioned way to switch off a template rule.
+//   3. If it's still restricted and it is NOT a variance point, stop. Do
+//      not invent an override: that would silently disable a core rule of
+//      the profile the user confirmed, through a path canUnflag refuses.
+//      Report it instead.
+export function planUnflag(user, ruleIds, { source = 'conversational_edit' } = {}) {
+  const list = [...new Set((Array.isArray(ruleIds) ? ruleIds : [ruleIds]).filter(Boolean))];
+  const parsed = list.map(parseRuleId);
+  const tagList = parsed.filter((r) => r.kind === 'tag').map((r) => r.id);
+  const catList = parsed.filter((r) => r.kind === 'category').map((r) => r.id);
+
+  const rules = readRestrictedRules(user);
+  const overrides = readOverrides(user);
+
+  const personal = tagList.filter((tag) => rules.some((r) => r.tag === tag));
+  const nextRules = rules.filter((r) => !personal.includes(r.tag));
+
+  // A confirmed category is the user's own rule when it could only have been
+  // set by an explicit act (REMOVABLE_CATEGORIES) — otherwise it's part of a
+  // diet identity and belongs to "change my diet", not here.
+  const confirmed = Array.isArray(user?.confirmed_profiles) ? user.confirmed_profiles : [];
+  // Both the explicit category rules AND any TAG rule that names a confirmed
+  // category — "remove peanut" has to clear the user's confirmed Peanut
+  // allergy, not just a personal tag entry, since that's where a declared
+  // allergy now lives. Outcome framing again: turning a rule off means
+  // removing every rule the user owns that causes the tag to be flagged.
+  const namedByTag = tagList.filter((t) => confirmed.includes(t));
+  const droppedCats = [...new Set([...catList, ...namedByTag])]
+    .filter((c) => REMOVABLE_CATEGORIES.includes(c) && confirmed.includes(c));
+  const nextConfirmed = confirmed.filter((c) => !droppedCats.includes(c));
+
+  // Evaluated against the post-deletion state: an override is only needed
+  // for a rule that OUTLIVES removing the user's own entry.
+  const afterDelete = {
+    ...user, restricted_ingredients: nextRules, ingredient_overrides: overrides,
+    confirmed_profiles: nextConfirmed,
+  };
+  const needsOverride = tagList.filter(
+    (tag) => isRestricted(afterDelete, tag) && isVariancePoint(user, tag)
+  );
+  const now = new Date().toISOString();
+  const nextOverrides = [
+    ...overrides.filter((o) => !needsOverride.includes(o.tag)),
+    ...needsOverride.map((tag) => ({ tag, action: 'allow', source, confirmed_at: now })),
+  ];
+
+  const next = {
+    ...user, restricted_ingredients: nextRules, ingredient_overrides: nextOverrides,
+    confirmed_profiles: nextConfirmed,
+  };
+  const removed = [];
+  const stillFlagged = [];
+  const refused = [];
+
+  for (const tag of tagList) {
+    if (!isRestricted(next, tag)) {
+      removed.push(tag);
+      continue;
+    }
+    const entry = { rule: tag, heldBy: restrictionHolding(next, tag) };
+    // Personal entry deleted but the template rule stands = a partial edit.
+    // Anything else = nothing happened at all.
+    (personal.includes(tag) ? stillFlagged : refused).push(entry);
+  }
+
+  for (const cat of catList) {
+    const rule = categoryRuleId(cat);
+    if (!droppedCats.includes(cat)) {
+      refused.push({ rule, heldBy: CATEGORIES[cat]?.label || cat });
+      continue;
+    }
+    // Dropping the category doesn't necessarily stop the flagging: a vegan
+    // who removes "Dairy-free" is still covered by Vegan for every dairy tag.
+    // Report that rather than implying the ingredients are now allowed.
+    const survivor = allTriggersForCategory(cat).find((t) => isRestricted(next, t));
+    if (survivor) stillFlagged.push({ rule, heldBy: restrictionHolding(next, survivor) });
+    else removed.push(rule);
+  }
+
+  const fields = { restricted_ingredients: nextRules, ingredient_overrides: nextOverrides };
+  // Only written when a category rule was actually involved — an unconditional
+  // write would clobber confirmed_profiles with [] if the in-memory user were
+  // ever missing the field.
+  if (droppedCats.length) fields.confirmed_profiles = nextConfirmed;
+
+  return { fields, removed, stillFlagged, refused };
+}

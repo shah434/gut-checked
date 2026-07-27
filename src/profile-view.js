@@ -17,6 +17,9 @@
 
 import { effectiveRestrictions, overlayCategoryFor } from './profiles.js';
 import { CATEGORIES, TAGS, TIERS } from './watchlist.js';
+import {
+  confirmedRemovableCategories, categoryRuleId, parseRuleId, ruleLabel,
+} from './profile-edit.js';
 
 const BASE_DIET_LABELS = {
   vegetarian: 'Vegetarian',
@@ -37,9 +40,14 @@ function humanizeTag(tag) {
   return (tag || '').replace(/_/g, ' ');
 }
 
-export function humanizeTagCapitalized(tag) {
-  const label = humanizeTag(tag);
-  return label.charAt(0).toUpperCase() + label.slice(1);
+// Display title for a rule id in a picker row or a nudge — a category keeps
+// its own already-capitalized label ("Gluten-free"), a tag gets humanized.
+// Replaces humanizeTagCapitalized, which only ever spoke tags.
+export function ruleTitle(rule) {
+  const label = ruleLabel(rule);
+  return parseRuleId(rule).kind === 'category'
+    ? label
+    : label.charAt(0).toUpperCase() + label.slice(1);
 }
 
 function formatDate(iso) {
@@ -81,13 +89,26 @@ Just scan a label, or say "change my diet" to pick one — and I'll remember it 
   // e.g. a lactose-only allergy pick). Both carry the same provenance
   // shape ({tag, source, confirmed_at}) at the two live call sites, so
   // one render path covers both.
+  // profile.overrides, not the raw column (2026-07-27): effectiveRestrictions
+  // drops an 'allow' the user isn't entitled to hold, and listing one here
+  // that the verdict doesn't honour would put this view back in the business
+  // of contradicting the scans it's meant to explain.
   const overrides = Array.isArray(user?.ingredient_overrides) ? user.ingredient_overrides : [];
   const allowedRules = overrides
-    .filter((o) => o?.tag && o?.action === 'allow')
+    .filter((o) => o?.tag && o?.action === 'allow' && profile.overrides[o.tag] === 'allow')
     .map((o) => {
       const date = formatDate(o.confirmed_at);
       return `• ${humanizeTag(o.tag)} — allowed for you${date ? ` (${date})` : ''}`;
     });
+
+  // Whole categories the user confirmed ("Gluten-free", "Dairy-free", a
+  // tapped allergy). These are enforced on every scan but appeared NOWHERE in
+  // this view until now — a user who tapped "Gluten-free" was shown
+  // `Allergy / Ingredient flagged: none set` while gluten was in fact being
+  // flagged (verified 2026-07-27). confirmed_profiles carries no timestamp,
+  // so these lines have no date, unlike the tag-level ones.
+  const categoryRules = confirmedRemovableCategories(user)
+    .map((catId) => `• ${CATEGORIES[catId].label}`);
 
   // Live bug: "my allergies" kept listing peanut/sesame as flagged even
   // after unflagging them — unflagging only adds an 'allow' override, it
@@ -96,9 +117,15 @@ Just scan a label, or say "change my diet" to pick one — and I'll remember it 
   // to 'allow' is no longer an active restriction, so it belongs ONLY in
   // "Your own rules" (as an explicit allow), not also under "Allergies"/
   // the generic flagged list.
-  const allowedTags = new Set(overrides.filter((o) => o?.action === 'allow' && o?.tag).map((o) => o.tag));
+  const allowedTags = new Set(Object.entries(profile.overrides)
+    .filter(([, action]) => action === 'allow').map(([tag]) => tag));
   const restricted = Array.isArray(user?.restricted_ingredients) ? user.restricted_ingredients : [];
-  const flagged = restricted.filter((r) => r?.tag && !allowedTags.has(r.tag));
+  // Same de-duplication as removableRules: a tag that is ALSO listed as a
+  // confirmed category above gets one line, not two.
+  const shownAsCategory = new Set(confirmedRemovableCategories(user));
+  const flagged = restricted.filter(
+    (r) => r?.tag && !allowedTags.has(r.tag) && !shownAsCategory.has(r.tag)
+  );
 
   // Allergy-tier flags get their own labeled line — same underlying
   // restricted_ingredients data as everything else, just surfaced the way
@@ -123,7 +150,7 @@ Just scan a label, or say "change my diet" to pick one — and I'll remember it 
   // lists of the same kind of thing and confused users. Each bullet already
   // self-describes (— flagged / — allowed for you / allergy), so folding
   // them into one list loses no information, just the redundant heading.
-  const allRuleLines = [...allergyRules, ...flaggedRules, ...allowedRules];
+  const allRuleLines = [...categoryRules, ...allergyRules, ...flaggedRules, ...allowedRules];
 
   const bodyParts = [headerLines.join('\n')];
   bodyParts.push(
@@ -157,11 +184,11 @@ export const PROFILE_EDIT_BUTTONS = [
 //     onion/garlic) — the ingredients that tradition genuinely varies on
 // Anything else (gelatin, meat, egg, onion for a Jain user) has no override
 // mechanism anywhere in the app on purpose, so it never appears here.
-export function removableRuleTags(user) {
-  const overrides = Array.isArray(user?.ingredient_overrides) ? user.ingredient_overrides : [];
-  const allowed = new Set(
-    overrides.filter((o) => o?.action === 'allow' && o?.tag).map((o) => o.tag)
-  );
+export function removableRules(user) {
+  // Sanitized overrides again — an 'allow' the user isn't entitled to hold
+  // isn't in force, so the rule it shadows is still removable.
+  const allowed = new Set(Object.entries(effectiveRestrictions(user).overrides)
+    .filter(([, action]) => action === 'allow').map(([tag]) => tag));
 
   const categoryId = overlayCategoryFor(user);
   const variancePoints = categoryId ? (CATEGORIES[categoryId]?.variancePoints || []) : [];
@@ -172,8 +199,16 @@ export function removableRuleTags(user) {
   // Currently-flagged only — a tag already overridden to 'allow' isn't a
   // rule anymore, so offering to "remove" it would be a no-op that reads
   // like a bug.
-  return [...new Set([...personal, ...variancePoints])]
-    .filter((tag) => TAGS[tag] && !allowed.has(tag));
+  // A confirmed category is listed below in its own right; a legacy personal
+  // entry for the same id (peanut/sesame/soy/tree_nut/shellfish are each both
+  // a tag id and a category id) must not produce a second, duplicate row.
+  const asCategories = new Set(confirmedRemovableCategories(user));
+  const tagRules = [...new Set([...personal, ...variancePoints])]
+    .filter((tag) => TAGS[tag] && !allowed.has(tag) && !asCategories.has(tag));
+
+  // Confirmed categories are rules the user set too, and were removable by
+  // no path at all before 2026-07-27 — not the pickers, not a typed edit.
+  return [...tagRules, ...confirmedRemovableCategories(user).map(categoryRuleId)];
 }
 
 // List-message payload for the removable rules. Returns `tags` alongside
@@ -184,10 +219,10 @@ export function removableRuleTags(user) {
 // the capitalized name, nothing else underneath. Picking a row applies the
 // removal directly, no extra confirmation step.
 export function buildRemovableRulesPicker(user) {
-  const tags = removableRuleTags(user);
-  const rows = tags.map((tag, i) => ({
+  const tags = removableRules(user);
+  const rows = tags.map((rule, i) => ({
     id: String(i + 1),
-    title: humanizeTagCapitalized(tag),
+    title: ruleTitle(rule),
   }));
   return {
     body: 'Which ingredient should I stop applying for you?',
@@ -200,17 +235,23 @@ export function buildRemovableRulesPicker(user) {
 // Same removable-tag set as buildRemovableRulesPicker, scoped to ALLERGY
 // tier only — the list "change my allergies" shows, so a reply naming a
 // religious/lifestyle rule (onion, potato) never appears in an allergy ask.
-export function allergyRuleTags(user) {
-  return removableRuleTags(user).filter((tag) => TAGS[tag]?.tier === TIERS.ALLERGY);
+export function allergyRules(user) {
+  return removableRules(user).filter((rule) => {
+    const { kind, id } = parseRuleId(rule);
+    // Every removable CATEGORY is an allergy/dietary declaration by
+    // construction (REMOVABLE_CATEGORIES), so they all belong in the
+    // allergy-scoped picker.
+    return kind === 'category' || TAGS[id]?.tier === TIERS.ALLERGY;
+  });
 }
 
 // No description on these rows — "Peanut" and nothing else underneath.
 // Picking a row applies the removal directly, no extra confirmation step.
 export function buildAllergyRemovePicker(user) {
-  const tags = allergyRuleTags(user);
-  const rows = tags.map((tag, i) => ({
+  const tags = allergyRules(user);
+  const rows = tags.map((rule, i) => ({
     id: String(i + 1),
-    title: humanizeTagCapitalized(tag),
+    title: ruleTitle(rule),
   }));
   return {
     body: 'Which allergy/ingredient should I stop flagging for you?',

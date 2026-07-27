@@ -1,8 +1,8 @@
 // profile-view.test.js — P1-51 "my profile" command, pure-logic tests.
 import { describe, it, expect } from 'vitest';
 import {
-  getProfileViewText, removableRuleTags, buildRemovableRulesPicker, PROFILE_EDIT_BUTTONS,
-  allergyRuleTags, buildAllergyRemovePicker,
+  getProfileViewText, removableRules, buildRemovableRulesPicker, PROFILE_EDIT_BUTTONS,
+  allergyRules, buildAllergyRemovePicker,
 } from '../src/profile-view.js';
 
 describe('getProfileViewText — disclosure mode (no profile at all)', () => {
@@ -163,25 +163,25 @@ describe('getProfileViewText — City is always the last line, edit-pointer sent
 });
 
 // ── Quick-edit surface (P1-52 path 2) ──────────────────────────────────────
-describe('removableRuleTags — same permission set as canUnflag, currently-flagged only', () => {
+describe('removableRules — same permission set as canUnflag, currently-flagged only', () => {
   it('offers a Jain user their own variance points', () => {
-    const tags = removableRuleTags({ religious_overlay: 'jain' });
+    const tags = removableRules({ religious_overlay: 'jain' });
     expect(tags).toEqual(expect.arrayContaining(['potato', 'other_root_veg', 'honey']));
   });
 
   it('offers a BAPS user onion/garlic (their variance points), not Jain-only ones', () => {
-    const tags = removableRuleTags({ religious_overlay: 'swaminarayan' });
+    const tags = removableRules({ religious_overlay: 'swaminarayan' });
     expect(tags).toEqual(expect.arrayContaining(['onion', 'garlic']));
     expect(tags).not.toContain('potato');
   });
 
   it('offers a personally-added restriction regardless of overlay', () => {
-    const tags = removableRuleTags({ restricted_ingredients: [{ tag: 'peanut' }] });
+    const tags = removableRules({ restricted_ingredients: [{ tag: 'peanut' }] });
     expect(tags).toEqual(['peanut']);
   });
 
   it('EXCLUDES a tag already overridden to allow — it is not a rule anymore', () => {
-    const tags = removableRuleTags({
+    const tags = removableRules({
       religious_overlay: 'jain',
       ingredient_overrides: [{ tag: 'potato', action: 'allow' }],
     });
@@ -190,20 +190,20 @@ describe('removableRuleTags — same permission set as canUnflag, currently-flag
   });
 
   it('never offers a core non-negotiable tag (onion for a JAIN user, gelatin for anyone)', () => {
-    const jain = removableRuleTags({ religious_overlay: 'jain' });
+    const jain = removableRules({ religious_overlay: 'jain' });
     expect(jain).not.toContain('onion');
     expect(jain).not.toContain('gelatin');
-    const vegan = removableRuleTags({ confirmed_profiles: ['vegan'], base_diet: 'vegan' });
+    const vegan = removableRules({ confirmed_profiles: ['vegan'], base_diet: 'vegan' });
     expect(vegan).not.toContain('gelatin');
   });
 
   it('returns an empty list for a user with nothing removable, and never throws on a null user', () => {
-    expect(removableRuleTags({})).toEqual([]);
-    expect(() => removableRuleTags(null)).not.toThrow();
+    expect(removableRules({})).toEqual([]);
+    expect(() => removableRules(null)).not.toThrow();
   });
 
   it('ignores an unknown tag sitting in restricted_ingredients', () => {
-    expect(removableRuleTags({ restricted_ingredients: [{ tag: 'not_a_real_tag' }] })).toEqual([]);
+    expect(removableRules({ restricted_ingredients: [{ tag: 'not_a_real_tag' }] })).toEqual([]);
   });
 });
 
@@ -229,19 +229,19 @@ describe('buildRemovableRulesPicker', () => {
   });
 });
 
-describe('allergyRuleTags — same removable set, allergy tier only', () => {
+describe('allergyRules — same removable set, allergy tier only', () => {
   it('includes an allergy-tier restricted_ingredients entry', () => {
-    expect(allergyRuleTags({ restricted_ingredients: [{ tag: 'peanut' }] })).toEqual(['peanut']);
+    expect(allergyRules({ restricted_ingredients: [{ tag: 'peanut' }] })).toEqual(['peanut']);
   });
 
   it('excludes a Jain variance point (religious, not allergy tier)', () => {
-    const tags = allergyRuleTags({ religious_overlay: 'jain' });
+    const tags = allergyRules({ religious_overlay: 'jain' });
     expect(tags).not.toContain('potato');
     expect(tags).not.toContain('other_root_veg');
   });
 
   it('excludes a non-allergy restricted_ingredients entry', () => {
-    expect(allergyRuleTags({ restricted_ingredients: [{ tag: 'onion' }] })).toEqual([]);
+    expect(allergyRules({ restricted_ingredients: [{ tag: 'onion' }] })).toEqual([]);
   });
 });
 
@@ -266,5 +266,63 @@ describe('PROFILE_EDIT_BUTTONS', () => {
       expect(b.title.length).toBeLessThanOrEqual(20);
       expect(b.id.length).toBeGreaterThan(0);
     }
+  });
+});
+
+// ============================================
+// Confirmed categories in the view (2026-07-27). A user who tapped
+// "Gluten-free" had gluten enforced on every scan while this view said
+// `Allergy / Ingredient flagged: none set`, and no picker or typed edit
+// could turn it off. Enforced-but-invisible-and-unmanageable.
+// ============================================
+describe('confirmed categories', () => {
+  const glutenUser = {
+    base_diet: 'vegetarian', confirmed_profiles: ['vegetarian', 'gluten_free'],
+    restricted_ingredients: [], ingredient_overrides: [], city: 'Mumbai',
+  };
+
+  it('lists a confirmed category in the profile view', () => {
+    const text = getProfileViewText(glutenUser);
+    expect(text).toContain('• Gluten-free');
+    expect(text).not.toMatch(/flagged: none set/i);
+  });
+
+  it('does NOT list a diet identity as an ingredient rule', () => {
+    const vegan = {
+      base_diet: 'vegan', confirmed_profiles: ['vegetarian', 'eggless', 'vegan'],
+      restricted_ingredients: [], ingredient_overrides: [],
+    };
+    expect(getProfileViewText(vegan)).toMatch(/flagged: none set/i);
+  });
+
+  it('offers the category in the removal picker, with its real label', () => {
+    expect(removableRules(glutenUser)).toEqual(['category:gluten_free']);
+    expect(buildRemovableRulesPicker(glutenUser).rows).toEqual([{ id: '1', title: 'Gluten-free' }]);
+  });
+
+  it('includes the category in the allergy-scoped picker too', () => {
+    expect(allergyRules(glutenUser)).toEqual(['category:gluten_free']);
+    expect(buildAllergyRemovePicker(glutenUser).tags).toEqual(['category:gluten_free']);
+  });
+});
+
+// An 'allow' the user isn't entitled to hold is dropped by
+// effectiveRestrictions, so it must not be shown here as if it were in force
+// — this view contradicting the verdicts is the exact failure it exists to
+// prevent.
+describe('unentitled overrides are not displayed', () => {
+  const stale = {
+    base_diet: 'vegetarian', religious_overlay: 'jain',
+    restricted_ingredients: [], city: 'Mumbai',
+    ingredient_overrides: [{ tag: 'onion', action: 'allow', source: 'variance_ask' }],
+  };
+
+  it('does not list an override the verdict does not honour', () => {
+    expect(getProfileViewText(stale)).not.toMatch(/onion — allowed for you/);
+  });
+
+  it('lists the same override for the overlay that documents it', () => {
+    expect(getProfileViewText({ ...stale, religious_overlay: 'swaminarayan' }))
+      .toMatch(/onion — allowed for you/);
   });
 });

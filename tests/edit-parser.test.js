@@ -1,10 +1,20 @@
 // edit-parser.test.js — P1-35/P1-52 conversational profile-edit parser.
 // fetch is stubbed (mirrors hash-and-claude.test.js's callClaude tests) —
 // no network, no real Claude calls.
+//
+// parseProfileEdit returns ONE shape now (2026-07-27), or null on API/parse
+// failure. It used to return four, and every caller wrote `parsed.tags ||
+// [tag]` — which is how terms kept getting silently dropped: each new sentence
+// shape landed in a bucket the caller hadn't destructured, and a dropped
+// allergy is invisible. `edit()` below builds the full shape so every
+// assertion states all five buckets, and a term appearing in the wrong one
+// fails loudly.
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { parseProfileEdit } from '../src/edit-parser.js';
+import { parseProfileEdit, shouldTryProfileEdit, isActionableEdit } from '../src/edit-parser.js';
 
 const env = { ANTHROPIC_KEY: 'test' };
+
+const edit = (o = {}) => ({ flag: [], unflag: [], refused: [], unresolved: [], reason: null, ...o });
 
 function mockClaudeReply(text) {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
@@ -25,26 +35,44 @@ describe('parseProfileEdit — dictionary-first shortcut for "allergic to X"', (
   it('resolves a known allergy alias with zero Claude calls', async () => {
     vi.stubGlobal('fetch', vi.fn());
     expect(await parseProfileEdit('allergic to a shrimp cocktail', {}, {}))
-      .toEqual({ action: 'flag', tag: 'shellfish' });
+      .toEqual(edit({ flag: ['shellfish'] }));
     expect(fetch).not.toHaveBeenCalled();
   });
 
   it('works for any known allergy alias, not just shellfish', async () => {
     vi.stubGlobal('fetch', vi.fn());
-    expect(await parseProfileEdit("I'm allergic to peanuts", {}, {})).toEqual({ action: 'flag', tag: 'peanut' });
+    expect(await parseProfileEdit("I'm allergic to peanuts", {}, {})).toEqual(edit({ flag: ['peanut'] }));
+  });
+
+  // "gluten"/"dairy" name a whole CATEGORY — no single tag expresses either,
+  // and both resolved to nothing at all before 2026-07-27.
+  it('resolves a category-level word to a category rule', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    expect(await parseProfileEdit('allergic to gluten', {}, {}))
+      .toEqual(edit({ flag: ['category:gluten_free'] }));
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  // fish_derivatives carried only COMPOUND aliases ("fish sauce", "anchovy")
+  // and RELIGIOUS tier, so the plain word resolved to nothing and the allergy
+  // resolver would have rejected it anyway (2026-07-27).
+  it('resolves a plain "fish" allergy', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    expect(await parseProfileEdit('allergic to fish', {}, {}))
+      .toEqual(edit({ flag: ['fish_derivatives'] }));
   });
 
   it('falls through to Claude untouched when no term resolves via the dictionary', async () => {
     mockClaudeReply('{"action":"unclear","tag":"","reason":"no_matching_tag","term":"durian"}');
     const out = await parseProfileEdit('allergic to durian', env, {});
     expect(fetch).toHaveBeenCalled();
-    expect(out.reason).toBe('no_matching_tag');
+    expect(out).toEqual(edit({ unresolved: ['durian'] }));
   });
 
   it('does not shortcut phrasing without an explicit allergic/allergy signal — still needs Claude for the ambiguous flag/unflag call', async () => {
     mockClaudeReply('{"action":"unflag","tag":"potato"}');
     expect(await parseProfileEdit('I eat potatoes now', env, { religious_overlay: 'jain' }))
-      .toEqual({ action: 'unflag', tag: 'potato' });
+      .toEqual(edit({ unflag: ['potato'] }));
     expect(fetch).toHaveBeenCalled();
   });
 });
@@ -57,45 +85,47 @@ describe('parseProfileEdit — multi-target flag (2026-07-25 fix)', () => {
   it('"allergic to X and Y" resolves BOTH tags, zero Claude calls', async () => {
     vi.stubGlobal('fetch', vi.fn());
     expect(await parseProfileEdit('allergic to peanuts and shellfish', {}, {}))
-      .toEqual({ action: 'flag', tags: ['peanut', 'shellfish'], unresolvedTerms: [] });
+      .toEqual(edit({ flag: ['peanut', 'shellfish'] }));
     expect(fetch).not.toHaveBeenCalled();
   });
 
   it('"allergic to X, Y" (comma, no "and") also resolves both', async () => {
     vi.stubGlobal('fetch', vi.fn());
     expect(await parseProfileEdit('allergic to peanuts, sesame', {}, {}))
-      .toEqual({ action: 'flag', tags: ['peanut', 'sesame'], unresolvedTerms: [] });
+      .toEqual(edit({ flag: ['peanut', 'sesame'] }));
   });
 
   it('reports an unresolved term alongside the ones that DID resolve, never silently drops it', async () => {
     vi.stubGlobal('fetch', vi.fn());
-    const out = await parseProfileEdit('allergic to peanuts and durian', {}, {});
-    expect(out).toEqual({ action: 'flag', tags: ['peanut'], unresolvedTerms: ['durian'] });
+    expect(await parseProfileEdit('allergic to peanuts and durian', {}, {}))
+      .toEqual(edit({ flag: ['peanut'], unresolved: ['durian'] }));
     expect(fetch).not.toHaveBeenCalled();
   });
 
   it('the exact live bug: "can you flag peanut, shellfish for me?" flags BOTH, no Claude call needed', async () => {
     vi.stubGlobal('fetch', vi.fn());
     expect(await parseProfileEdit('can you flag peanut, shellfish for me?', {}, {}))
-      .toEqual({ action: 'flag', tags: ['peanut', 'shellfish'], unresolvedTerms: [] });
+      .toEqual(edit({ flag: ['peanut', 'shellfish'] }));
     expect(fetch).not.toHaveBeenCalled();
   });
 
   it('"also flag X, Y" (no "for me") also resolves both', async () => {
     vi.stubGlobal('fetch', vi.fn());
     expect(await parseProfileEdit('also flag peanut and sesame', {}, {}))
-      .toEqual({ action: 'flag', tags: ['peanut', 'sesame'], unresolvedTerms: [] });
+      .toEqual(edit({ flag: ['peanut', 'sesame'] }));
   });
 
-  it('a single-item "flag X for me" still goes through the plain single-tag Claude path, unchanged', async () => {
+  it('a single-item "flag X for me" still goes through the Claude path', async () => {
     mockClaudeReply('{"action":"flag","tag":"honey"}');
-    expect(await parseProfileEdit('flag honey for me', env, {})).toEqual({ action: 'flag', tag: 'honey' });
+    expect(await parseProfileEdit('flag honey for me', env, {})).toEqual(edit({ flag: ['honey'] }));
   });
 
-  it('dedupes a repeated tag — collapses to the plain single-tag shape once duplicates resolve to the same id', async () => {
+  // The shape no longer changes with the number of terms — that arity-
+  // dependent collapsing is exactly what let callers miss a bucket.
+  it('dedupes a repeated tag without changing the return shape', async () => {
     vi.stubGlobal('fetch', vi.fn());
     expect(await parseProfileEdit('flag peanut and peanuts for me', {}, {}))
-      .toEqual({ action: 'flag', tag: 'peanut' });
+      .toEqual(edit({ flag: ['peanut'] }));
   });
 });
 
@@ -108,67 +138,64 @@ describe('parseProfileEdit — trailing "X and Y allergy" form (2026-07-26 fix)'
   it('"add X and Y allergy" resolves BOTH tags, zero Claude calls', async () => {
     vi.stubGlobal('fetch', vi.fn());
     expect(await parseProfileEdit('add peanut and sesame allergy', {}, {}))
-      .toEqual({ action: 'flag', tags: ['peanut', 'sesame'], unresolvedTerms: [] });
+      .toEqual(edit({ flag: ['peanut', 'sesame'] }));
     expect(fetch).not.toHaveBeenCalled();
   });
 
   it('"X and Y allergies" (plural, no leading verb) also resolves both', async () => {
     vi.stubGlobal('fetch', vi.fn());
     expect(await parseProfileEdit('peanut and sesame allergies', {}, {}))
-      .toEqual({ action: 'flag', tags: ['peanut', 'sesame'], unresolvedTerms: [] });
+      .toEqual(edit({ flag: ['peanut', 'sesame'] }));
   });
 
   it('the exact live bug: a misspelled second term is reported, not silently dropped', async () => {
     vi.stubGlobal('fetch', vi.fn());
-    const out = await parseProfileEdit('add peanut and seasame allergy', {}, {});
-    expect(out).toEqual({ action: 'flag', tags: ['peanut'], unresolvedTerms: ['seasame'] });
+    expect(await parseProfileEdit('add peanut and seasame allergy', {}, {}))
+      .toEqual(edit({ flag: ['peanut'], unresolved: ['seasame'] }));
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it('a single-item trailing form ("add sesame allergy") still collapses to the plain single-tag shape', async () => {
+  it('a single-item trailing form ("add sesame allergy") resolves with no Claude call', async () => {
     vi.stubGlobal('fetch', vi.fn());
-    expect(await parseProfileEdit('add sesame allergy', {}, {})).toEqual({ action: 'flag', tag: 'sesame' });
+    expect(await parseProfileEdit('add sesame allergy', {}, {})).toEqual(edit({ flag: ['sesame'] }));
     expect(fetch).not.toHaveBeenCalled();
   });
 });
 
-describe('parseProfileEdit — flag/unflag/unclear', () => {
-  it('parses an unflag action for a Jain variance-point tag (always allowed for a Jain user)', async () => {
+describe('parseProfileEdit — the Claude fallback', () => {
+  it('parses an unflag for a Jain variance-point tag (always allowed for a Jain user)', async () => {
     mockClaudeReply('{"action":"unflag","tag":"potato"}');
-    expect(await parseProfileEdit('I eat potatoes now', env, { religious_overlay: 'jain' })).toEqual({ action: 'unflag', tag: 'potato' });
+    expect(await parseProfileEdit('I eat potatoes now', env, { religious_overlay: 'jain' }))
+      .toEqual(edit({ unflag: ['potato'] }));
   });
 
-  it('parses a flag action with a known tag', async () => {
+  it('parses a flag with a known tag', async () => {
     mockClaudeReply('{"action":"flag","tag":"honey"}');
-    expect(await parseProfileEdit('flag honey for me', env, {})).toEqual({ action: 'flag', tag: 'honey' });
+    expect(await parseProfileEdit('flag honey for me', env, {})).toEqual(edit({ flag: ['honey'] }));
   });
 
-  it('parses unclear with a null tag', async () => {
+  it('a non-edit yields an empty, non-actionable result', async () => {
     mockClaudeReply('{"action":"unclear","tag":""}');
-    expect(await parseProfileEdit('is this vegan?', env, {}))
-      .toEqual({ action: 'unclear', tag: null, reason: 'not_an_edit', term: null });
+    const out = await parseProfileEdit('is this vegan?', env, {});
+    expect(out).toEqual(edit({ reason: 'not_an_edit' }));
+    expect(isActionableEdit(out)).toBe(false);
   });
 
   // A real edit request naming a food we have no tag for must be
   // DISTINGUISHABLE from "not an edit at all" — otherwise the caller stays
   // silent and the user believes an allergy was recorded that wasn't
-  // (profiling audit, 2026-07-24).
-  // "shellfish" itself is NOT used here on purpose — the dictionary-first
-  // shortcut (added alongside this fix) now resolves it before Claude is
-  // ever called, which is the correct, better outcome; "durian" is a term
-  // genuinely absent from the watchlist, so this still exercises the
-  // Claude-fallback path this test is actually about.
-  it('flags an untrackable food as no_matching_tag and carries the term back', async () => {
+  // (profiling audit, 2026-07-24). It is now simply an `unresolved` term,
+  // which is actionable: the caller has to say it can't track that.
+  it('reports an untrackable food as unresolved, and that IS actionable', async () => {
     mockClaudeReply('{"action":"unclear","tag":"","reason":"no_matching_tag","term":"durian"}');
-    expect(await parseProfileEdit("I'm allergic to durian", env, {}))
-      .toEqual({ action: 'unclear', tag: null, reason: 'no_matching_tag', term: 'durian' });
+    const out = await parseProfileEdit("I'm allergic to durian", env, {});
+    expect(out).toEqual(edit({ unresolved: ['durian'] }));
+    expect(isActionableEdit(out)).toBe(true);
   });
 
   it('treats an ambiguous term as untrackable rather than guessing one of the candidates', async () => {
     mockClaudeReply('{"action":"unclear","tag":"","reason":"no_matching_tag","term":"nuts"}');
-    const out = await parseProfileEdit('allergic to nuts', env, {});
-    expect(out.reason).toBe('no_matching_tag');
-    expect(out.tag).toBeNull();
+    expect(await parseProfileEdit('allergic to nuts', env, {})).toEqual(edit({ unresolved: ['nuts'] }));
   });
 
   it('defaults a missing reason to not_an_edit — never silently claims untrackable', async () => {
@@ -178,7 +205,7 @@ describe('parseProfileEdit — flag/unflag/unclear', () => {
 
   it('caps an over-long term (display text only, never a lookup key)', async () => {
     mockClaudeReply(`{"action":"unclear","tag":"","reason":"no_matching_tag","term":"${'x'.repeat(200)}"}`);
-    expect((await parseProfileEdit('allergic to x', env, {})).term.length).toBe(40);
+    expect((await parseProfileEdit('allergic to x', env, {})).unresolved[0].length).toBe(40);
   });
 
   it('refuses a hallucinated/unknown tag rather than guessing — returns null', async () => {
@@ -212,57 +239,69 @@ describe('parseProfileEdit — flag/unflag/unclear', () => {
     mockClaudeReply('Sure, here you go:\n{"action":"unflag","tag":"onion"}\nHope that helps!');
     // onion is not a Jain variance point and the user has no personal
     // restriction for it — refused, but still correctly PARSED first.
-    expect(await parseProfileEdit('remove onion', env, {})).toEqual({ action: 'refused', tag: 'onion' });
+    expect(await parseProfileEdit('remove onion', env, {})).toEqual(edit({ refused: ['onion'] }));
   });
 });
 
 describe('parseProfileEdit — canUnflag safety guard (the actual safety fix)', () => {
   it('refuses to unflag a core religious/allergy tag with no override mechanism anywhere else (gelatin)', async () => {
     mockClaudeReply('{"action":"unflag","tag":"gelatin"}');
-    expect(await parseProfileEdit('I eat gelatin now', env, {})).toEqual({ action: 'refused', tag: 'gelatin' });
+    expect(await parseProfileEdit('I eat gelatin now', env, {})).toEqual(edit({ refused: ['gelatin'] }));
   });
 
   it('refuses to unflag a tripped-gate QUESTION misread as an edit (the exact live scenario)', async () => {
     mockClaudeReply('{"action":"unflag","tag":"gelatin"}');
-    expect(await parseProfileEdit('should I remove gelatin from my diet?', env, {})).toEqual({ action: 'refused', tag: 'gelatin' });
+    expect(await parseProfileEdit('should I remove gelatin from my diet?', env, {}))
+      .toEqual(edit({ refused: ['gelatin'] }));
   });
 
   it('allows unflagging a Jain variance-point tag for a Jain user with no other personal restrictions', async () => {
     mockClaudeReply('{"action":"unflag","tag":"honey"}');
-    expect(await parseProfileEdit('honey is fine for me', env, { religious_overlay: 'jain' })).toEqual({ action: 'unflag', tag: 'honey' });
+    expect(await parseProfileEdit('honey is fine for me', env, { religious_overlay: 'jain' }))
+      .toEqual(edit({ unflag: ['honey'] }));
   });
 
   it('allows unflagging onion/garlic for a BAPS user (BAPS-specific variance point, unlike Jain)', async () => {
     mockClaudeReply('{"action":"unflag","tag":"onion"}');
-    expect(await parseProfileEdit('onion is fine for me', env, { religious_overlay: 'swaminarayan' })).toEqual({ action: 'unflag', tag: 'onion' });
+    expect(await parseProfileEdit('onion is fine for me', env, { religious_overlay: 'swaminarayan' }))
+      .toEqual(edit({ unflag: ['onion'] }));
   });
 
   it('refuses onion/garlic for a Jain user — non-negotiable, unlike BAPS', async () => {
     mockClaudeReply('{"action":"unflag","tag":"onion"}');
-    expect(await parseProfileEdit('onion is fine for me', env, { religious_overlay: 'jain' })).toEqual({ action: 'refused', tag: 'onion' });
+    expect(await parseProfileEdit('onion is fine for me', env, { religious_overlay: 'jain' }))
+      .toEqual(edit({ refused: ['onion'] }));
   });
 
   it('allows unflagging a tag the user personally added to restricted_ingredients (their own allergy flag, their own to unset)', async () => {
     mockClaudeReply('{"action":"unflag","tag":"peanut"}');
     const user = { restricted_ingredients: [{ tag: 'peanut', source: 'category_ask' }] };
-    expect(await parseProfileEdit('remove peanut', env, user)).toEqual({ action: 'unflag', tag: 'peanut' });
+    expect(await parseProfileEdit('remove peanut', env, user)).toEqual(edit({ unflag: ['peanut'] }));
+  });
+
+  // A declared allergy is stored as the CATEGORY now, so "remove peanut" —
+  // which names the TAG — has to recognise the category form too.
+  it('allows unflagging a tag whose CATEGORY the user confirmed', async () => {
+    mockClaudeReply('{"action":"unflag","tag":"peanut"}');
+    const user = { confirmed_profiles: ['vegetarian', 'peanut'] };
+    expect(await parseProfileEdit('remove peanut', env, user)).toEqual(edit({ unflag: ['peanut'] }));
   });
 
   it('still refuses a core tag even when the user has UNRELATED personal restrictions', async () => {
     mockClaudeReply('{"action":"unflag","tag":"egg"}');
     const user = { restricted_ingredients: [{ tag: 'peanut', source: 'category_ask' }] };
-    expect(await parseProfileEdit('I eat eggs now', env, user)).toEqual({ action: 'refused', tag: 'egg' });
+    expect(await parseProfileEdit('I eat eggs now', env, user)).toEqual(edit({ refused: ['egg'] }));
   });
 
   it('handles a user with no restricted_ingredients array without throwing', async () => {
     mockClaudeReply('{"action":"unflag","tag":"gelatin"}');
-    await expect(parseProfileEdit('remove gelatin', env, null)).resolves.toEqual({ action: 'refused', tag: 'gelatin' });
-    await expect(parseProfileEdit('remove gelatin', env, undefined)).resolves.toEqual({ action: 'refused', tag: 'gelatin' });
+    await expect(parseProfileEdit('remove gelatin', env, null)).resolves.toEqual(edit({ refused: ['gelatin'] }));
+    await expect(parseProfileEdit('remove gelatin', env, undefined)).resolves.toEqual(edit({ refused: ['gelatin'] }));
   });
 
   it('never gates the flag action — flagging a new restriction is always allowed regardless of tag', async () => {
     mockClaudeReply('{"action":"flag","tag":"gelatin"}');
-    expect(await parseProfileEdit('flag gelatin for me', env, {})).toEqual({ action: 'flag', tag: 'gelatin' });
+    expect(await parseProfileEdit('flag gelatin for me', env, {})).toEqual(edit({ flag: ['gelatin'] }));
   });
 });
 
@@ -275,53 +314,122 @@ describe('parseProfileEdit — multi-target unflag (2026-07-25 fix)', () => {
     vi.stubGlobal('fetch', vi.fn());
     const user = { restricted_ingredients: [{ tag: 'peanut' }, { tag: 'shellfish' }] };
     expect(await parseProfileEdit('remove peanut and shellfish', {}, user))
-      .toEqual({ action: 'unflag', tags: ['peanut', 'shellfish'], refusedTags: [], unresolvedTerms: [] });
+      .toEqual(edit({ unflag: ['peanut', 'shellfish'] }));
     expect(fetch).not.toHaveBeenCalled();
   });
 
   it('"stop flagging X, Y" (comma) also resolves both', async () => {
     vi.stubGlobal('fetch', vi.fn());
-    const user = { religious_overlay: 'swaminarayan' }; // onion/garlic ARE BAPS variance points (unlike Jain, where they're non-negotiable)
+    // onion/garlic ARE BAPS variance points, unlike Jain where they're
+    // non-negotiable.
+    const user = { religious_overlay: 'swaminarayan' };
     expect(await parseProfileEdit('stop flagging onion, garlic', {}, user))
-      .toEqual({ action: 'unflag', tags: ['onion', 'garlic'], refusedTags: [], unresolvedTerms: [] });
+      .toEqual(edit({ unflag: ['onion', 'garlic'] }));
   });
 
+  // The whole point of the single shape: three different outcomes in one
+  // request, none of which a caller can fail to notice.
   it('partitions a MIX of allowed, refused, and unresolved all in one request', async () => {
     vi.stubGlobal('fetch', vi.fn());
     // peanut: user-added restriction → allowed. egg: core allergy tier with
     // no override mechanism → refused. durian: no matching tag → unresolved.
     const user = { restricted_ingredients: [{ tag: 'peanut' }] };
-    const out = await parseProfileEdit('remove peanut, egg, and durian', {}, user);
-    expect(out.action).toBe('unflag');
-    expect(out.tags).toEqual(['peanut']);
-    expect(out.refusedTags).toEqual(['egg']);
-    expect(out.unresolvedTerms).toEqual(['durian']);
+    expect(await parseProfileEdit('remove peanut, egg, and durian', {}, user))
+      .toEqual(edit({ unflag: ['peanut'], refused: ['egg'], unresolved: ['durian'] }));
   });
 
-  it('collapses to the plain single-tag "unflag" shape when only one term resolves and nothing is left over', async () => {
+  it('keeps the same shape when only one term resolves', async () => {
     vi.stubGlobal('fetch', vi.fn());
     const user = { restricted_ingredients: [{ tag: 'peanut' }] };
-    // Only one distinct tag after resolving/deduping — matches the
-    // single-target contract every existing caller already handles.
     expect(await parseProfileEdit('remove peanut and peanuts', {}, user))
-      .toEqual({ action: 'unflag', tag: 'peanut' });
+      .toEqual(edit({ unflag: ['peanut'] }));
   });
 
-  it('collapses to the plain single-tag "refused" shape when exactly one term resolves (and fails canUnflag) with nothing else left over', async () => {
+  it('keeps the same shape when the single resolved term is refused', async () => {
     vi.stubGlobal('fetch', vi.fn());
     expect(await parseProfileEdit('remove gelatin and gelatin', {}, {}))
-      .toEqual({ action: 'refused', tag: 'gelatin' });
+      .toEqual(edit({ refused: ['gelatin'] }));
   });
 
-  it('stays in the multi shape when a refused tag ALSO has a genuinely unresolved term alongside it', async () => {
+  it('reports a refused tag and an unresolved term together', async () => {
     vi.stubGlobal('fetch', vi.fn());
-    const out = await parseProfileEdit('remove gelatin and durian', {}, {});
-    expect(out).toEqual({ action: 'unflag', tags: [], refusedTags: ['gelatin'], unresolvedTerms: ['durian'] });
+    expect(await parseProfileEdit('remove gelatin and durian', {}, {}))
+      .toEqual(edit({ refused: ['gelatin'], unresolved: ['durian'] }));
   });
 
-  it('a single-item "remove X" still goes through the plain single-tag Claude path, unchanged', async () => {
+  it('a single-item "remove X" still goes through the Claude path', async () => {
     mockClaudeReply('{"action":"unflag","tag":"potato"}');
     expect(await parseProfileEdit('remove potato', env, { religious_overlay: 'jain' }))
-      .toEqual({ action: 'unflag', tag: 'potato' });
+      .toEqual(edit({ unflag: ['potato'] }));
+  });
+});
+
+// The gate decides whether a message is worth one Haiku call. A false
+// positive costs one call that comes back "not an edit" and falls through
+// harmlessly; a false NEGATIVE is a silent no-op on safety-critical input.
+// Every phrase in the first block wrote NOTHING before 2026-07-27.
+describe('shouldTryProfileEdit', () => {
+  const reaches = [
+    "I'm sensitive to dairy",
+    'we avoid gelatin',
+    'my son cannot have nuts',
+    'peanuts are a problem for me',
+    'no peanuts for me please',
+    'keep peanut away from my scans',
+    'I have a peanut issue',
+    'dairy makes me sick',
+    'please watch out for sesame',
+    "I can't have shellfish",
+    'she reacts to soy',
+  ];
+  for (const phrase of reaches) {
+    it(`reaches the parser: "${phrase}"`, () => {
+      expect(shouldTryProfileEdit(phrase)).toBe(true);
+    });
+  }
+
+  it('still fires on every explicit edit verb it always did', () => {
+    for (const phrase of ['remove gelatin', 'flag peanut for me', 'also flag soy',
+      'stop flagging MSG', 'I eat potatoes now', "I'm allergic to peanuts",
+      'add peanut to my restrictions', 'lactose intolerant']) {
+      expect(shouldTryProfileEdit(phrase)).toBe(true);
+    }
+  });
+
+  // A message whose primary act is a question belongs to the food journey —
+  // the indirect patterns are common in ordinary questions.
+  it('does not claim a question', () => {
+    for (const q of ['what should I avoid?', 'is this sensitive to heat?',
+      'which ones do you avoid?', 'can this make me sick?']) {
+      expect(shouldTryProfileEdit(q)).toBe(false);
+    }
+  });
+
+  it('does not fire on an ordinary food comment', () => {
+    for (const t of ['is maggi vegetarian', 'thanks!', 'what is in this',
+      'scan this please', 'hello']) {
+      expect(shouldTryProfileEdit(t)).toBe(false);
+    }
+  });
+
+  it('handles empty and missing input', () => {
+    expect(shouldTryProfileEdit('')).toBe(false);
+    expect(shouldTryProfileEdit(null)).toBe(false);
+    expect(shouldTryProfileEdit(undefined)).toBe(false);
+  });
+});
+
+describe('isActionableEdit', () => {
+  it('is false for null and for an empty result', () => {
+    expect(isActionableEdit(null)).toBe(false);
+    expect(isActionableEdit(edit())).toBe(false);
+    expect(isActionableEdit(edit({ reason: 'not_an_edit' }))).toBe(false);
+  });
+
+  it('is true when ANY bucket has something — including refused and unresolved', () => {
+    expect(isActionableEdit(edit({ flag: ['peanut'] }))).toBe(true);
+    expect(isActionableEdit(edit({ unflag: ['potato'] }))).toBe(true);
+    expect(isActionableEdit(edit({ refused: ['gelatin'] }))).toBe(true);
+    expect(isActionableEdit(edit({ unresolved: ['durian'] }))).toBe(true);
   });
 });

@@ -55,8 +55,8 @@ import { buildOverlayCustomizePicker, buildVarianceAsk, buildVarianceReask, vari
 import { interpretPendingReply } from './pending-interpreter.js';
 import { classifyYesNo } from './yes-no.js';
 import { buildKitchenReportText } from './kitchen-report.js';
-import { allergyRuleTags, removableRuleTags, buildAllergyRemovePicker, buildRemovableRulesPicker, humanizeTagCapitalized } from './profile-view.js';
-import { TAGS, TIERS } from './watchlist.js';
+import { removableRules, buildAllergyRemovePicker, buildRemovableRulesPicker, ruleTitle } from './profile-view.js';
+import { planFlag, planUnflag, planAddRules, ruleLabel, categoryRuleId } from './profile-edit.js';
 import { logAsk } from './ask-events.js';
 import { PANTRY_CHECK_INVITE, PANTRY_CHECK_ENABLED } from './pantry-check.js';
 import { deleteScanHistory } from './scan-history.js';
@@ -123,38 +123,44 @@ export async function armResetConfirmation(phone, env) {
 // Accepts a single tag OR an array (2026-07-25, multi-target unflag fix) —
 // "remove peanut and shellfish" covers both in one write instead of forcing
 // them through one at a time.
+//
+// The write itself is planUnflag (profile-edit.js) — one implementation of
+// "what does turning a rule off actually mean," shared with every other
+// mutation path. This function is now just I/O plus wording.
+//
+// It reports the OUTCOME rather than assuming it (2026-07-27). Deleting the
+// user's own restricted_ingredients entry does not necessarily stop the
+// flagging: a tag can be both a personal rule AND part of the diet template
+// (shellfish carries 'vegetarian'/'vegan'; milk_solids carries 'vegan'), in
+// which case the old code deleted the personal entry, wrote no override,
+// and sent "Done — shellfish unflagged" while every later scan still hard-
+// failed on it. planUnflag hands back exactly which tags came off and which
+// ones survived, and each gets its own honest line.
 export async function applyUnflag(phone, user, tags, env) {
-  const tagList = Array.isArray(tags) ? tags : [tags];
-  const labels = tagList.map((t) => t.replace(/_/g, ' '));
-  const now = new Date().toISOString();
-  const existing = Array.isArray(user.ingredient_overrides) ? user.ingredient_overrides : [];
-  const existingRestricted = Array.isArray(user.restricted_ingredients) ? user.restricted_ingredients : [];
+  const plan = planUnflag(user, tags);
+  const label = ruleLabel;
 
-  // A tag the user personally added (restricted_ingredients — an allergy or
-  // lifestyle flag THEY set) has no template default behind it, so
-  // unflagging it should just DELETE it outright. A tag that's ONLY a
-  // template-derived restriction (e.g. a Jain variance point — never in
-  // restricted_ingredients to begin with) has nothing to delete, so an
-  // 'allow' override is the only way to turn it off. Live bug fixed this
-  // closes for good (2026-07-26): "Done — peanut unflagged" kept being
-  // followed by peanut still showing under "my allergies" and the verdict
-  // footer's preferences line — both were symptoms of the SAME root cause
-  // (an override shadows the restriction but never removes it), patched
-  // there individually before this actually removes the stale entry.
-  const personalTags = tagList.filter((t) => existingRestricted.some((r) => (typeof r === 'string' ? r : r?.tag) === t));
-  const templateOnlyTags = tagList.filter((t) => !personalTags.includes(t));
+  await updateUser(phone, plan.fields, env);
+  Object.assign(user, plan.fields);
 
-  const updatedRestricted = existingRestricted.filter(
-    (r) => !personalTags.includes(typeof r === 'string' ? r : r?.tag)
-  );
-  const updatedOverrides = [
-    ...existing.filter((o) => !templateOnlyTags.includes(o?.tag)),
-    ...templateOnlyTags.map((t) => ({ tag: t, action: 'allow', source: 'conversational_edit', confirmed_at: now })),
-  ];
-  await updateUser(phone, { ingredient_overrides: updatedOverrides, restricted_ingredients: updatedRestricted }, env);
-  await sendMessage(phone, `Done — ${labels.join(', ')} unflagged. ✏️`, env);
-  user.ingredient_overrides = updatedOverrides;
-  user.restricted_ingredients = updatedRestricted;
+  const lines = [];
+  if (plan.removed.length) {
+    lines.push(`Done — ${plan.removed.map(label).join(', ')} unflagged. ✏️`);
+  }
+  for (const { rule, heldBy } of plan.stillFlagged) {
+    lines.push(
+      `I've removed your own ${label(rule)} rule — but I'll still flag ${label(rule)}`
+      + `${heldBy ? `, because it's part of your ${heldBy} profile` : ''}. `
+      + `Say "change my diet" if that's what you want to change 🙏🏾`
+    );
+  }
+  for (const { rule, heldBy } of plan.refused) {
+    lines.push(
+      `I'll keep flagging ${label(rule)} — that's a core rule for your`
+      + `${heldBy ? ` ${heldBy}` : ''} profile, not something I can turn off by chat 🙏🏾`
+    );
+  }
+  if (lines.length) await sendMessage(phone, lines.join('\n\n'), env);
 
   // Offer to remove another rule — regardless of HOW this got here
   // (conversational "remove peanut", the generic "Remove ingredient"
@@ -297,7 +303,7 @@ async function resolveResetConfirm({ phone, text, messageType, user, env, track 
 // single-tag path applies it immediately, which would be wrong for an
 // unprompted OFFER (the user hasn't chosen to remove it yet).
 async function maybeOfferAnotherRule(phone, user, env) {
-  const remaining = removableRuleTags(user);
+  const remaining = removableRules(user);
   if (!remaining.length) return;
 
   if (remaining.length >= 2) {
@@ -312,7 +318,7 @@ async function maybeOfferAnotherRule(phone, user, env) {
   user.pending_action = rec || null;
   await sendButtons(
     phone,
-    `Want to remove another allergy/ingredient? You still have: ${humanizeTagCapitalized(remaining[0])}`,
+    `Want to remove another allergy/ingredient? You still have: ${ruleTitle(remaining[0])}`,
     [
       { id: 'YES', title: 'Yes' },
       { id: 'NO', title: 'No, I\'m done' },
@@ -431,12 +437,15 @@ async function resolveKitchenReportOffer({ phone, text, messageType, user, env, 
 // a reply to the diet_pick ask. Same dictionary-first diet+allergy parsing
 // either way; the caller decides when it's appropriate to invoke this.
 export async function resolveDietPickFreeText({ phone, trimmed, user, env, waitCtx }) {
-  const { diet, resolvedAllergyTags, unresolvedAllergyTerms } = parseDietAndAllergiesLocally(trimmed);
+  const {
+    diet, resolvedAllergyTags, resolvedCategories, unresolvedAllergyTerms,
+  } = parseDietAndAllergiesLocally(trimmed);
 
   // Nothing in this message matched a diet word OR an "allergic to..."
   // signal at all — not a reply to this pending, let it fall through to
   // normal routing (it might be an unrelated question).
-  if (!diet && resolvedAllergyTags.length === 0 && unresolvedAllergyTerms.length === 0) {
+  if (!diet && resolvedAllergyTags.length === 0 && resolvedCategories.length === 0
+      && unresolvedAllergyTerms.length === 0) {
     return false;
   }
 
@@ -479,23 +488,29 @@ export async function resolveDietPickFreeText({ phone, trimmed, user, env, waitC
       fields.confirmed_profiles = [...new Set([...nonDietEntries, diet.base_diet])];
     }
   }
-  if (allAllergyTags.length > 0) {
-    const now = new Date().toISOString();
-    const existing = Array.isArray(user.restricted_ingredients) ? user.restricted_ingredients : [];
-    const existingTags = new Set(existing.map((r) => r?.tag));
-    const additions = allAllergyTags
-      .filter((t) => !existingTags.has(t))
-      .map((tag) => ({ tag, source: 'diet_pick_freetext', confirmed_at: now }));
-    fields.restricted_ingredients = [...existing, ...additions];
+  // planAddRules (profile-edit.js) rather than a hand-rolled append: it
+  // dedupes, and it routes a CATEGORY-level term ("allergic to gluten",
+  // "allergic to dairy") into confirmed_profiles — the same field tapping
+  // "Gluten-free" writes — instead of dropping it, which is what happened
+  // before 2026-07-27 since no single tag expresses either word. Evaluated
+  // against the post-diet-write user so the category confirm sees the diet
+  // identity this same message just set.
+  const ruleIds = [...allAllergyTags, ...resolvedCategories.map(categoryRuleId)];
+  let namedRules = [];
+  if (ruleIds.length > 0) {
+    const plan = planAddRules({ ...user, ...fields }, ruleIds, 'diet_pick_freetext');
+    Object.assign(fields, plan.fields);
+    // Everything the user named, whether or not it was already in force —
+    // confirming back only the NEW ones would read as having ignored the rest.
+    namedRules = [...plan.added, ...plan.alreadyActive];
   }
   await updateUser(phone, fields, env);
   user.pending_action = null;
 
   const parts = [];
   if (diet) parts.push(`you're set as ${diet.label}`);
-  if (allAllergyTags.length > 0) {
-    const labels = allAllergyTags.map((t) => (TAGS[t]?.id || t).replace(/_/g, ' '));
-    parts.push(`I'll flag ${labels.join(', ')}`);
+  if (namedRules.length > 0) {
+    parts.push(`I'll flag ${namedRules.map(ruleLabel).join(', ')}`);
   }
 
   let confirmMsg;
@@ -689,11 +704,16 @@ async function resolveCategoryPickReply({ phone, trimmed, messageType, user, env
     fields.confirmed_profiles = [...new Set([...existing, ...action.confirmed_profiles])];
   }
   if (action.restricted_ingredient_tag) {
-    const existing = Array.isArray(user.restricted_ingredients) ? user.restricted_ingredients : [];
-    fields.restricted_ingredients = [
-      ...existing,
-      { tag: action.restricted_ingredient_tag, source: 'category_ask', confirmed_at: new Date().toISOString() },
-    ];
+    // planFlag, not a bare append (2026-07-27): this was the one
+    // restricted_ingredients writer with no dedupe at all, and the ask CAN
+    // fire twice for the same category — picking "Lactose-free (certified
+    // dairy OK)" writes a lactose tag but no confirmed_profiles entry and no
+    // declined_asks entry, so findTriggeredCategory has nothing to suppress
+    // dairy_free on the next qualifying scan. Picking it again appended a
+    // second identical lactose entry, which showed as a duplicate bullet in
+    // the profile view and inflated the "N ingredients customized to you"
+    // count to 2 for one ingredient.
+    Object.assign(fields, planFlag(user, [action.restricted_ingredient_tag], 'category_ask').fields);
   }
   await updateUser(phone, fields, env);
   await sendMessage(

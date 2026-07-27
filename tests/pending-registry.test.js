@@ -781,6 +781,27 @@ describe('applyUnflag', () => {
     expect(waMessages.some((b) => b.includes('peanut') && b.includes('shellfish') && b.includes('unflagged'))).toBe(true);
   });
 
+  // Live bug (2026-07-27): the confirmation was sent unconditionally, so a
+  // tag that is BOTH a personal rule and part of the diet template (shellfish
+  // carries 'vegetarian'/'vegan') got "Done — shellfish unflagged" while
+  // every later scan still hard-failed on it. The reply now states what
+  // actually happened, and never claims a removal that didn't occur. See
+  // profile-edit.test.js for the write-level cases.
+  it('says a rule survived the edit instead of claiming it was unflagged', async () => {
+    const calls = mockFetch();
+    const kv = makeKV();
+    const user = {
+      base_diet: 'vegetarian', confirmed_profiles: ['vegetarian'],
+      ingredient_overrides: [], restricted_ingredients: [{ tag: 'shellfish' }],
+    };
+    await applyUnflag('15551234567', user, ['shellfish'], { ...env, KV: kv });
+    const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(waMessages.some((b) => b.includes('unflagged'))).toBe(false);
+    expect(waMessages.some((b) => b.includes("still flag shellfish") && b.includes('Vegetarian'))).toBe(true);
+    // The user's own entry is still gone — that part IS theirs to remove.
+    expect(user.restricted_ingredients).toEqual([]);
+  });
+
   // Live bug (2026-07-26): unflagging a PERSONALLY-added restriction only
   // ever added an 'allow' override, never removed the restricted_ingredients
   // entry — so "Done — peanut unflagged" was immediately followed, in the

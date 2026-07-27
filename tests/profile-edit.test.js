@@ -1,0 +1,356 @@
+// ============================================
+// profile-edit.test.js — the pure mutation layer (src/profile-edit.js).
+//
+// These are mostly REGRESSION tests for a bug class the old code could not
+// express: "the write succeeded" and "the rule is off" were treated as the
+// same thing. They aren't. A tag can be both a personal rule and part of the
+// diet template, and deleting the personal entry then changes nothing at all
+// while the user is told it worked.
+// ============================================
+import { describe, it, expect } from 'vitest';
+import {
+  planFlag, planUnflag, planAddRules, isRestricted, canUnflag, readRestrictedRules,
+  parseRuleId, categoryRuleId, ruleLabel, promoteToCategoryRule,
+} from '../src/profile-edit.js';
+import { effectiveRestrictions } from '../src/profiles.js';
+import { evaluateVerdict } from '../src/verdict-eval.js';
+
+const dictIng = (name, tag) => ({ name, tag, confidence: 1, source: 'dictionary' });
+
+// The invariant the whole module rests on: isRestricted must agree with the
+// code that actually decides verdicts. If these ever diverge, the app starts
+// telling users things its own verdicts contradict.
+function verdictSaysRestricted(user, tag) {
+  const evald = evaluateVerdict([dictIng('X', tag)], effectiveRestrictions(user));
+  return evald.mode === 'verdict' && evald.verdict === 'not_safe';
+}
+
+describe('isRestricted agrees with evaluateVerdict', () => {
+  const cases = [
+    ['vegetarian, shellfish', { base_diet: 'vegetarian', confirmed_profiles: ['vegetarian'] }, 'shellfish'],
+    ['vegan, milk', { base_diet: 'vegan', confirmed_profiles: ['vegan'] }, 'milk_solids'],
+    ['jain, potato', { religious_overlay: 'jain', confirmed_profiles: [] }, 'potato'],
+    ['personal peanut', { restricted_ingredients: [{ tag: 'peanut' }] }, 'peanut'],
+    ['peanut overridden', {
+      restricted_ingredients: [{ tag: 'peanut' }],
+      ingredient_overrides: [{ tag: 'peanut', action: 'allow' }],
+    }, 'peanut'],
+    ['unrelated tag', { base_diet: 'vegetarian', confirmed_profiles: ['vegetarian'] }, 'peanut'],
+  ];
+  for (const [name, user, tag] of cases) {
+    it(name, () => {
+      expect(isRestricted(user, tag)).toBe(verdictSaysRestricted(user, tag));
+    });
+  }
+});
+
+describe('planUnflag — reports the outcome, never assumes it', () => {
+  // The headline bug (2026-07-27). shellfish carries category
+  // ['shellfish','vegetarian','vegan'], so a vegetarian's own diet already
+  // forbids it. The old code saw "it's in restricted_ingredients" -> deleted
+  // the entry -> wrote no override -> sent "Done — shellfish unflagged"
+  // while every later scan still hard-failed on shellfish.
+  it('a personal rule the diet ALSO covers is reported as still flagged, not removed', () => {
+    const user = {
+      base_diet: 'vegetarian', confirmed_profiles: ['vegetarian'],
+      restricted_ingredients: [{ tag: 'shellfish' }], ingredient_overrides: [],
+    };
+    const plan = planUnflag(user, ['shellfish']);
+
+    expect(plan.removed).toEqual([]);
+    expect(plan.stillFlagged).toEqual([{ rule: 'shellfish', heldBy: 'Vegetarian' }]);
+    // The user's own entry IS gone — they asked for that and it's theirs.
+    expect(plan.fields.restricted_ingredients).toEqual([]);
+    // But no override is invented for a template rule that isn't a
+    // documented variance point: that would silently disable a core rule of
+    // the profile the user confirmed, via a path canUnflag itself refuses.
+    expect(plan.fields.ingredient_overrides).toEqual([]);
+    // And the state the caller writes really does still flag it.
+    expect(isRestricted({ ...user, ...plan.fields }, 'shellfish')).toBe(true);
+  });
+
+  it('same for a vegan removing a dairy allergy', () => {
+    const user = {
+      base_diet: 'vegan', confirmed_profiles: ['vegan'],
+      restricted_ingredients: [{ tag: 'milk_solids' }], ingredient_overrides: [],
+    };
+    const plan = planUnflag(user, ['milk_solids']);
+    expect(plan.removed).toEqual([]);
+    expect(plan.stillFlagged).toEqual([{ rule: 'milk_solids', heldBy: 'Vegan' }]);
+  });
+
+  it('a personal rule nothing else covers is genuinely removed, with no override', () => {
+    const user = {
+      base_diet: 'vegetarian', confirmed_profiles: ['vegetarian'],
+      restricted_ingredients: [{ tag: 'peanut' }, { tag: 'sesame' }], ingredient_overrides: [],
+    };
+    const plan = planUnflag(user, ['peanut']);
+    expect(plan.removed).toEqual(['peanut']);
+    expect(plan.stillFlagged).toEqual([]);
+    expect(plan.fields.restricted_ingredients).toEqual([{ tag: 'sesame' }]);
+    expect(plan.fields.ingredient_overrides).toEqual([]);
+    expect(isRestricted({ ...user, ...plan.fields }, 'peanut')).toBe(false);
+  });
+
+  it('a template-only variance point gets the allow override — the one sanctioned mechanism', () => {
+    const user = { religious_overlay: 'jain', restricted_ingredients: [], ingredient_overrides: [] };
+    const plan = planUnflag(user, ['potato']);
+    expect(plan.removed).toEqual(['potato']);
+    expect(plan.fields.ingredient_overrides).toEqual([
+      expect.objectContaining({ tag: 'potato', action: 'allow' }),
+    ]);
+    expect(isRestricted({ ...user, ...plan.fields }, 'potato')).toBe(false);
+  });
+
+  // Onion is deliberately NOT a Jain variance point (it IS one for BAPS —
+  // see CATEGORIES.baps in watchlist.js). Nothing to delete, no override
+  // permitted: the rule must survive untouched and be reported as refused.
+  it('a core template rule is refused, and nothing is written', () => {
+    const user = { religious_overlay: 'jain', restricted_ingredients: [], ingredient_overrides: [] };
+    const plan = planUnflag(user, ['onion']);
+    expect(plan.removed).toEqual([]);
+    expect(plan.stillFlagged).toEqual([]);
+    expect(plan.refused).toEqual([{ rule: 'onion', heldBy: 'Jain' }]);
+    expect(plan.fields.ingredient_overrides).toEqual([]);
+    expect(isRestricted({ ...user, ...plan.fields }, 'onion')).toBe(true);
+  });
+
+  it('partitions a mixed multi-tag request three ways in one write', () => {
+    const user = {
+      base_diet: 'vegetarian', religious_overlay: 'jain', confirmed_profiles: ['vegetarian'],
+      restricted_ingredients: [{ tag: 'peanut' }, { tag: 'shellfish' }], ingredient_overrides: [],
+    };
+    const plan = planUnflag(user, ['peanut', 'shellfish', 'potato', 'onion']);
+    expect(plan.removed).toEqual(['peanut', 'potato']);
+    expect(plan.stillFlagged.map((s) => s.rule)).toEqual(['shellfish']);
+    expect(plan.refused.map((s) => s.rule)).toEqual(['onion']);
+  });
+});
+
+describe('planFlag', () => {
+  // A declared allergy and "my diet happens to exclude this" are different
+  // facts — only the first belongs under "my allergies" or in the removal
+  // picker, so an allergy-tier tag always gets its own personal entry.
+  it('writes a personal entry for an allergy-tier tag the diet already covers', () => {
+    const user = {
+      base_diet: 'vegetarian', confirmed_profiles: ['vegetarian'],
+      restricted_ingredients: [], ingredient_overrides: [],
+    };
+    const plan = planFlag(user, ['shellfish']);
+    expect(plan.flagged).toEqual(['shellfish']);
+    expect(plan.fields.restricted_ingredients).toEqual([
+      expect.objectContaining({ tag: 'shellfish', source: 'conversational_edit' }),
+    ]);
+  });
+
+  it('no-ops a NON-allergy tag the diet already covers', () => {
+    const user = { religious_overlay: 'jain', restricted_ingredients: [], ingredient_overrides: [] };
+    const plan = planFlag(user, ['onion']);
+    expect(plan.flagged).toEqual([]);
+    expect(plan.alreadyFlagged).toEqual(['onion']);
+    expect(plan.fields.restricted_ingredients).toEqual([]);
+  });
+
+  it('re-flagging clears a stale allow override', () => {
+    const user = {
+      restricted_ingredients: [],
+      ingredient_overrides: [{ tag: 'peanut', action: 'allow', source: 'conversational_edit' }],
+    };
+    const plan = planFlag(user, ['peanut']);
+    expect(plan.flagged).toEqual(['peanut']);
+    expect(plan.fields.ingredient_overrides).toEqual([]);
+    expect(isRestricted({ ...user, ...plan.fields }, 'peanut')).toBe(true);
+  });
+
+  // The category ask ("Lactose-free (certified dairy OK)") could fire twice
+  // and appended blindly, producing two identical entries — a duplicate
+  // bullet in the profile view and "2 ingredients customized to you" for one
+  // ingredient.
+  it('never writes a duplicate entry for a tag already flagged', () => {
+    const user = {
+      restricted_ingredients: [{ tag: 'lactose', source: 'category_ask', confirmed_at: '2026-07-20T10:00:00Z' }],
+      ingredient_overrides: [],
+    };
+    const plan = planFlag(user, ['lactose'], 'category_ask');
+    expect(plan.flagged).toEqual([]);
+    expect(plan.alreadyFlagged).toEqual(['lactose']);
+    expect(plan.fields.restricted_ingredients).toHaveLength(1);
+    expect(effectiveRestrictions({ ...user, ...plan.fields }).customizedCount).toBe(1);
+  });
+
+  it('dedupes repeats within one request', () => {
+    const plan = planFlag({ restricted_ingredients: [], ingredient_overrides: [] }, ['peanut', 'peanut']);
+    expect(plan.flagged).toEqual(['peanut']);
+    expect(plan.fields.restricted_ingredients).toHaveLength(1);
+  });
+
+  // profiles.js ignores an unknown tag when resolving restrictions, but
+  // profile-view.js WOULD list it — a rule that reads as active and isn't.
+  it('ignores a tag the watchlist does not know', () => {
+    const plan = planFlag({ restricted_ingredients: [], ingredient_overrides: [] }, ['not_a_real_tag']);
+    expect(plan.flagged).toEqual([]);
+    expect(plan.fields.restricted_ingredients).toEqual([]);
+  });
+});
+
+describe('readRestrictedRules', () => {
+  // No writer produces the bare-string shape today, but readers disagreed on
+  // whether to accept it: effectiveRestrictions did, profile-view didn't, so
+  // one would have been an active restriction the profile view never listed.
+  it('normalizes the legacy bare-string entry shape', () => {
+    expect(readRestrictedRules({ restricted_ingredients: ['peanut', { tag: 'sesame' }] }))
+      .toEqual([{ tag: 'peanut' }, { tag: 'sesame' }]);
+  });
+
+  it('drops malformed entries rather than carrying a tagless rule', () => {
+    expect(readRestrictedRules({ restricted_ingredients: [null, {}, { tag: '' }, { tag: 'soy' }] }))
+      .toEqual([{ tag: 'soy' }]);
+  });
+});
+
+describe('canUnflag', () => {
+  it('permits a rule the user added themselves', () => {
+    expect(canUnflag({ restricted_ingredients: [{ tag: 'peanut' }] }, 'peanut')).toBe(true);
+  });
+
+  it('permits their own overlay\'s variance point', () => {
+    expect(canUnflag({ religious_overlay: 'jain' }, 'potato')).toBe(true);
+  });
+
+  // Onion is a BAPS variance point, never a Jain one.
+  it('refuses a core rule of their overlay', () => {
+    expect(canUnflag({ religious_overlay: 'jain' }, 'onion')).toBe(false);
+    expect(canUnflag({ religious_overlay: 'swaminarayan' }, 'onion')).toBe(true);
+  });
+
+  it('refuses a variance point belonging to an overlay the user does not have', () => {
+    expect(canUnflag({ religious_overlay: null }, 'potato')).toBe(false);
+  });
+});
+
+// ============================================
+// Category rules (2026-07-27). Some restrictions can't be expressed as one
+// tag: "gluten" spans wheat/barley/rye/…, "dairy" spans milk_solids/ghee/….
+// Those live in confirmed_profiles — the field the category ask already
+// writes when a user TAPS "Gluten-free" — so typed and tapped land in the
+// same state. Before this, typed input was strictly weaker than tapped.
+// ============================================
+describe('category rules', () => {
+  const vegetarian = () => ({
+    base_diet: 'vegetarian', confirmed_profiles: ['vegetarian'],
+    restricted_ingredients: [], ingredient_overrides: [],
+  });
+
+  it('parseRuleId / ruleLabel round-trip a category and leave a tag alone', () => {
+    expect(parseRuleId(categoryRuleId('gluten_free'))).toEqual({ kind: 'category', id: 'gluten_free' });
+    expect(parseRuleId('peanut')).toEqual({ kind: 'tag', id: 'peanut' });
+    expect(ruleLabel(categoryRuleId('gluten_free'))).toBe('Gluten-free');
+    expect(ruleLabel('tree_nut')).toBe('tree nut');
+  });
+
+  it('planAddRules sends a category to confirmed_profiles and a tag to restricted_ingredients', () => {
+    // 'egg' is allergy-tier but has no same-named category, so it stays a tag.
+    const plan = planAddRules(vegetarian(), [categoryRuleId('gluten_free'), 'egg']);
+    expect(plan.fields.confirmed_profiles).toEqual(['vegetarian', 'gluten_free']);
+    expect(plan.fields.restricted_ingredients).toEqual([
+      expect.objectContaining({ tag: 'egg' }),
+    ]);
+    expect(plan.added).toEqual(['egg', categoryRuleId('gluten_free')]);
+  });
+
+  // peanut/tree_nut/sesame/soy/shellfish are each a tag id AND a category id.
+  // A declared allergy has to be stored as the CATEGORY, because the category
+  // is what also carries cross_contamination:* — tapping "Peanut allergy"
+  // always did this, typing "allergic to peanut" wrote the bare tag and left
+  // "may contain peanuts" returning SAFE. Promotion is applied centrally so
+  // every entry point (dictionary clause, Haiku fallback, diet ask) matches.
+  it('promotes an allergen that is its own category to the category rule', () => {
+    for (const id of ['peanut', 'tree_nut', 'sesame', 'soy', 'shellfish']) {
+      expect(promoteToCategoryRule(id)).toBe(categoryRuleId(id));
+    }
+    // lactose is a TAG inside dairy_free, not a category of its own — it must
+    // stay narrow, which is exactly what the category ask's own
+    // "Lactose-free (certified dairy OK)" row writes.
+    for (const id of ['lactose', 'egg', 'wheat', 'milk_solids', 'onion']) {
+      expect(promoteToCategoryRule(id)).toBe(id);
+    }
+  });
+
+  it('a declared peanut allergy makes "may contain peanuts" a hard fail, like tapping it does', () => {
+    const plan = planAddRules(vegetarian(), ['peanut']);
+    const user = { ...vegetarian(), ...plan.fields };
+    expect(plan.added).toEqual([categoryRuleId('peanut')]);
+    expect(user.confirmed_profiles).toEqual(['vegetarian', 'peanut']);
+    expect(isRestricted(user, 'cross_contamination:peanut')).toBe(true);
+    expect(isRestricted(user, 'peanut')).toBe(true);
+  });
+
+  // "remove peanut" names the TAG, but the rule now lives as a category —
+  // canUnflag and planUnflag both have to recognise that or the user gets
+  // refused a rule they set themselves.
+  it('a plain tag-worded removal clears the confirmed category', () => {
+    const user = { ...vegetarian(), confirmed_profiles: ['vegetarian', 'peanut'] };
+    expect(canUnflag(user, 'peanut')).toBe(true);
+    const plan = planUnflag(user, ['peanut']);
+    expect(plan.removed).toEqual(['peanut']);
+    expect(plan.fields.confirmed_profiles).toEqual(['vegetarian']);
+    expect(isRestricted({ ...user, ...plan.fields }, 'cross_contamination:peanut')).toBe(false);
+  });
+
+  // The coverage gap this closes: a tag-only rule for wheat leaves barley and
+  // rye unflagged, so a typed gluten allergy was weaker than a tapped one.
+  it('a confirmed category covers every tag in it, not just the obvious one', () => {
+    const user = { ...vegetarian(), ...planAddRules(vegetarian(), [categoryRuleId('gluten_free')]).fields };
+    for (const tag of ['wheat', 'barley', 'rye']) {
+      expect(isRestricted(user, tag)).toBe(true);
+    }
+  });
+
+  it('re-confirming a category clears a stale allow on the tags it covers', () => {
+    const user = {
+      ...vegetarian(),
+      restricted_ingredients: [{ tag: 'barley' }],
+      ingredient_overrides: [{ tag: 'barley', action: 'allow' }],
+    };
+    const plan = planAddRules(user, [categoryRuleId('gluten_free')]);
+    expect(plan.fields.ingredient_overrides).toEqual([]);
+  });
+
+  it('planAddRules no-ops a category already confirmed', () => {
+    const user = { ...vegetarian(), confirmed_profiles: ['vegetarian', 'gluten_free'] };
+    const plan = planAddRules(user, [categoryRuleId('gluten_free')]);
+    expect(plan.added).toEqual([]);
+    expect(plan.alreadyActive).toEqual([categoryRuleId('gluten_free')]);
+    expect(plan.fields.confirmed_profiles).toBeUndefined();
+  });
+
+  it('planUnflag removes a confirmed category and really stops the flagging', () => {
+    const user = { ...vegetarian(), confirmed_profiles: ['vegetarian', 'gluten_free'] };
+    const plan = planUnflag(user, [categoryRuleId('gluten_free')]);
+    expect(plan.removed).toEqual([categoryRuleId('gluten_free')]);
+    expect(plan.fields.confirmed_profiles).toEqual(['vegetarian']);
+    expect(isRestricted({ ...user, ...plan.fields }, 'barley')).toBe(false);
+  });
+
+  // Same outcome rule as the tag side: dropping the category doesn't stop the
+  // flagging when the diet itself still covers those ingredients.
+  it('reports still-flagged when the diet still covers the category', () => {
+    const vegan = {
+      base_diet: 'vegan', confirmed_profiles: ['vegan', 'dairy_free'],
+      restricted_ingredients: [], ingredient_overrides: [],
+    };
+    const plan = planUnflag(vegan, [categoryRuleId('dairy_free')]);
+    expect(plan.removed).toEqual([]);
+    expect(plan.stillFlagged).toEqual([{ rule: categoryRuleId('dairy_free'), heldBy: 'Vegan' }]);
+  });
+
+  // A diet identity is "change my diet", a different affordance — it must not
+  // be removable through the ingredient-rule path.
+  it('refuses to remove a diet identity as if it were an ingredient rule', () => {
+    const vegan = { base_diet: 'vegan', confirmed_profiles: ['vegan'], restricted_ingredients: [], ingredient_overrides: [] };
+    const plan = planUnflag(vegan, [categoryRuleId('vegan')]);
+    expect(plan.removed).toEqual([]);
+    expect(plan.refused).toEqual([{ rule: categoryRuleId('vegan'), heldBy: 'Vegan' }]);
+    expect(plan.fields.confirmed_profiles).toBeUndefined();
+  });
+});

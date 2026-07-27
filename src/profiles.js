@@ -73,6 +73,32 @@ export function overlayCategoryFor(user) {
   return overlay ? (OVERLAY_CATEGORY[overlay] || null) : null;
 }
 
+// May this tag be turned off for this user AT ALL? A user may switch off one
+// of their OWN overlay's variance points (the ingredients that tradition
+// genuinely varies on), or a rule THEY added themselves
+// (restricted_ingredients). Everything else — gelatin, meat, egg, onion for a
+// Jain user — is core to the profile they confirmed and has no override
+// mechanism anywhere in the app, on purpose.
+//
+// Lives HERE rather than in profile-edit.js (where the rest of the edit logic
+// sits) for one reason: effectiveRestrictions below has to apply the SAME
+// rule when it resolves overrides, and profile-edit.js already imports from
+// this file — defining it there and importing back would be a cycle.
+// profile-edit.js re-exports it, so write-side callers still have one import
+// site and there is still only one implementation.
+export function canUnflag(user, tag) {
+  const categoryId = overlayCategoryFor(user);
+  if (categoryId && (CATEGORIES[categoryId]?.variancePoints || []).includes(tag)) return true;
+  const restricted = Array.isArray(user?.restricted_ingredients) ? user.restricted_ingredients : [];
+  if (restricted.some((r) => (typeof r === 'string' ? r : r?.tag) === tag)) return true;
+  // peanut/tree_nut/sesame/soy/shellfish are each BOTH a tag id and a category
+  // id, and a declared allergy is stored as the CATEGORY (2026-07-27). A plain
+  // "remove peanut" names the tag, so it has to recognise the category form
+  // too, or the user would be refused a rule they set themselves.
+  const confirmed = Array.isArray(user?.confirmed_profiles) ? user.confirmed_profiles : [];
+  return REMOVABLE_CATEGORIES.includes(tag) && confirmed.includes(tag);
+}
+
 // effectiveRestrictions(user) → the `profile` contract consumed by
 // verdict-eval.js evaluateVerdict:
 //   { hasProfile, profileLabel, restrictions:[{category,label,violatingTags}],
@@ -134,9 +160,22 @@ export function effectiveRestrictions(user) {
     restrictions.push({ category: `tag:${tag}`, label, violatingTags: [tag] });
   };
 
+  // An 'allow' override only counts if this user is actually entitled to
+  // hold it (canUnflag). Enforcing the permission rule ONLY at write time
+  // meant an override could outlive the profile that authorized it: a BAPS
+  // user taps "It's fine for me" on onion (a documented BAPS variance point),
+  // later switches to Jain — where onion is deliberately NOT a variance point
+  // — and the stale override kept clearing onion on every scan, through a
+  // path canUnflag itself refuses, with no way to see or undo it (verified
+  // 2026-07-27). Checked here rather than in verdict-eval.js because this is
+  // the one place that has the whole user; every consumer (verdict, "why",
+  // the profile view, the verdict-cache fingerprint) then sees the same
+  // corrected set instead of each re-deriving it.
   const overrides = {};
   for (const o of overrideList) {
-    if (o?.tag && (o.action === 'allow' || o.action === 'block')) overrides[o.tag] = o.action;
+    if (!o?.tag) continue;
+    if (o.action === 'block') { overrides[o.tag] = 'block'; continue; }
+    if (o.action === 'allow' && canUnflag(user, o.tag)) overrides[o.tag] = 'allow';
   }
 
   for (const c of (BASE_DIET_CATEGORIES[baseDiet] || [])) addCategory(c);
@@ -194,7 +233,15 @@ export function effectiveRestrictions(user) {
 // silently pulled in by BASE_DIET_CATEGORIES or any overlay — they only
 // ever land in confirmed_profiles/restricted_ingredients via an explicit
 // allergy ask or edit, so their presence is an unambiguous signal.
-const ALLERGY_ONLY_CATEGORIES = ['peanut', 'tree_nut', 'sesame', 'soy', 'shellfish', 'gluten_free'];
+export const ALLERGY_ONLY_CATEGORIES = ['peanut', 'tree_nut', 'sesame', 'soy', 'shellfish', 'gluten_free'];
+
+// Categories that only ever land in confirmed_profiles by an EXPLICIT user act
+// — an allergy ask, or a typed declaration — never as a side effect of picking
+// a diet identity. Those are the user's OWN rules, so they're theirs to
+// remove. Diet identities (vegetarian/vegan/eggetarian/non_vegetarian, and the
+// 'eggless' a Vegan pick drags in) are deliberately absent: changing one is
+// "change my diet", not an ingredient rule.
+export const REMOVABLE_CATEGORIES = [...ALLERGY_ONLY_CATEGORIES, 'dairy_free'];
 
 // Has this user EVER explicitly confirmed a real allergy (as opposed to a
 // lifestyle/religious diet whose restrictions happen to overlap allergy-tier

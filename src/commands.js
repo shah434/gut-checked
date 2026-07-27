@@ -15,13 +15,13 @@ import { getCapabilitiesMenu, getWelcomeMessage, getStrictnessDetails, DIET_PICK
 import { getProfileViewText, buildRemovableRulesPicker, PROFILE_EDIT_BUTTONS } from './profile-view.js';
 import { buildKitchenReportText } from './kitchen-report.js';
 import { buildRecentScansText } from './scan-list.js';
-import { parseProfileEdit } from './edit-parser.js';
+import { parseProfileEdit, shouldTryProfileEdit, isActionableEdit } from './edit-parser.js';
 import { hasSelfDeclaredDiet, parseDietAndAllergiesLocally } from './diet-allergy-parser.js';
 import { updateUser } from './database.js';
 import { explainIngredients, evaluateVerdict } from './verdict-eval.js';
 import { renderWhyExplanation } from './verdict.js';
-import { effectiveRestrictions, overlayCategoryFor } from './profiles.js';
-import { TAGS, TIERS } from './watchlist.js';
+import { overlayCategoryFor } from './profiles.js';
+import { planAddRules, ruleLabel } from './profile-edit.js';
 import {
   armDeleteConfirmation, armResetConfirmation, applyUnflag,
   resolveDietPickFreeText, armDietSwitchConfirmation, presentAllergyRemovePicker,
@@ -288,64 +288,35 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
   }
 
   // -- Conversational profile edits (P1-35/P1-52, docs/PRD.md F3/F5) ------
-  // "remove gelatin", "stop flagging MSG", "I eat potatoes now", "flag
-  // peanut for me" — works at any time, any phrasing, via a dedicated Haiku
-  // parser (parseProfileEdit), not a regex (phrasing varies too much for
-  // pattern matching to be reliable). This regex is only a cheap PRE-filter
-  // to decide whether an extra Claude call is worth making — it can false-
-  // positive (wasting one Haiku call that comes back "unclear", then falls
-  // through to normal routing) but must never false-negative on the
-  // examples above. A real food question ("can I eat gelatin?") may match
-  // this gate too — the parser itself is what tells edit intent from a
-  // genuine question, and returns "unclear" for the latter, so it falls
-  // through safely either way.
-  // The allergy alternatives ("allergic to X", "I have a X allergy") were
-  // MISSING until the profiling audit (2026-07-24): the single most likely
-  // way a user states a restriction never matched this pre-filter at all,
-  // so it never reached the parser, fell through to the food journey, and
-  // Claude answered conversationally while NOTHING was written to the
-  // profile. Silent no-op on a safety-critical input — the exact failure
-  // this gate exists to prevent.
-  const RE_EDIT_SIGNAL = /\b(?:remove|unflag|stop flagging|don'?t flag|no longer flag)\b|\bflag\b[^.?!]*\bfor me\b|\balso flag\b|\badd\b[^.?!]*\b(?:restrictions?|profile|diet)\b|\bi (?:eat|can eat|do eat)\b|\bi don'?t eat\b|\b(?:is|are) (?:fine|ok|okay) (?:for|with) me\b|\bi(?:'m| am) (?:ok|okay|fine) with\b|\ballergic\b|\ballerg(?:y|ies)\b|\bi can'?t (?:eat|have)\b|\bintolerant\b|\bintolerance\b/i;
-  // A pending diet_pick (onboarding redesign item 2+3, 2026-07-24) must get
-  // first crack at "vegetarian, allergic to peanuts and sesame" — that's
-  // this app's ONLY parser that can apply a diet AND multiple allergies
-  // from one message. handleCommand runs BEFORE pending-registry.js's
-  // PROFILE_ASK_NEEDS resolution (worker.js), so without this guard,
-  // RE_EDIT_SIGNAL matches "allergic" first, parseProfileEdit's single-
-  // {action,tag} contract keeps only ONE tag (first/most salient — a real
-  // one silently dropped every other mention), and the diet never gets
-  // applied at all. Live bug: "vegetarian, allergic to peanuts and sesame"
-  // → "Done — I'll flag peanut for you now" (sesame lost, vegetarian never
-  // set). Deferring here lets the reply reach the resolver actually built
-  // for this shape.
+  // "remove gelatin", "stop flagging MSG", "I eat potatoes now", "flag peanut
+  // for me", "we avoid gelatin" — a dedicated Haiku parser (parseProfileEdit),
+  // not a regex, because phrasing varies too much for patterns to be reliable.
+  // shouldTryProfileEdit (edit-parser.js) is only a cheap gate on whether the
+  // call is worth making; it can false-positive harmlessly (one call back as
+  // "not an edit", then normal routing) but must never false-negative, since
+  // that is a silent no-op on a safety-critical message.
+  //
+  // A pending diet_pick must get first crack at "vegetarian, allergic to
+  // peanuts and sesame" — that's the only parser that applies a diet AND
+  // several allergies from one message. handleCommand runs BEFORE
+  // pending-registry.js's PROFILE_ASK_NEEDS resolution (worker.js), so without
+  // this guard the edit parser would claim the message and the diet would
+  // never be set (live bug, 2026-07-24).
   const hasPendingDietPick = readPending(user.pending_action)?.need === 'diet_pick';
 
   // -- Spontaneous diet statement ("im vegetarian", no diet_pick pending) --
-  // Before this fix, "I'm vegetarian"/"I'm vegan"/etc. only ever did
-  // anything as a REPLY to an active diet_pick ask, or after "change my
-  // diet" — said any other time, it silently did nothing. Worse, live bug
-  // (2026-07-25): if some OTHER pending (e.g. a category_pick asking "are
-  // you also Jain?", armed by a later scan after the original diet_pick
-  // went unanswered — see rebuild-food.js's category-ask trigger, which
-  // deliberately allows a later ask to replace an earlier unanswered one)
-  // happened to be active, the statement got reinterpreted AGAINST that
-  // unrelated question instead ("im vegetarian" → "Are you sure? I can
-  // flag Jain for you"). Runs BEFORE resolvePending ever sees the message
-  // (worker.js calls handleCommand first), so it takes priority over
-  // whatever's pending and clears it (resolveDietPickFreeText always sets
-  // pending_action: null) — the user has moved on, whatever was pending is
-  // superseded. hasSelfDeclaredDiet requires "I'm"/"I am" immediately
-  // before a diet word, so a food QUESTION ("is this vegetarian?") never
-  // misfires here. Deferred when diet_pick is ALREADY pending — that
-  // resolver runs this exact same function anyway, no need to preempt it.
+  // Before this fix, "I'm vegetarian"/"I'm vegan"/etc. only ever did anything
+  // as a REPLY to an active diet_pick ask — said any other time it silently
+  // did nothing. Worse (2026-07-25), if some OTHER pending was active the
+  // statement got reinterpreted against that unrelated question. Runs BEFORE
+  // resolvePending sees the message, so it takes priority over whatever's
+  // pending and clears it — the user has moved on. hasSelfDeclaredDiet
+  // requires "I'm"/"I am" immediately before a diet word, so a food QUESTION
+  // ("is this vegetarian?") never misfires here.
   if (messageType === 'text' && !hasPendingDietPick && hasSelfDeclaredDiet(text)) {
-    // Diet SWITCH, not first-time pick (2026-07-25, item 2 of this fix):
-    // a user who ALREADY has a real diet confirmed and casually declares a
-    // DIFFERENT one gets asked to confirm before it's applied, rather than
-    // silently overwriting what they'd set before. A fresh user (no diet
-    // confirmed yet) or a restatement of the SAME diet skips straight to
-    // applying it — only a genuine change pauses for confirmation.
+    // Diet SWITCH, not a first-time pick (2026-07-25): a user who already has
+    // a diet confirmed and casually declares a DIFFERENT one is asked to
+    // confirm rather than having the old one silently overwritten.
     const preview = parseDietAndAllergiesLocally(text.trim());
     if (preview.diet && hasDietConfirmed(user) && isDifferentDiet(user, preview.diet)) {
       const fromLabel = currentDietLabel(user) || 'something else';
@@ -356,141 +327,73 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
     const handled = await resolveDietPickFreeText({ phone, trimmed: text.trim(), user, env, waitCtx: ctx });
     if (handled) {
       track('diet_declaration_spontaneous');
-      return true;
+      // One message can carry BOTH a diet statement and an edit the diet
+      // parser cannot see — it only recognizes "allergic to X" clauses, never
+      // an unflag. Returning unconditionally here dropped the second half
+      // outright: "I'm vegan now, remove peanut" set the diet and silently
+      // discarded the removal (live, 2026-07-27). Fall through to the edit
+      // parser ONLY when the diet parser found no restriction clause of its
+      // own, so "vegetarian, allergic to peanuts" — which it handles in full
+      // — still can't produce a duplicate second reply.
+      const dietParserTookRestrictions = preview.resolvedAllergyTags.length > 0
+        || preview.resolvedCategories.length > 0
+        || preview.unresolvedAllergyTerms.length > 0;
+      if (dietParserTookRestrictions || !shouldTryProfileEdit(text)) return true;
     }
   }
 
-  if (messageType === 'text' && !hasPendingDietPick && RE_EDIT_SIGNAL.test(text)) {
-    const parsed = await parseProfileEdit(text, env, user);
-    if (parsed?.action === 'refused') {
-      const label = parsed.tag.replace(/_/g, ' ');
-      track('profile_edit_refused');
-      await sendMessage(phone, `I'll keep flagging ${label} — that's a core rule for your profile, not something I can turn off by chat 🙏🏾`, env);
+  if (messageType === 'text' && !hasPendingDietPick && shouldTryProfileEdit(text)) {
+    const edit = await parseProfileEdit(text, env, user);
+    // null (API failure) or nothing actionable → fall through to normal
+    // routing; nothing was sent and nothing was written.
+    if (isActionableEdit(edit)) {
+      const parts = [];
+
+      // Removals first — applyUnflag sends its own confirmation, including an
+      // honest line for any rule that survived the edit.
+      if (edit.unflag.length) await applyUnflag(phone, user, edit.unflag, env);
+
+      let flagged = [];
+      let alreadyFlagged = [];
+      if (edit.flag.length) {
+        const plan = planAddRules(user, edit.flag, 'conversational_edit');
+        flagged = plan.added.map(ruleLabel);
+        alreadyFlagged = plan.alreadyActive.map(ruleLabel);
+        if (plan.added.length) {
+          await updateUser(phone, plan.fields, env);
+          // Keep the in-memory user in step — anything later in this same
+          // request (a re-issued verdict, the profile view) reads `user`.
+          Object.assign(user, plan.fields);
+          parts.push(`Done — I'll flag ${flagged.join(', ')} for you now. ✏️`);
+        }
+        if (alreadyFlagged.length) {
+          parts.push(plan.added.length
+            ? `(Already flagging ${alreadyFlagged.join(', ')}.)`
+            : `Already flagging ${alreadyFlagged.join(', ')} for you — nothing to change 🙏🏾`);
+        }
+      }
+
+      if (edit.refused.length) {
+        parts.push(`I'll keep flagging ${edit.refused.map(ruleLabel).join(', ')} — that's a core rule for your profile, not something I can turn off by chat 🙏🏾`);
+      }
+
+      // An edit naming a food we have no rule for must SAY SO. Staying silent
+      // meant the user believed they'd told us about an allergy we had in
+      // fact discarded (profiling audit, 2026-07-24).
+      if (edit.unresolved.length) {
+        const named = edit.unresolved.map((t) => `"${t}"`).join(', ');
+        parts.push(`I can't track ${named} yet — so I don't want to promise I'll catch it 🙏🏾\n\nRight now I can flag peanuts, tree nuts, sesame, soy, shellfish, fish, gluten, dairy and egg. Tell me any of those and I'll watch for them on every scan.`);
+      }
+
+      if (parts.length) await sendMessage(phone, parts.join('\n\n'), env);
+
+      // One event per outcome, most significant first.
+      if (flagged.length || edit.unflag.length) track('profile_edit_conversational');
+      else if (edit.refused.length) track('profile_edit_refused');
+      else if (edit.unresolved.length) track('profile_edit_untrackable');
+      else track('profile_edit_noop');
       return true;
     }
-    // An edit request naming a food we have no tag for (shellfish, mustard,
-    // celery — or an ambiguous "nuts") must SAY SO. Staying silent here
-    // meant the user believed they'd told us about an allergy we had in
-    // fact discarded (profiling audit, 2026-07-24). 'not_an_edit' still
-    // falls through to normal routing exactly as before.
-    if (parsed?.action === 'unclear' && parsed.reason === 'no_matching_tag') {
-      const what = parsed.term ? `"${parsed.term}"` : 'that one';
-      track('profile_edit_untrackable');
-      await sendMessage(
-        phone,
-        `I can't track ${what} yet — so I don't want to promise I'll catch it 🙏🏾\n\nRight now I can flag peanuts, tree nuts, sesame, soy, shellfish, gluten, dairy and egg. Tell me any of those and I'll watch for them on every scan.`,
-        env
-      );
-      return true;
-    }
-    if (parsed && parsed.action !== 'unclear') {
-      const { action, tag } = parsed;
-
-      if (action === 'unflag') {
-        // 'unflag' (single OR multi — 2026-07-25: edit-parser.js now returns
-        // `tags`/`refusedTags`/`unresolvedTerms` for "remove X and Y"-style
-        // phrasing naming several foods at once; falls back to `[tag]` for
-        // the plain single-tag shape every existing caller still uses).
-        // canUnflag already ran per tag inside edit-parser.js, so `tags`
-        // here are all SAFE to act on — applies immediately, no extra
-        // confirmation step (removed 2026-07-26: live feedback, twice, that
-        // a Yes/Cancel step after an already-deliberate unflag request read
-        // as pointless double-checking, not safety).
-        const allowedTags = parsed.tags || [tag];
-        const refusedTags = parsed.refusedTags || [];
-        const unresolvedTerms = parsed.unresolvedTerms || [];
-
-        if (allowedTags.length) {
-          // Same helper the quick-edit-picker paths use (pending-registry.js)
-          // — one implementation of "write the removal, confirm, re-issue
-          // the in-flow verdict", shared across entry points.
-          await applyUnflag(phone, user, allowedTags, env);
-        }
-        // Multi-item requests only: name anything that didn't fully apply —
-        // a single-item refusal is already handled by the top-level
-        // `action === 'refused'` check above, before this branch runs.
-        if (refusedTags.length || unresolvedTerms.length) {
-          const parts = [];
-          if (refusedTags.length) {
-            const labels = refusedTags.map((t) => t.replace(/_/g, ' '));
-            parts.push(`I'll keep flagging ${labels.join(', ')} — that's a core rule for your profile, not something I can turn off by chat 🙏🏾`);
-          }
-          if (unresolvedTerms.length) {
-            parts.push(`Couldn't match ${unresolvedTerms.map((term) => `"${term}"`).join(', ')} to anything I track yet.`);
-          }
-          await sendMessage(phone, parts.join('\n'), env);
-        }
-        track('profile_edit_conversational');
-        return true;
-      }
-
-      // 'flag' (single OR multi — 2026-07-25: edit-parser.js now returns
-      // `tags`/`unresolvedTerms` for "allergic to X and Y"/"flag X, Y for
-      // me" phrasing naming several foods at once; falls back to `[tag]`
-      // for the plain single-tag shape every existing caller still uses).
-      // Per tag: clear any earlier 'allow' override (re-flagging something
-      // previously allowed) AND ensure a personal restriction exists
-      // (flagging something new the template doesn't already cover) — one
-      // write handles both without needing to know which one applies. Runs
-      // against a RUNNING overrides/restricted pair so tag N's
-      // already-flagged check sees tag N-1's write within the same message.
-      const flagTags = parsed.tags || [tag];
-      const now = new Date().toISOString();
-      let overrides = Array.isArray(user.ingredient_overrides) ? user.ingredient_overrides : [];
-      let restricted = Array.isArray(user.restricted_ingredients) ? user.restricted_ingredients : [];
-      const flaggedLabels = [];
-      const noopLabels = [];
-      for (const t of flagTags) {
-        const label = t.replace(/_/g, ' ');
-        const hadAllowOverride = overrides.some((o) => o?.tag === t && o.action === 'allow');
-        const alreadyRestricted = restricted.some((r) => r?.tag === t);
-        const coveredByProfile = effectiveRestrictions({
-          ...user, ingredient_overrides: overrides, restricted_ingredients: restricted,
-        }).restrictions.some((r) => r.violatingTags.includes(t));
-        // Live bug: shellfish (category includes 'vegetarian') is already
-        // covered by ANY vegetarian/vegan user's base diet, so "add shellfish
-        // allergy" silently no-opped as "already flagging" and NEVER wrote a
-        // restricted_ingredients entry — meaning it never showed up under
-        // "my allergies" or the allergy-removal picker, even though the user
-        // explicitly declared it as an allergy (a distinct, more urgent
-        // thing than "my diet happens to already exclude this"). Allergy-tier
-        // tags always get their own personal entry; only a genuine repeat
-        // (alreadyRestricted) is a real no-op for them.
-        const isAllergyTier = TAGS[t]?.tier === TIERS.ALLERGY;
-        if (!hadAllowOverride && (alreadyRestricted || (coveredByProfile && !isAllergyTier))) {
-          noopLabels.push(label);
-          continue;
-        }
-        overrides = overrides.filter((o) => o?.tag !== t);
-        restricted = [...restricted.filter((r) => r?.tag !== t), { tag: t, source: 'conversational_edit', confirmed_at: now }];
-        flaggedLabels.push(label);
-      }
-
-      if (!flaggedLabels.length) {
-        // Everything named was already flagged — nothing written, nothing
-        // to reissue. Still name any genuinely unresolved term (multi-item
-        // requests only) rather than staying silent about it.
-        track('profile_edit_noop');
-        const parts = [`Already flagging ${noopLabels.join(', ')} for you — nothing to change 🙏🏾`];
-        if (parsed.unresolvedTerms?.length) {
-          parts.push(`Couldn't match ${parsed.unresolvedTerms.map((term) => `"${term}"`).join(', ')} to anything I track yet.`);
-        }
-        await sendMessage(phone, parts.join('\n'), env);
-        return true;
-      }
-
-      await updateUser(phone, { ingredient_overrides: overrides, restricted_ingredients: restricted }, env);
-      const parts = [`Done — I'll flag ${flaggedLabels.join(', ')} for you now. ✏️`];
-      if (noopLabels.length) parts.push(`(Already flagging ${noopLabels.join(', ')}.)`);
-      if (parsed.unresolvedTerms?.length) {
-        parts.push(`Couldn't match ${parsed.unresolvedTerms.map((term) => `"${term}"`).join(', ')} to anything I track yet.`);
-      }
-      await sendMessage(phone, parts.join('\n'), env);
-      track('profile_edit_conversational');
-      return true;
-    }
-    // null (API failure) or 'unclear' → fall through to normal routing,
-    // nothing was sent, nothing was written.
   }
 
   // -- "why" keyword — explain the last new-engine verdict (P1-25) --------

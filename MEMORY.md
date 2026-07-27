@@ -11,7 +11,7 @@ copy is worse than no copy.
 delete entries once they stop being true. Prune aggressively; length is the
 enemy of this file being read.
 
-**Last updated:** 2026-07-26
+**Last updated:** 2026-07-27
 
 ---
 
@@ -114,6 +114,27 @@ acceptable."
 structured extraction and generate no prose at all. Historically the code asked
 for prose *and* tags, then discarded the prose.
 
+**A profile edit is defined by its OUTCOME, not by which column it wrote**
+(2026-07-27, `src/profile-edit.js`). "Unflag peanut" means "peanut is not
+restricted when the next scan is evaluated" — deleting a `restricted_ingredients`
+row and writing an `allow` override are just the two available mechanisms.
+Callers ask for the outcome; `planUnflag`/`planFlag` pick the mechanism and
+report back what could NOT be achieved.
+
+- Why it matters: a tag can be a personal rule AND part of the diet template
+  (`shellfish` carries `vegetarian`/`vegan`; `milk_solids` carries `vegan`).
+  The old code deleted the personal row, wrote no override, and sent "Done —
+  shellfish unflagged" while every later scan still hard-failed. Verified,
+  not theoretical.
+- **Never invent an override for a template rule.** Only a documented
+  variance point (`CATEGORIES[overlay].variancePoints`) may be switched off
+  that way. Anything else gets an honest "your own rule is gone, but X is
+  still flagged because you're set as Vegetarian." Loosening a core rule the
+  user never asked to loosen is the worse failure.
+- `isRestricted()` deliberately mirrors `evaluateWithProfile`'s own check. If
+  those two ever diverge the app starts asserting things its verdicts
+  contradict — there's a test pinning them together.
+
 **Never dead-end.** On partial failure, ask for the specific missing thing.
 Never state what a photo shows from an assumption — use the extracted `kind`.
 This came from a real bug: a back-label photo was told "I can see the front of
@@ -175,6 +196,83 @@ Any schema change forces a fresh `cache_w` at 2× rate. At low traffic the 1h TT
 may expire between users.
 
 ---
+
+## 7b. Profile-edit surface
+
+`src/profile-edit.js` owns the writes. **A rule is a tag OR a whole
+category** — `'egg'` vs `'category:gluten_free'`. Category rules live in
+`confirmed_profiles`, the same field the category ask writes when a user
+TAPS the same thing, so typed and tapped land in one state. Use
+`planAddRules`/`planUnflag`; they dispatch on the prefix.
+
+**A declared allergy is stored as the CATEGORY, never the bare tag**
+(Anish's call, 2026-07-27). `peanut`/`tree_nut`/`sesame`/`soy`/`shellfish`
+are each a tag id AND a category id, and only the category carries the
+matching `cross_contamination:*` tag. Storing the tag meant
+"may contain peanuts" returned **safe** for a declared peanut allergy while
+the tapped path returned not_safe — a false negative on an allergen.
+`promoteToCategoryRule` applies this centrally in `planAddRules`, so the
+dictionary clause, the Haiku single-tag fallback and the diet ask all agree.
+`canUnflag`/`planUnflag` recognise the tag WORD ("remove peanut") and clear
+the category.
+
+- `gluten`/`dairy` are the other direction: category-only, no tag can express
+  them, resolved via `CATEGORY_ALIASES` in watchlist.js.
+- **`lactose` is NOT a category** — it's a tag inside `dairy_free`, and stays
+  narrow on purpose. That distinction is exactly what the category ask's
+  "Lactose-free (certified dairy OK)" row exists for.
+
+**Permission is enforced at READ time**, in `effectiveRestrictions` — an
+`allow` override the user isn't entitled to hold is dropped when the profile
+resolves, not merely refused when written. Enforcing it only on write let an
+override outlive the overlay that authorized it (BAPS allows onion → switches
+to Jain → onion kept passing, unremovable because no picker listed it).
+`canUnflag` lives in `profiles.js` for this reason and is re-exported from
+`profile-edit.js`; do not add a second copy.
+
+**parseProfileEdit returns ONE shape**, always:
+`{ flag, unflag, refused, unresolved, reason }` — arrays always present, or
+`null` on API failure. It used to return four shapes and every caller wrote
+`parsed.tags || [tag]`; that is *how* terms kept being silently dropped, since
+each new sentence shape landed in a bucket the caller hadn't destructured.
+`isActionableEdit()` decides whether to reply at all. Do not add a fifth field
+that a caller can forget.
+
+**`shouldTryProfileEdit()` (edit-parser.js) is the gate**, not a decision. A
+false positive costs one Haiku call that comes back "not an edit" and falls
+through harmlessly; a false NEGATIVE is a silent no-op on safety input. Bias
+it toward firing. It covers indirect phrasing ("I'm sensitive to dairy", "we
+avoid gelatin", "my son cannot have nuts", "dairy makes me sick") that the old
+verb-only regex missed entirely, and skips anything ending in `?`.
+
+`commands.js` now has a test file (`tests/commands-profile-edit.test.js`) —
+it had none, which is why the caller could throw half a message away while
+every parser unit test passed.
+
+Still open, roughly by severity:
+
+1. Remaining un-migrated writers: `resolveVariancePick`,
+   `resolveJainCustomizePick`, the Customize Flow reply, `resolveResetConfirm`.
+2. No telemetry on WHAT a profile edit wrote or dropped. The bug family here
+   was silent drops and nothing in `events` would surface one — `track()`
+   records the outcome NAME only, never the tags or the dropped terms.
+3. A diet SWITCH that also carries an edit ("I'm vegan now, remove peanut"
+   when a different diet is already confirmed) still drops the edit:
+   `armDietSwitchConfirmation` stores only the raw text and re-runs it through
+   `resolveDietPickFreeText` alone. The non-switch case is fixed and tested.
+4. `seafood` is deliberately unresolved — it spans fish AND shellfish, so it's
+   ambiguous between two tags, same treatment as "nuts" (peanut vs tree_nut).
+5. A fish allergy isn't counted by `hasConfirmedAllergy`: fish_derivatives'
+   categories are vegetarian/vegan, and there's no `fish` CATEGORY entry.
+   Giving fish its own category (with cross_contamination:fish) is the
+   content-team-shaped follow-up.
+6. A typed single-term category removal ("remove gluten") still goes to Haiku,
+   which only knows tag ids. Both pickers and the multi-term clause handle it,
+   and a tag-worded one ("remove peanut") works via canUnflag.
+7. `customizedCount` (profiles.js) is DEAD — computed, threaded through all
+   three of evaluateWithProfile's return shapes, and rendered by nothing since
+   the "N ingredients customized to you" line was dropped 2026-07-25 (there's
+   a test pinning it dropped). Delete it rather than fix it.
 
 ## 8. Next, in order
 

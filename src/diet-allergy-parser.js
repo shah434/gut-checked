@@ -27,7 +27,7 @@
 // isolation first.
 // ============================================
 
-import { TAG_LIST, TAGS, TIERS, findTagByAlias } from './watchlist.js';
+import { TAG_LIST, TAGS, TIERS, findTagByAlias, findCategoryByAlias } from './watchlist.js';
 import { DIET_PICK_MAP } from './onboarding.js';
 import { callClaude } from './claude.js';
 
@@ -137,6 +137,24 @@ export function resolveAllergyTerm(term) {
   return null;
 }
 
+// Resolve ONE declared restriction term to whatever actually expresses it —
+// a whole watchlist CATEGORY when no single tag can ("gluten", "dairy"), or
+// an allergy-tier TAG otherwise. Returns { kind: 'category'|'tag', id } or
+// null when nothing matches.
+//
+// Category FIRST, deliberately (2026-07-27): "milk" matches both the
+// milk_solids tag and the dairy_free category, and the category is the
+// honest reading of a declared milk allergy — it's also exactly what the
+// user would have got by TAPPING "Dairy-free", which is the asymmetry this
+// closes. Everything else falls through to the existing tag path unchanged,
+// so peanut/sesame/soy/shellfish/egg keep resolving to their tag.
+export function resolveRestrictionTerm(term) {
+  const categoryId = findCategoryByAlias(term);
+  if (categoryId) return { kind: 'category', id: categoryId };
+  const tagId = resolveAllergyTerm(term);
+  return tagId ? { kind: 'tag', id: tagId } : null;
+}
+
 // Pure, no I/O. Given raw free text, resolves whatever the dictionary can
 // on its own and reports back exactly what's left over.
 //
@@ -144,6 +162,9 @@ export function resolveAllergyTerm(term) {
 //   diet                  — DIET_PICK_MAP entry (has base_diet, optionally
 //                            religious_overlay, and label) | null if no diet
 //                            word was found in the text at all
+//   resolvedCategories    — [categoryId, ...] — terms that name a whole
+//                            watchlist category rather than one tag
+//                            ("gluten", "dairy"); see resolveRestrictionTerm
 //   resolvedAllergyTags   — [tagId, ...] — dictionary-confirmed allergy tags
 //   unresolvedAllergyTerms — [rawTerm, ...] — text that followed an
 //                            "allergic to"-style signal but didn't match any
@@ -158,6 +179,7 @@ export function parseDietAndAllergiesLocally(text) {
 
   const clauseMatch = raw.match(ALLERGY_CLAUSE_RE);
   const resolvedAllergyTags = [];
+  const resolvedCategories = [];
   const unresolvedAllergyTerms = [];
 
   if (clauseMatch) {
@@ -167,16 +189,17 @@ export function parseDietAndAllergiesLocally(text) {
       // already captured above; drop it here rather than reporting it as
       // an unresolved allergy term.
       if (findDietWord(term)) continue;
-      const tag = resolveAllergyTerm(term);
-      if (tag) {
-        if (!resolvedAllergyTags.includes(tag)) resolvedAllergyTags.push(tag);
-      } else {
+      const resolved = resolveRestrictionTerm(term);
+      if (!resolved) {
         unresolvedAllergyTerms.push(term);
+        continue;
       }
+      const bucket = resolved.kind === 'category' ? resolvedCategories : resolvedAllergyTags;
+      if (!bucket.includes(resolved.id)) bucket.push(resolved.id);
     }
   }
 
-  return { diet, resolvedAllergyTags, unresolvedAllergyTerms };
+  return { diet, resolvedAllergyTags, resolvedCategories, unresolvedAllergyTerms };
 }
 
 // The vocabulary offered to the residue parser — allergy-tier tags only,

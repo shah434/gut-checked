@@ -4,7 +4,7 @@
 // is I/O (fetch stubbed, mirrors edit-parser.test.js's pattern).
 // ============================================
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { parseDietAndAllergiesLocally, resolveUnresolvedAllergyTerms, hasSelfDeclaredDiet } from '../src/diet-allergy-parser.js';
+import { parseDietAndAllergiesLocally, resolveUnresolvedAllergyTerms, hasSelfDeclaredDiet, resolveRestrictionTerm } from '../src/diet-allergy-parser.js';
 
 describe('parseDietAndAllergiesLocally — diet only', () => {
   it('resolves a plain diet word to the matching DIET_PICK_MAP entry', () => {
@@ -217,5 +217,48 @@ describe('hasSelfDeclaredDiet', () => {
     expect(hasSelfDeclaredDiet('')).toBe(false);
     expect(hasSelfDeclaredDiet(null)).toBe(false);
     expect(hasSelfDeclaredDiet(undefined)).toBe(false);
+  });
+});
+
+// ============================================
+// Category-level terms (2026-07-27). "gluten" and "dairy" — two of the eight
+// things commands.js's own copy promises it can flag — resolved to NOTHING
+// before this: they're category ids, not tag ids or aliases.
+// ============================================
+describe('resolveRestrictionTerm — category vs tag', () => {
+  it('resolves the words with no single tag to a category', () => {
+    for (const term of ['gluten', 'celiac', 'gluten intolerant']) {
+      expect(resolveRestrictionTerm(term)).toEqual({ kind: 'category', id: 'gluten_free' });
+    }
+    for (const term of ['dairy', 'milk', 'dairy products']) {
+      expect(resolveRestrictionTerm(term)).toEqual({ kind: 'category', id: 'dairy_free' });
+    }
+  });
+
+  // These are each a category id AND a tag id, and must stay on the tag path:
+  // the category also carries the matching cross_contamination:* tag, so
+  // confirming it would turn a "may contain peanuts" ⚠️ into a hard ❌ (P1-13).
+  it('keeps peanut/sesame/soy/shellfish on the TAG path', () => {
+    for (const term of ['peanut', 'sesame', 'soy', 'shrimp']) {
+      expect(resolveRestrictionTerm(term).kind).toBe('tag');
+    }
+  });
+
+  // "lactose intolerant" is the narrower `lactose` tag — the distinction the
+  // category ask's own "Lactose-free (certified dairy OK)" row exists for.
+  it('does not widen lactose to the whole dairy category', () => {
+    expect(resolveRestrictionTerm('lactose')).toEqual({ kind: 'tag', id: 'lactose' });
+  });
+
+  it('returns null for something genuinely unknown', () => {
+    expect(resolveRestrictionTerm('celery')).toBeNull();
+  });
+
+  it('parseDietAndAllergiesLocally reports categories separately from tags', () => {
+    const out = parseDietAndAllergiesLocally('vegetarian, allergic to gluten and peanuts');
+    expect(out.diet.label).toBe('Vegetarian');
+    expect(out.resolvedCategories).toEqual(['gluten_free']);
+    expect(out.resolvedAllergyTags).toEqual(['peanut']);
+    expect(out.unresolvedAllergyTerms).toEqual([]);
   });
 });

@@ -33,8 +33,18 @@ export const TAG_LIST = [
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'lard_tallow', aliases: ['lard', 'tallow', 'animal fat', 'shortening (unspecified)', 'dripping'],
     category: ['vegetarian', 'vegan', 'halal'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
-  { id: 'fish_derivatives', aliases: ['fish sauce', 'fish oil', 'anchovy', 'worcestershire sauce', 'bonito'],
-    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+  // tier: ALLERGY and a bare 'fish' alias (2026-07-27). Fish is a recognized
+  // major allergen — same reasoning as the egg/dairy reclassification above —
+  // but every alias here was a COMPOUND ("fish sauce", "anchovy"), so the
+  // plain word a person actually types resolved to nothing, and the RELIGIOUS
+  // tier meant resolveAllergyTerm would have rejected it even if it had.
+  // "allergic to fish" therefore wrote no rule at all.
+  // 'seafood' is deliberately NOT an alias: it colloquially spans fish AND
+  // shellfish, so it's ambiguous between two tags — same treatment as "nuts"
+  // (peanut vs tree_nut), which is left unresolved so the user gets asked
+  // rather than guessed at.
+  { id: 'fish_derivatives', aliases: ['fish', 'fish sauce', 'fish oil', 'anchovy', 'worcestershire sauce', 'bonito'],
+    category: ['vegetarian', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'meat_stock', aliases: ['chicken stock', 'beef stock', 'broth powder', 'meat extract'],
     category: ['vegetarian', 'vegan', 'halal'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'pepsin_lipase', aliases: ['pepsin', 'lipase (animal)'],
@@ -347,6 +357,48 @@ export const CATEGORIES = {
     variancePoints: [],
   },
 };
+
+// ── Free-text category aliases (2026-07-27) ────────────────────────────────
+// The words a person actually types for a restriction that NO SINGLE TAG can
+// express. "Gluten" spans wheat/barley/rye/wheat_starch/oats_cross_contam;
+// "dairy" spans milk_solids/lactose/ghee_butter_cream/paneer_khoya_curd/
+// buttermilk_milk_fat. Both resolved to NOTHING in findTagByAlias before this
+// (they're category ids, not tag ids or aliases), so "allergic to gluten" —
+// one of the eight things commands.js's own copy promises it can flag — wrote
+// nothing at all, while TAPPING "Gluten-free" worked. Typed input was
+// strictly weaker than tapped input for exactly the multi-tag allergens.
+//
+// Deliberately an explicit alias list, NOT a match against CATEGORIES' own
+// ids: peanut/tree_nut/sesame/soy/shellfish are each a category id AND a tag
+// id, and they must keep resolving to the TAG. A category carries its
+// matching cross_contamination:* tag too, so confirming one would turn a
+// "may contain peanuts" ⚠️ caution into a hard ❌ — a different product
+// decision (P1-13) that this has no business making silently.
+export const CATEGORY_ALIASES = {
+  gluten_free: ['gluten', 'gluten free', 'gluten-free', 'celiac', 'coeliac',
+    'celiac disease', 'gluten intolerant', 'gluten intolerance'],
+  // 'milk' resolves HERE rather than to the milk_solids tag: a milk allergy
+  // covers ghee/paneer/butter too, and tapping "Dairy-free" already restricts
+  // all of them, so the typed path was the weaker one (a user who typed
+  // "allergic to milk" got a ✅ on a ghee-only label). Lactose words are
+  // deliberately absent — "lactose intolerant" is the narrower `lactose` tag,
+  // which is what the category ask's own "Lactose-free (certified dairy OK)"
+  // row writes.
+  dairy_free: ['dairy', 'dairy free', 'dairy-free', 'dairy products',
+    'all dairy', 'milk', 'milk products', 'milk allergy'],
+};
+
+// EXACT match only, like findTagByExactAlias — the caller has already split
+// a clause into individual terms, so containment would only add false
+// positives ("gluten free oats" is a product claim, not a declaration).
+export function findCategoryByAlias(text) {
+  const norm = (text || '').trim().toLowerCase();
+  if (!norm) return null;
+  for (const [catId, aliases] of Object.entries(CATEGORY_ALIASES)) {
+    if (aliases.includes(norm)) return catId;
+  }
+  return null;
+}
 
 // The full trigger set for a category — every tag whose `category` array
 // includes it. Derived, not hand-maintained, so it can't drift from TAG_LIST.

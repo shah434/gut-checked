@@ -160,9 +160,13 @@ describe('effectiveRestrictions — confirmed profiles, restricted ingredients, 
     expect(r.restrictions.some((x) => x.violatingTags.includes('sesame'))).toBe(true);
   });
 
+  // honey is a documented Jain variance point, so this user is entitled to
+  // hold the allow — see the permission test below for the case where they
+  // aren't.
   it('ingredient_overrides populate the overrides map; block adds a restriction', () => {
     const r = effectiveRestrictions({
       confirmed_profiles: ['vegan'],
+      religious_overlay: 'jain',
       ingredient_overrides: [
         { tag: 'honey', action: 'allow' },
         { tag: 'carmine', action: 'block' },
@@ -170,6 +174,34 @@ describe('effectiveRestrictions — confirmed profiles, restricted ingredients, 
     });
     expect(r.overrides).toEqual({ honey: 'allow', carmine: 'block' });
     expect(r.restrictions.some((x) => x.violatingTags.includes('carmine'))).toBe(true);
+  });
+
+  // An 'allow' the user was never entitled to hold must not take effect
+  // (2026-07-27). Enforcing canUnflag only at write time let an override
+  // outlive the profile that authorized it: BAPS allows onion (a documented
+  // BAPS variance point), user switches to Jain — where onion is deliberately
+  // NOT a variance point — and onion kept being cleared on every scan,
+  // unremovable because no picker listed it either.
+  it('drops an allow override the user is not entitled to hold', () => {
+    const stale = {
+      religious_overlay: 'jain',
+      ingredient_overrides: [{ tag: 'onion', action: 'allow', source: 'variance_ask' }],
+    };
+    expect(effectiveRestrictions(stale).overrides).toEqual({});
+    expect(effectiveRestrictions(stale).restrictions.some((x) => x.violatingTags.includes('onion'))).toBe(true);
+    // The same override IS honoured for the overlay that documents it.
+    expect(effectiveRestrictions({ ...stale, religious_overlay: 'swaminarayan' }).overrides)
+      .toEqual({ onion: 'allow' });
+  });
+
+  // A rule the user added themselves is theirs to allow, whatever their
+  // overlay — the other half of canUnflag.
+  it('keeps an allow override for a tag the user personally restricted', () => {
+    const r = effectiveRestrictions({
+      restricted_ingredients: [{ tag: 'peanut' }],
+      ingredient_overrides: [{ tag: 'peanut', action: 'allow' }],
+    });
+    expect(r.overrides).toEqual({ peanut: 'allow' });
   });
 
   it('an unknown tag in restricted_ingredients is ignored, never invented', () => {

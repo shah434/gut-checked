@@ -12,7 +12,9 @@
 // ============================================
 
 import { callClaude } from './claude.js';
-import { TAGS, findTagByAlias, findCategoryByAlias } from './watchlist.js';
+import {
+  TAGS, findTagByAlias, findCategoryByAlias, categoriesMentionedIn, allTriggersForCategory,
+} from './watchlist.js';
 import { canUnflag, categoryRuleId, CATEGORY_RULE_PREFIX } from './profile-edit.js';
 import { extractAllergyClauseTerms, extractTrailingAllergyClauseTerms, resolveRestrictionTerm } from './diet-allergy-parser.js';
 
@@ -129,6 +131,33 @@ function tryMultiUnflagClause(text, user) {
     else refusedTags.push(rule);
   }
   return { allowedTags, refusedTags, unresolvedTerms };
+}
+
+// Haiku's prompt lists TAG ids only — it has no way to answer "dairy" or
+// "gluten", which no single tag expresses. Asked to pick one anyway, it picks
+// an arbitrary member: "I'm sensitive to dairy" came back as `whey_casein`
+// live (2026-07-27), which flagged whey and left milk solids, ghee, paneer and
+// lactose all reading SAFE — the same coverage hole the wheat/barley/rye fix
+// closed for the dictionary paths, still open on this one. (Round 4's
+// avoidance patterns are what made this phrasing reach the parser at all, so
+// the gap and its reachability landed together.)
+//
+// So: when the user's own words name a CATEGORY, and the tag the parser
+// resolved is inside it, store the category instead. Both halves are required
+// — the tag alone would over-widen a plain "flag milk_solids", and the word
+// alone would let a product claim confirm a category.
+//
+// FLAG direction only, deliberately. Widening a flag errs toward flagging more
+// than asked, which is the safe direction; widening an UNFLAG would strip more
+// protection than the user asked to remove. The removal side already fails
+// honestly instead — planUnflag deletes the tag rule it was given and then
+// tells the user the category rule survived ("I've removed your own wheat rule
+// — but I'll still flag wheat, because it's part of your Gluten-free
+// profile"), which is a correct, if wordy, answer rather than a silent one.
+function widenToNamedCategory(text, tag) {
+  const categoryId = categoriesMentionedIn(text)
+    .find((c) => allTriggersForCategory(c).includes(tag));
+  return categoryId ? categoryRuleId(categoryId) : tag;
 }
 
 function buildParserPrompt() {
@@ -261,7 +290,7 @@ export async function parseProfileEdit(text, env, user) {
 
     // Hallucinated/unknown tag — refuse, never guess.
     if (typeof parsed.tag !== 'string' || !TAGS[parsed.tag]) return null;
-    if (parsed.action === 'flag') return { ...emptyEdit(), flag: [parsed.tag] };
+    if (parsed.action === 'flag') return { ...emptyEdit(), flag: [widenToNamedCategory(text, parsed.tag)] };
     return { ...emptyEdit(), ...partitionUnflag([parsed.tag], user) };
   } catch (err) {
     console.log(`[edit-parser] fail err=${err.message}`);

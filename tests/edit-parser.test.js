@@ -243,6 +243,69 @@ describe('parseProfileEdit — the Claude fallback', () => {
   });
 });
 
+// Live bug (staging, 2026-07-27): "I'm sensitive to dairy" replied "Done —
+// I'll flag whey casein for you now." Haiku's prompt lists TAG ids only, so
+// asked for "dairy" it picks one arbitrary member — and milk solids, ghee,
+// paneer and lactose were all left reading SAFE. Same coverage hole the
+// wheat/barley/rye fix closed for the dictionary paths, still open on the
+// Haiku one, and round 4's avoidance patterns are what made this phrasing
+// reach the parser at all.
+describe('parseProfileEdit — Haiku single tag widens to a category the user named', () => {
+  it('"I\'m sensitive to dairy" stores the whole dairy category, not one tag', async () => {
+    mockClaudeReply('{"action":"flag","tag":"whey_casein"}');
+    expect(await parseProfileEdit("I'm sensitive to dairy", env, {}))
+      .toEqual(edit({ flag: ['category:dairy_free'] }));
+  });
+
+  it('widens for gluten wording too', async () => {
+    mockClaudeReply('{"action":"flag","tag":"wheat"}');
+    expect(await parseProfileEdit('we avoid gluten', env, {}))
+      .toEqual(edit({ flag: ['category:gluten_free'] }));
+  });
+
+  // BOTH halves are required. The category word alone must not widen a tag
+  // that isn't in it, or "dairy makes me sick" would drag an unrelated
+  // allergen into the dairy category.
+  it('does not widen a tag that is outside the named category', async () => {
+    mockClaudeReply('{"action":"flag","tag":"peanut"}');
+    expect(await parseProfileEdit('dairy makes me sick, and peanuts', env, {}))
+      .toEqual(edit({ flag: ['peanut'] }));
+  });
+
+  // And the tag alone must not widen: a user who names the specific
+  // ingredient gets the specific rule.
+  it('leaves a narrowly-named ingredient narrow', async () => {
+    mockClaudeReply('{"action":"flag","tag":"whey_casein"}');
+    expect(await parseProfileEdit("I'm sensitive to whey", env, {}))
+      .toEqual(edit({ flag: ['whey_casein'] }));
+  });
+
+  // 'milk' is a dairy_free alias; "buttermilk" must not match it.
+  it('matches whole words only, so "buttermilk" is not "milk"', async () => {
+    mockClaudeReply('{"action":"flag","tag":"buttermilk_milk_fat"}');
+    expect(await parseProfileEdit('I avoid buttermilk', env, {}))
+      .toEqual(edit({ flag: ['buttermilk_milk_fat'] }));
+  });
+
+  // lactose is deliberately NOT a dairy alias — "lactose intolerant" is the
+  // narrow tag, which is the whole reason the category ask has a separate
+  // "Lactose-free (certified dairy OK)" row. Widening it here would erase
+  // that distinction.
+  it('never widens lactose into dairy', async () => {
+    mockClaudeReply('{"action":"flag","tag":"lactose"}');
+    expect(await parseProfileEdit("I'm lactose intolerant", env, {}))
+      .toEqual(edit({ flag: ['lactose'] }));
+  });
+
+  // FLAG only. Widening an unflag would strip more protection than asked;
+  // planUnflag instead reports honestly that the category rule survived.
+  it('does not widen an UNFLAG', async () => {
+    mockClaudeReply('{"action":"unflag","tag":"potato"}');
+    const out = await parseProfileEdit('I eat potatoes now', env, { religious_overlay: 'jain' });
+    expect(out).toEqual(edit({ unflag: ['potato'] }));
+  });
+});
+
 describe('parseProfileEdit — canUnflag safety guard (the actual safety fix)', () => {
   it('refuses to unflag a core religious/allergy tag with no override mechanism anywhere else (gelatin)', async () => {
     mockClaudeReply('{"action":"unflag","tag":"gelatin"}');

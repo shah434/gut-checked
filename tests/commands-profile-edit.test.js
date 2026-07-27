@@ -168,14 +168,23 @@ describe('indirect phrasing reaches the parser instead of writing nothing', () =
   // Each of these matched no edit signal before 2026-07-27: the message fell
   // through to the food journey, Claude answered conversationally, and the
   // profile was never touched — a silent no-op on safety-critical input.
-  it('"I\'m sensitive to dairy" records the restriction', async () => {
-    const calls = mockAll('{"action":"flag","tag":"milk_solids"}');
+  // This test used to assert only that SOMETHING was flagged, which is why it
+  // passed while the live reply was "Done — I'll flag whey casein for you now"
+  // (staging, 2026-07-27) and ghee/paneer/milk-solids kept reading safe. The
+  // assertion is now on what actually got stored.
+  it('"I\'m sensitive to dairy" records the whole dairy category, not one tag', async () => {
+    const calls = mockAll('{"action":"flag","tag":"whey_casein"}');
     const user = {
       base_diet: 'vegetarian', confirmed_profiles: ['vegetarian'],
       restricted_ingredients: [], ingredient_overrides: [],
     };
     expect(await handleCommand(phone, "I'm sensitive to dairy", 'text', user, env, track, null)).toBe(true);
-    expect(waMessages(calls).join('\n')).toMatch(/I'll flag/i);
+
+    const all = mergedPatch(calls);
+    expect(all.confirmed_profiles).toEqual(expect.arrayContaining(['dairy_free']));
+    // NOT stored as the single tag Haiku happened to name.
+    expect(all.restricted_ingredients || []).toEqual([]);
+    expect(waMessages(calls).join('\n')).toMatch(/I'll flag Dairy-free/i);
   });
 
   it('"we avoid gelatin" reaches the parser at all', async () => {

@@ -400,6 +400,28 @@ export function findCategoryByAlias(text) {
   return null;
 }
 
+// Which category words appear ANYWHERE in a free-form sentence, as whole
+// phrases. The exact-match lookup above is for callers that have already split
+// a clause into terms; this is for the ones that haven't — notably the Haiku
+// edit path, whose prompt only knows TAG ids and so answers "I'm sensitive to
+// dairy" with a single arbitrary dairy tag (`whey_casein`, live 2026-07-27),
+// leaving milk solids / ghee / paneer / lactose unflagged.
+//
+// Containment is safe HERE only because of the guard its one caller applies:
+// the promotion fires just when a tag the parser ALREADY resolved falls inside
+// the named category, so a product claim ("gluten free oats") can't confirm a
+// category on its own. Do not use this as a standalone resolver.
+export function categoriesMentionedIn(text) {
+  // Punctuation → spaces, so "dairy," and "(milk)" still match, and pad the
+  // ends so a leading/trailing alias has a boundary on both sides. Hyphens
+  // survive because 'gluten-free' is itself an alias.
+  const norm = ` ${String(text || '').toLowerCase().replace(/[^a-z0-9-]+/g, ' ').replace(/\s+/g, ' ').trim()} `;
+  if (norm === '  ') return [];
+  return Object.entries(CATEGORY_ALIASES)
+    .filter(([, aliases]) => aliases.some((a) => norm.includes(` ${a} `)))
+    .map(([catId]) => catId);
+}
+
 // The full trigger set for a category — every tag whose `category` array
 // includes it. Derived, not hand-maintained, so it can't drift from TAG_LIST.
 export function triggersForCategory(categoryId) {

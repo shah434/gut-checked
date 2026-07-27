@@ -77,6 +77,9 @@ const PROFILE_SELECT_FIELDS = [
   'city', 'language',
   'religious_overlay', 'overlay_strictness', 'base_diet',
   'confirmed_profiles', 'restricted_ingredients', 'ingredient_overrides',
+  // Absent until migration 017 runs; profile-edit.js gates every write on it
+  // being present here, so an un-migrated environment simply shows no dates.
+  'rule_added_at',
 ];
 export async function fetchProfile(phone, env) {
   try {

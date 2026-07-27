@@ -11,6 +11,7 @@ import { describe, it, expect } from 'vitest';
 import {
   planFlag, planUnflag, planAddRules, isRestricted, canUnflag, readRestrictedRules,
   parseRuleId, categoryRuleId, ruleLabel, promoteToCategoryRule,
+  ruleAddedAt, readRuleDates, RULE_DATES_FIELD,
 } from '../src/profile-edit.js';
 import { effectiveRestrictions } from '../src/profiles.js';
 import { evaluateVerdict } from '../src/verdict-eval.js';
@@ -352,5 +353,83 @@ describe('category rules', () => {
     expect(plan.removed).toEqual([]);
     expect(plan.refused).toEqual([{ rule: categoryRuleId('vegan'), heldBy: 'Vegan' }]);
     expect(plan.fields.confirmed_profiles).toBeUndefined();
+  });
+});
+
+// ============================================
+// rule_added_at (migration 017) — when each rule was added.
+//
+// A tag rule always carried its own confirmed_at. A CATEGORY rule had nowhere
+// to put one, and since promoteToCategoryRule that is where a DECLARED ALLERGY
+// lives — so a peanut allergy was the rule a user could least easily date.
+//
+// Every write is gated on the column being PRESENT, because updateUser only
+// LOGS a failed PATCH rather than throwing: patching a column that doesn't
+// exist yet would discard the rule itself, silently. Absent column must mean
+// "no dates", never "no rule".
+// ============================================
+describe('rule_added_at', () => {
+  const migrated = () => ({
+    base_diet: 'vegetarian', confirmed_profiles: ['vegetarian'],
+    restricted_ingredients: [], ingredient_overrides: [], [RULE_DATES_FIELD]: {},
+  });
+  const unmigrated = () => ({
+    base_diet: 'vegetarian', confirmed_profiles: ['vegetarian'],
+    restricted_ingredients: [], ingredient_overrides: [],
+  });
+
+  it('dates a category rule, which is where a declared allergy lives', () => {
+    const plan = planAddRules(migrated(), ['peanut']);
+    expect(plan.added).toEqual([categoryRuleId('peanut')]);
+    expect(plan.fields[RULE_DATES_FIELD][categoryRuleId('peanut')]).toBeTruthy();
+  });
+
+  it('dates tag rules and category rules from one call', () => {
+    const plan = planAddRules(migrated(), ['lactose', categoryRuleId('gluten_free')]);
+    const dates = plan.fields[RULE_DATES_FIELD];
+    expect(Object.keys(dates).sort()).toEqual(['category:gluten_free', 'lactose']);
+  });
+
+  // The safety property: never patch a column this environment doesn't have.
+  it('writes NOTHING when the column is absent, and still writes the rule', () => {
+    const plan = planAddRules(unmigrated(), ['peanut', categoryRuleId('gluten_free')]);
+    expect(RULE_DATES_FIELD in plan.fields).toBe(false);
+    expect(plan.fields.confirmed_profiles).toEqual(
+      expect.arrayContaining(['peanut', 'gluten_free'])
+    );
+  });
+
+  // Re-confirming an existing rule is not a new rule — overwriting would make
+  // a long-standing allergy look like it was declared today.
+  it('keeps the FIRST date when a rule is re-confirmed', () => {
+    const then = '2026-01-01T00:00:00.000Z';
+    const user = { ...migrated(), confirmed_profiles: ['vegetarian', 'gluten_free'],
+      [RULE_DATES_FIELD]: { 'category:gluten_free': then } };
+    const plan = planAddRules(user, [categoryRuleId('gluten_free'), 'lactose']);
+    const dates = { ...user[RULE_DATES_FIELD], ...plan.fields[RULE_DATES_FIELD] };
+    expect(dates['category:gluten_free']).toBe(then);
+  });
+
+  // But a rule the user REMOVED and later re-added should date from the
+  // re-adding, so the removal has to forget it.
+  it('forgets the date of a rule that was removed', () => {
+    const user = { ...migrated(), confirmed_profiles: ['vegetarian', 'peanut'],
+      [RULE_DATES_FIELD]: { 'category:peanut': '2026-01-01T00:00:00.000Z' } };
+    const plan = planUnflag(user, [categoryRuleId('peanut')]);
+    expect(plan.removed).toEqual([categoryRuleId('peanut')]);
+    expect(plan.fields[RULE_DATES_FIELD]).toEqual({});
+  });
+
+  it('ruleAddedAt prefers a tag entry\'s own confirmed_at, so pre-017 rules keep their date', () => {
+    const then = '2026-01-01T00:00:00.000Z';
+    const user = { ...migrated(), restricted_ingredients: [{ tag: 'lactose', confirmed_at: then }] };
+    expect(ruleAddedAt(user, 'lactose')).toBe(then);
+    expect(ruleAddedAt(user, categoryRuleId('peanut'))).toBeNull();
+  });
+
+  it('readRuleDates tolerates a missing or malformed column', () => {
+    expect(readRuleDates({})).toEqual({});
+    expect(readRuleDates({ [RULE_DATES_FIELD]: null })).toEqual({});
+    expect(readRuleDates({ [RULE_DATES_FIELD]: ['nope'] })).toEqual({});
   });
 });

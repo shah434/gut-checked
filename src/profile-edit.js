@@ -51,6 +51,49 @@ export function readRestrictedRules(user) {
     .filter((r) => r && typeof r.tag === 'string' && r.tag);
 }
 
+// ── When a rule was added ───────────────────────────────────────────────────
+// A tag rule carries its own `confirmed_at` inside its restricted_ingredients
+// entry. A CATEGORY rule has nowhere to put one — confirmed_profiles is a bare
+// array of ids — and since promoteToCategoryRule, that is exactly where a
+// DECLARED ALLERGY lives. So the profile view could date a lactose rule but
+// not a peanut allergy. `rule_added_at` (migration 017) is one map keyed by
+// rule id, covering both kinds.
+//
+// Every write is gated on the column being PRESENT (see planDateStamp): a
+// PATCH naming a column that doesn't exist yet fails the WHOLE update, and
+// updateUser only logs that failure — it doesn't throw — so an ungated write
+// would silently discard the rule itself on any environment where migration
+// 017 hasn't run. Absent column = no dates, never a lost rule.
+export const RULE_DATES_FIELD = 'rule_added_at';
+
+export function readRuleDates(user) {
+  const raw = user?.[RULE_DATES_FIELD];
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+}
+
+// The fields patch that records `ruleIds` as added now — or {} when the column
+// isn't in this environment's schema yet.
+function planDateStamp(user, ruleIds, now) {
+  if (user?.[RULE_DATES_FIELD] === undefined || !ruleIds.length) return {};
+  const dates = { ...readRuleDates(user) };
+  // First-added wins: re-confirming a rule already in force is not a new rule,
+  // and overwriting would make an old allergy look like it was declared today.
+  for (const id of ruleIds) if (!dates[id]) dates[id] = now;
+  return { [RULE_DATES_FIELD]: dates };
+}
+
+// When this rule was added, as an ISO string, or null if unknown. Prefers the
+// tag entry's own confirmed_at so rules written before migration 017 keep the
+// date they already had.
+export function ruleAddedAt(user, ruleId) {
+  const { kind, id } = parseRuleId(ruleId);
+  if (kind === 'tag') {
+    const entry = readRestrictedRules(user).find((r) => r.tag === id);
+    if (entry?.confirmed_at) return entry.confirmed_at;
+  }
+  return readRuleDates(user)[ruleId] || null;
+}
+
 export function readOverrides(user) {
   const raw = Array.isArray(user?.ingredient_overrides) ? user.ingredient_overrides : [];
   return raw.filter((o) => o && typeof o.tag === 'string' && o.tag);
@@ -200,7 +243,11 @@ export function planFlag(user, tags, source = 'conversational_edit') {
   }
 
   return {
-    fields: { restricted_ingredients: rules, ingredient_overrides: overrides },
+    fields: {
+      restricted_ingredients: rules,
+      ingredient_overrides: overrides,
+      ...planDateStamp(user, flagged, now),
+    },
     flagged,
     alreadyFlagged,
   };
@@ -219,7 +266,10 @@ export function planConfirmCategory(user, categoryIds) {
   const alreadyConfirmed = list.filter((c) => confirmed.includes(c));
   if (!added.length) return { fields: {}, confirmed: [], alreadyConfirmed };
 
-  const fields = { confirmed_profiles: [...confirmed, ...added] };
+  const fields = {
+    confirmed_profiles: [...confirmed, ...added],
+    ...planDateStamp(user, added.map(categoryRuleId), new Date().toISOString()),
+  };
   // Re-confirming clears any stale 'allow' on the tags this category covers,
   // same rule planFlag applies per tag — declaring an allergy has to beat an
   // earlier "that's fine for me".
@@ -360,6 +410,17 @@ export function planUnflag(user, ruleIds, { source = 'conversational_edit' } = {
   // write would clobber confirmed_profiles with [] if the in-memory user were
   // ever missing the field.
   if (droppedCats.length) fields.confirmed_profiles = nextConfirmed;
+
+  // Forget the dates of rules that are actually gone, so re-adding one later
+  // dates it from when the user re-added it. planDateStamp's first-added-wins
+  // rule would otherwise resurrect the original date on a rule they had
+  // deliberately removed in between.
+  const goneRules = [...personal, ...droppedCats.map(categoryRuleId)];
+  if (user?.[RULE_DATES_FIELD] !== undefined && goneRules.length) {
+    const dates = { ...readRuleDates(user) };
+    for (const id of goneRules) delete dates[id];
+    fields[RULE_DATES_FIELD] = dates;
+  }
 
   return { fields, removed, stillFlagged, refused };
 }

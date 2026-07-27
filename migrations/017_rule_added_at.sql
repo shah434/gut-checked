@@ -1,0 +1,21 @@
+-- 017_rule_added_at.sql — when each personal dietary rule was added.
+--
+-- Run in BOTH Supabase SQL editors (prod AND staging have separate projects).
+--
+-- Tag-level rules already carry their own `confirmed_at` inside the
+-- restricted_ingredients JSON. Whole-CATEGORY rules live in confirmed_profiles,
+-- which is a bare array of ids with nowhere to put a timestamp — and since
+-- 2026-07-27 that is where a DECLARED ALLERGY is stored (peanut/tree_nut/
+-- sesame/soy/shellfish are promoted to their category so "may contain peanuts"
+-- is a hard no). So the profile view could date a lactose rule but not a peanut
+-- allergy, which is backwards.
+--
+-- One map, keyed by RULE ID — a bare tag id ('lactose') or a prefixed category
+-- id ('category:peanut'), the same convention profile-edit.js already uses —
+-- so a single column dates both kinds and nothing about the existing columns
+-- has to change shape. Values are ISO 8601 strings.
+--
+-- Additive and safe to run twice. The app tolerates this column being absent
+-- (it simply shows no date), so the deploy order does not matter.
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS rule_added_at JSONB DEFAULT '{}'::jsonb;

@@ -18,7 +18,7 @@
 import { effectiveRestrictions, overlayCategoryFor } from './profiles.js';
 import { CATEGORIES, TAGS, TIERS } from './watchlist.js';
 import {
-  confirmedRemovableCategories, categoryRuleId, parseRuleId, ruleLabel,
+  confirmedRemovableCategories, categoryRuleId, parseRuleId, ruleLabel, ruleAddedAt,
 } from './profile-edit.js';
 
 const BASE_DIET_LABELS = {
@@ -105,10 +105,16 @@ Just scan a label, or say "change my diet" to pick one — and I'll remember it 
   // tapped allergy). These are enforced on every scan but appeared NOWHERE in
   // this view until now — a user who tapped "Gluten-free" was shown
   // `Allergy / Ingredient flagged: none set` while gluten was in fact being
-  // flagged (verified 2026-07-27). confirmed_profiles carries no timestamp,
-  // so these lines have no date, unlike the tag-level ones.
+  // flagged (verified 2026-07-27). These carry a date now too (migration 017):
+  // confirmed_profiles itself still has no room for a timestamp, so ruleAddedAt
+  // reads the rule_added_at map — which matters most exactly here, since a
+  // DECLARED ALLERGY is stored as its category, so peanut/sesame/soy were the
+  // rules a user was least able to date.
   const categoryRules = confirmedRemovableCategories(user)
-    .map((catId) => `• ${CATEGORIES[catId].label}`);
+    .map((catId) => {
+      const date = formatDate(ruleAddedAt(user, categoryRuleId(catId)));
+      return `• ${CATEGORIES[catId].label}${date ? ` (${date})` : ''}`;
+    });
 
   // Live bug: "my allergies" kept listing peanut/sesame as flagged even
   // after unflagging them — unflagging only adds an 'allow' override, it

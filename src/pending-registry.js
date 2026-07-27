@@ -56,7 +56,9 @@ import { interpretPendingReply } from './pending-interpreter.js';
 import { classifyYesNo } from './yes-no.js';
 import { buildKitchenReportText } from './kitchen-report.js';
 import { removableRules, buildAllergyRemovePicker, buildRemovableRulesPicker, ruleTitle } from './profile-view.js';
-import { planFlag, planUnflag, planAddRules, ruleLabel, categoryRuleId } from './profile-edit.js';
+import {
+  planFlag, planUnflag, planAddRules, planConfirmCategory, ruleLabel, categoryRuleId,
+} from './profile-edit.js';
 import { parseProfileEdit, shouldTryProfileEdit, isActionableEdit } from './edit-parser.js';
 import { logAsk } from './ask-events.js';
 import { PANTRY_CHECK_INVITE, PANTRY_CHECK_ENABLED } from './pantry-check.js';
@@ -803,8 +805,12 @@ async function resolveCategoryPickReply({ phone, trimmed, messageType, user, env
   if (action.base_diet) fields.base_diet = action.base_diet;
   if (action.religious_overlay) fields.religious_overlay = action.religious_overlay;
   if (action.confirmed_profiles?.length) {
-    const existing = Array.isArray(user.confirmed_profiles) ? user.confirmed_profiles : [];
-    fields.confirmed_profiles = [...new Set([...existing, ...action.confirmed_profiles])];
+    // planConfirmCategory, not a bare merge (2026-07-27): the tapped path is
+    // where a declared allergy is MOST often set, and this was the last writer
+    // still appending to confirmed_profiles by hand — so it recorded no date
+    // (migration 017) and cleared no stale 'allow' override, both of which the
+    // typed path had been doing since the profile-edit consolidation.
+    Object.assign(fields, planConfirmCategory(user, action.confirmed_profiles).fields);
   }
   if (action.restricted_ingredient_tag) {
     // planFlag, not a bare append (2026-07-27): this was the one

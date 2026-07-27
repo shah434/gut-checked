@@ -287,6 +287,30 @@ describe('confirmed categories', () => {
     expect(text).not.toMatch(/flagged: none set/i);
   });
 
+  // Migration 017. Before it, tag rules showed "(Jul 27)" and category rules
+  // showed nothing — and a DECLARED ALLERGY is stored as its category, so the
+  // rules a user most wants dated were the ones with no date.
+  it('dates a confirmed category from rule_added_at', () => {
+    const text = getProfileViewText({
+      ...glutenUser,
+      confirmed_profiles: ['vegetarian', 'gluten_free', 'peanut'],
+      rule_added_at: {
+        'category:gluten_free': '2026-03-04T10:00:00.000Z',
+        'category:peanut': '2026-07-27T10:00:00.000Z',
+      },
+    });
+    expect(text).toContain('• Gluten-free (Mar 4)');
+    expect(text).toContain('• Peanut allergy (Jul 27)');
+  });
+
+  // An environment where migration 017 hasn't run must still render, just
+  // without dates — the column is absent, not empty.
+  it('renders without dates when the column is absent', () => {
+    const text = getProfileViewText(glutenUser);
+    expect(text).toContain('• Gluten-free');
+    expect(text).not.toMatch(/Gluten-free \(/);
+  });
+
   it('does NOT list a diet identity as an ingredient rule', () => {
     const vegan = {
       base_diet: 'vegan', confirmed_profiles: ['vegetarian', 'eggless', 'vegan'],

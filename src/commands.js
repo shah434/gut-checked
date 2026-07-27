@@ -23,7 +23,7 @@ import { renderWhyExplanation } from './verdict.js';
 import { overlayCategoryFor } from './profiles.js';
 import {
   armDeleteConfirmation, armResetConfirmation, applyConversationalEdit,
-  applyDietStatement, armDietSwitchConfirmation, presentAllergyRemovePicker,
+  applyDietStatement, armDietSwitchConfirmation,
   presentRemovableRulesPicker, applyRuleUndo, RULE_UNDO_TOKEN,
   armClearAllergiesConfirmation,
 } from './pending-registry.js';
@@ -299,10 +299,16 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
   // existing ones.
   // "clear" is here as well as in the bulk phrase above: without "all" it
   // reads as "let me sort out my allergies", which is the picker, not a wipe.
-  const RE_ALLERGY_REMOVE_BARE = /^(?:change|update|edit|set|remove|delete|clear)\s+(?:my\s+|an?\s+)?(?:allerg(?:y|ies)|rules?)[?.!]*$/i;
+  // "restrictions"/"ingredients" are the same ask in the user's own words and
+  // matched NOTHING before (2026-07-27): "change my restrictions" fell through
+  // to Claude, which replied with the canned "say my profile or change my
+  // diet" line — a dead end pointing at a different command.
+  const RE_ALLERGY_REMOVE_BARE = /^(?:change|update|edit|set|remove|delete|clear)\s+(?:my\s+|an?\s+)?(?:allerg(?:y|ies)|rules?|restrictions?|ingredients?)[?.!]*$/i;
   if (messageType === 'text' && RE_ALLERGY_REMOVE_BARE.test(text.trim())) {
     track('allergy_edit_bare');
-    await presentAllergyRemovePicker(phone, user, env, ctx);
+    // ONE list, whatever words the user used to ask for it — see
+    // profile-view.js on why the allergy-scoped picker was deleted.
+    await presentRemovableRulesPicker(phone, user, env, ctx);
     return true;
   }
 

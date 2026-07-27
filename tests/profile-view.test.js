@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   getProfileViewText, removableRules, buildRemovableRulesPicker, PROFILE_EDIT_BUTTONS,
-  allergyRules, buildAllergyRemovePicker, rulePickerFallbackText,
+  allergyRules, rulePickerFallbackText,
   CLEAR_ALLERGIES_ROW_ID, DONE_ROW_ID,
 } from '../src/profile-view.js';
 
@@ -214,8 +214,9 @@ describe('buildRemovableRulesPicker', () => {
   // mistype, or reinterpret against a stale pending.
   it('rows and tags share the same order, and each id is its own rule id', () => {
     const { rows, tags } = buildRemovableRulesPicker({ religious_overlay: 'jain' });
-    expect(rows).toHaveLength(tags.length);
-    rows.forEach((row, i) => expect(row.id).toBe(tags[i]));
+    const ruleRows = rows.filter((r) => !r.id.startsWith('__'));
+    expect(ruleRows).toHaveLength(tags.length);
+    ruleRows.forEach((row, i) => expect(row.id).toBe(tags[i]));
     expect(rows.every((r) => !/^\d+$/.test(r.id))).toBe(true);
   });
 
@@ -250,17 +251,25 @@ describe('allergyRules — same removable set, allergy tier only', () => {
   });
 });
 
-describe('buildAllergyRemovePicker', () => {
-  it('rows and tags share the same order, and each id is its own rule id', () => {
-    const { rows, tags } = buildAllergyRemovePicker({ restricted_ingredients: [{ tag: 'peanut' }, { tag: 'tree_nut' }] });
-    expect(rows).toHaveLength(tags.length);
-    rows.forEach((row, i) => expect(row.id).toBe(tags[i]));
+// The allergy-scoped picker was deleted 2026-07-27 — every entry point opens
+// the SAME list now. Live bug: a Jain user typing "change my allergies" got an
+// allergy-tier-only list under a body promising "allergy/ingredient", so their
+// potato/honey/root-veg rules were silently absent from the one screen that
+// exists to change them.
+describe('one removal list for every entry point', () => {
+  it('a Jain user sees their ingredient rules, not just allergies', () => {
+    const jainWithAllergy = {
+      religious_overlay: 'jain', restricted_ingredients: [{ tag: 'peanut' }],
+    };
+    const titles = buildRemovableRulesPicker(jainWithAllergy).rows.map((r) => r.title);
+    expect(titles).toContain('Peanut');
+    expect(titles).toContain('Potato');
+    expect(titles).toContain('Honey');
   });
 
-  it('returns no rows for a user with no allergy-tier flags', () => {
-    const { rows, tags } = buildAllergyRemovePicker({ religious_overlay: 'jain' });
-    expect(rows).toEqual([]);
-    expect(tags).toEqual([]);
+  it('the body names both, since the list holds both', () => {
+    const { body } = buildRemovableRulesPicker({ restricted_ingredients: [{ tag: 'peanut' }] });
+    expect(body).toMatch(/allergy or ingredient/i);
   });
 });
 
@@ -329,9 +338,10 @@ describe('confirmed categories', () => {
     expect(buildRemovableRulesPicker(glutenUser).rows).toEqual([{ id: 'category:gluten_free', title: 'Gluten-free' }]);
   });
 
-  it('includes the category in the allergy-scoped picker too', () => {
+  // allergyRules still exists — it is the set the typed "clear all my
+  // allergies" acts on, even though it no longer drives a picker of its own.
+  it('counts a confirmed category as an allergy rule for the bulk clear', () => {
     expect(allergyRules(glutenUser)).toEqual(['category:gluten_free']);
-    expect(buildAllergyRemovePicker(glutenUser).tags).toEqual(['category:gluten_free']);
   });
 });
 
@@ -375,18 +385,32 @@ describe('removal picker rows', () => {
     expect(rows[0].description).toMatch(/still flag it/i);
   });
 
-  it('offers a bulk clear once there are enough allergy rules to be worth it', () => {
+  it('offers a bulk clear once there are enough rules to be worth it', () => {
     const three = {
       restricted_ingredients: [{ tag: 'peanut' }, { tag: 'sesame' }, { tag: 'tree_nut' }],
     };
-    const ids = buildAllergyRemovePicker(three).rows.map((r) => r.id);
+    const ids = buildRemovableRulesPicker(three).rows.map((r) => r.id);
     expect(ids).toContain(CLEAR_ALLERGIES_ROW_ID);
   });
 
   it('does NOT offer a bulk clear for one or two rules — tapping them is the same effort', () => {
     const two = { restricted_ingredients: [{ tag: 'peanut' }, { tag: 'sesame' }] };
-    const ids = buildAllergyRemovePicker(two).rows.map((r) => r.id);
+    const ids = buildRemovableRulesPicker(two).rows.map((r) => r.id);
     expect(ids).not.toContain(CLEAR_ALLERGIES_ROW_ID);
+  });
+
+  // A row inside a list must act on THAT list. The Clear-all row used to say
+  // "Clear all allergies" while sitting in a list that also showed potato and
+  // gelatin — clearing 3 of the 9 rules on screen.
+  it('scopes the bulk clear to everything shown, not an invisible subset', () => {
+    const mixed = {
+      religious_overlay: 'jain',
+      restricted_ingredients: [{ tag: 'peanut' }, { tag: 'sesame' }],
+    };
+    const clearRow = buildRemovableRulesPicker(mixed).rows
+      .find((r) => r.id === CLEAR_ALLERGIES_ROW_ID);
+    expect(clearRow.title).toBe('Clear all of these');
+    expect(clearRow.description).toMatch(/listed here/i);
   });
 
   it('offers a Done row ONLY on the unprompted follow-up picker', () => {
@@ -415,7 +439,7 @@ describe('removal picker rows', () => {
   });
 
   it('the text fallback names the rules instead of numbering them', () => {
-    const picker = buildAllergyRemovePicker({
+    const picker = buildRemovableRulesPicker({
       restricted_ingredients: [{ tag: 'peanut' }, { tag: 'sesame' }],
     });
     const text = rulePickerFallbackText(picker);

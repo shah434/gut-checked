@@ -97,10 +97,7 @@ Just scan a label, or say "change my diet" to pick one — and I'll remember it 
   const overrides = Array.isArray(user?.ingredient_overrides) ? user.ingredient_overrides : [];
   const allowedRules = overrides
     .filter((o) => o?.tag && o?.action === 'allow' && profile.overrides[o.tag] === 'allow')
-    .map((o) => {
-      const date = formatDate(o.confirmed_at);
-      return `• ${humanizeTag(o.tag)} — allowed for you${date ? ` (${date})` : ''}`;
-    });
+    .map((o) => ({ text: `${humanizeTag(o.tag)} — allowed for you`, date: formatDate(o.confirmed_at) }));
 
   // Whole categories the user confirmed ("Gluten-free", "Dairy-free", a
   // tapped allergy). These are enforced on every scan but appeared NOWHERE in
@@ -112,10 +109,10 @@ Just scan a label, or say "change my diet" to pick one — and I'll remember it 
   // DECLARED ALLERGY is stored as its category, so peanut/sesame/soy were the
   // rules a user was least able to date.
   const categoryRules = confirmedRemovableCategories(user)
-    .map((catId) => {
-      const date = formatDate(ruleAddedAt(user, categoryRuleId(catId)));
-      return `• ${CATEGORIES[catId].label}${date ? ` (${date})` : ''}`;
-    });
+    .map((catId) => ({
+      text: CATEGORIES[catId].label,
+      date: formatDate(ruleAddedAt(user, categoryRuleId(catId))),
+    }));
 
   // Live bug: "my allergies" kept listing peanut/sesame as flagged even
   // after unflagging them — unflagging only adds an 'allow' override, it
@@ -140,24 +137,34 @@ Just scan a label, or say "change my diet" to pick one — and I'll remember it 
   // the generic rules list.
   const allergyRules = flagged
     .filter((r) => TAGS[r.tag]?.tier === TIERS.ALLERGY)
-    .map((r) => {
-      const date = formatDate(r.confirmed_at);
-      return `• ${humanizeTag(r.tag)}${date ? ` (${date})` : ''}`;
-    });
+    .map((r) => ({ text: humanizeTag(r.tag), date: formatDate(r.confirmed_at) }));
 
   const flaggedRules = flagged
     .filter((r) => TAGS[r.tag]?.tier !== TIERS.ALLERGY)
-    .map((r) => {
-      const date = formatDate(r.confirmed_at);
-      return `• ${humanizeTag(r.tag)}${date ? ` (${date})` : ''}`;
-    });
+    .map((r) => ({ text: humanizeTag(r.tag), date: formatDate(r.confirmed_at) }));
 
   // One combined section (2026-07-26 fix) — a separate "Your own rules"
   // heading right below "Allergy / Ingredient flagged" read as two competing
   // lists of the same kind of thing and confused users. Each bullet already
   // self-describes (— flagged / — allowed for you / allergy), so folding
   // them into one list loses no information, just the redundant heading.
-  const allRuleLines = [...categoryRules, ...allergyRules, ...flaggedRules, ...allowedRules];
+  const entries = [...categoryRules, ...allergyRules, ...flaggedRules, ...allowedRules];
+
+  // Dates are ALL-OR-NOTHING (2026-07-27). Live: a real profile rendered
+  // "Gluten-free / Sesame allergy / Dairy-free / Egg allergy" bare and
+  // "Peanut allergy (Jul 27) / Soy allergy (Jul 27) / whey casein (Jul 27)"
+  // dated, which reads as a bug in the dates. It isn't — it's data vintage.
+  // `rule_added_at` (migration 017) only started being written when the last
+  // hand-rolled confirmed_profiles writers moved to planConfirmCategory, so
+  // every rule confirmed before that has no date and never can: the column it
+  // would have come from doesn't exist. Inventing one would be a lie about
+  // when the user set a safety rule. Showing a mixed list is worse than
+  // showing none, so a single undated rule suppresses the whole column, and
+  // it comes back on its own as older rules are removed and re-added.
+  const allDated = entries.length > 0 && entries.every((e) => e.date);
+  const allRuleLines = entries.map(
+    (e) => `• ${e.text}${allDated ? ` (${e.date})` : ''}`
+  );
 
   const bodyParts = [headerLines.join('\n')];
   bodyParts.push(
@@ -215,7 +222,13 @@ export function removableRules(user) {
 
   // Confirmed categories are rules the user set too, and were removable by
   // no path at all before 2026-07-27 — not the pickers, not a typed edit.
-  return [...tagRules, ...confirmedRemovableCategories(user).map(categoryRuleId)];
+  //
+  // Categories FIRST (2026-07-27): a declared allergy is stored as its
+  // category, and WhatsApp caps the list at 10 rows. With tags first, a Jain
+  // user's six variance points pushed Peanut/Soy/Egg off the bottom of the
+  // list — hiding exactly the rules people most want to manage behind
+  // potato and yeast.
+  return [...confirmedRemovableCategories(user).map(categoryRuleId), ...tagRules];
 }
 
 // WhatsApp's hard cap on interactive list rows. Anything past this is not
@@ -246,7 +259,7 @@ function rowCaveat(user, rule) {
   const { stillFlagged, refused } = planUnflag(user, rule);
   const entry = stillFlagged[0] || refused[0];
   if (!entry) return null;
-  const held = entry.heldBy ? `your ${entry.heldBy} profile` : 'your diet';
+  const held = entry.heldBy ? `your ${entry.heldBy} rules` : 'your diet';
   return refused[0]
     ? `Can't turn off — part of ${held}`.slice(0, 72)
     : `Also part of ${held} — I'd still flag it`.slice(0, 72);
@@ -263,8 +276,8 @@ function rowCaveat(user, rule) {
 // stored order, and no bare digit that a stale pending could reinterpret
 // weeks later. It also means the typed reply and the tapped reply are the
 // same token.
-function buildRulePicker(user, rules, body, { offerClearAllergies = false, offerDone = false } = {}) {
-  const extraRows = (offerClearAllergies ? 1 : 0) + (offerDone ? 1 : 0);
+function buildRulePicker(user, rules, body, { offerClearAll = false, offerDone = false } = {}) {
+  const extraRows = (offerClearAll ? 1 : 0) + (offerDone ? 1 : 0);
   const capacity = WA_LIST_MAX_ROWS - extraRows;
   const shown = rules.slice(0, capacity);
   const hidden = rules.length - shown.length;
@@ -273,11 +286,11 @@ function buildRulePicker(user, rules, body, { offerClearAllergies = false, offer
     const description = rowCaveat(user, rule);
     return { id: rule, title: ruleTitle(rule), ...(description ? { description } : {}) };
   });
-  if (offerClearAllergies) {
+  if (offerClearAll) {
     rows.push({
       id: CLEAR_ALLERGIES_ROW_ID,
-      title: 'Clear all allergies',
-      description: 'Turn off every allergy rule at once',
+      title: 'Clear all of these',
+      description: 'Turn off every rule listed here at once',
     });
   }
   if (offerDone) {
@@ -306,9 +319,9 @@ function buildRulePicker(user, rules, body, { offerClearAllergies = false, offer
 export function buildRemovableRulesPicker(user, opts = {}) {
   const rules = removableRules(user);
   return buildRulePicker(
-    user, rules, 'Which ingredient should I stop applying for you?',
+    user, rules, 'Which allergy or ingredient should I stop flagging for you?',
     {
-      offerClearAllergies: allergyRules(user).length >= CLEAR_ALL_MIN_RULES,
+      offerClearAll: rules.length >= CLEAR_ALL_MIN_RULES,
       offerDone: !!opts.offerDone,
     }
   );
@@ -327,17 +340,16 @@ export function allergyRules(user) {
   });
 }
 
-// Picking a row applies the removal directly, no extra confirmation step —
-// the tap IS the deliberate act (live feedback, twice). "Clear all allergies"
-// is the one exception: it's bulk and it drops cross-contamination coverage,
-// so pending-registry.js confirms that one.
-export function buildAllergyRemovePicker(user) {
-  const rules = allergyRules(user);
-  return buildRulePicker(
-    user, rules, 'Which allergy/ingredient should I stop flagging for you?',
-    { offerClearAllergies: rules.length >= CLEAR_ALL_MIN_RULES }
-  );
-}
+// buildAllergyRemovePicker was deleted 2026-07-27. "Change my allergies"
+// showed an ALLERGY-TIER-ONLY list under a body that said
+// "Which allergy/ingredient…" — so a Jain user asking to change their rules
+// was shown their allergies and silently not shown potato, honey or any other
+// ingredient rule they had. Two lists over the same data, differing only in a
+// filter the user can't see, is the same taxonomy problem that killed the
+// three-button profile split: peanut is both an allergy and an ingredient, so
+// "which list is my rule in?" has no answer worth making anyone think about.
+// Every entry point now opens buildRemovableRulesPicker. `allergyRules` stays
+// — the typed "clear all my allergies" still means the allergy-tier subset.
 
 // The plain-text rendering used when sendList fails. Names, not numbers —
 // there are no row numbers anymore, and resolveRuleRemovePick matches a typed

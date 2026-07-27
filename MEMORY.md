@@ -436,6 +436,41 @@ handled in the builder (truncates BOTH rows and `choices`, and says "Showing 9
 of 11") — `sendList` used to slice silently while the text fallback listed all
 of them.
 
+**Four live bugs found on staging, 2026-07-27 (Parth), all now fixed:**
+
+1. **One list, not two.** "Change my allergies" opened an ALLERGY-TIER-ONLY
+   picker under a body promising "allergy/ingredient" — so a Jain user's
+   potato/honey/root-veg rules were absent from the one screen that exists to
+   change them. `buildAllergyRemovePicker`/`presentAllergyRemovePicker` are
+   DELETED; every entry point opens `buildRemovableRulesPicker`. `allergyRules`
+   survives as the set the typed "clear all my allergies" acts on.
+2. **"Change my restrictions" was a dead end** — matched nothing, fell to
+   Claude's canned "say my profile or change my diet" line. `restrictions?`
+   and `ingredients?` added to `RE_ALLERGY_REMOVE_BARE`.
+3. **`stillFlagged` was lying, and had been all along** — the row descriptions
+   just surfaced it before the tap instead of after. Two defects: (a) the
+   category branch treated ANY surviving trigger as "still flagged", and
+   trigger sets overlap for unrelated reasons — `gluten_free` carries
+   `hing_compounded`, so a Jain user removing "Gluten-free" was told it was
+   "part of your Jain profile". Jain restricts hing, not gluten. Now tested
+   against the category's DISCRIMINATORS. (b) `restrictionHolding` returns the
+   raw tag id for a personal rule, producing "part of your whey_casein
+   profile". Humanized, and the copy is "your X rules" everywhere now, since
+   the holder is sometimes a diet and sometimes just another rule.
+4. **Mixed dates are data vintage, not a code bug.** `rule_added_at` only
+   started being written when the last hand-rolled `confirmed_profiles`
+   writers moved to `planConfirmCategory` (commit 4e6a27a, same day), so
+   anything confirmed before that has no date and never can — the column it
+   would come from doesn't exist. Dates are ALL-OR-NOTHING now: one undated
+   rule suppresses the column for the whole list. Inventing a date for when a
+   user set a safety rule was not an option.
+
+Also: `removableRules` returns CATEGORIES FIRST. With tags first, a Jain user's
+six variance points pushed Peanut/Soy/Egg past the 10-row cap — hiding the
+rules people most want to manage behind potato and yeast. And the picker's
+bulk row is scoped to the list it sits in ("Clear all of these"), not to an
+invisible allergy subset of it.
+
 **Still open:** the real fix for 3+ rules is a hosted multi-select form opened
 from a link (WhatsApp in-app browser) — the worker can serve it itself, no Meta
 Flow asset and no business verification, which Flows would need and the

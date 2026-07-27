@@ -56,7 +56,7 @@ import { interpretPendingReply } from './pending-interpreter.js';
 import { classifyYesNo } from './yes-no.js';
 import { buildKitchenReportText } from './kitchen-report.js';
 import {
-  removableRules, allergyRules, buildAllergyRemovePicker, buildRemovableRulesPicker,
+  removableRules, allergyRules, buildRemovableRulesPicker,
   ruleTitle, rulePickerFallbackText, CLEAR_ALLERGIES_ROW_ID, DONE_ROW_ID,
 } from './profile-view.js';
 import {
@@ -168,10 +168,14 @@ export async function applyUnflag(phone, user, tags, env, { waitCtx, source = 'c
   if (plan.removed.length) {
     lines.push(`Done — ${plan.removed.map(label).join(', ')} unflagged. ✏️`);
   }
+  // "your X rules", never "your X profile" (2026-07-27): the holder is
+  // sometimes a diet or tradition and sometimes just another rule the user
+  // added, and the profile wording turned the second case into nonsense
+  // ("part of your whey_casein profile").
   for (const { rule, heldBy } of plan.stillFlagged) {
     lines.push(
       `I've removed your own ${label(rule)} rule — but I'll still flag ${label(rule)}`
-      + `${heldBy ? `, because it's part of your ${heldBy} profile` : ''}. `
+      + `${heldBy ? `, because it's part of your ${heldBy} rules` : ''}. `
       + `Say "change my diet" if that's what you want to change 🙏🏾`
     );
   }
@@ -402,19 +406,6 @@ export async function applyDietStatement({ phone, trimmed, user, env, waitCtx, t
 // picking a specific allergy from ITS OWN dedicated list, or from the
 // generic "Remove a rule" picker, IS the deliberate act; a second
 // confirmation step after that was redundant friction, not safety.
-export async function presentAllergyRemovePicker(phone, user, env, waitCtx) {
-  const picker = buildAllergyRemovePicker(user);
-  if (!picker.tags.length) {
-    await sendMessage(phone, `You don't have any allergy/ingredient rules to change 🙏🏾`, env);
-    return;
-  }
-  if (picker.tags.length === 1) {
-    await applyUnflag(phone, user, picker.tags[0], env, { waitCtx, source: 'picker' });
-    return;
-  }
-  await sendRulePicker(phone, user, picker, env, { auto: false });
-}
-
 // One send path for both pickers. `auto` marks the UNPROMPTED offer (the
 // removal loop) — it gets a much shorter TTL, because the user never asked a
 // question and their next message is far more likely to be something else
@@ -436,22 +427,26 @@ async function sendRulePicker(phone, user, picker, env, { auto = false } = {}) {
 // cross_contamination coverage — "may contain peanuts" goes from a hard ❌ back
 // to fine. That consequence is invisible in the rule's name, so it gets said
 // out loud here rather than discovered on a later scan.
-export async function armClearAllergiesConfirmation(phone, user, env) {
-  const rules = allergyRules(user);
-  if (!rules.length) {
-    await sendMessage(phone, `You don't have any allergy rules to clear 🙏🏾`, env);
+// `rules` defaults to the allergy-tier subset (the typed "clear all my
+// allergies"), but the picker's own Clear-all row passes the rules IT
+// showed — a row inside a list must act on that list, not on a differently
+// filtered one the user can't see.
+export async function armClearAllergiesConfirmation(phone, user, env, rules = null) {
+  const list = (rules && rules.length ? rules : allergyRules(user));
+  if (!list.length) {
+    await sendMessage(phone, `You don't have any rules to clear 🙏🏾`, env);
     return;
   }
   const rec = serializePending({
-    need: 'rule_clear_confirm', intent: { journey: 'food', params: {} }, choices: rules,
+    need: 'rule_clear_confirm', intent: { journey: 'food', params: {} }, choices: list,
   });
   if (!rec) return;
   await updateUser(phone, { pending_action: rec }, env);
   user.pending_action = rec;
   await sendButtons(
     phone,
-    `Clear all ${rules.length} allergy rules?\n\n${rules.map((r) => `• ${ruleTitle(r)}`).join('\n')}\n\n`
-    + `I'll stop flagging these, including "may contain" warnings for them. Your diet stays as it is.`,
+    `Clear all ${list.length} of these rules?\n\n${list.map((r) => `• ${ruleTitle(r)}`).join('\n')}\n\n`
+    + `I'll stop flagging these, including "may contain" warnings for any allergies. Your diet stays as it is.`,
     [
       { id: 'YES', title: 'Yes, clear them' },
       { id: 'cancel', title: 'Cancel' },
@@ -660,7 +655,7 @@ async function resolveRuleRemovePick({ phone, text, messageType, user, env, trac
 
   if (text.trim() === CLEAR_ALLERGIES_ROW_ID) {
     track('rule_clear_allergies_asked');
-    await armClearAllergiesConfirmation(phone, user, env);
+    await armClearAllergiesConfirmation(phone, user, env, pending.choices);
     return true;
   }
 

@@ -1039,13 +1039,29 @@ describe('resolvePending — clear all allergies', () => {
     restricted_ingredients: [{ tag: 'peanut' }, { tag: 'sesame' }, { tag: 'tree_nut' }],
   };
 
+  it('the picker row clears exactly the rules THAT list showed', async () => {
+    const calls = mockFetch();
+    // A Jain user's list holds allergies AND variance points; the Clear-all
+    // row inside it must offer to clear all of them, not the allergy subset.
+    const pending = {
+      need: 'rule_remove_pick', intent: intent(), choices: ['peanut', 'potato', 'honey'],
+    };
+    const user = { religious_overlay: 'jain', restricted_ingredients: [{ tag: 'peanut' }] };
+    const params = baseParams({ pending, text: '__clear_allergies__', user });
+    expect(await resolvePending(params)).toBe(true);
+    const wa = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    const confirm = wa.find((b) => b.includes('Clear all'));
+    expect(confirm).toContain('Potato');
+    expect(confirm).toContain('Honey');
+  });
+
   it('the picker row arms a confirmation rather than clearing immediately', async () => {
     const calls = mockFetch();
     const pending = { need: 'rule_remove_pick', intent: intent(), choices: ['peanut', 'sesame', 'tree_nut'] };
     const params = baseParams({ pending, text: '__clear_allergies__', user: threeAllergies });
     expect(await resolvePending(params)).toBe(true);
     const wa = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
-    expect(wa.some((b) => b.includes('Clear all 3 allergy rules'))).toBe(true);
+    expect(wa.some((b) => b.includes('Clear all 3 of these rules'))).toBe(true);
     expect(wa.some((b) => b.includes('may contain'))).toBe(true);
     expect(wa.some((b) => b.includes('unflagged'))).toBe(false);
   });

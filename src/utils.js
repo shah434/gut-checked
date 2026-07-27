@@ -165,6 +165,19 @@ export function fetchWithTimeout(url, options, ms) {
 // Replaces the old level-conditional static rule tables (RULES_JAIN,
 // RULES_BAPS) for TEXT-only questions — image scans don't need this,
 // they're code-computed via evaluateVerdict from the same CATEGORIES data.
+// A bare tag id ("other_root_veg") is too abstract for Claude to map a real
+// food onto — it was seen conflating "other_root_veg" (allowed for this user)
+// with "potato" (still restricted) since both are vaguely "root vegetables".
+// Naming actual example foods from the tag's own alias list (the same data
+// watchlist.js already carries) disambiguates without hand-maintaining a
+// second list. Capped at 2 (was 5, cost review) — these blocks are the ONE
+// uncached, per-message part of the prompt.
+function describeTag(t) {
+  const tagLabel = t.replace(/_/g, ' ');
+  const examples = TAGS[t]?.aliases?.slice(0, 2);
+  return examples?.length ? `${tagLabel} (e.g. ${examples.join(', ')})` : tagLabel;
+}
+
 function buildOverlayNote(dietProfile, categoryId, label) {
   const restriction = dietProfile.restrictions.find((r) => r.category === categoryId);
   if (!restriction) return '';
@@ -182,15 +195,71 @@ function buildOverlayNote(dietProfile, categoryId, label) {
   // review) — this block is the ONE uncached, per-message part of the
   // prompt; disambiguation needs one or two concrete examples to break
   // the "root vegetable" ambiguity, not five.
-  const describeTag = (t) => {
-    const tagLabel = t.replace(/_/g, ' ');
-    const examples = TAGS[t]?.aliases?.slice(0, 2);
-    return examples?.length ? `${tagLabel} (e.g. ${examples.join(', ')})` : tagLabel;
-  };
   return `
 ${label} RESTRICTIONS FOR THIS USER — authoritative, overrides any general ${label} knowledge you have (this reflects THIS user's own customized settings, which may differ from generic ${label} practice). Match foods to these categories by their ACTUAL identity, not by vague association:
 Avoid: ${avoid.map(describeTag).join('; ') || 'none'}
-${allowed.length ? `Personally allowed for this user (their own override — do NOT flag these even though some ${label} families avoid them): ${allowed.map(describeTag).join('; ')}\n` : ''}For a text-only question, answer using exactly this list, not your own general knowledge of ${label} dietary rules. For a label/image scan, a separate system computes the verdict from this same data — your job there is just to tag ingredients accurately.`;
+${allowed.length ? `Personally allowed for this user (their own override — do NOT flag these even though some ${label} families avoid them): ${allowed.map(describeTag).join('; ')}\n` : ''}For a text-only question, use this list rather than your own general knowledge of ${label} dietary rules — but it is not the user's WHOLE profile: their allergies and personal ingredient rules are listed separately above and apply just as much. For a label/image scan, a separate system computes the verdict from this same data — your job there is just to tag ingredients accurately.`;
+}
+
+// The user's OWN allergy and ingredient rules — everything except the
+// religious overlay, which buildOverlayNote already covers in detail.
+//
+// This block did not exist until 2026-07-27, and its absence caused a live
+// failure in BOTH directions. The prompt carried only a one-line summary
+// ("Dietary profile: Vegetarian, Jain"), so:
+//   - A Jain user with NO allergies asked "can I eat peanut butter" and was
+//     told "NOT SAFE — your profile shows a peanut allergy". Nothing in the
+//     prompt mentioned peanut; Claude filled the gap with a plausible-sounding
+//     rule the user did not have.
+//   - Worse, and latent: a user who DID have a declared peanut allergy got a
+//     JAIN RESTRICTIONS block instructing "answer using exactly this list",
+//     and that list holds the overlay's tags only — peanut is not among them.
+//     The prompt was actively steering a text answer AWAY from a declared
+//     allergen, against the zero-false-negative stance (P1-82).
+//
+// Built from effectiveRestrictions — the same source evaluateVerdict uses —
+// so a text answer and a label scan can never disagree about what this user
+// avoids. The empty case is stated OUT LOUD rather than omitted: silence is
+// what Claude filled in with an invented allergy, and "none declared" is the
+// one sentence that makes inventing one obviously wrong.
+function buildPersonalRulesNote(dietProfile, overlayCategoryId, describeTag) {
+  const allowedTags = new Set(
+    Object.entries(dietProfile.overrides).filter(([, action]) => action === 'allow').map(([tag]) => tag)
+  );
+  // Diet identities (Vegetarian/Vegan/Eggless) are already in the profile
+  // label and in the shared rules block; repeating their whole trigger list
+  // here would be a large per-message cost for nothing. This block is about
+  // what makes THIS user different from that baseline.
+  const SKIP = new Set([overlayCategoryId, 'vegetarian', 'vegan', 'eggless']);
+  const own = (dietProfile.restrictions || []).filter((r) => !SKIP.has(r.category));
+
+  if (!own.length) {
+    return `
+THIS USER'S OWN ALLERGY / INGREDIENT RULES: none declared.
+Do not state or imply that they have an allergy or ingredient rule. If they ask whether they can eat something, judge it on their diet and tradition above and say plainly that they have no allergy on file — never invent one.`;
+  }
+
+  const lines = own.map((r) => {
+    const tags = (r.violatingTags || []).filter((t) => !allowedTags.has(t));
+    if (!tags.length) return null;
+    // Humanized: a synthetic tag category (profiles.js `tag:onion`) is
+    // labelled with the raw tag id, underscores and all.
+    return `- ${String(r.label).replace(/_/g, ' ')}: ${tags.slice(0, 8).map(describeTag).join('; ')}`;
+  }).filter(Boolean);
+
+  if (!lines.length) {
+    return `
+THIS USER'S OWN ALLERGY / INGREDIENT RULES: none declared.
+Do not state or imply that they have an allergy or ingredient rule. If they ask whether they can eat something, judge it on their diet and tradition above and say plainly that they have no allergy on file — never invent one.`;
+  }
+
+  return `
+THIS USER'S OWN ALLERGY / INGREDIENT RULES — authoritative, and they apply to
+text questions exactly as much as to label scans. These are IN ADDITION to
+their diet and tradition:
+${lines.join('\n')}
+Anything not on this list is not one of their rules — do not invent or assume
+a restriction they have not declared.`;
 }
 
 export function buildSystemPrompt(user, calendarData, sunData, searchSnippets = null) {
@@ -229,9 +298,13 @@ Language: ${user.language || 'en'}
 City: ${user.city || 'not set'}
 Today's date: ${today}`;
 
-  const overlayNote = isJain ? buildOverlayNote(dietProfile, 'jain', 'JAIN')
-    : isBaps ? buildOverlayNote(dietProfile, 'baps', 'BAPS')
+  const overlayCategoryId = isJain ? 'jain' : isBaps ? 'baps' : null;
+  const overlayNote = overlayCategoryId
+    ? buildOverlayNote(dietProfile, overlayCategoryId, isJain ? 'JAIN' : 'BAPS')
     : '';
+  // Allergies and personal ingredient rules, for EVERY user — including the
+  // explicit "none declared" case. See buildPersonalRulesNote.
+  const personalRules = buildPersonalRulesNote(dietProfile, overlayCategoryId, describeTag);
 
   const calendar = calendarData
     ? `\nJAIN CALENDAR — NEXT 30 DAYS:\n${calendarData}
@@ -242,7 +315,9 @@ HISTORY WARNING: Conversation history may reference tithis from previous days. T
   const sun    = sunData        ? `\n${sunData}`        : '';
   const search = searchSnippets ? `\n${searchSnippets}` : '';
 
-  const dynamicContent = profile + overlayNote + calendar + sun + search;
+  // personalRules BEFORE the overlay note: the overlay block refers to it as
+  // "listed separately above", and an allergy should be the first thing read.
+  const dynamicContent = profile + personalRules + overlayNote + calendar + sun + search;
 
   return [
     {

@@ -478,6 +478,40 @@ business does not have. Deferred, not rejected. `resolveJainCustomizePick`
 still uses digit replies; it was out of scope here.
 
 
+## 7d. The prompt never carried the user's allergies (fixed 2026-07-27)
+
+Found on PROD by Parth: a Jain user with NO allergies asked "can I eat peanut
+butter" and got "✋ NOT SAFE — your profile shows a peanut allergy". Nothing in
+the prompt mentioned peanut. `buildSystemPrompt` sent the profile as ONE
+summary line (`Dietary profile: Vegetarian, Jain`) and Claude filled the
+silence with a plausible-sounding rule the user did not have.
+
+The same gap ran the other way and that direction is worse: a user who HAD
+declared a peanut allergy got a JAIN/BAPS RESTRICTIONS block saying "for a
+text-only question, answer using **exactly this list**" — and that list is the
+overlay's tags only. The prompt was actively steering a text answer AWAY from
+a declared allergen, against the zero-false-negative stance (P1-82). Label
+scans were always fine: those are code-computed by `evaluateVerdict`. It was
+only the text path, which is exactly where "can I eat X" lands.
+
+Fix: `buildPersonalRulesNote` (utils.js) emits the user's own allergy and
+ingredient rules with their trigger tags, for EVERY user, built from
+`effectiveRestrictions` — the same source `evaluateVerdict` uses, so a text
+answer and a scan cannot disagree. Three things matter about it:
+
+- **The empty case is stated out loud** ("none declared … never invent one").
+  Silence is what got filled in with an invented allergy; omitting the block
+  when there are no rules would have left the original bug in place.
+- **It sits BEFORE the overlay note**, which now refers to it rather than
+  claiming to be the whole profile.
+- **Diet identities are skipped** (vegetarian/vegan/eggless and the overlay
+  itself). They're already in the profile label and the shared static block,
+  and repeating their full trigger lists per message would cost tokens on the
+  one uncached part of the prompt and drown the actual allergy.
+
+An entitled 'allow' removes the tag from this block too, so a customized
+ingredient can't be re-asserted at Claude after the user turned it off.
+
 ## 8. Next, in order
 
 1. **Fetch the real product page from Brave results** instead of using SERP

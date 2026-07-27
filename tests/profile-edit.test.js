@@ -11,7 +11,7 @@ import { describe, it, expect } from 'vitest';
 import {
   planFlag, planUnflag, planAddRules, isRestricted, canUnflag, readRestrictedRules,
   parseRuleId, categoryRuleId, ruleLabel, promoteToCategoryRule,
-  ruleAddedAt, readRuleDates, RULE_DATES_FIELD,
+  ruleAddedAt, readRuleDates, RULE_DATES_FIELD, flaggableRestrictions,
 } from '../src/profile-edit.js';
 import { effectiveRestrictions } from '../src/profiles.js';
 import { evaluateVerdict } from '../src/verdict-eval.js';
@@ -461,5 +461,45 @@ describe('rule_added_at', () => {
     expect(readRuleDates({})).toEqual({});
     expect(readRuleDates({ [RULE_DATES_FIELD]: null })).toEqual({});
     expect(readRuleDates({ [RULE_DATES_FIELD]: ['nope'] })).toEqual({});
+  });
+});
+
+// The "I can't track X yet" reply names what we CAN do. That list used to be
+// written out by hand, a long way from the watchlist it describes. It was
+// correct — but untrackable_terms (migration 019) exists precisely to tell us
+// which food to add next, so the first time anyone acts on it a hardcoded list
+// starts denying a food we now support. A promise going stale is worse than a
+// plain gap, so it's derived.
+describe('flaggableRestrictions', () => {
+  it('names every removable category once, by its short food word', () => {
+    expect(flaggableRestrictions()).toEqual([
+      'peanut', 'tree nut', 'sesame', 'soy', 'shellfish', 'egg', 'gluten', 'dairy', 'fish',
+    ]);
+  });
+
+  it('collapses a multi-tag category to one word', () => {
+    const list = flaggableRestrictions();
+    // dairy spans six tags and gluten five — each must appear once, and their
+    // member tags must not appear separately.
+    expect(list.filter((x) => x === 'dairy')).toHaveLength(1);
+    for (const member of ['milk solids', 'ghee butter cream', 'lactose', 'whey casein', 'barley', 'rye']) {
+      expect(list).not.toContain(member);
+    }
+  });
+
+  it('says nothing clinical — these go into a sentence, not a profile listing', () => {
+    for (const name of flaggableRestrictions()) {
+      expect(name).not.toMatch(/allergy|-free|_/);
+      expect(name).toBe(name.toLowerCase());
+    }
+  });
+
+  // The property that actually matters: adding a food to the watchlist must
+  // update this sentence on its own.
+  it('covers every allergy-tier restriction a user can declare', () => {
+    const list = flaggableRestrictions();
+    expect(list).toContain('egg');   // gained its category 2026-07-27
+    expect(list).toContain('fish');  // has no category — listed by tag name
+    expect(list.length).toBeGreaterThanOrEqual(9);
   });
 });

@@ -58,6 +58,7 @@ import { buildKitchenReportText } from './kitchen-report.js';
 import { removableRules, buildAllergyRemovePicker, buildRemovableRulesPicker, ruleTitle } from './profile-view.js';
 import {
   planFlag, planUnflag, planAddRules, planConfirmCategory, ruleLabel, categoryRuleId,
+  flaggableRestrictions,
 } from './profile-edit.js';
 import { parseProfileEdit, shouldTryProfileEdit, isActionableEdit } from './edit-parser.js';
 import { logAsk } from './ask-events.js';
@@ -250,7 +251,12 @@ export async function applyConversationalEdit({
   // fact discarded (profiling audit, 2026-07-24).
   if (edit.unresolved.length) {
     const named = edit.unresolved.map((t) => `"${t}"`).join(', ');
-    parts.push(`I can't track ${named} yet — so I don't want to promise I'll catch it 🙏🏾\n\nRight now I can flag peanuts, tree nuts, sesame, soy, shellfish, fish, gluten, dairy and egg. Tell me any of those and I'll watch for them on every scan.`);
+    // The list is DERIVED (flaggableRestrictions) rather than written out:
+    // untrackable_terms exists to tell us what to add next, and a hardcoded
+    // list would start denying a food the moment someone acts on it.
+    const canFlag = flaggableRestrictions();
+    const canFlagList = `${canFlag.slice(0, -1).join(', ')} and ${canFlag.at(-1)}`;
+    parts.push(`I can't track ${named} yet — so I don't want to promise I'll catch it 🙏🏾\n\nRight now I can flag ${canFlagList}. Tell me any of those and I'll watch for them on every scan.`);
   }
 
   if (parts.length) await sendMessage(phone, parts.join('\n\n'), env);

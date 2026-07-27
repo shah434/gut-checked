@@ -187,6 +187,39 @@ export function confirmedRemovableCategories(user) {
   return confirmed.filter((c) => REMOVABLE_CATEGORIES.includes(c) && CATEGORIES[c]);
 }
 
+// Everything this app can actually flag, as the short words a person uses —
+// "peanut", "dairy", "gluten" — for the "I can't track X yet" reply.
+//
+// Derived, because that sentence was a hardcoded list ("peanuts, tree nuts,
+// sesame, soy, shellfish, fish, gluten, dairy and egg") sitting a long way
+// from the watchlist it describes. It happened to be correct, but the whole
+// point of the untrackable_terms metric (migration 019) is to tell us which
+// food to ADD next — and the moment someone acts on that, a hardcoded list
+// starts telling users we can't do something we now can. That's a promise
+// drifting out of date, which is worse than a plain gap.
+//
+// A restriction is named by its removable CATEGORY where it has one (so all
+// six dairy tags read as one word, "dairy") and by its own tag name where it
+// doesn't (fish). Category order first, so the sentence keeps reading
+// allergens-first the way it was written.
+export function flaggableRestrictions() {
+  const owner = new Map();
+  for (const c of REMOVABLE_CATEGORIES) {
+    for (const t of allTriggersForCategory(c)) if (!owner.has(t)) owner.set(t, c);
+  }
+  const allergyTags = Object.values(TAGS).filter((t) => t.tier === TIERS.ALLERGY);
+  const covered = REMOVABLE_CATEGORIES.filter(
+    (c) => CATEGORIES[c] && allergyTags.some((t) => owner.get(t.id) === c)
+  );
+  // "Peanut allergy" -> "peanut", "Dairy-free" -> "dairy": the label is written
+  // for a profile listing, this sentence needs the bare food word.
+  const short = (label) => label.replace(/\s*allergy$/i, '').replace(/-free$/i, '').toLowerCase();
+  const loose = allergyTags
+    .filter((t) => !owner.has(t.id) && !t.id.startsWith('cross_contamination:'))
+    .map((t) => t.id.replace(/_derivatives$/, '').replace(/_/g, ' '));
+  return [...covered.map((c) => short(CATEGORIES[c].label)), ...loose];
+}
+
 // A tag the user's own overlay documents as varying between families
 // (jain: potato/root veg/…; baps: onion/garlic). These are the ONLY
 // template-derived rules an 'allow' override may switch off.

@@ -37,11 +37,15 @@ describe('logProfileEdit — one row per rule', () => {
     expect(rows).toHaveLength(3);
     expect(rows.every((r) => r.journey === 'profile_edit' && r.message_type === 'system')).toBe(true);
     expect(rows.every((r) => r.edit_source === 'conversational')).toBe(true);
-    expect(rows.map((r) => [r.edit_action, r.edit_rule])).toEqual([
-      ['flagged', 'category:peanut'],
-      ['flagged', 'lactose'],
-      ['untrackable', 'celery'],
-    ]);
+    // Order-independent: the rows are written concurrently and each awaits its
+    // own hashPhone, so they can land in any order. Asserting a fixed order
+    // here was flaky ~1 run in 3 — and order carries no meaning, since every
+    // consumer of this table is a group-by.
+    expect(rows.map((r) => `${r.edit_action}:${r.edit_rule}`).sort()).toEqual([
+      'flagged:category:peanut',
+      'flagged:lactose',
+      'untrackable:celery',
+    ].sort());
   });
 
   // planUnflag reports these as { rule, heldBy } objects rather than bare ids.
@@ -51,9 +55,9 @@ describe('logProfileEdit — one row per rule', () => {
       unflagged: ['lactose'],
       still_flagged: [{ rule: 'category:peanut', heldBy: 'Vegetarian' }],
     });
-    expect(rows.map((r) => [r.edit_action, r.edit_rule])).toEqual([
-      ['unflagged', 'lactose'],
-      ['still_flagged', 'category:peanut'],
+    expect(rows.map((r) => `${r.edit_action}:${r.edit_rule}`).sort()).toEqual([
+      'still_flagged:category:peanut',
+      'unflagged:lactose',
     ]);
   });
 

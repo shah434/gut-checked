@@ -286,7 +286,11 @@ export function classify(message, hasImage = false) {
     // No level word present (that case matched RE_STRICTNESS_UPDATE above) →
     // ask_level makes the handler show the strictness picker buttons instead
     // of leaving it to Claude's scripted "just send Strict/Moderate/Flexible".
-    const RE_STRICTNESS_MENU = /\b(?:change|update|set|reset|switch|edit)\s+(?:my\s+)?(?:strictness|diet(?:ary)?(?:\s+(?:level|restriction)s?)?|level)\b/i;
+    // "change what i eat" added 2026-07-28 (phrasing audit) — it matched
+    // nothing at all and dead-ended to Claude's canned "say my profile or
+    // change my diet" line, which is the exact failure this branch exists to
+    // prevent.
+    const RE_STRICTNESS_MENU = /\b(?:change|update|set|reset|switch|edit)\s+(?:my\s+)?(?:strictness|diet(?:ary)?(?:\s+(?:level|restriction)s?)?|level)\b|\b(?:change|update|edit)\s+what\s+i\s+eat\b/i;
     if (RE_STRICTNESS_MENU.test(lower)) {
       intent.journey = 'profile_update';
       intent.params.ask_level = true;

@@ -115,13 +115,18 @@ const LEAD_IN = "(?:(?:i(?:'d| would)? (?:want|need|like|wanna)(?: to)?|can i|co
 // Deliberately excludes anything with "diet" in it — that word means the
 // IDENTITY (vegetarian/vegan/Jain), which is a different picker. classify.js's
 // RE_STRICTNESS_MENU owns "change my dietary restrictions" for that reason.
-const RULE_NOUN = '(?:allerg(?:y|ies)|rules?|restrictions?|ingredients?|flags?|preferences?)';
+// 'things'/'stuff' added 2026-07-28 (phrasing audit): "stop flagging things"
+// dead-ended to Claude's canned line. Safe to be loose here — every noun in
+// this set opens the same read-then-pick picker, so a wrong guess costs a
+// list the user can ignore, not a mutation.
+const RULE_NOUN = '(?:allerg(?:y|ies)|rules?|restrictions?|ingredients?|flags?|preferences?|things?|stuff)';
 
 // "my profile" / "what do you know about me" — the read-only view.
 export const RE_PROFILE_VIEW = new RegExp(
   `^${LEAD_IN}(?:(?:what(?:'s| is| are) my |my |show me my |show my |view my |see my |check my |see |show |view )?profile`
-  + `|(?:what(?:'s| is| are) my |my |show me my |show my |view my |see my |check my )(?:restrictions|diet|settings|allergies|rules|ingredients)`
-  + `|what (?:do|am) i (?:avoid|avoiding)|what do you (?:know about me|flag for me))[?.!]*$`,
+  + `|(?:what(?:'s| is| are) my |my |show me my |show my |view my |see my |check my )(?:restrictions|diet|settings|allergies|rules|ingredients|preferences)`
+  + `|what (?:do|am) i (?:avoid|avoiding)|what (?:am i|are my settings) set as`
+  + `|what do you (?:know about me|flag for me)|show me what you flag)[?.!]*$`,
   'i'
 );
 
@@ -131,8 +136,20 @@ export const RE_PROFILE_VIEW = new RegExp(
 // they named. Those fall through to the picker below, where the user can see
 // what they're turning off. Widening a destructive verb is the one place to
 // be stingy.
+// Widened 2026-07-28 (phrasing audit): "start over", "start again", "start
+// fresh", bare "reset" and "clear everything" all dead-ended to Claude's
+// canned line. Still the narrowest widening that covers how people actually
+// say it — no noun this doesn't already own, and nothing that could mean a
+// partial wipe ("reset my allergies" still falls to the picker, deliberately,
+// because it clears far less than this does).
+//
+// Safe because this verb never mutates anything: it only ARMS a Yes/Cancel
+// confirmation (armResetConfirmation). The stinginess this comment used to
+// preach applies to the CONFIRM step, which is where the destruction is.
 export const RE_PROFILE_RESET = new RegExp(
-  `^${LEAD_IN}reset (?:my )?(?:profile|settings|everything)[?.!]*$`, 'i'
+  `^${LEAD_IN}(?:reset(?: (?:my )?(?:profile|settings|everything))?`
+  + `|(?:clear|wipe|erase) (?:my )?everything`
+  + `|start (?:over|again|fresh))[?.!]*$`, 'i'
 );
 
 // "clear all my allergies" — the bulk wipe of allergy-tier rules only.

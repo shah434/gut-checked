@@ -1,0 +1,109 @@
+// ============================================
+// command-phrasing.test.js — what the app UNDERSTANDS vs what people SAY.
+//
+// Phrasing audit, 2026-07-28. Three live bugs in one session all had the same
+// root: a natural phrasing matched nothing and dead-ended to Claude's canned
+// "say my profile or change my diet" line (MEMORY §7c bug 2 records the same
+// failure for "change my restrictions"). A miss here is invisible in
+// production — the user gets a plausible-sounding reply and simply doesn't
+// get what they asked for.
+//
+// This file exists so the next widening can't silently break an older one.
+// ============================================
+import { describe, it, expect } from 'vitest';
+import {
+  RE_PROFILE_VIEW, RE_PROFILE_RESET, RE_ALLERGY_CLEAR_ALL,
+  RE_RULES_PICKER, RE_ALLERGY_ADD_BARE,
+} from '../src/commands.js';
+
+// Mirrors classify.js's own constant. Kept in sync by the last case below.
+const RE_DIET_MENU = /\b(?:change|update|set|reset|switch|edit)\s+(?:my\s+)?(?:strictness|diet(?:ary)?(?:\s+(?:level|restriction)s?)?|level)\b|\b(?:change|update|edit)\s+what\s+i\s+eat\b/i;
+
+const MATCHERS = {
+  profile_view: RE_PROFILE_VIEW,
+  reset: RE_PROFILE_RESET,
+  clear_all: RE_ALLERGY_CLEAR_ALL,
+  rules_picker: RE_RULES_PICKER,
+  add_bare: RE_ALLERGY_ADD_BARE,
+  diet_menu: RE_DIET_MENU,
+};
+const routes = (phrase) =>
+  Object.entries(MATCHERS).filter(([, re]) => re.test(phrase)).map(([k]) => k);
+
+describe('every phrasing reaches SOMETHING', () => {
+  const cases = {
+    profile_view: [
+      'my profile', 'show my profile', 'what do you know about me',
+      'my preferences', 'my settings', 'my allergies', 'my rules', 'my diet',
+      'what do i avoid', 'what am i set as', 'show me what you flag',
+    ],
+    diet_menu: [
+      'change my diet', 'change diet', 'update my diet', 'switch my diet',
+      'set my diet', 'i want to change my diet', 'change what i eat',
+    ],
+    rules_picker: [
+      'change my allergies', 'remove an allergy', 'remove a rule',
+      'change my restrictions', 'edit my allergies', 'manage my allergies',
+      'remove ingredient', 'stop flagging things', 'change my preferences',
+    ],
+    reset: [
+      'reset my profile', 'reset', 'start over', 'start again', 'start fresh',
+      'clear everything',
+    ],
+    clear_all: ['clear all my allergies', 'remove all my rules'],
+    add_bare: ['add an allergy', 'i want to add an allergy'],
+  };
+
+  for (const [expected, phrases] of Object.entries(cases)) {
+    for (const phrase of phrases) {
+      it(`"${phrase}" → ${expected}`, () => {
+        expect(routes(phrase), `"${phrase}" matched: ${routes(phrase).join(',') || 'NOTHING'}`)
+          .toContain(expected);
+      });
+    }
+  }
+});
+
+describe('and the things that must NOT be claimed', () => {
+  // A false positive here is worse than a miss: it hijacks a real question
+  // into a settings screen.
+  for (const phrase of [
+    'is this safe', 'what should i eat', 'i want to eat things',
+    'clear the table', 'can i eat peanuts', 'how fast does this expire',
+  ]) {
+    it(`"${phrase}" is left alone`, () => {
+      expect(routes(phrase)).toEqual([]);
+    });
+  }
+
+  it('"reset my allergies" opens the picker, NOT the full wipe', () => {
+    // Deliberate and documented: reset clears diet, tradition, every rule AND
+    // scan history. A user naming only their allergies must see what they're
+    // turning off, not lose everything.
+    expect(routes('reset my allergies')).toContain('rules_picker');
+    expect(routes('reset my allergies')).not.toContain('reset');
+  });
+});
+
+describe('the reset verb never mutates on its own', () => {
+  it('is only ever a confirmation trigger', async () => {
+    // This is what makes widening a destructive-sounding verb safe: the
+    // handler arms a Yes/Cancel (armResetConfirmation) and the destruction
+    // lives behind that. If this ever changes, narrow RE_PROFILE_RESET again.
+    const src = await import('node:fs').then((fs) =>
+      fs.readFileSync(new URL('../src/commands.js', import.meta.url), 'utf8'));
+    const idx = src.indexOf('RE_PROFILE_RESET.test(');
+    expect(idx).toBeGreaterThan(-1);
+    expect(src.slice(idx, idx + 300)).toContain('armResetConfirmation');
+  });
+});
+
+describe('the classify.js copy of the diet-menu pattern stays in sync', () => {
+  it('matches the source', async () => {
+    const src = await import('node:fs').then((fs) =>
+      fs.readFileSync(new URL('../src/classify.js', import.meta.url), 'utf8'));
+    const m = src.match(/const RE_STRICTNESS_MENU = (\/.*\/i);/);
+    expect(m, 'RE_STRICTNESS_MENU not found in classify.js').toBeTruthy();
+    expect(m[1]).toBe(RE_DIET_MENU.toString());
+  });
+});

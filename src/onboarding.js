@@ -132,6 +132,20 @@ export const DIET_PICKLIST = {
 export const DIET_REPICK_BODY =
   "What do you follow? I'll check every scan against it from here.";
 
+// Chained body (2026-07-28) — the picker riding a confirmation the user just
+// earned by tapping something, rather than arriving unprompted on a scan.
+//
+// The scan-1 body ("Want more personalized scans? Tell me your diet and any
+// allergies") reads badly here for one specific reason: they have JUST told
+// us an allergy. Repeating the request for one is asking a question they
+// already answered.
+//
+// "One more and you're set" is the load-bearing half. Setup gets abandoned
+// when the end of it isn't visible, and this genuinely is the last thing —
+// a diet plus what they just flagged is a complete profile. The caller
+// prepends its own confirmation line, so this is only the question.
+export const DIET_CHAIN_BODY = "One more and you're set: what do you eat?";
+
 // id -> { base_diet?, religious_overlay?, label } for the reply handler.
 // Every pick is a template, not a cage — the confirmation always teaches
 // customization in the same breath (BUSINESS_PLAN §4.5).

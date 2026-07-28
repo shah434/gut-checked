@@ -48,7 +48,7 @@
 import { serializePending, readPending } from './pending.js';
 import { sendMessage, sendButtons, sendList } from './whatsapp.js';
 import { updateUser, deleteUser } from './database.js';
-import { DIET_PICK_MAP } from './onboarding.js';
+import { DIET_PICK_MAP, DIET_PICKLIST, DIET_CHAIN_BODY } from './onboarding.js';
 import { parseDietAndAllergiesLocally, resolveUnresolvedAllergyTerms } from './diet-allergy-parser.js';
 import { resolveCategoryPick, buildCategoryAsk, buildCategoryReask } from './category-ask.js';
 import { buildOverlayCustomizePicker, buildVarianceAsk, buildVarianceReask, varianceLabel, matchVarianceReply } from './variance-ask.js';
@@ -64,7 +64,7 @@ import {
   flaggableRestrictions, planVariance, planResetRules, readOverrides,
   parseRuleId, isVariancePoint, isRestricted,
 } from './profile-edit.js';
-import { DIET_IDENTITY_KEYS } from './profiles.js';
+import { DIET_IDENTITY_KEYS, hasConfirmedDiet } from './profiles.js';
 import { parseProfileEdit, shouldTryProfileEdit, isActionableEdit } from './edit-parser.js';
 import { logAsk } from './ask-events.js';
 import { loadLedger, recordOutcome, resetAsk, saveLedger, canAsk, recordShown, DIET_ASK_KEY } from './ask-ledger.js';
@@ -1202,11 +1202,14 @@ async function resolveCategoryPickReply({ phone, trimmed, messageType, user, env
   // The PROFILE write above must land on its own — this is the one that
   // matters, and it must not be able to fail because of ask bookkeeping.
   await saveLedger(updateUser, phone, acceptLedger, env);
-  await sendMessage(
-    phone,
-    `Got it — I'll check labels for that from now on. If anything's different for you, just tell me and I'll remember.`,
-    env
-  );
+  // The chained diet ask rides this confirmation when the user still has no
+  // diet — they just tapped yes to a safety question, which is the most
+  // engaged they are ever going to be. It returns false (and sends nothing)
+  // whenever it isn't allowed, so the confirmation always goes out exactly
+  // once, either as the ask's own lead-in or on its own.
+  const confirmText = `Got it — I'll check labels for that from now on. If anything's different for you, just tell me and I'll remember.`;
+  const chained = await sendChainedDietAsk(phone, user, env, waitCtx, pending.intent, confirmText);
+  if (!chained) await sendMessage(phone, confirmText, env);
   logAsk(env, waitCtx, phone, 'category_pick', 'accepted');
   return true;
 }
@@ -1491,7 +1494,71 @@ async function resolveRuleAddPick({ phone, trimmed, messageType, user, env, ctx:
   }
   await updateUser(phone, { pending_action: null }, env);
   user.pending_action = null;
-  await sendMessage(phone, `Flagged ${tagPhrase(picked)} 🙏🏾 I'll watch for it from now on.`, env);
+  // End of the add loop — nothing left to offer, and the user has just
+  // flagged at least one thing by hand. Same chain as the category ask's
+  // accept: it only fires for someone who still has no diet, and it takes
+  // the pending back over from the null just written above.
+  const doneText = `Flagged ${tagPhrase(picked)} 🙏🏾 I'll watch for it from now on.`;
+  const chained = await sendChainedDietAsk(phone, user, env, waitCtx, pending?.intent, doneText);
+  if (!chained) await sendMessage(phone, doneText, env);
+  return true;
+}
+
+// ── The chained diet ask (2026-07-28) ──────────────────────────────────────
+// The best moment to ask someone their diet is not their second-ever message.
+// It is the moment they have just TAPPED something — they are looking at the
+// screen, they are in a configuring mood, and they have just seen the app do
+// something for them. The ledger's own rules say as much: a follow-up inside
+// an exchange the user engaged with is exempt from the global cooldown and
+// treated as cheap, unlike an unprompted ask arriving days apart.
+//
+// Rides the confirmation the user just earned rather than arriving as a
+// second notification — the caller hands its confirmation text in as
+// `leadIn`, and gets back false if the ask didn't fire, in which case it must
+// send that text itself. One message either way.
+//
+// FOUR gates, all of them load-bearing:
+//
+//  1. hasConfirmedDiet — NOT `profile.hasProfile`. Flagging an allergy is
+//     itself a confirmation, so the user has left disclosure mode by the time
+//     this runs while still having told us nothing about their diet. That
+//     distinction is exactly what hasConfirmedDiet exists to make.
+//  2. canAsk on the SHARED key — this is a third surface for one question,
+//     and three surfaces with three budgets is how someone gets asked on five
+//     scans running.
+//  3. opening:false — a follow-up, not an unprompted ask, so the global
+//     cooldown doesn't apply. It still respects retirement and backoff.
+//  4. The caller only calls this on a POSITIVE answer. Someone who just
+//     declined an allergy question is not in a configuring mood, and
+//     following a "no" with a bigger question is the precise thing that
+//     reads as bait-and-switch.
+//
+// The tradition ask deliberately outranks this: at its call site it returns
+// early when it fires, so an allium flag gets the question it was designed
+// for and this never doubles up on the same turn.
+async function sendChainedDietAsk(phone, user, env, waitCtx, intent, leadIn) {
+  if (hasConfirmedDiet(user)) return false;
+  const ledger = loadLedger(user);
+  const appearances = Number(ledger?.scans) || 0;
+  if (!canAsk(ledger, DIET_ASK_KEY, appearances, { opening: false })) return false;
+
+  const rec = serializePending({ need: 'diet_pick', intent: intent || { journey: 'food', params: {} } });
+  if (!rec) return false;
+
+  const body = leadIn ? `${leadIn}\n\n${DIET_CHAIN_BODY}` : DIET_CHAIN_BODY;
+  // Same cap and same reason as rebuild-food.js's merged verdict: check the
+  // one deterministic failure (a long body) before spending the round-trip,
+  // rather than relying on sendList's blind degrade-to-text.
+  if (body.length > 1024) return false;
+  const fallbackText = `${body}\n\n${DIET_PICKLIST.rows.map((r) => r.title).join(' · ')}\n\nOr say "skip for now".`;
+
+  await updateUser(phone, { pending_action: rec, diet_ask_sent_at: new Date().toISOString() }, env);
+  user.pending_action = rec;
+  // Its own write — a missing ask_state column must never fail the pending
+  // that arms the reply (saveLedger).
+  await saveLedger(updateUser, phone, recordShown(ledger, DIET_ASK_KEY, appearances), env);
+  await sendList(phone, body, DIET_PICKLIST.buttonLabel, DIET_PICKLIST.rows, env, fallbackText);
+  logAsk(env, waitCtx, phone, 'diet_pick', 'shown');
   return true;
 }
 

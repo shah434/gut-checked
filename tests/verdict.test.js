@@ -816,3 +816,52 @@ describe('renderVerdict — an assumed base diet is never stated as the user’s
     expect(msg).toContain('🔍 Checked as: no garlic · vegetarian (assumed)');
   });
 });
+
+// ============================================
+// The diet CTA's gate (2026-07-28). It was keyed on `!profileLabel`, which is
+// false for anyone carrying a flagged allergy — so a user with a profile but
+// no diet saw no diet affordance at all, on any surface. `noDietSet` lets the
+// caller pass what it actually knows (hasConfirmedDiet).
+// ============================================
+describe('renderVerdict — the "no diet set" CTA', () => {
+  const base = {
+    mode: 'verdict', verdict: 'safe', productName: 'Plain Biscuits',
+  };
+  const CTA = '💡 Customize further by typing "change my diet"';
+
+  it('shows for a user with an allergy but no diet — the case it used to miss', () => {
+    const msg = renderVerdict({
+      ...base,
+      profileLabel: 'Vegetarian, Peanut allergy',
+      profileParts: [{ label: 'Vegetarian', kind: 'default' }, { label: 'Peanut allergy', kind: 'avoid' }],
+      noDietSet: true,
+    });
+    expect(msg).toContain(CTA);
+  });
+
+  it('does not show once a diet is actually set', () => {
+    const msg = renderVerdict({
+      ...base,
+      profileLabel: 'Vegan',
+      profileParts: [{ label: 'Vegan', kind: 'identity' }],
+      noDietSet: false,
+    });
+    expect(msg).not.toContain(CTA);
+  });
+
+  it('stands down when the "Set my diet" button is riding the same message', () => {
+    const msg = renderVerdict({ ...base, noDietSet: true, suppressDietCta: true });
+    expect(msg).not.toContain(CTA);
+  });
+
+  it('stands down when the real picklist is riding the same message', () => {
+    const msg = renderVerdict({ mode: 'disclosure', vegCall: { verdict: 'safe' }, suppressDietCta: true });
+    expect(msg).not.toContain(CTA);
+  });
+
+  // Stale "why" snapshots and any caller not yet passing the field.
+  it('falls back to the old profileLabel test when noDietSet is absent', () => {
+    expect(renderVerdict({ ...base, profileLabel: null })).toContain(CTA);
+    expect(renderVerdict({ ...base, profileLabel: 'Vegan' })).not.toContain(CTA);
+  });
+});

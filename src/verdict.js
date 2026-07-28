@@ -449,7 +449,14 @@ function finishVerdict(v, body, allergyCalm) {
   const footer = [];
   if (allergyCalm) footer.push(ALLERGY_SELFCHECK_CALM);
   if (v.hint) footer.push(v.hint);
-  if (!v.profileLabel && !v.suppressDietCta) footer.push('💡 Customize further by typing "change my diet"');
+  // `noDietSet` when the caller knows (it consults hasConfirmedDiet), falling
+  // back to the old `!profileLabel` test for callers that don't pass it —
+  // including stale "why" snapshots. The fallback is why this line was
+  // invisible to the very users who most need it: someone who flagged a
+  // peanut allergy has a profileLabel ("Vegetarian, Peanut allergy") and no
+  // diet, so the CTA suppressed itself for the one group with no other way in.
+  const noDietSet = v.noDietSet ?? !v.profileLabel;
+  if (noDietSet && !v.suppressDietCta) footer.push('💡 Customize further by typing "change my diet"');
 
   return [
     body.join('\n'),

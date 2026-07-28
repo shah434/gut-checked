@@ -111,21 +111,52 @@ export const TAG_LIST = [
   // Flexible-only; carrot/beetroot/etc. are Moderate+), which one coarse
   // tag couldn't express. This split (Jain migration Phase 1) is what let
   // Jain move onto this same watchlist engine in Phase 3, instead of staying
-  // on the old separate strictness/THRESHOLD prose path. Ginger
-  // ('ginger root', 'sunth'/dried) is folded into other_root_veg's looser
-  // threshold rather than tracked separately — fresh-vs-powder form isn't
-  // reliably readable from a label photo the way e.g. hing_compounded's
-  // compounded-vs-pure distinction is, so this is a deliberate
-  // simplification, not an oversight (Jain migration Phase 1).
+  // on the old separate strictness/THRESHOLD prose path.
+  //
+  // GINGER, corrected 2026-07-28 (Parth: "dried ginger / turmeric powder is
+  // allowed"). Only the FRESH root is restricted. 'sunth' — dried ginger
+  // powder — used to sit in other_root_veg's alias list, which meant a
+  // permitted ingredient was flagged as a violation on every Jain scan that
+  // contained it. The old comment called folding dried in a "deliberate
+  // simplification" because fresh-vs-powder is hard to read off a label
+  // photo; that reasoning cuts the wrong way. Erring toward FLAGGING a
+  // permitted food teaches users the flags are wrong, and unlike a missed
+  // allergen there is no safety argument for it — a Jain user eating dried
+  // ginger has broken no rule.
+  //
+  // A bare "ginger" on a label stays UNFLAGGED for the same reason: packaged
+  // products overwhelmingly use the dried powder, so the permissive read is
+  // the accurate one. 'ginger root' (explicitly fresh) still flags.
   { id: 'potato', aliases: ['aloo'],
     category: ['jain'], notableGroup: 'onion_garlic_potato', tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
-  { id: 'other_root_veg', aliases: ['carrot', 'beetroot', 'radish', 'mooli', 'turnip', 'yam', 'suran', 'sweet potato', 'taro', 'arbi', 'ginger root', 'sunth', 'lotus root', 'water chestnut'],
+  { id: 'other_root_veg', aliases: ['carrot', 'beetroot', 'radish', 'mooli', 'turnip', 'yam', 'suran', 'sweet potato', 'taro', 'arbi', 'ginger root', 'fresh ginger', 'fresh turmeric', 'lotus root', 'water chestnut'],
     category: ['jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
   // No prior representation at all — strictness.js's THRESHOLD table has
   // always tracked this (Moderate+) but the watchlist never carried a tag
   // for it (Jain migration Phase 1).
   { id: 'sprouted_pulses', aliases: ['sprouted moong', 'sprouted lentils', 'sprouts (pulses)', 'sprouted beans'],
     category: ['jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
+  // OPT-IN ONLY (2026-07-28, Parth: "don't flag leafy veg... if they pick
+  // Jain, they can start to pick what they want to flag like leafy veg").
+  //
+  // `category: []` is what makes it opt-in: every Jain rule is derived from
+  // CATEGORIES.jain's trigger set, and a tag in no category is in no trigger
+  // set, so this can never be flagged automatically for anyone. It becomes a
+  // rule only when a user adds it themselves.
+  //
+  // `optIn` then keeps it OUT of the add loop's offer for everyone whose
+  // overlay isn't listed — spinach and coriander are in a huge share of
+  // products, and offering "want leafy veg flagged?" to every user would be
+  // pure noise. Jain users are offered it once, right after they pick their
+  // tradition.
+  //
+  // Leafy veg is genuinely varied in practice (many families observe it only
+  // during Chaturmas), which is the other reason it is offered rather than
+  // assumed.
+  { id: 'leafy_veg',
+    aliases: ['spinach', 'palak', 'methi', 'fenugreek leaves', 'coriander leaves', 'cilantro',
+              'mint leaves', 'pudina', 'cabbage', 'kale', 'curry leaves', 'amaranth leaves'],
+    category: [], optIn: ['jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
   { id: 'hing_compounded', aliases: ['asafoetida', 'hing', 'compounded hing'],
     category: ['jain', 'gluten_free'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT,
     note: 'Compounded hing is usually cut on a wheat or rice base — the base is the flag carrier for both the Jain hing identity and gluten, not hing itself.' },

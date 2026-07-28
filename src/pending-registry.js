@@ -62,11 +62,15 @@ import {
 import {
   planFlag, planUnflag, planAddRules, planConfirmCategory, ruleLabel, categoryRuleId,
   flaggableRestrictions, planVariance, planResetRules, readOverrides,
-  parseRuleId, isVariancePoint,
+  parseRuleId, isVariancePoint, isRestricted,
 } from './profile-edit.js';
 import { parseProfileEdit, shouldTryProfileEdit, isActionableEdit } from './edit-parser.js';
 import { logAsk } from './ask-events.js';
-import { readLedger, withLegacyDeclines, recordOutcome, resetAsk, saveLedger } from './ask-ledger.js';
+import { readLedger, withLegacyDeclines, recordOutcome, resetAsk, saveLedger, canAsk, recordShown } from './ask-ledger.js';
+import {
+  traditionAskEligible, buildTraditionAsk, resolveTraditionPick, traditionExtras,
+  flagSuggestsTradition, TRADITION_ASK_KEY, TRADITION_DECLINED_TEXT,
+} from './tradition-ask.js';
 import {
   buildAddPicker, matchAddReply, ruleIdForTag, tagPhrase,
   ADD_ASK_KEY, ADD_DONE_ROW_ID, ADD_PICK_TOKEN, ADD_NOT_NOW_TOKEN,
@@ -373,6 +377,23 @@ export async function applyConversationalEdit({
   else if (edit.refused.length) track('profile_edit_refused');
   else if (edit.unresolved.length) track('profile_edit_untrackable');
   else track('profile_edit_noop');
+
+  // ENTRY POINT 2 for the tradition ask — the TYPED path ("I don't eat
+  // potato"). Same strength as flagging through the picker: the user has
+  // stated something about themselves, so nothing is inferred. Fires only on
+  // rules that genuinely imply a tradition (TRADITION_TRIGGER_TAGS —
+  // mushroom and honey are excluded, being far more often a dislike or
+  // veganism), and only on a rule that was actually ADDED this turn.
+  //
+  // Sent AFTER the confirmation above, so the reply to what they asked for
+  // always lands first. It never blocks that reply: sendTraditionAsk returns
+  // false rather than throwing if anything is off.
+  const traditionTag = plannedAdded
+    .map((rule) => parseRuleId(rule).id)
+    .find((id) => flagSuggestsTradition(id));
+  if (traditionTag && traditionAskEligible(user)) {
+    await sendTraditionAsk(phone, user, env, { justFlagged: traditionTag });
+  }
   return true;
 }
 
@@ -1424,6 +1445,15 @@ async function resolveRuleAddPick({ phone, trimmed, messageType, user, env, ctx:
     flagged: plan.added, already_active: plan.alreadyActive,
   });
 
+  // ENTRY POINT 1 for the tradition ask — the STRONGEST one. Flagging garlic
+  // is a statement about the person, not the packet, so nothing is being
+  // inferred here. It interrupts the loop deliberately: setting a whole
+  // tradition is worth more than the next row, and the remaining ingredients
+  // are still offered on the next scan.
+  if (flagSuggestsTradition(picked) && traditionAskEligible(user)) {
+    if (await sendTraditionAsk(phone, user, env, { justFlagged: picked })) return true;
+  }
+
   // Keep going while they're engaged. A follow-up inside an exchange the user
   // just tapped into is cheap — they're looking at the screen — which is a
   // different thing entirely from an unprompted ask across days. The loop
@@ -1436,6 +1466,82 @@ async function resolveRuleAddPick({ phone, trimmed, messageType, user, env, ctx:
   await updateUser(phone, { pending_action: null }, env);
   user.pending_action = null;
   await sendMessage(phone, `Flagged ${tagPhrase(picked)} 🙏🏾 I'll watch for it from now on.`, env);
+  return true;
+}
+
+// ── The tradition ask (tradition-ask.js, 2026-07-28) ───────────────────────
+// Reached three ways, all landing on the same three-button question:
+//   1. the user flags onion/garlic/potato/… through the add loop
+//   2. the user TYPES it ("I don't eat potato")
+//   3. a scan matches the combo trigger (the backup, in next-ask.js)
+//
+// Only (3) competes for the one-ask-per-scan slot. (1) and (2) are follow-ups
+// to something the user just did, inside an exchange they opted into.
+
+// Arms tradition_pick and sends the ask. Shared by all three entry points, so
+// the pending and the message can never disagree. Returns false if the
+// pending can't be serialized — the caller's own reply must still go out.
+async function sendTraditionAsk(phone, user, env, { justFlagged = null } = {}) {
+  if (!traditionAskEligible(user)) return false;
+  const ledger = withLegacyDeclines(readLedger(user), user);
+  // opening:false — every caller here is a follow-up or an already-won slot,
+  // so the global cooldown (which exists to stop unprompted asks stacking up)
+  // must not suppress it.
+  if (!canAsk(ledger, TRADITION_ASK_KEY, 0, { opening: false })) return false;
+
+  const rec = serializePending({ need: 'tradition_pick', intent: { journey: 'food', params: {} } });
+  if (!rec) return false;
+  const ask = buildTraditionAsk({ justFlagged });
+  await updateUser(phone, { pending_action: rec }, env);
+  user.pending_action = rec;
+  await saveLedger(updateUser, phone, recordShown(ledger, TRADITION_ASK_KEY, 0), env);
+  await sendButtons(phone, ask.body, ask.buttons, env);
+  return true;
+}
+
+async function resolveTraditionPickReply({ phone, trimmed, messageType, user, env, ctx: waitCtx, track }) {
+  if (messageType !== 'text') return false;
+  const action = resolveTraditionPick(trimmed);
+  if (!action) return false;   // not an answer to this — falls through to routing
+
+  const ledger = withLegacyDeclines(readLedger(user), user);
+
+  if (action.decline) {
+    track('tradition_declined');
+    await updateUser(phone, { pending_action: null }, env);
+    user.pending_action = null;
+    await saveLedger(updateUser, phone, recordOutcome(ledger, TRADITION_ASK_KEY, 'declined'), env);
+    // Names the exact phrases that work — verified against the diet parser in
+    // tradition-ask.test.js, because an instruction that dead-ends is worse
+    // than no instruction at all.
+    await sendMessage(phone, TRADITION_DECLINED_TEXT, env);
+    logAsk(env, waitCtx, phone, 'tradition_pick', 'declined');
+    return true;
+  }
+
+  track('tradition_accepted');
+  const overlay = action.religious_overlay;
+  await updateUser(phone, { pending_action: null, religious_overlay: overlay }, env);
+  user.religious_overlay = overlay;
+  user.pending_action = null;
+  await saveLedger(updateUser, phone, recordOutcome(ledger, TRADITION_ASK_KEY, 'accepted'), env);
+  logProfileEdit(env, waitCtx, phone, 'tradition_ask', { flagged: [`overlay:${overlay}`] });
+  logAsk(env, waitCtx, phone, 'tradition_pick', 'accepted');
+
+  const label = overlay === 'jain' ? 'Jain' : 'Swaminarayan';
+  await sendMessage(
+    phone,
+    `Got it — I'll check everything against ${label} rules from now on. `
+    + `If something's different for your family, just tell me when I flag it 🙏🏾`,
+    env
+  );
+
+  // The extras step. Optional additions this tradition does NOT assume —
+  // leafy veg for Jain today — offered through the SAME add-loop picker the
+  // user already knows, seeded with these tags instead of a scan's. An empty
+  // list (Swaminarayan, until Parth sends that set) skips it entirely.
+  const extras = traditionExtras(overlay).filter((t) => !isRestricted(user, t));
+  if (extras.length) await sendAddPicker(phone, user, extras, env);
   return true;
 }
 
@@ -1455,6 +1561,7 @@ const HANDLERS = {
   rule_clear_confirm: resolveRuleClearConfirm,
   rule_add_offer: resolveRuleAddOffer,
   rule_add_pick: resolveRuleAddPick,
+  tradition_pick: resolveTraditionPickReply,
 };
 
 // The needs this registry actually owns — pending.js's ALLOWED_NEEDS can be
@@ -1478,7 +1585,7 @@ export const EARLY_NEEDS = ['delete_confirm', 'reset_confirm', 'rule_remove_pick
 // EARLY_NEEDS and needed a 5-min TTL and an ownership guard to stop a stale
 // one swallowing real messages — putting these in the later group avoids
 // that class of problem rather than mitigating it.
-export const PROFILE_ASK_NEEDS = ['diet_pick', 'category_pick', 'variance_pick', 'jain_customize_pick', 'rule_add_offer', 'rule_add_pick'];
+export const PROFILE_ASK_NEEDS = ['diet_pick', 'category_pick', 'variance_pick', 'jain_customize_pick', 'rule_add_offer', 'rule_add_pick', 'tradition_pick'];
 
 // params: { phone, text, trimmed?, messageType, user, env, ctx, track, pending }
 // `trimmed` is optional — derived from `text` if omitted, so callers that

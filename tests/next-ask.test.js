@@ -280,3 +280,76 @@ describe('the ADD loop vs the category ask', () => {
     expect(ask?.kind).not.toBe('rule_add_offer');
   });
 });
+
+// ============================================
+// The tradition ask + the allergy/lifestyle split (2026-07-28).
+// ============================================
+const alliumScan = (extra = []) => [
+  ing('onion powder', 'onion'), ing('garlic powder', 'garlic'),
+  ing('potato starch', 'potato'), ...extra,
+];
+
+describe('the tradition ask', () => {
+  it('fires on a qualifying scan when the loop cannot serve it', () => {
+    // Alliums already flagged, so nothing is offerable → no add loop. This is
+    // exactly the case the backup path exists for.
+    const user = vegUser({ restricted_ingredients: ['onion', 'garlic', 'potato'] });
+    const ask = callWithScan(user, verdictOn('onion', 'Vegetarian'), alliumScan(),
+      { flagHits: { onion: 1, garlic: 1, potato: 1 } });
+    expect(ask?.kind).toBe('tradition_pick');
+    expect(ask.buttons.map((b) => b.title)).toEqual(['Jain', 'Swaminarayan', 'Neither']);
+  });
+
+  it('never fires for someone who already has a tradition', () => {
+    const ask = callWithScan(jainUser({ restricted_ingredients: ['onion', 'garlic'] }),
+      verdictOn('onion'), alliumScan(), { flagHits: { onion: 1 } });
+    expect(ask?.kind).not.toBe('tradition_pick');
+  });
+
+  it('never fires twice', () => {
+    const user = vegUser({ restricted_ingredients: ['onion', 'garlic', 'potato'] });
+    const ledger = recordOutcome(recordShown(readLedger(user), 'tradition', 0), 'tradition', 'declined');
+    const ask = callWithScan(user, verdictOn('onion', 'Vegetarian'), alliumScan(),
+      { flagHits: { onion: 1 }, ledger });
+    expect(ask?.kind).not.toBe('tradition_pick');
+  });
+
+  it('does not fire on alliums alone — too common to interrupt for', () => {
+    const user = vegUser({ restricted_ingredients: ['onion', 'garlic'] });
+    const ask = callWithScan(user, verdictOn('onion', 'Vegetarian'),
+      [ing('onion', 'onion'), ing('garlic', 'garlic')], { flagHits: { onion: 1 } });
+    expect(ask?.kind).not.toBe('tradition_pick');
+  });
+});
+
+describe('precedence with the tradition ask in play', () => {
+  it('the ADD LOOP outranks it — the loop covers the same ingredients and more', () => {
+    // Nothing flagged yet, so onion/garlic/potato are all offerable. The loop
+    // wins, and flagging an allium through it reaches the tradition question
+    // by the strong path where nothing is inferred.
+    const ask = callWithScan(vegUser(), verdictOn('onion', 'Vegetarian'), alliumScan(),
+      { flagHits: { onion: 1, garlic: 1, potato: 1 } });
+    expect(ask.kind).toBe('rule_add_offer');
+  });
+
+  it('an ALLERGY ask outranks the tradition ask', () => {
+    // Everything offerable is already flagged except the allergen, so the
+    // loop can't fire — and safety takes the slot over tradition.
+    const user = vegUser({ restricted_ingredients: ['onion', 'garlic', 'potato'] });
+    const ask = callWithScan(user, verdictOn('peanut', 'Vegetarian'),
+      alliumScan([ing('peanut oil', 'peanut')]), { flagHits: { peanut: 1, onion: 1 } });
+    expect(ask.kind).toBe('category_pick');
+    expect(ask.key).toBe('peanut');
+  });
+
+  it('the tradition ask outranks a LIFESTYLE ask', () => {
+    const user = vegUser({ restricted_ingredients: ['onion', 'garlic', 'potato', 'wheat'] });
+    const ask = callWithScan(user, verdictOn('onion', 'Vegetarian'),
+      alliumScan([ing('wheat flour', 'wheat')]), { flagHits: { onion: 1, wheat: 5 } });
+    expect(ask.kind).toBe('tradition_pick');
+  });
+
+  it('the diet ask still outranks everything', () => {
+    expect(callWithScan({}, disclosure(), alliumScan()).kind).toBe('diet_pick');
+  });
+});

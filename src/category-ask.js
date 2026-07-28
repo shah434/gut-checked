@@ -151,7 +151,13 @@ const RELIGIOUS_OVERLAY_CATS = ['jain', 'baps', 'halal'];
 // already computes for the threshold check, so nothing new is derived.
 // Passing null keeps the old always-eligible behaviour for callers that
 // haven't been migrated.
-export function findTriggeredCategory(user, flagHits, profile, currentScanTags, ledger = null) {
+// `only` (2026-07-28) restricts the search to a subset of PRIORITY, so
+// next-ask.js can run the ALLERGY-tier categories above the tradition ask and
+// the lifestyle ones below it. Getting an allergy wrong can hurt someone;
+// getting a tradition wrong is annoying. That ordering used to be implicit in
+// one list — with a third ask now sitting between the two halves, it has to
+// be explicit or it gets decided by accident.
+export function findTriggeredCategory(user, flagHits, profile, currentScanTags, ledger = null, only = null) {
   // Legacy fallback, same shape as findVariancePointToAsk's: with no ledger
   // the raw declined_asks array is still honoured. Without this a caller
   // that forgot the argument would silently re-ask everything every user has
@@ -176,7 +182,8 @@ export function findTriggeredCategory(user, flagHits, profile, currentScanTags, 
   const overlayAlreadySet = !!user?.religious_overlay;
   const scanTags = currentScanTags instanceof Set ? currentScanTags : new Set(currentScanTags || []);
 
-  for (const catId of PRIORITY) {
+  const pool = only ? PRIORITY.filter((c) => only.includes(c)) : PRIORITY;
+  for (const catId of pool) {
     if (declined.includes(catId)) continue;
     if (confirmedCats.has(catId)) continue;
     if (overlayAlreadySet && RELIGIOUS_OVERLAY_CATS.includes(catId)) continue;

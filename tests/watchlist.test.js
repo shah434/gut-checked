@@ -17,7 +17,16 @@ describe('watchlist — tag shape', () => {
       seen.add(tag.id);
       expect(Array.isArray(tag.aliases)).toBe(true);
       expect(Array.isArray(tag.category)).toBe(true);
-      expect(tag.category.length).toBeGreaterThan(0);
+      // An EMPTY category is legal and load-bearing (2026-07-28): it is what
+      // makes an opt-in tag opt-in. Every restriction is derived from a
+      // category's trigger set, so a tag in no category can never be flagged
+      // automatically — it becomes a rule only when a user adds it. Such a
+      // tag must declare `optIn`, or it would be detectable, unflaggable and
+      // invisible to everyone, which is just dead weight.
+      if (tag.category.length === 0) {
+        expect(Array.isArray(tag.optIn), `${tag.id} has no category and no optIn`).toBe(true);
+        expect(tag.optIn.length).toBeGreaterThan(0);
+      }
       expect(Object.values(TIERS)).toContain(tag.tier);
       expect(Object.values(VEG_STATUS)).toContain(tag.vegStatus);
     }
@@ -309,7 +318,11 @@ describe('watchlist — Jain root_veg split (migration Phase 1)', () => {
     expect(findTagByAlias('Carrot').id).toBe('other_root_veg');
     expect(findTagByAlias('Beetroot Powder').id).toBe('other_root_veg');
     expect(findTagByAlias('Ginger Root').id).toBe('other_root_veg');
-    expect(findTagByAlias('Sunth').id).toBe('other_root_veg');
+    // 'Sunth' (dried ginger powder) was REMOVED 2026-07-28 — Parth: dried
+    // ginger and turmeric are allowed, so flagging it marked permitted food
+    // as a violation. Only the fresh root is restricted.
+    expect(findTagByAlias('Sunth')).toBe(null);
+    expect(findTagByAlias('Fresh Ginger').id).toBe('other_root_veg');
     expect(findTagByAlias('Arbi').id).toBe('other_root_veg');
   });
 

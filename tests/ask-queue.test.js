@@ -4,7 +4,7 @@
 // was reverted — see ask-queue.js's header for why.
 // ============================================
 import { describe, it, expect } from 'vitest';
-import { PRIORITY, highestPriority } from '../src/ask-queue.js';
+import { PRIORITY, highestPriority, ALLERGY_PRIORITY } from '../src/ask-queue.js';
 
 describe('PRIORITY ordering', () => {
   it('allergy-tier categories all outrank every religious and lifestyle category', () => {
@@ -14,12 +14,30 @@ describe('PRIORITY ordering', () => {
     expect(Math.max(...allergyIdx)).toBeLessThan(Math.min(...otherIdx));
   });
 
-  it('religious categories (jain/baps) outrank lifestyle categories', () => {
-    const religiousIdx = ['jain', 'baps'].map((c) => PRIORITY.indexOf(c));
-    expect(religiousIdx.every((i) => i >= 0)).toBe(true); // every category is actually present
+  // jain/baps REMOVED from PRIORITY 2026-07-28 — the category ask raised them
+  // off a single onion/garlic hit and guessed one tradition outright.
+  // tradition-ask.js owns that question now, with a stricter trigger and both
+  // traditions offered as a choice. Same treatment as halal below: not
+  // offered here, machinery untouched.
+  it('no longer raises a religious category — tradition-ask.js owns that', () => {
+    expect(PRIORITY).not.toContain('jain');
+    expect(PRIORITY).not.toContain('baps');
+  });
+
+  it('allergy-tier still outranks lifestyle', () => {
+    const allergyIdx = ['peanut', 'tree_nut', 'sesame', 'soy', 'shellfish'].map((c) => PRIORITY.indexOf(c));
+    expect(allergyIdx.every((i) => i >= 0)).toBe(true);
     const lifestyleIdx = ['vegetarian', 'eggless', 'vegan', 'dairy_free', 'gluten_free']
       .map((c) => PRIORITY.indexOf(c));
-    expect(Math.max(...religiousIdx)).toBeLessThan(Math.min(...lifestyleIdx));
+    expect(Math.max(...allergyIdx)).toBeLessThan(Math.min(...lifestyleIdx));
+  });
+
+  // The split next-ask.js runs the tradition ask BETWEEN: allergies above it,
+  // lifestyle below. Getting an allergy wrong can hurt someone; getting a
+  // tradition wrong is annoying.
+  it('ALLERGY_PRIORITY is exactly the allergy-tier head of PRIORITY', () => {
+    expect(ALLERGY_PRIORITY).toEqual(PRIORITY.slice(0, ALLERGY_PRIORITY.length));
+    for (const c of ALLERGY_PRIORITY) expect(PRIORITY).toContain(c);
   });
 
   // 2026-07-27 (Anish): this is a vegetarian app — halal is never offered or
@@ -37,8 +55,8 @@ describe('highestPriority', () => {
     expect(highestPriority(['gluten_free', 'peanut'])).toBe('peanut');
   });
 
-  it('picks the religious category over a lifestyle one', () => {
-    expect(highestPriority(['dairy_free', 'jain'])).toBe('jain');
+  it('ignores a religious category entirely — it is no longer offered here', () => {
+    expect(highestPriority(['dairy_free', 'jain'])).toBe('dairy_free');
   });
 
   it('respects PRIORITY order among multiple allergy-tier candidates', () => {

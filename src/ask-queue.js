@@ -35,11 +35,25 @@
 // proactively asking "are you Halal?" — the category itself, its rows and its
 // ROW_ACTIONS all still exist, so an existing halal profile is unaffected and
 // nothing else needed touching.
+// 'jain' and 'baps' were REMOVED 2026-07-28. The category ask raised them off
+// a single onion/garlic hit and guessed one tradition outright ("Are you
+// Swaminarayan?") — onion is in a huge share of Indian packaged food, so it
+// fired on nearly everyone's first scan. tradition-ask.js replaces it: a
+// stricter combo trigger, and both traditions offered as a choice rather than
+// one of them guessed. As with halal, dropping them here is what stops the
+// category ask reaching them; the CATEGORIES entries, their rules and every
+// existing profile are untouched.
 export const PRIORITY = [
   'peanut', 'tree_nut', 'sesame', 'soy', 'shellfish',
-  'jain', 'baps',
   'vegetarian', 'eggless', 'vegan', 'dairy_free', 'gluten_free',
 ];
+
+// The allergy-tier slice of PRIORITY. next-ask.js runs these ABOVE the
+// tradition ask and the rest BELOW it: getting an allergy wrong can hurt
+// someone, getting a tradition wrong is annoying. Before the tradition ask
+// existed, one ordered list was enough; now the split has to be explicit or
+// it would be decided by accident.
+export const ALLERGY_PRIORITY = ['peanut', 'tree_nut', 'sesame', 'soy', 'shellfish'];
 
 // Given a list of category ids that are all independently eligible this
 // turn, return the one that wins per PRIORITY (or null if the list is

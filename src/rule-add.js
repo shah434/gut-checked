@@ -36,6 +36,7 @@
 import { TAGS, CATEGORIES } from './watchlist.js';
 import { isRestricted, promoteToCategoryRule, ruleLabel } from './profile-edit.js';
 import { ruleTitle } from './profile-view.js';
+import { overlayCategoryFor } from './profiles.js';
 
 // WhatsApp's hard cap, minus the Done row this list always carries.
 const WA_LIST_MAX_ROWS = 10;
@@ -76,7 +77,13 @@ export function flaggableFromScan(user, taggedIngredients) {
     const tag = ing?.tag;
     if (!tag || seen.has(tag)) continue;
     if (tag.includes(':')) continue;              // cross_contamination:*
-    if (!TAGS[tag]) continue;
+    const def = TAGS[tag];
+    if (!def) continue;
+    // OPT-IN tags (leafy_veg) are offered only to the overlays that list
+    // them. They're in no category, so they can never be auto-flagged; this
+    // keeps them out of everyone ELSE's offer, where they'd be pure noise —
+    // spinach and coriander are in a huge share of products.
+    if (Array.isArray(def.optIn) && !def.optIn.includes(overlayCategoryFor(user))) continue;
     if (isRestricted(user, tag)) continue;
     seen.add(tag);
     out.push(tag);

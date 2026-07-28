@@ -35,6 +35,10 @@ import { serializePending } from './pending.js';
 import { DIET_PICKLIST } from './onboarding.js';
 import { CATEGORIES } from './watchlist.js';
 import { findTriggeredCategory, buildCategoryAsk, appearancesForCategory } from './category-ask.js';
+import { ALLERGY_PRIORITY } from './ask-queue.js';
+import {
+  scanSuggestsTradition, traditionAskEligible, buildTraditionAsk, TRADITION_ASK_KEY,
+} from './tradition-ask.js';
 import { findVariancePointToAsk, buildVarianceAsk } from './variance-ask.js';
 import { flaggableFromScan, buildAddOffer, ADD_ASK_KEY } from './rule-add.js';
 import { canAsk } from './ask-ledger.js';
@@ -144,13 +148,41 @@ export function nextAsk({ user, profile, evald, flagHits, currentScanTags, tagge
     }
   }
 
+  // Shared by the two category passes below — allergy-tier above the
+  // tradition ask, lifestyle below it.
+  const categoryDescriptor = (catId) => {
+    const ask = buildCategoryAsk(catId);
+    const pending = serializePending({
+      need: 'category_pick', intent, categoryId: catId,
+      choices: ask.rows.map((r) => r.title),
+    });
+    if (!pending) return null;
+    return {
+      kind: 'category_pick', key: catId,
+      appearances: appearancesForCategory(catId, flagHits),
+      // A category ask is about the tags it would START flagging — which is
+      // what makes a peanut ask cover both a direct "Peanuts" line and a
+      // "may contain peanuts" caution (verdict-eval reports the latter under
+      // its subject tag for exactly this comparison).
+      coversTags: CATEGORIES[catId]?.discriminators || [],
+      body: ask.body, buttons: ask.buttons, rows: ask.rows,
+      buttonLabel: ask.buttonLabel, fallbackSuffix: categoryFallbackSuffix(ask),
+      pending, fields: {},
+    };
+  };
+
   // 3. The ADD loop's opening rung — when this scan turned up SEVERAL things
   // the user could flag and none of them is covered yet.
   //
-  // Sits above the category ask because it is the better shape for the
-  // several-items case: the category ask resolves exactly one dimension per
-  // scan, so a user with a wheat and a sesame sensitivity needs several
-  // separate scans to express both. The loop takes them in one exchange.
+  // Sits above BOTH category asks and the tradition ask, because it is the
+  // only one that covers everything at once: the label's allergens, its
+  // tradition ingredients and its lifestyle ones, in a single exchange. A
+  // category ask resolves exactly one dimension per scan, so a user with a
+  // wheat and a sesame sensitivity would need several scans to express both.
+  //
+  // It does not weaken the safety ordering — the allergen is IN the list it
+  // offers. And flagging an allium through it is precisely what triggers the
+  // tradition question by its strong path, where nothing is inferred.
   //
   // Threshold is TWO, not one. A single flaggable ingredient is exactly what
   // the category ask already does well — one sharp question with a real
@@ -182,35 +214,62 @@ export function nextAsk({ user, profile, evald, flagHits, currentScanTags, tagge
     }
   }
 
-  // 4. Category ask. currentScanTags is REQUIRED for relevance, not
-  // optional: without it a category could fire on a scan totally unrelated
-  // to it, because the cumulative flagHits count crossed its threshold on
-  // this turn for some other reason. Defaulting it to [] means "no tags this
-  // scan", which correctly asks nothing rather than asking wrongly.
-  const catId = findTriggeredCategory(user, flagHits, profile, currentScanTags || [], ledger);
-  if (catId) {
-    const ask = buildCategoryAsk(catId);
-    const pending = serializePending({
-      need: 'category_pick', intent, categoryId: catId,
-      choices: ask.rows.map((r) => r.title),
-    });
+  // 4. ALLERGY-tier category asks, above the tradition ask. Safety ordering:
+  // a missed allergen can hurt someone, a missed tradition is annoying —
+  // the principle ask-queue.js has always encoded, made explicit now that a
+  // third ask sits between the two halves of that list.
+  //
+  // BELOW the add loop, though, and that is deliberate. The loop OFFERS the
+  // allergen too, alongside everything else on the label, so it serves the
+  // same safety purpose while resolving more in one exchange — and flagging
+  // an allium through it is what reaches the tradition question by the
+  // strong path. This single-allergen ask is for the scans where the loop
+  // didn't fire.
+  const allergyCat = findTriggeredCategory(
+    user, flagHits, profile, currentScanTags || [], ledger, ALLERGY_PRIORITY
+  );
+  if (allergyCat) {
+    const d = categoryDescriptor(allergyCat);
+    if (d) return d;
+  }
+
+  // 5. TRADITION — the backup path. The primary ones are follow-ups after the
+  // user flags onion/garlic/potato themselves (pending-registry.js), where
+  // nothing is inferred; this catches people who never engage with those.
+  //
+  // Genuinely a backup. A qualifying product usually has 2+ flaggable
+  // ingredients, so the add loop takes most of these turns — and that is the
+  // better outcome, because flagging an allium through the loop reaches this
+  // same question with nothing inferred. What's left for this branch is the
+  // case the loop cannot serve: a user who has ALREADY flagged the alliums
+  // (so they are no longer offerable) but still has no tradition set.
+  if (traditionAskEligible(user)
+      && scanSuggestsTradition(taggedIngredients)
+      && canAsk(ledger, TRADITION_ASK_KEY, 0)) {
+    const pending = serializePending({ need: 'tradition_pick', intent });
     if (pending) {
+      const ask = buildTraditionAsk();
       return {
-        kind: 'category_pick', key: catId,
-        appearances: appearancesForCategory(catId, flagHits),
-        // A category ask is about the tags it would START flagging — which
-        // is what makes a peanut ask cover both a direct "Peanuts" line and
-        // a "may contain peanuts" caution (verdict-eval reports the latter
-        // under its subject tag for exactly this comparison).
-        coversTags: CATEGORIES[catId]?.discriminators || [],
-        body: ask.body,
-        buttons: ask.buttons,
-        rows: ask.rows,
-        buttonLabel: ask.buttonLabel,
-        fallbackSuffix: categoryFallbackSuffix(ask),
+        kind: 'tradition_pick', key: TRADITION_ASK_KEY, appearances: 0,
+        // Covers the alliums it names, so the verdict's own typed CTA stands
+        // down for them.
+        coversTags: ['onion', 'garlic'],
+        body: ask.body, buttons: ask.buttons,
+        rows: null, buttonLabel: null, fallbackSuffix: '',
         pending, fields: {},
       };
     }
+  }
+
+  // 6. LIFESTYLE category asks — gluten, dairy, vegetarian, eggless, vegan.
+  // Last because a missed one costs the least. currentScanTags is REQUIRED
+  // for relevance: without it a category could fire on a scan totally
+  // unrelated to it, because the cumulative flagHits count crossed its
+  // threshold this turn for some other reason.
+  const lifestyleCat = findTriggeredCategory(user, flagHits, profile, currentScanTags || [], ledger);
+  if (lifestyleCat) {
+    const d = categoryDescriptor(lifestyleCat);
+    if (d) return d;
   }
 
   return null;

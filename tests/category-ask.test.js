@@ -83,10 +83,16 @@ describe('findTriggeredCategory', () => {
     expect(findTriggeredCategory(user, { onion: 5, garlic: 5, potato: 5 }, profile, ['onion', 'garlic', 'potato'])).toBeNull();
   });
 
-  it('an onion/garlic hit DOES fire a baps ask for a user with no overlay set at all', () => {
+  // REVERSED 2026-07-28. This used to be the desired behaviour and turned out
+  // to be the worst ask in the product: onion is in a huge share of Indian
+  // packaged food, so a single hit asked nearly every new user whether they
+  // were Swaminarayan — guessing one tradition, off a snack label.
+  // tradition-ask.js replaces it with a combo trigger and a choice of both.
+  it('an onion/garlic hit NO LONGER fires a tradition ask from here', () => {
     const user = {};
     const profile = effectiveRestrictions(user);
-    expect(findTriggeredCategory(user, { onion: 1 }, profile, ['onion'])).toBe('baps');
+    expect(findTriggeredCategory(user, { onion: 1 }, profile, ['onion'])).toBe(null);
+    expect(findTriggeredCategory(user, { onion: 5, garlic: 5 }, profile, ['onion', 'garlic'])).toBe(null);
   });
 
   it('a Jain user CAN still be asked about an allergy category (peanut)', () => {

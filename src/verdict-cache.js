@@ -63,7 +63,23 @@ function profileFingerprint(profile) {
 // line). A v3-cached entry from the few minutes between those two deploys
 // would still show the over-inclusive list, so bump again rather than let a
 // handful of scans serve the pre-fix behavior until they age out.
-const CACHE_SCHEMA_VERSION = 'v4';
+// v4 → v5 (2026-07-28) — TWO content changes, either of which alone would
+// justify the bump:
+//
+//  - 'sunth' (dried ginger powder) was removed from other_root_veg's aliases,
+//    because dried ginger is PERMITTED. A v4 entry cached before that still
+//    says ❌ for a Jain user on a product containing it, and would keep
+//    saying so for the full 90-day TTL — flagging permitted food, which is
+//    exactly the bug the alias removal fixed.
+//  - `profileParts` was added to the evald object. Without it renderVerdict
+//    falls back to the old phrasing, so a v4 entry would still render
+//    "_Not suitable for your garlic diet_" (a personal rule described as a
+//    diet) and the flat "Checked as: Vegetarian · Peanut allergy" instead of
+//    "· no peanut".
+//
+// Same reasoning as v3 → v4: don't let a stale entry serve pre-fix behaviour
+// until it ages out.
+const CACHE_SCHEMA_VERSION = 'v5';
 
 export async function buildCacheKey(productName, taggedIngredients, profile) {
   const identity = await sha256Hex(productIdentity(productName, taggedIngredients));

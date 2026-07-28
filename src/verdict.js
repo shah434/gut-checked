@@ -54,6 +54,18 @@ export const SYMBOL = {
 export const ALLERGY_SELFCHECK =
   '⚠️ For your allergy, double-check the printed label yourself before eating.';
 
+// RETIRED 2026-07-28. It rode every confident-✅ scan that happened to
+// contain an allergy-tier ingredient, which for a cheese or a biscuit is most
+// of them — so it became a line users stopped reading, sitting between the
+// answer and the actual next action.
+//
+// The PROMINENT variant above is untouched and still non-negotiable (P1-29b):
+// it fires on ❌ and on any read where being wrong has consequences. Dropping
+// the calm one removes noise from the case where we are confident and the
+// news is good; it removes no warning from the case where we are not.
+//
+// Kept exported so a stale cached verdict or an old test referencing it
+// resolves rather than throwing.
 export const ALLERGY_SELFCHECK_CALM =
   'For allergies, a quick look at the label never hurts.';
 
@@ -85,6 +97,27 @@ export function receiptLine(productName, profileLabel) {
     ? `checked against: ${profileLabel}`
     : 'checked against: no diet set — say "change my diet" anytime';
   return productName ? `${productName} · ${against}` : against;
+}
+
+// Two very different things arrive in parentheses on a label, and only one is
+// worth showing in a one-line summary:
+//
+//   "wheat (maida)"                                    ← an ALIAS. Keep it:
+//       it is often the word the reader actually knows the thing by.
+//   "Cheddar Cheese (cultured milk, salt, enzymes)"    ← a SUB-INGREDIENT
+//       list. Drop it: it turns a scannable line into a paragraph and tells
+//       the reader nothing they can act on. Live example, 2026-07-28.
+//
+// The heuristic is commas and length, and it is deliberately biased toward
+// KEEPING: a gloss with no comma and under 20 characters is an alias, and
+// wrongly keeping one costs a few characters, while wrongly dropping one
+// could remove the name someone recognises. Nothing here affects matching —
+// display only, and the full name still appears under "why".
+function shortNotableName(name) {
+  return String(name || '')
+    .replace(/\s*\(([^)]*)\)/g, (whole, inner) =>
+      (inner.includes(',') || inner.length > 20) ? '' : whole)
+    .trim();
 }
 
 // Order a caller's notable-ingredient list into the P1-22 disclosure sequence.
@@ -282,11 +315,6 @@ function avoidTerm(label) {
 
 export function renderVerdict(v) {
   const body = [];
-  // Disclosure-mode-only: whether the footer gets the calm allergy variant
-  // (see the disclosure branch below for why verdict mode doesn't use this —
-  // it shows named allergens in the body instead).
-  let allergyCalm = false;
-
   if (v.mode === 'disclosure') {
     // Allergy-line prominence (see ALLERGY_SELFCHECK above). "Confident safe"
     // = a disclosure whose veg call came back clean. Anything else (❌, or a
@@ -295,7 +323,6 @@ export function renderVerdict(v) {
     // body instead of the footer.
     const confidentSafe = v.vegCall?.verdict === 'safe';
     const allergyProminent = !!v.hasAllergyTag && !confidentSafe;
-    allergyCalm = !!v.hasAllergyTag && confidentSafe;
 
     const sym = v.vegCall ? SYMBOL[v.vegCall.verdict] : '';
     body.push(`${sym} ${v.productName || 'This'}`.trim());
@@ -308,8 +335,21 @@ export function renderVerdict(v) {
       body.push('', `🚫 Contains: ${named(v.vegCall.deciding)}.`);
     }
 
-    if (v.notable && v.notable.length) {
-      body.push('', `🔍 Also found: ${v.notable.map((n) => n.name).join(', ')}.`);
+    // Stands down entirely when an ask is riding this message (2026-07-28).
+    // Live: "🔍 Also found: Medium White Cheddar Cheese (cultured milk, salt,
+    // enzymes), Potato Starch (added to prevent caking)." sat four lines above
+    // "I also spotted milk solids and potato" — the same finding, twice, in
+    // two registers. Same rule the typed "flag X" CTA already follows: any ask
+    // wins the turn, because it is the one the user can act on.
+    //
+    // The parenthetical gloss is dropped even when it does show: it is the
+    // label's own sub-ingredient list, which turns a scannable line into a
+    // paragraph without telling the reader anything they can act on.
+    const asking = v.askingAboutTags instanceof Set
+      ? v.askingAboutTags
+      : new Set(v.askingAboutTags || []);
+    if (v.notable && v.notable.length && !asking.size) {
+      body.push('', `🔍 Also found: ${v.notable.map((n) => shortNotableName(n.name)).join(', ')}.`);
     }
 
     // Same "what was this measured against" line as verdict mode, stating
@@ -321,7 +361,7 @@ export function renderVerdict(v) {
     // Promoted allergy line sits WITH the body — this is the "we might be
     // wrong and it matters" case.
     if (allergyProminent) body.push('', ALLERGY_SELFCHECK);
-    return finishVerdict(v, body, allergyCalm);
+    return finishVerdict(v, body);
   }
 
   // -- Verdict mode (confirmed diet): minimal shape (2026-07-26 v6) -----------
@@ -433,13 +473,13 @@ export function renderVerdict(v) {
     }
   }
 
-  return finishVerdict(v, body, allergyCalm);
+  return finishVerdict(v, body);
 }
 
 // Shared tail: the calm allergy footer variant, the rotating hint, and the
 // "no diet set" CTA. Both mode branches above build their own body, then
 // converge on this identical footer logic.
-function finishVerdict(v, body, allergyCalm) {
+function finishVerdict(v, body) {
   // Footer stack: the calm allergy variant (confident ✅ only), the rotating
   // hint, then — permanent, zero-cost (2026-07-24 affordance, moved from the
   // receipt line into the footer, then reworded 2026-07-25) — the "no diet
@@ -447,7 +487,6 @@ function finishVerdict(v, body, allergyCalm) {
   // to append the real diet-ask picklist onto this same message (that would
   // be two competing CTAs back to back — see suppressDietCta above).
   const footer = [];
-  if (allergyCalm) footer.push(ALLERGY_SELFCHECK_CALM);
   if (v.hint) footer.push(v.hint);
   // `noDietSet` when the caller knows (it consults hasConfirmedDiet), falling
   // back to the old `!profileLabel` test for callers that don't pass it —

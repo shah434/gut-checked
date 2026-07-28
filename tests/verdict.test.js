@@ -865,3 +865,57 @@ describe('renderVerdict — the "no diet set" CTA', () => {
     expect(renderVerdict({ ...base, profileLabel: 'Vegan' })).not.toContain(CTA);
   });
 });
+
+// ============================================
+// Streamlining the disclosure verdict (2026-07-28, from a live message).
+// A ✅ cheese scan carried, in order: the veg call, a full sub-ingredient
+// dump, the receipt line, a calm allergy line, a typed diet CTA, and then an
+// ask naming the SAME ingredients again. Six blocks, two of them duplicates.
+// ============================================
+describe('renderVerdict — disclosure verdicts do not repeat themselves', () => {
+  const cheese = (extra = {}) => renderVerdict({
+    mode: 'disclosure', productName: 'Cheese Blend',
+    vegCall: { verdict: 'safe' }, hasAllergyTag: true,
+    notable: [
+      { category: 'dairy_free', name: 'Cheddar Cheese (cultured milk, salt, enzymes)' },
+      { category: 'onion_garlic_potato', name: 'Potato Starch (added to prevent caking)' },
+    ],
+    ...extra,
+  });
+
+  it('drops "Also found" when an ask is about to name the same things', () => {
+    expect(cheese({ askingAboutTags: new Set(['milk_solids', 'potato']) })).not.toContain('Also found');
+  });
+
+  it('keeps "Also found" when nothing else is asking', () => {
+    expect(cheese()).toContain('🔍 Also found:');
+  });
+
+  it('drops a sub-ingredient list from the name', () => {
+    const msg = cheese();
+    expect(msg).toContain('Cheddar Cheese, Potato Starch');
+    expect(msg).not.toContain('cultured milk');
+    expect(msg).not.toContain('prevent caking');
+  });
+
+  it('KEEPS a short alias, which is often the word the reader knows', () => {
+    const msg = renderVerdict({
+      mode: 'disclosure', productName: 'Parle-G', vegCall: { verdict: 'safe' },
+      notable: [{ category: 'gluten_free', name: 'wheat (maida)' }],
+    });
+    expect(msg).toContain('wheat (maida)');
+  });
+
+  it('no longer carries the calm allergy line on a confident ✅', () => {
+    expect(cheese()).not.toContain(ALLERGY_SELFCHECK_CALM);
+  });
+
+  // The prominent variant is the safety one (P1-29b) and must survive.
+  it('still promotes the ⚠️ self-check when the read is NOT confident', () => {
+    const msg = renderVerdict({
+      mode: 'disclosure', productName: 'Some Sweet', hasAllergyTag: true,
+      vegCall: { verdict: 'not_safe', deciding: { name: 'Gelatin' } },
+    });
+    expect(msg).toContain(ALLERGY_SELFCHECK);
+  });
+});

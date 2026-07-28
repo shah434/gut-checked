@@ -785,7 +785,14 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       // instruction one line above a button offering the identical thing is
       // two versions of one offer — the same duplicate, in the same two
       // modalities, that askingAboutTags exists to stop for allergens.
-      suppressDietCta: ask?.kind === 'diet_pick' || offerDietButton,
+      // ANY ask, not just the diet picklist (2026-07-28). Live: an add-loop
+      // offer ("Want any of these flagged?") arrived with '💡 Customize
+      // further by typing "change my diet"' one line above it — two calls to
+      // action, one tappable and one typed, competing in the same message.
+      // This is the identical fix, for the identical reason, that the typed
+      // "flag X" CTA already got: an ask wins the turn outright, because it
+      // is the one thing the user can act on with a tap.
+      suppressDietCta: !!ask || offerDietButton,
       // Whether this user has actually told us a diet. renderVerdict fell
       // back to `!profileLabel`, which is false for anyone carrying a flagged
       // allergy — so the one group with a profile but no diet never saw the

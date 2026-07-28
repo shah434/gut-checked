@@ -14,6 +14,7 @@ import { incrementFlagHits } from './category-ask.js';
 import { loadLedger, recordScan, recordShown, saveLedger, canAsk, DIET_ASK_KEY } from './ask-ledger.js';
 import { nextAsk } from './next-ask.js';
 import { effectiveRestrictions, hasConfirmedAllergy, hasConfirmedDiet } from './profiles.js';
+import { dietGapLine } from './diet-counterfactual.js';
 // INGREDIENTS_JSON_INSTRUCTION is no longer used here — both image branches
 // get ingredients from structured tool output (identify.js) rather than a
 // JSON block appended to prose. Left exported in prompts.js for now; the
@@ -754,6 +755,16 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       && canAsk(ledger, DIET_ASK_KEY, Number(ledger?.scans) || 0, { opening: false });
     const offerDietButton = !ask && dietStillOpen;
 
+    // The reason to tap it (diet-counterfactual.js). Only computed when the
+    // button is actually going out — it is the button's justification, not a
+    // standalone remark, and a nudge with nothing to tap would be a dead end.
+    //
+    // Silent on most labels by design: it speaks only when an offered diet
+    // would have caught something this user's own rules did not. It names the
+    // INGREDIENT, never a diet or a tradition — see the module header for why
+    // that line is the whole design and not a wording preference.
+    const dietNudge = offerDietButton ? dietGapLine(taggedIngredients, profile) : null;
+
     const verdictMsg = imageIntro + renderVerdict({
       ...evald, productName,
       // No footer hint when an ask is riding this same message
@@ -821,7 +832,12 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     if (ask) {
       await updateUser(phone, { pending_action: ask.pending, ...ask.fields }, env);
     }
-    const askFiredThisTurn = await sendVerdictWithAsk({ phone, verdictMsg, ask, env, offerDietButton });
+    // The nudge sits with the button, under the verdict — one message, one
+    // call to action, the reason immediately above the thing that acts on it.
+    const bodyToSend = dietNudge ? `${verdictMsg}\n\n${dietNudge}` : verdictMsg;
+    const askFiredThisTurn = await sendVerdictWithAsk({
+      phone, verdictMsg: bodyToSend, ask, env, offerDietButton,
+    });
     if (askFiredThisTurn) {
       ledger = recordShown(ledger, ask.key, ask.appearances);
       logAsk(env, ctx, phone, ask.kind, 'shown');

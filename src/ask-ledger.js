@@ -133,13 +133,27 @@ function isRetired(entry) {
 // `opening` — is this the FIRST rung of an exchange (an unprompted ask
 // riding a verdict), as opposed to a follow-up to something the user just
 // tapped? Only opening rungs are subject to the global cooldown.
-export function canAsk(ledger, key, appearances = 0, { opening = true } = {}) {
+// `followUp` — this ask is riding a confirmation the user just tapped, not
+// arriving unprompted. It skips the cooldown AND the appearance gap, because
+// both exist to space out INTERRUPTIONS, and a follow-up inside an exchange
+// the user opted into is not one: they are looking at the screen right now.
+//
+// Retirement is NOT skipped. An accepted, declined or twice-softly-refused
+// ask stays closed, and `shown` still increments, so the schedule's total
+// budget still caps how many times the question can ever appear.
+//
+// Added 2026-07-28: the chained diet ask fired almost never in live testing.
+// The user skipped the scan-1 picklist, which armed a 3-appearance backoff,
+// so by the time they were actively flagging ingredients — the single most
+// engaged moment there is — the gap silently blocked the question.
+export function canAsk(ledger, key, appearances = 0, { opening = true, followUp = false } = {}) {
   if (!ledger || ledger.stopped) return false;
-  if (opening && ledger.scans < ledger.cooldown_until) return false;
+  if (opening && !followUp && ledger.scans < ledger.cooldown_until) return false;
 
   const entry = ledger.asks?.[key];
   if (!entry) return true;              // never asked
   if (isRetired(entry)) return false;
+  if (followUp) return true;
 
   const required = BACKOFF_APPEARANCES[entry.shown];
   if (required === undefined) return false;

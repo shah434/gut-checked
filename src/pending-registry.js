@@ -1547,7 +1547,7 @@ async function sendChainedDietAsk(phone, user, env, waitCtx, intent, leadIn) {
   if (hasConfirmedDiet(user)) return false;
   const ledger = loadLedger(user);
   const appearances = dietClock(ledger);
-  if (!canAsk(ledger, DIET_ASK_KEY, appearances, { opening: false })) return false;
+  if (!canAsk(ledger, DIET_ASK_KEY, appearances, { opening: false, followUp: true })) return false;
 
   const rec = serializePending({ need: 'diet_pick', intent: intent || { journey: 'food', params: {} } });
   if (!rec) return false;

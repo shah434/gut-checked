@@ -42,6 +42,7 @@ import {
 import { findVariancePointToAsk, buildVarianceAsk } from './variance-ask.js';
 import { flaggableFromScan, buildAddOffer, ADD_ASK_KEY } from './rule-add.js';
 import { canAsk, dietClock, DIET_ASK_KEY } from './ask-ledger.js';
+import { hasConfirmedDiet } from './profiles.js';
 
 // The ADD loop's backoff clock is the ledger's own scan counter, not an
 // appearance count: the question isn't about one ingredient, so "how many
@@ -290,6 +291,38 @@ export function nextAsk({ user, profile, evald, flagHits, currentScanTags, tagge
   if (lifestyleCat) {
     const d = categoryDescriptor(lifestyleCat);
     if (d) return d;
+  }
+
+  // 7. DIET PICK, second chance — for a user who has LEFT disclosure mode
+  // without ever telling us a diet (2026-07-28, found live).
+  //
+  // Step 1 above is gated on `isDisclosure`, and flagging ANY rule — an
+  // allergy, or onion through the add loop — ends disclosure mode. So the
+  // moment someone configured anything, the diet question became
+  // unreachable on this path forever. Live symptom: a user flagged onion,
+  // and on the next scan got the tradition ask instead of the diet picker
+  // they were still owed. Same "has a profile ≠ has a diet" confusion as the
+  // receipt-line and CTA bugs fixed earlier today.
+  //
+  // Sits LAST, not beside step 1, and that placement is the point: for a
+  // brand-new user the diet question outranks everything (without it every
+  // verdict is a disclosure), but for someone already carrying rules it must
+  // not preempt an allergy ask. Getting an allergy wrong can hurt them;
+  // getting the diet late costs a scan.
+  if (!hasConfirmedDiet(user) && canAsk(ledger, DIET_ASK_KEY, dietClock(ledger))) {
+    const pending = serializePending({ need: 'diet_pick', intent });
+    if (pending) {
+      return {
+        kind: 'diet_pick', key: DIET_ASK_KEY, appearances: dietClock(ledger), coversTags: [],
+        body: DIET_PICKLIST.body,
+        buttons: null,
+        rows: DIET_PICKLIST.rows,
+        buttonLabel: DIET_PICKLIST.buttonLabel,
+        fallbackSuffix: DIET_FALLBACK_SUFFIX,
+        pending,
+        fields: { diet_ask_sent_at: now.toISOString() },
+      };
+    }
   }
 
   return null;

@@ -459,7 +459,19 @@ export function renderVerdict(v) {
   // evaluateWithProfile already excludes anything covered by a confirmed
   // restriction, so whatever's left here is genuinely new information, not
   // a repeat of the diet-clause violation named above.
-  if (v.allergens && v.allergens.length) {
+  // `askEnumerates` — the riding ask shows its OWN full list of everything it
+  // can flag (the add loop's picker). Then this block must stand down, or the
+  // message contradicts itself: live 2026-07-28, the verdict listed ONE thing
+  // ("⚠️ I also found: • Cultured milk") and the picker beneath it offered
+  // TWO (milk AND potato), because this block is allergy-tier only while
+  // flaggableFromScan returns everything flaggable. The user read the
+  // one-item list as the whole story and was surprised by the picker.
+  //
+  // Deliberately NOT extended to every ask. A category ask offers two rows
+  // about one category, so the list still adds real information beside it —
+  // that was the 2026-07-27 call (the CTA yields, the list stays) and it
+  // stands. Only an ask that already enumerates a SUPERSET replaces it.
+  if (v.allergens && v.allergens.length && !v.askEnumerates) {
     body.push('', '⚠️ I also found:', ...v.allergens.map((a) => `• ${named(a)}`));
     // The typed CTA is suppressed for any allergen an INTERACTIVE ask is
     // about to cover in this same turn (askingAboutTags — see the header).

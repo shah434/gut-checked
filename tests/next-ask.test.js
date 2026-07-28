@@ -20,7 +20,15 @@ const verdictOn = (tag, violates = 'Jain') => ({
 });
 
 // A user with a confirmed diet, so evald.mode==='verdict' is coherent.
-const vegUser = (extra = {}) => ({ base_diet: 'vegetarian', diet_ask_sent_at: '2026-07-01T00:00:00Z', ...extra });
+// confirmed_profiles, not just base_diet (2026-07-28). base_diet ALONE never
+// signals a confirmed diet — its DB default is 'vegetarian' for everyone,
+// picked or not (the P1-39 rule, profiles.js). The fixture without it
+// described a user the app cannot produce: someone who "has a diet" that
+// hasConfirmedDiet correctly reports they never chose.
+const vegUser = (extra = {}) => ({
+  base_diet: 'vegetarian', confirmed_profiles: ['vegetarian'],
+  diet_ask_sent_at: '2026-07-01T00:00:00Z', ...extra,
+});
 const jainUser = (extra = {}) => vegUser({ religious_overlay: 'jain', ...extra });
 
 function call(user, evald, { flagHits = {}, scanTags = [], ledger = null } = {}) {
@@ -433,5 +441,50 @@ describe('diet ask — re-asked on the ledger clock, not spent forever', () => {
     const ask = call({}, disclosure(), { ledger: atScan(3) });
     expect(ask.key).toBe(DIET_ASK_KEY);
     expect(ask.appearances).toBe(3);
+  });
+});
+
+// ============================================
+// The diet pick's SECOND chance (2026-07-28, found live).
+//
+// Step 1 is gated on isDisclosure, and flagging ANY rule ends disclosure
+// mode. So the moment a user configured anything — an allergy, or onion
+// through the add loop — the diet question became unreachable on this path
+// forever. Live: a user flagged onion and got the tradition ask on the next
+// scan instead of the diet picker they were still owed.
+// ============================================
+describe('diet ask — still reachable after the user has left disclosure mode', () => {
+  const flaggedOnly = { confirmed_profiles: ['peanut'] };   // allergy, no diet
+
+  it('fires for a user with rules but no diet, on a VERDICT-mode scan', () => {
+    const ask = call(flaggedOnly, verdictOn(null, 'Peanut allergy'), { ledger: readLedger({}) });
+    expect(ask?.kind).toBe('diet_pick');
+  });
+
+  it('does NOT fire once they actually pick one', () => {
+    expect(call(vegUser(), verdictOn(null, 'Vegetarian'), { ledger: readLedger({}) })?.kind)
+      .not.toBe('diet_pick');
+  });
+
+  // Placement is the point: last, not beside step 1. Getting an allergy wrong
+  // can hurt someone; getting the diet late costs a scan.
+  it('yields to an allergy ask for a user who already has rules', () => {
+    const ask = call(flaggedOnly, verdictOn('sesame', 'Peanut allergy'), {
+      flagHits: { sesame: 5 }, scanTags: ['sesame'], ledger: readLedger({}),
+    });
+    expect(ask?.kind).toBe('category_pick');
+    expect(ask?.key).toBe('sesame');
+  });
+
+  // ...but still outranks everything for a brand-new user, via step 1.
+  it('still outranks everything for a dietless, ruleless user', () => {
+    expect(call({}, disclosure(), { flagHits: { wheat: 5 }, scanTags: ['wheat'] })?.kind)
+      .toBe('diet_pick');
+  });
+
+  it('respects the shared budget — silent once the question is answered', () => {
+    const ledger = recordOutcome(readLedger({}), DIET_ASK_KEY, 'accepted');
+    expect(call(flaggedOnly, verdictOn(null, 'Peanut allergy'), { ledger })?.kind)
+      .not.toBe('diet_pick');
   });
 });

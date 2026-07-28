@@ -794,6 +794,10 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       // "flag X" CTA already got: an ask wins the turn outright, because it
       // is the one thing the user can act on with a tap.
       suppressDietCta: !!ask || offerDietButton,
+      // The add loop's picker lists every flaggable tag on the label, which
+      // is a superset of the allergy-tier "I also found" block — so that
+      // block stands down rather than showing a shorter, contradicting list.
+      askEnumerates: ask?.kind === 'rule_add_offer',
       // Whether this user has actually told us a diet. renderVerdict fell
       // back to `!profileLabel`, which is false for anyone carrying a flagged
       // allergy — so the one group with a profile but no diet never saw the

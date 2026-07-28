@@ -16,7 +16,6 @@ import {
   RULES_GENERAL,
   USE_CASE_GENERAL,
   USE_CASE_LABEL_SCAN,
-  USE_CASE_RESTAURANT,
   USE_CASE_SUBSTITUTION,
   USE_CASE_MEDICINE,
   USE_CASE_FASTING,
@@ -26,10 +25,11 @@ import { effectiveRestrictions } from './profiles.js';
 import { TAGS } from './watchlist.js';
 
 // All use cases joined once — this is the constant static block per community.
+// No USE_CASE_RESTAURANT: the restaurant journey never calls Claude (see the
+// note in prompts.js where that block used to live).
 const ALL_USE_CASES =
   USE_CASE_GENERAL +
   USE_CASE_LABEL_SCAN +
-  USE_CASE_RESTAURANT +
   USE_CASE_SUBSTITUTION +
   USE_CASE_MEDICINE +
   USE_CASE_FASTING +

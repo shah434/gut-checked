@@ -275,10 +275,6 @@ export async function deleteUser(phone, env) {
   console.log(`[db] user_deleted phone=${await hashPhone(phone)}`);
 }
 
-export async function setFlagKV(phone, fields, env) {
-  return mergeUserKVOnly(phone, fields, env);
-}
-
 // Invalidate the KV cache entry for a user, forcing the next getUser to
 // read fresh data from Supabase. Use after writes where KV consistency
 // matters (e.g. city saves) to avoid stale reads on other edge nodes.

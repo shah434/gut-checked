@@ -130,7 +130,7 @@ export function ruleIdForTag(tag) {
 // The other tags a rule would ALSO start flagging, beyond the one the user
 // tapped — so a widened row can say so instead of silently doing more than
 // it appears to. Empty for a rule that covers only its own tag.
-export function alsoCoveredBy(tag) {
+function alsoCoveredBy(tag) {
   const rule = ruleIdForTag(tag);
   if (!rule.startsWith('category:')) return [];
   const cat = CATEGORIES[rule.slice('category:'.length)];

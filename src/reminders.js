@@ -67,7 +67,7 @@ export function confirmText(r) {
 
 // The actual reminder message the cron sends. Always opens with "Your reminder:".
 // `footer` is appended (built by the cron from the remaining queue).
-export function reminderText(r, footer = '') {
+function reminderText(r, footer = '') {
   let body;
   switch (r.fire) {
     case 'before_sunset':
@@ -107,7 +107,7 @@ export function listRemindersText(active) {
 
 // The footer the cron appends. If other reminders remain, name the next one and
 // offer cancel; otherwise tell the user how to set another.
-export function footerText(remaining) {
+function footerText(remaining) {
   if (remaining && remaining.length > 0) {
     return `You also have a reminder set for ${remaining[0].display}. Reply *cancel* to stop your reminders.`;
   }
@@ -152,13 +152,6 @@ export function cancelSummary(active) {
     return `${r.type} reminder (${r.display})`;
   }
   return `${active.length} reminders`;
-}
-
-// True if the user has any unsent, still-future reminder (used to decide the
-// cron footer). Operates on the in-memory user.
-export function hasPendingReminders(user, now = new Date()) {
-  const arr = Array.isArray(user?.scheduled_reminders) ? user.scheduled_reminders : [];
-  return arr.some(r => !r.sent && Date.parse(r.send_at) > now.getTime());
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;

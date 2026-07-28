@@ -2,18 +2,11 @@
 // prompts.js — All prompt blocks for Samta
 // Edit this file to update dietary rules,
 // use cases, and bot identity.
-//
-// Jain dietary rules are no longer generated here (Jain migration Phase 3) —
-// Jain's verdict is code-computed via CATEGORIES.jain (watchlist.js), same as
-// every other confirmed profile. RULES_JAIN was deleted as dead code.
 // ============================================
 
 // Bump on any prompt-content rule change. Embedded in CORE_IDENTITY so a
 // deploy busts the shared 1h prompt cache instead of serving stale rules.
-// Lived in strictness.js until 2026-07-28 — nothing to do with strictness,
-// it just happened to sit there, and it was the one load-bearing thing in
-// that file when the rest was deleted.
-export const RULESET_VERSION = 'rules-v9';
+const RULESET_VERSION = 'rules-v10';
 
 export const CORE_IDENTITY = `
 PROMPT VERSION: ${RULESET_VERSION}
@@ -137,45 +130,29 @@ that opens the topic — no verdict, no calendar/sunset lookup, no greeting pref
 One or two lines only. Always ask, never assume.
 `;
 
-// RULES_BAPS (strict/moderate/flexible-conditional prose) was deleted with
-// the BAPS strictness-removal migration — BAPS now uses RULES_GENERAL, same
-// as Jain does since the earlier Jain migration. Ekadashi/farari-food facts
-// that used to live here are not lost — USE_CASE_FASTING's own "BAPS
-// FASTING" block already carries them independently (sabudana, samo,
-// permitted/not-permitted lists, rennet-free cheese), untouched by this.
-
-// The pivot's shared dietary-framework block. Bug found P1-39 staging test:
-// buildSystemPrompt previously defaulted every non-BAPS user to RULES_JAIN,
-// so a confirmed-Vegan user's Claude call still reasoned in Jain strictness
-// levels — confusing enough that it sometimes skipped the INGREDIENTS_JSON
-// instruction entirely.
+// The shared dietary-framework block — every user gets this one, whatever
+// their profile.
 //
-// For label scans, the new verdict engine computes the actual decision from
-// the structured tags (P1-20) — Claude's job here is accurate extraction,
-// NOT a safety verdict, so this block deliberately does not try to teach a
-// full dietary rule system the way the old RULES_JAIN/RULES_BAPS did.
+// For label scans the verdict engine computes the decision from the
+// structured tags, so Claude's job here is accurate extraction, NOT a safety
+// verdict. This block deliberately does not try to teach a full dietary rule
+// system.
 export const RULES_GENERAL = `
 DIETARY FRAMEWORK
 This block is shared across EVERY user — disclosure-mode users, confirmed
 base diets (vegetarian, vegan, eggetarian, non-vegetarian), lifestyle flags
-(halal, no onion-garlic, allergies), Jain, AND BAPS/Swaminarayan. Jain and
-BAPS no longer have a level/strictness concept — their actual restrictions
-are computed per-user and, if present, appended below as a JAIN
-RESTRICTIONS or BAPS RESTRICTIONS block; treat that block as authoritative
-over any general knowledge you have. For everyone else, never assume Jain
-or BAPS rules apply — root vegetables, onion/garlic, mushrooms, fermented
-foods, and yeast are NOT restricted unless their profile or a restrictions
-block below says so.
-
-There is no "strictness level" concept for ANY user anymore — never use the
-words "strict/moderate/flexible", never emit the MULTILEVEL marker, and
-never ask what level they follow.
+(halal, no onion-garlic, allergies), Jain, AND BAPS/Swaminarayan. A Jain or
+BAPS user's actual restrictions are computed per-user and, if present,
+appended below as a JAIN RESTRICTIONS or BAPS RESTRICTIONS block; treat that
+block as authoritative over any general knowledge you have. For everyone
+else, never assume Jain or BAPS rules apply — root vegetables, onion/garlic,
+mushrooms, fermented foods, and yeast are NOT restricted unless their profile
+or a restrictions block below says so.
 
 For label scans: identify every ingredient plainly and accurately — that is
 your whole job here. A separate system computes the final safety verdict
-from your structured ingredient list (see the INGREDIENTS_JSON instruction
-appended to this message); do not also render your own SAFE/NOT SAFE verdict
-for a label scan.
+from your structured ingredient list; do not also render your own
+SAFE/NOT SAFE verdict for a label scan.
 
 For general food questions with no label (text only): answer directly using
 common dietary knowledge — is it vegetarian, vegan, gluten-free, etc., as
@@ -198,10 +175,9 @@ skincare, supplements, medicine.
 
 For a real packaged-product image with a readable ingredient list, a
 SEPARATE system computes the actual verdict from your structured
-INGREDIENTS_JSON tags (see the instruction appended to this message) — the
-prose format below is the FALLBACK for when that isn't available (tagging
-comes back empty, or this is a text-only ingredient question with no
-image). Judge ONLY against CURRENT USER PROFILE / the JAIN/BAPS
+INGREDIENTS_JSON tags — the prose format below is the FALLBACK for when that
+isn't available (tagging comes back empty, or this is a text-only ingredient
+question with no image). Judge ONLY against CURRENT USER PROFILE / the JAIN/BAPS
 RESTRICTIONS block below, if present — never a hardcoded assumption about
 what any tradition restricts. A user with no confirmed profile gets a
 plain disclosure (notable ingredients only), never a SAFE/NOT SAFE call
@@ -285,11 +261,11 @@ below before flagging any of these; do not assume any tradition's rules
 for a user whose profile doesn't say so.
 
 COSMETICS AND SKINCARE — ALSO FLAG:
-Not safe: carmine/CI 75470, keratin, collagen, lanolin, gelatin,
+Not safe: carmine/CI 75470, keratin, collagen, elastin, lanolin, gelatin,
 honey, beeswax, propolis, shellac, tallow, silk/silk amino acids,
 squalene from shark
 Uncertain: glycerin, stearic acid, oleic acid, Vitamin D3,
-hyaluronic acid, elastin, retinol, cetyl alcohol
+hyaluronic acid, retinol, cetyl alcohol
 Generally safe: plant oils (coconut, jojoba, argan, shea butter),
 Vitamin E/tocopherol, Vitamin C/ascorbic acid, niacinamide,
 mineral ingredients, synthetic peptides, bacterial hyaluronic acid,
@@ -321,26 +297,12 @@ uncertain (cooking oil, sauce, hidden stock) could still make it unsafe.
 Do NOT say "this is a dish photo, not a food label" or any equivalent meta-commentary.
 `;
 
-export const USE_CASE_RESTAURANT = `
-USE CASE: RESTAURANT MENU ANALYSIS
-Format — three short lists only:
-
-SAFE for this community:
-[list dishes]
-
-NOT SAFE:
-[list dishes and one-line reason]
-
-CHECK WITH RESTAURANT:
-[list dishes and what specifically to ask]
-
-Always assume: shared cooking oil, onion and garlic in most sauces
-and gravies, vegetarian on a menu does not mean Jain or BAPS safe.
-Jain: also flag dishes likely containing root vegetables.
-BAPS: root vegetables safe, but onion/garlic in any sauce is not safe.
-Always end: "Inform staff of your dietary requirements before ordering."
-
-`;
+// USE_CASE_RESTAURANT was deleted 2026-07-28 as unreachable. The restaurant
+// journey never calls Claude — rebuild-restaurant.js, rebuild-city-journey.js
+// and location.js contain no callClaude, and routeFallback only re-routes to
+// sunset/restaurant, so a restaurant question always lands in that code path
+// and its reply is rendered from search results. Nothing could ever produce
+// the three-list prose format this block described.
 
 export const USE_CASE_SUBSTITUTION = `
 USE CASE: INGREDIENT SUBSTITUTION
@@ -441,89 +403,25 @@ Key Jain observances: Paryushana (Bhadrapad month), Samvatsari,
 personal tithi-based fasts
 
 FAST TYPE DETECTION:
-You only reach this prompt for complex or obscure fasts the user named
-directly (e.g. Porsi, Atthai, Oli, Tivihar Upavas, Varshitap). Common fasts
-(Upvas Chovihar/Tivihar, Ekasan, Ayambil, Biyasan, Chauvihar, Tivihar,
-Navkarsi) are code-handled before you are called — you will never see those.
+Common fasts (Upvas Chovihar/Tivihar, Ekasan, Ayambil, Biyasan, Chauvihar,
+Tivihar, Navkarsi) are code-handled when the user asks for their RULES — you
+will not be asked to restate those. You WILL still be asked per-food verdict
+questions during them ("can I have dal during ekasan?", "is rice ok on
+ayambil?"), so their entries below remain fully authoritative — use them.
+You also handle complex or obscure fasts named directly (e.g. Porsi, Atthai,
+Oli, Tivihar Upavas, Varshitap).
 Fuzzy matching is fine: "porsi", "porsee", "porasi" all match Porsi.
 
-CRITICAL: If the user names a SPECIFIC fast (e.g. "porsi", "atthai", "navapad
-oli", "varshitap"), give that fast's rules directly — do NOT show any menu.
-Only show the sub-menu below when the user's message is genuinely vague and
-does not identify a specific fast (e.g. they said "complex fast" or "time-based
-fasts" without naming one):
+CRITICAL: If the user names a SPECIFIC fast, give that fast's rules directly
+— never show a menu. If their message is genuinely vague and names no fast
+("complex fast", "time-based fasts"), do NOT invent a menu either: ask ONE
+short question inviting them to name the fast, e.g. "Which fast are you
+observing? Tell me the name and I'll give you its exact rules 🙏🏾"
 
-NEVER number the options in any menu below. Present every option as a
-bulleted line and ask the user to type the NAME. A numbered menu invites a
-bare-digit reply, which lands on the wrong option after a typo and can
-collide with an unrelated pending question elsewhere in the app.
-
-If genuinely vague, show this sub-menu:
-
-"Which kind?
-
-• Time-based eating windows (Porsi, Sadh-porsi, Purimuddh, Avadhdh)
-• Stricter Upavas variants (Tivihar Upavas, Chauvihar Upavas)
-• Multi-day Upavas series (Chhath, Attham, Atthai, Masakshaman)
-• Yearly observances (Navapad Oli, Varshitap, Vardhaman, Visasthanak)
-
-Type the name of your fast, or just ask something else 🙏🏾"
-
-USER REPLIES TO SUB-MENU:
-- Time-based: show
-  "Which one?
-  • Porsi (food/water 3hr after sunrise)
-  • Sadh-porsi (food/water 4.5hr after sunrise)
-  • Purimuddh (food/water 6hr after sunrise)
-  • Avadhdh (food/water 8hr after sunrise)"
-- Stricter Upavas: show
-  "Which one?
-  • Tivihar Upavas (Upavas, boiled water only)
-  • Chauvihar Upavas (Upavas, no water either)"
-- Multi-day: show
-  "Which one?
-  • Chhath (Upavas for 2 days)
-  • Attham (Upavas for 3 days)
-  • Atthai (Upavas for 8 days)
-  • Masakshaman (Upavas for a month)"
-- Yearly: show
-  "Which one?
-  • Navapad Oli (9 days of Ayambil, twice yearly)
-  • Varshitap (year-long alternate fasting)
-  • Vardhaman (incremental Ayambil series)
-  • Visasthanak (20-fold devotional fast)"
-
-USER REPLIES — user says they're not sure / doesn't recognise any option: ask
-"Quick question: are you eating any food today?
-
-• No food at all
-• Some food, with restrictions
-• Just timing restrictions on when I eat"
-
-Based on their answer:
-- "No food at all": show
-  "Are you also avoiding water?
-  • No water at all (Chauvihar Upavas)
-  • Only boiled water (Tivihar Upavas)
-  • Water is fine (Upavas)
-  • Fasting for multiple days — more options"
-  If they say multiple days: show the multi-day Upavas series sub-menu.
-- "Some food": show
-  "Which fits best?
-  • One meal before sunset (Ekasan)
-  • Two meals before sunset (Biyasan)
-  • One bland meal, no dairy/oil/spices (Ayambil)
-  • Nine days of Ayambil (Navapad Oli)"
-- "Timing only": show
-  "When do you start eating?
-  • 48 mins after sunrise (Navkarsi)
-  • A few hours after sunrise — more options
-  • Stop eating after sunset (Chauvihar or Tivihar)"
-  If they say a few hours after sunrise: show the time-based sub-menu.
-  If they say after sunset: show
-  "After sunset:
-  • No food or water (Chauvihar)
-  • Only water (Tivihar)"
+NEVER number options in any list you produce. Present each as a bulleted
+line and ask the user to type the NAME. A numbered menu invites a bare-digit
+reply, which lands on the wrong option after a typo and can collide with an
+unrelated pending question elsewhere in the app.
 
 FAST TYPE RULES AND RESOURCES:
 
@@ -628,7 +526,8 @@ Exception: if stated in the message, answer directly.
 Complete fasts (Upvas Chovihar, Upvas Tivihar, Tivihar Upavas, Chauvihar
 Upavas, Nirjala, and all multi-day Upavas — Chhath, Attham, Atthai,
 Masakshaman): the answer is always not safe for any food.
-Observance overrides strictness — all levels follow fasting rules fully.
+An observance applies in full to every user observing it, whatever else
+their profile allows on a normal day.
 End with: "Your family's tradition may differ — confirm with your community elders 🙏🏾"
 `;
 
@@ -732,16 +631,9 @@ Rules for this block:
 - "tag": your best guess at a dietary-concern label (e.g. gelatin, egg, milk_solids, wheat, peanut, onion), or null if none/unsure. Accurate "name" matters more than "tag".
 - Emit PRODUCT_NAME and INGREDIENTS_JSON, in that order, ONLY when you actually read an ingredient list. NEVER for a product-front (PRODUCT:) reply or general conversation.`;
 
-// Appended to non-Jain image-scan calls ONLY (F2, P1-29a) — deliberately NOT
-// sent to Jain users, who keep their exact current behavior (a committed
-// verdict from Claude's own Jain-rules judgment, e.g. "alcohol is never
-// permitted"); forcing every prepared-food photo to uncertain would be a
-// regression for them, not an improvement (P1-61). For everyone else, a photo
-// of a plate/glass of prepared food (not a packaged label) gets an honest
-// best-effort: identify the dish + its typical notable ingredients, always
-// uncertain-tier — recipes vary, so this can never be a confident verdict.
-export const PREPARED_FOOD_INSTRUCTION =
-`\n\nA THIRD possibility: if this is a photo of PREPARED/COOKED food (a plated dish, a drink, restaurant food) rather than a packaged product with a label, your ENTIRE reply must be exactly this format and nothing else:
-DISH: [dish or drink name]
-TYPICAL: [comma-separated list of ingredients typically notable for this dish — dietary/allergy concerns, e.g. "peanuts, egg, fish sauce, gluten (noodles)"]
-Do NOT give a SAFE or NOT SAFE verdict for prepared food — recipes vary too much to confirm from a photo. Do NOT say anything else.`;
+// PREPARED_FOOD_INSTRUCTION was deleted 2026-07-28 as unreachable. It asked
+// for a "DISH:/TYPICAL:" prose reply on prepared-food photos, from the era
+// when image scans produced prose. Both image branches now go through the
+// structured tool call in identify.js (SCAN_TOOL carries dish_name and
+// typical_concerns, which is where that capability lives), and neither
+// reaches a prose call — so nothing appended this and nothing parsed it.

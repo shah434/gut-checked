@@ -258,7 +258,7 @@ export async function extractIngredientsFromLookup({ productName, snippets, syst
 // the ingredient list three centimetres away. Two independent shots at the
 // strongest identity signal, for ~200ms of wall time that overlaps the vision
 // call anyway.
-export async function decodeBarcodeFromImage(/* base64, mimeType */) {
+async function decodeBarcodeFromImage(/* base64, mimeType */) {
   return null;
 }
 

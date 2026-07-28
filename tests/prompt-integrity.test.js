@@ -88,9 +88,18 @@ describe('USE_CASE_FASTING — BAPS Ekadashi/farari facts', () => {
 
 // ── USE_CASE_FASTING ─────────────────────────────────────────────────────────
 describe('USE_CASE_FASTING — code-driven menu note', () => {
-  // Common fasts are code-driven — Claude should be told it never sees them.
+  // Common fasts are code-driven for RULES requests only.
   it('tells Claude common fasts are code-handled', () => {
-    expect(USE_CASE_FASTING).toContain('code-handled before you are called');
+    expect(USE_CASE_FASTING).toContain('code-handled when the user asks for their RULES');
+  });
+
+  // The old wording said Claude "will never see those", which was false:
+  // worker.js falls through to Claude whenever food_text is present
+  // ("can I have dal during ekasan?"), so Claude DOES get common fasts on the
+  // verdict path and needs their rules. Pin the correction.
+  it('tells Claude it still gets per-food verdict questions during common fasts', () => {
+    expect(USE_CASE_FASTING).toContain('You WILL still be asked per-food verdict');
+    expect(USE_CASE_FASTING).not.toContain('you will never see those');
   });
 
   it('still contains Ekasan rules in FAST TYPE RULES', () => {
@@ -105,8 +114,17 @@ describe('USE_CASE_FASTING — code-driven menu note', () => {
     expect(USE_CASE_FASTING).toContain('Navkarsi:');
   });
 
-  it('contains complex fasts sub-menu', () => {
-    expect(USE_CASE_FASTING).toContain('Time-based eating windows (Porsi');
+  // The prose sub-menu decision tree was deleted 2026-07-28. Code owns every
+  // fasting menu the user actually sees (FAST_MENU_LIST / UPVAS_MENU_BUTTONS
+  // in fasting-rules.js); a second Claude-authored copy could only drift from
+  // it. A vague fasting message now gets a one-line "name your fast" ask.
+  it('does NOT carry a prose sub-menu (code owns the menus)', () => {
+    expect(USE_CASE_FASTING).not.toContain('Time-based eating windows (Porsi');
+    expect(USE_CASE_FASTING).not.toContain('USER REPLIES TO SUB-MENU');
+  });
+
+  it('asks the user to name their fast when the message is vague', () => {
+    expect(USE_CASE_FASTING).toContain("observing? Tell me the name");
   });
 });
 

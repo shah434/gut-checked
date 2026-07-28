@@ -110,13 +110,6 @@ export function rulesFor(category) {
   return `${r}${link ? `\n\n${link}` : ''}\n\n${ELDERS}`;
 }
 
-// number 1-8 → rules. 9+ / invalid → null (caller lets prompt handle).
-// Legacy only — see MENU_NUM. New replies go through rulesForReply.
-export function rulesForNumber(n) {
-  const cat = MENU_NUM[n];
-  return cat ? rulesFor(cat) : null;
-}
-
 // Resolve a fast_pick/upvas_pick reply to its category id, or null.
 //
 // Accepts, in order of confidence:

@@ -490,7 +490,7 @@ export function categoryMentionedForTag(text, tag) {
   return categoriesMentionedIn(text).find((c) => allTriggersForCategory(c).includes(tag)) || null;
 }
 
-export function categoriesMentionedIn(text) {
+function categoriesMentionedIn(text) {
   // Punctuation → spaces, so "dairy," and "(milk)" still match, and pad the
   // ends so a leading/trailing alias has a boundary on both sides. Hyphens
   // survive because 'gluten-free' is itself an alias.

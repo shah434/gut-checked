@@ -18,14 +18,14 @@ describe('buildSystemPrompt — community rules selection', () => {
     const blocks = buildSystemPrompt({ religious_overlay: 'jain', overlay_strictness: 'moderate' }, '', null);
     const text = staticText(blocks);
     expect(text).not.toContain('JAIN DIETARY RESTRICTIONS');
-    expect(text).toContain('There is no "strictness level" concept for ANY user anymore');
+    expect(text).toContain('There is no "strictness level" concept for ANY user, ever, for any');
   });
 
   it('a BAPS user gets RULES_GENERAL now (BAPS strictness removal — no more strictness rule table)', () => {
     const blocks = buildSystemPrompt({ religious_overlay: 'swaminarayan' }, '', null);
     const text = staticText(blocks);
     expect(text).not.toContain('BAPS SWAMINARAYAN DIETARY RULES');
-    expect(text).toContain('There is no "strictness level" concept for ANY user anymore');
+    expect(text).toContain('There is no "strictness level" concept for ANY user, ever, for any');
   });
 
   it('a user with NO community (disclosure mode / confirmed Vegan etc.) gets RULES_GENERAL, not the old Jain/BAPS rule tables', () => {
@@ -34,8 +34,9 @@ describe('buildSystemPrompt — community rules selection', () => {
     expect(text).toContain('DIETARY FRAMEWORK');
     expect(text).not.toContain('JAIN DIETARY RESTRICTIONS');
     expect(text).not.toContain('BAPS SWAMINARAYAN DIETARY RULES');
-    // RULES_GENERAL itself explicitly denies the strictness-level concept.
-    expect(text).toContain('There is no "strictness level" concept for ANY user anymore');
+    // CORE_IDENTITY carries the single strictness-level denial (it used to be
+    // duplicated in RULES_GENERAL; merged to one place 2026-07-28).
+    expect(text).toContain('There is no "strictness level" concept for ANY user, ever, for any');
   });
 });
 

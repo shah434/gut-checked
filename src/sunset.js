@@ -58,8 +58,8 @@ export async function getSunForPlace(place, date = null, env = null) {
       return null;
     }
 
-    // If admin1/country are missing (e.g. reconstructed from placeFromUser),
-    // assume the name already includes them (display string was saved).
+    // If admin1/country are missing (e.g. a place rebuilt from saved user
+    // fields), assume the name already includes them (display string saved).
     const displayCity = place.admin1 || place.country
       ? `${place.name}${place.admin1 ? ', ' + place.admin1 : ''}${place.country ? ', ' + place.country : ''}`
       : place.name;
@@ -92,24 +92,6 @@ export async function getSunForPlace(place, date = null, env = null) {
   }
 }
 
-/**
- * Build a place object from saved user fields. Use when we resolved the
- * city in a previous turn and just need to look up sun times again.
- * Returns null if the user has no saved coordinates.
- */
-export function placeFromUser(user) {
-  if (!user || user.latitude == null || user.longitude == null || !user.timezone) {
-    return null;
-  }
-  return {
-    name: user.city,
-    latitude: user.latitude,
-    longitude: user.longitude,
-    timezone: user.timezone,
-    admin1: null,
-    country: null
-  };
-}
 
 // The calendar date (YYYY-MM-DD) in `timezone`, offset by `offsetDays`.
 // en-CA formats as ISO YYYY-MM-DD. Adding whole days in ms is safe at date

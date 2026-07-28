@@ -64,9 +64,10 @@ import {
   flaggableRestrictions, planVariance, planResetRules, readOverrides,
   parseRuleId, isVariancePoint, isRestricted,
 } from './profile-edit.js';
+import { DIET_IDENTITY_KEYS } from './profiles.js';
 import { parseProfileEdit, shouldTryProfileEdit, isActionableEdit } from './edit-parser.js';
 import { logAsk } from './ask-events.js';
-import { readLedger, withLegacyDeclines, recordOutcome, resetAsk, saveLedger, canAsk, recordShown } from './ask-ledger.js';
+import { loadLedger, recordOutcome, resetAsk, saveLedger, canAsk, recordShown, DIET_ASK_KEY } from './ask-ledger.js';
 import {
   traditionAskEligible, buildTraditionAsk, resolveTraditionPick, traditionExtras,
   flagSuggestsTradition, TRADITION_ASK_KEY, TRADITION_DECLINED_TEXT,
@@ -84,7 +85,10 @@ import { deleteScanHistory } from './scan-history.js';
 // allergy/lifestyle entry (e.g. 'peanut', 'gluten_free') that also lives in
 // the same array. Used to replace the OLD diet identity on a switch while
 // preserving everything else already confirmed there.
-const DIET_IDENTITY_KEYS = ['vegetarian', 'eggetarian', 'vegan', 'non_vegetarian'];
+// Imported from profiles.js (2026-07-28) rather than declared here: the READ
+// side (hasConfirmedDiet) now depends on exactly the same list to tell "picked
+// a diet" from "carrying base_diet's DB default", and two copies of that list
+// drifting apart would silently mislabel a user's profile.
 
 // ── Shared helpers ──────────────────────────────────────────────────────────
 // Each also used by call sites OUTSIDE pending resolution (armDeleteConfirmation
@@ -898,6 +902,15 @@ export async function resolveDietPickFreeText({ phone, trimmed, user, env, waitC
     confirmMsg = `I didn't recognize ${named} — if that's something to avoid, just tell me again, like "flag ${finalUnresolved[0]} for me", and I'll try to place it. 🙏🏾`;
   }
   await sendMessage(phone, confirmMsg, env);
+  // Only a real DIET answers the diet question. This path also accepts
+  // allergy-only replies ("allergic to peanuts") and unresolvable ones, and
+  // 'accepted' is terminal — recording it for either would retire the diet
+  // ask for a user who never told us a diet, reintroducing the exact
+  // permanent-silence bug this key was created to fix. Same `diet` gate the
+  // Pantry Check invite below already uses for the same reason.
+  if (diet) {
+    await saveLedger(updateUser, phone, recordOutcome(loadLedger(user), DIET_ASK_KEY, 'accepted'), env);
+  }
   logAsk(env, waitCtx, phone, 'diet_pick', 'accepted');
 
   // Pantry Check invite — gated on an actual diet being set, matching the
@@ -921,6 +934,13 @@ async function resolveDietPick({ phone, trimmed, messageType, user, env, ctx: wa
     await updateUser(phone, { pending_action: null }, env);
     user.pending_action = null;
     await sendMessage(phone, "No worries — I'll keep learning as you scan 🙏🏾", env);
+    // 'soft', NOT 'declined' (2026-07-28). "Skip for now" is what the row
+    // literally says, and `declined` is terminal — recording it there would
+    // retire the diet question on one tap, which is the behaviour this whole
+    // change exists to remove. Two skips still retire it (MAX_SOFT), so a
+    // user who keeps saying no is still heard; they just have to say it
+    // twice. The analytics event below keeps its own name.
+    await saveLedger(updateUser, phone, recordOutcome(loadLedger(user), DIET_ASK_KEY, 'soft'), env);
     logAsk(env, waitCtx, phone, 'diet_pick', 'declined');
     return true;
   }
@@ -983,6 +1003,10 @@ async function resolveDietPick({ phone, trimmed, messageType, user, env, ctx: wa
     `Got it — you're set as ${pick.label}. From now on I'll check labels against that automatically. ${customizeLine}`,
     env
   );
+  // Terminal, and correct here — unlike a TOOL, a question genuinely is
+  // answered forever once answered (see resetAsk's note in ask-ledger.js).
+  // This branch always resolves a real diet, so no `diet` gate is needed.
+  await saveLedger(updateUser, phone, recordOutcome(loadLedger(user), DIET_ASK_KEY, 'accepted'), env);
   logAsk(env, waitCtx, phone, 'diet_pick', 'accepted');
 
   // Pantry Check invite (P1-55, F5) — fired once right after the diet pick.
@@ -1129,7 +1153,7 @@ async function resolveCategoryPickReply({ phone, trimmed, messageType, user, env
     // Separate write, always — see saveLedger. Bundled, a missing ask_state
     // column would take the decline down with it.
     await saveLedger(updateUser, phone,
-      recordOutcome(withLegacyDeclines(readLedger(user), user), pending.categoryId, 'declined'), env);
+      recordOutcome(loadLedger(user), pending.categoryId, 'declined'), env);
     await sendMessage(phone, `Got it — I'll leave that alone and just flag the specific ingredients 🙏🏾`, env);
     logAsk(env, waitCtx, phone, 'category_pick', 'declined');
     return true;
@@ -1142,7 +1166,7 @@ async function resolveCategoryPickReply({ phone, trimmed, messageType, user, env
   // qualifying scan indefinitely. The ledger closes that generically — an
   // answered ask is answered, whatever shape the answer happened to write.
   const fields = { pending_action: null };
-  const acceptLedger = recordOutcome(withLegacyDeclines(readLedger(user), user), pending.categoryId, 'accepted');
+  const acceptLedger = recordOutcome(loadLedger(user), pending.categoryId, 'accepted');
   if (action.base_diet) fields.base_diet = action.base_diet;
   if (action.religious_overlay) fields.religious_overlay = action.religious_overlay;
   if (action.confirmed_profiles?.length) {
@@ -1253,7 +1277,7 @@ async function resolveVariancePick({ phone, trimmed, messageType, user, env, ctx
   if (!choice) return false;
 
   user.pending_action = null;
-  const ledger = withLegacyDeclines(readLedger(user), user);
+  const ledger = loadLedger(user);
   if (choice === 'avoid') {
     // 'accepted', not 'declined' — the user answered the question and chose
     // the strict side. Recording it as a decline would arm the global
@@ -1390,7 +1414,7 @@ async function resolveRuleAddOffer({ phone, trimmed, messageType, user, env, ctx
     // as the only way to say it. The ledger retires the ask after two softs
     // and arms the short global cooldown, so the next scan doesn't turn round
     // and ask about something else.
-    const ledger = recordOutcome(withLegacyDeclines(readLedger(user), user), ADD_ASK_KEY, 'soft');
+    const ledger = recordOutcome(loadLedger(user), ADD_ASK_KEY, 'soft');
     await updateUser(phone, { pending_action: null }, env);
     await saveLedger(updateUser, phone, ledger, env);
     user.pending_action = null;
@@ -1408,7 +1432,7 @@ async function resolveRuleAddOffer({ phone, trimmed, messageType, user, env, ctx
     // scan that turns up something new. Only rejection retires it.
     // resetAsk also clears the global cooldown, which is right for someone
     // who just opted into configuring.
-    const ledger = resetAsk(withLegacyDeclines(readLedger(user), user), ADD_ASK_KEY);
+    const ledger = resetAsk(loadLedger(user), ADD_ASK_KEY);
     logAsk(env, waitCtx, phone, 'rule_add_offer', 'accepted');
     return sendAddPicker(phone, user, pending.choices, env, { ledger });
   }
@@ -1485,7 +1509,7 @@ async function resolveRuleAddPick({ phone, trimmed, messageType, user, env, ctx:
 // pending can't be serialized — the caller's own reply must still go out.
 async function sendTraditionAsk(phone, user, env, { justFlagged = null } = {}) {
   if (!traditionAskEligible(user)) return false;
-  const ledger = withLegacyDeclines(readLedger(user), user);
+  const ledger = loadLedger(user);
   // opening:false — every caller here is a follow-up or an already-won slot,
   // so the global cooldown (which exists to stop unprompted asks stacking up)
   // must not suppress it.
@@ -1506,7 +1530,7 @@ async function resolveTraditionPickReply({ phone, trimmed, messageType, user, en
   const action = resolveTraditionPick(trimmed);
   if (!action) return false;   // not an answer to this — falls through to routing
 
-  const ledger = withLegacyDeclines(readLedger(user), user);
+  const ledger = loadLedger(user);
 
   if (action.decline) {
     track('tradition_declined');

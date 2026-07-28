@@ -15,7 +15,7 @@
 // conversational-edit parser and reset flow are separate, unbuilt work).
 // ============================================
 
-import { effectiveRestrictions, overlayCategoryFor } from './profiles.js';
+import { effectiveRestrictions, overlayCategoryFor, hasConfirmedDiet } from './profiles.js';
 import { CATEGORIES, TAGS, TIERS } from './watchlist.js';
 import {
   confirmedRemovableCategories, categoryRuleId, parseRuleId, ruleLabel, ruleAddedAt,
@@ -76,9 +76,17 @@ Just scan a label, or say "change my diet" to pick one — and I'll remember it 
 
   const baseDietLabel = BASE_DIET_LABELS[user?.base_diet] || null;
   const overlayLabel = OVERLAY_LABELS[user?.religious_overlay] || null;
+  // A user who confirmed only an allergy still carries base_diet's DB default
+  // ('vegetarian'), and this view read it straight off the column — so the
+  // page they open to CHECK their settings stated a diet they never picked,
+  // with no hint it was an assumption. Same fix as the verdict lines
+  // (profiles.js hasConfirmedDiet): the rule still applies, it just stops
+  // presenting itself as their answer.
+  const dietConfirmed = hasConfirmedDiet(user);
 
   const headerLines = [];
-  if (baseDietLabel) headerLines.push(`Diet: ${baseDietLabel}`);
+  if (baseDietLabel && dietConfirmed) headerLines.push(`Diet: ${baseDietLabel}`);
+  else if (baseDietLabel) headerLines.push(`Diet: not set yet — checking as ${baseDietLabel.toLowerCase()} for now`);
   if (overlayLabel) headerLines.push(`Tradition: ${overlayLabel}`);
   if (!baseDietLabel && !overlayLabel && profile.profileLabel) {
     headerLines.push(`Diet: ${profile.profileLabel}`);

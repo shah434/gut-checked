@@ -11,7 +11,7 @@ import { validateUpcChecksum, productNamesRoughlyMatch, lookupByUpc, lookupIngre
 import { serializePending } from './pending.js';
 import { DIET_PICKLIST, getCapabilitiesMenu, getWelcomeMessage } from './onboarding.js';
 import { incrementFlagHits } from './category-ask.js';
-import { readLedger, withLegacyDeclines, recordScan, recordShown, saveLedger } from './ask-ledger.js';
+import { loadLedger, recordScan, recordShown, saveLedger, canAsk, DIET_ASK_KEY } from './ask-ledger.js';
 import { nextAsk } from './next-ask.js';
 import { effectiveRestrictions, hasConfirmedAllergy } from './profiles.js';
 // INGREDIENTS_JSON_INSTRUCTION is no longer used here — both image branches
@@ -76,12 +76,22 @@ const HEALTH_DEFLECTION_LINE = 'I check ingredients, not nutrition.';
 // disclosure verdict) might not see one until they happened to scan a
 // packaged label — an onboarding blackhole found in the profiling audit,
 // 2026-07-24.
+// Ledger-gated as of 2026-07-28, same as next-ask.js's step 1 — this path
+// never runs nextAsk, so it has to consult and advance the SAME key itself or
+// the two surfaces would keep separate budgets and the user would be asked
+// twice as often as either intended.
 async function maybeSendFirstScanDietAsk({ phone, user, intent, env, ctx, isDisclosure }) {
-  if (!isDisclosure || user.diet_ask_sent_at) return false;
+  if (!isDisclosure) return false;
+  const ledger = loadLedger(user);
+  const appearances = Number(ledger?.scans) || 0;
+  if (!canAsk(ledger, DIET_ASK_KEY, appearances)) return false;
   const rec = serializePending({ need: 'diet_pick', intent });
   if (!rec) return false;
   await updateUser(phone, { pending_action: rec, diet_ask_sent_at: new Date().toISOString() }, env);
   await sendList(phone, DIET_PICKLIST.body, DIET_PICKLIST.buttonLabel, DIET_PICKLIST.rows, env, DIET_PICKLIST.fallbackText);
+  // Its own write, never bundled with the profile fields above — a missing
+  // ask_state column must not be able to fail the pending that arms the reply.
+  await saveLedger(updateUser, phone, recordShown(ledger, DIET_ASK_KEY, appearances), env);
   logAsk(env, ctx, phone, 'diet_pick', 'shown');
   return true;
 }
@@ -113,7 +123,9 @@ const MERGED_BODY_LIMIT = 1024;
 // not just a short CTA line. Returns true only when an ask actually fired
 // (the caller's own "never two asks in one turn" flag).
 async function sendVerdictWithOptionalDietAsk({ phone, verdictMsg, user, intent, env, ctx, isDisclosure }) {
-  if (!isDisclosure || user.diet_ask_sent_at) {
+  const ledger = loadLedger(user);
+  const appearances = Number(ledger?.scans) || 0;
+  if (!isDisclosure || !canAsk(ledger, DIET_ASK_KEY, appearances)) {
     await sendMessage(phone, verdictMsg, env);
     return false;
   }
@@ -134,6 +146,7 @@ async function sendVerdictWithOptionalDietAsk({ phone, verdictMsg, user, intent,
   const fallbackText = `${listBody}\n\n${DIET_PICKLIST.rows.map((r) => `${r.id} — ${r.title}`).join('\n')}`;
   await updateUser(phone, { pending_action: rec, diet_ask_sent_at: new Date().toISOString() }, env);
   await sendList(phone, listBody, DIET_PICKLIST.buttonLabel, DIET_PICKLIST.rows, env, fallbackText);
+  await saveLedger(updateUser, phone, recordShown(ledger, DIET_ASK_KEY, appearances), env);
   logAsk(env, ctx, phone, 'diet_pick', 'shown');
   return true;
 }
@@ -686,7 +699,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // on the SAME condition as flag_hits — new evidence only — so the
     // appearance arithmetic the backoff does stays meaningful; a cache hit
     // must never let a re-scan of one packet fast-forward a backoff window.
-    let ledger = withLegacyDeclines(readLedger(user), user);
+    let ledger = loadLedger(user);
     if (incremented) ledger = recordScan(ledger);
 
     // The one ask for this turn — precedence, eligibility, rendering and the

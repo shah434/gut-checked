@@ -41,7 +41,7 @@ import {
 } from './tradition-ask.js';
 import { findVariancePointToAsk, buildVarianceAsk } from './variance-ask.js';
 import { flaggableFromScan, buildAddOffer, ADD_ASK_KEY } from './rule-add.js';
-import { canAsk } from './ask-ledger.js';
+import { canAsk, DIET_ASK_KEY } from './ask-ledger.js';
 
 // The ADD loop's backoff clock is the ledger's own scan counter, not an
 // appearance count: the question isn't about one ingredient, so "how many
@@ -99,15 +99,35 @@ function categoryFallbackSuffix(ask) {
 export function nextAsk({ user, profile, evald, flagHits, currentScanTags, taggedIngredients, ledger, intent, now = new Date() }) {
   const isDisclosure = evald?.mode === 'disclosure';
 
-  // 1. Diet pick — once per user, ever. Gated on diet_ask_sent_at rather
-  // than the ledger: it is not evidence-driven and has no appearance clock,
-  // and the timestamp is also what the PREPARED-FOOD path checks, so moving
-  // it would split one question across two mechanisms.
-  if (isDisclosure && !user?.diet_ask_sent_at) {
+  // 1. Diet pick — now on the ledger under ONE key (2026-07-28), where every
+  // other ask already lives.
+  //
+  // It used to be gated on the `diet_ask_sent_at` timestamp, on the reasoning
+  // that it is not evidence-driven and has no appearance clock. True, but the
+  // consequence was that a single IGNORED picklist — sent on someone's
+  // second-ever message, before the product had shown them anything — ended
+  // the most valuable question in the app permanently. Silence is weak
+  // evidence; this module was written specifically to stop treating it as a
+  // final answer, and the diet ask was the one question still opted out.
+  //
+  // The clock is total scans (ledgerScans), same as the add loop: the diet
+  // question has no subject tag to count appearances of, and "how much of
+  // this product have you now seen" is the thing that actually changes
+  // whether someone will invest thirty seconds. BACKOFF_APPEARANCES [0,3,8]
+  // then gives scan 1 → ~scan 4 → ~scan 12 → retired, with the global
+  // cooldown and the two-soft-nos budget applying as they do everywhere else.
+  //
+  // `diet_ask_sent_at` is still WRITTEN below (dual-write, same posture as
+  // declined_asks): it is what loadLedger seeds legacy users from, and a
+  // rollback must not re-ask everyone.
+  if (isDisclosure && canAsk(ledger, DIET_ASK_KEY, ledgerScans(ledger))) {
     const pending = serializePending({ need: 'diet_pick', intent });
     if (pending) {
       return {
-        kind: 'diet_pick', key: 'diet_pick', appearances: 0, coversTags: [],
+        // key/appearances MUST match what canAsk read above — the caller
+        // feeds them straight to recordShown, and a mismatch would store the
+        // send under a key the gate never checks, re-firing every scan.
+        kind: 'diet_pick', key: DIET_ASK_KEY, appearances: ledgerScans(ledger), coversTags: [],
         body: DIET_PICKLIST.body,
         buttons: null,
         rows: DIET_PICKLIST.rows,

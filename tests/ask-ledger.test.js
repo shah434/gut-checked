@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   readLedger, canAsk, recordShown, recordOutcome, recordScan,
-  stopAsking, resumeAsking, withLegacyDeclines, resetAsk, __test,
+  stopAsking, resumeAsking, withLegacyDeclines, resetAsk, loadLedger, DIET_ASK_KEY, __test,
 } from '../src/ask-ledger.js';
 
 const { MAX_SOFT, COOLDOWN_SCANS } = __test;
@@ -214,5 +214,51 @@ describe('resetAsk — a tool is not a question', () => {
     const snap = JSON.parse(JSON.stringify(l));
     resetAsk(l, 'rule_add');
     expect(l).toEqual(snap);
+  });
+});
+
+// ============================================
+// loadLedger + the diet ask's legacy seeding (2026-07-28).
+//
+// `diet_ask_sent_at` was the diet ask's one-shot marker. Moving that question
+// onto the ledger means every user already carrying the timestamp needs a
+// starting position — without one they all become eligible the moment the
+// deploy lands and get re-asked in a single burst.
+// ============================================
+describe('loadLedger — legacy diet marker', () => {
+  it('seeds a shown-once entry for a user carrying the old timestamp', () => {
+    const l = loadLedger({ diet_ask_sent_at: '2026-07-01T00:00:00Z' });
+    expect(l.asks[DIET_ASK_KEY].shown).toBe(1);
+  });
+
+  it('seeds it as ignored, not declined — silence is not an answer', () => {
+    const l = loadLedger({ diet_ask_sent_at: '2026-07-01T00:00:00Z' });
+    expect(l.asks[DIET_ASK_KEY].outcome).toBe(null);
+  });
+
+  it('starts the backoff gap from NOW, so nobody is re-asked on deploy day', () => {
+    const user = { diet_ask_sent_at: '2026-07-01T00:00:00Z', ask_state: { scans: 40 } };
+    const l = loadLedger(user);
+    expect(l.asks[DIET_ASK_KEY].at_appearances).toBe(40);
+    expect(canAsk(l, DIET_ASK_KEY, 40)).toBe(false);
+    // ...and arrives normally three scans later.
+    expect(canAsk(l, DIET_ASK_KEY, 43)).toBe(true);
+  });
+
+  it('never overwrites a real ledger entry with the legacy seed', () => {
+    const user = {
+      diet_ask_sent_at: '2026-07-01T00:00:00Z',
+      ask_state: { scans: 5, asks: { [DIET_ASK_KEY]: { shown: 2, at_appearances: 5, at_scan: 5, soft: 0, outcome: 'accepted' } } },
+    };
+    expect(loadLedger(user).asks[DIET_ASK_KEY].outcome).toBe('accepted');
+  });
+
+  it('leaves a user who never saw the ask completely untouched', () => {
+    expect(loadLedger({}).asks[DIET_ASK_KEY]).toBeUndefined();
+    expect(canAsk(loadLedger({}), DIET_ASK_KEY, 0)).toBe(true);
+  });
+
+  it('still folds legacy declines, so it can replace the old two-call idiom', () => {
+    expect(loadLedger({ declined_asks: ['peanut'] }).asks.peanut.outcome).toBe('declined');
   });
 });

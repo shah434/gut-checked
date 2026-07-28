@@ -8,7 +8,7 @@
 // ============================================
 import { describe, it, expect } from 'vitest';
 import { nextAsk } from '../src/next-ask.js';
-import { readLedger, recordShown, recordOutcome, stopAsking } from '../src/ask-ledger.js';
+import { readLedger, loadLedger, recordShown, recordOutcome, recordScan, stopAsking, DIET_ASK_KEY } from '../src/ask-ledger.js';
 import { effectiveRestrictions } from '../src/profiles.js';
 
 const intent = { journey: 'food', params: {} };
@@ -27,7 +27,7 @@ function call(user, evald, { flagHits = {}, scanTags = [], ledger = null } = {})
   const profile = effectiveRestrictions(user);
   return nextAsk({
     user, profile, evald, flagHits, currentScanTags: scanTags,
-    ledger: ledger || readLedger(user), intent,
+    ledger: ledger || loadLedger(user), intent,
     now: new Date('2026-07-27T12:00:00Z'),
   });
 }
@@ -63,12 +63,15 @@ describe('precedence — never two asks in one turn', () => {
     expect(call(vegUser(), verdictOn(null, 'Vegetarian'), { scanTags: [] })).toBe(null);
   });
 
-  it('a dietless user whose diet ask already went out is NOT re-asked it', () => {
+  it('a dietless user whose diet ask JUST went out is not re-asked it yet', () => {
+    // The legacy timestamp is folded in by loadLedger as "asked just now"
+    // (ask-ledger.js withLegacyDietAsk), so the backoff gap starts here
+    // rather than making every already-asked user eligible on deploy day.
     const ask = call({ diet_ask_sent_at: '2026-07-01T00:00:00Z' }, disclosure(), {
       flagHits: { wheat: 5 }, scanTags: ['wheat'],
     });
-    // Disclosure mode with the diet ask spent — falls through, and a
-    // dietless user has no confirmed restrictions, so gluten_free is live.
+    // Falls through, and a dietless user has no confirmed restrictions, so
+    // gluten_free is live.
     expect(ask?.kind).toBe('category_pick');
   });
 });
@@ -118,12 +121,15 @@ describe('the ledger gates every evidence-driven ask', () => {
     })).toBe(null);
   });
 
-  it('does NOT silence the diet ask, which is not evidence-driven', () => {
-    // Deliberate: the diet pick is gated on diet_ask_sent_at, so a user who
-    // said "stop asking" about ingredients still gets the one question that
-    // makes every future verdict an answer instead of a disclosure.
+  // CHANGED 2026-07-28. The diet ask used to be exempt here, because it was
+  // gated on diet_ask_sent_at and never consulted the ledger at all. Now that
+  // it shares one key with every other diet-family surface, the hard stop
+  // covers it too — "stop asking me" is the strongest negative answer a user
+  // can give, and carving out the most interruptive question from it is
+  // exactly the behaviour that reads as nagging.
+  it('silences the diet ask too, now that it shares the ledger', () => {
     const ledger = stopAsking(readLedger({}));
-    expect(call({}, disclosure(), { ledger }).kind).toBe('diet_pick');
+    expect(call({}, disclosure(), { ledger })).toBe(null);
   });
 });
 
@@ -351,5 +357,81 @@ describe('precedence with the tradition ask in play', () => {
 
   it('the diet ask still outranks everything', () => {
     expect(callWithScan({}, disclosure(), alliumScan()).kind).toBe('diet_pick');
+  });
+});
+
+// ============================================
+// The diet ask's re-ask schedule (2026-07-28).
+//
+// It used to be a one-shot: `diet_ask_sent_at` was set whether or not the
+// user answered, and both surfaces read it as "never ask again". So a single
+// IGNORED picklist — sent on someone's second-ever message, before the
+// product had shown them anything — permanently ended the most valuable
+// question in the app. Every other ask in the system already backed off in
+// appearances instead; this one was the holdout.
+// ============================================
+describe('diet ask — re-asked on the ledger clock, not spent forever', () => {
+  const atScan = (n, entry = null) => {
+    let l = readLedger({});
+    for (let i = 0; i < n; i++) l = recordScan(l);
+    return entry ? { ...l, asks: { [DIET_ASK_KEY]: entry } } : l;
+  };
+
+  it('fires for a brand-new dietless user', () => {
+    expect(call({}, disclosure(), { ledger: atScan(1) })?.kind).toBe('diet_pick');
+  });
+
+  it('is silent on the scan right after it was ignored', () => {
+    const ledger = recordShown(atScan(1), DIET_ASK_KEY, 1);
+    expect(call({}, disclosure(), { ledger: { ...ledger, scans: 2 } })?.kind).not.toBe('diet_pick');
+  });
+
+  it('comes back after the first backoff gap — the whole point of the change', () => {
+    const ledger = recordShown(atScan(1), DIET_ASK_KEY, 1);
+    expect(call({}, disclosure(), { ledger: { ...ledger, scans: 4 } })?.kind).toBe('diet_pick');
+  });
+
+  it('backs off further after a second ignore, then retires', () => {
+    let ledger = recordShown(atScan(1), DIET_ASK_KEY, 1);
+    ledger = recordShown({ ...ledger, scans: 4 }, DIET_ASK_KEY, 4);
+    // Second gap is longer (8), so scan 5 is too soon and scan 12 is not.
+    expect(call({}, disclosure(), { ledger: { ...ledger, scans: 5 } })?.kind).not.toBe('diet_pick');
+    expect(call({}, disclosure(), { ledger: { ...ledger, scans: 12 } })?.kind).toBe('diet_pick');
+
+    ledger = recordShown({ ...ledger, scans: 12 }, DIET_ASK_KEY, 12);
+    expect(call({}, disclosure(), { ledger: { ...ledger, scans: 99 } })?.kind).not.toBe('diet_pick');
+  });
+
+  it('a real answer retires it immediately — a question is answered forever', () => {
+    const ledger = recordOutcome(recordShown(atScan(1), DIET_ASK_KEY, 1), DIET_ASK_KEY, 'accepted');
+    expect(call({}, disclosure(), { ledger: { ...ledger, scans: 99 } })?.kind).not.toBe('diet_pick');
+  });
+
+  it('"Skip for now" is soft, so one skip does NOT end it', () => {
+    // The row says "for now" and means it. Recording a skip as 'declined'
+    // would retire the question on a single tap — the same permanent silence
+    // this change removes, arrived at from the other direction.
+    let ledger = recordShown(atScan(1), DIET_ASK_KEY, 1);
+    ledger = recordOutcome(ledger, DIET_ASK_KEY, 'soft');
+    // Cooldown from the negative answer has to lapse too, hence scan 8.
+    expect(call({}, disclosure(), { ledger: { ...ledger, scans: 8 } })?.kind).toBe('diet_pick');
+  });
+
+  it('two skips DO end it — a repeated active no is heard', () => {
+    let ledger = recordShown(atScan(1), DIET_ASK_KEY, 1);
+    ledger = recordOutcome(ledger, DIET_ASK_KEY, 'soft');
+    ledger = recordOutcome({ ...ledger, scans: 8 }, DIET_ASK_KEY, 'soft');
+    expect(call({}, disclosure(), { ledger: { ...ledger, scans: 99 } })?.kind).not.toBe('diet_pick');
+  });
+
+  it('never fires once a diet is set, whatever the ledger says', () => {
+    expect(call(vegUser(), verdictOn(null, 'Vegetarian'), { ledger: atScan(50) })?.kind)
+      .not.toBe('diet_pick');
+  });
+
+  it('records against the key the gate reads, or it would re-fire every scan', () => {
+    const ask = call({}, disclosure(), { ledger: atScan(3) });
+    expect(ask.key).toBe(DIET_ASK_KEY);
+    expect(ask.appearances).toBe(3);
   });
 });

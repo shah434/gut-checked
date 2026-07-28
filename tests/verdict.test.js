@@ -816,3 +816,165 @@ describe('renderVerdict — an assumed base diet is never stated as the user’s
     expect(msg).toContain('🔍 Checked as: no garlic · vegetarian (assumed)');
   });
 });
+
+// ============================================
+// The diet CTA's gate (2026-07-28). It was keyed on `!profileLabel`, which is
+// false for anyone carrying a flagged allergy — so a user with a profile but
+// no diet saw no diet affordance at all, on any surface. `noDietSet` lets the
+// caller pass what it actually knows (hasConfirmedDiet).
+// ============================================
+describe('renderVerdict — the "no diet set" CTA', () => {
+  const base = {
+    mode: 'verdict', verdict: 'safe', productName: 'Plain Biscuits',
+  };
+  const CTA = '💡 Customize further by typing "change my diet"';
+
+  it('shows for a user with an allergy but no diet — the case it used to miss', () => {
+    const msg = renderVerdict({
+      ...base,
+      profileLabel: 'Vegetarian, Peanut allergy',
+      profileParts: [{ label: 'Vegetarian', kind: 'default' }, { label: 'Peanut allergy', kind: 'avoid' }],
+      noDietSet: true,
+    });
+    expect(msg).toContain(CTA);
+  });
+
+  it('does not show once a diet is actually set', () => {
+    const msg = renderVerdict({
+      ...base,
+      profileLabel: 'Vegan',
+      profileParts: [{ label: 'Vegan', kind: 'identity' }],
+      noDietSet: false,
+    });
+    expect(msg).not.toContain(CTA);
+  });
+
+  it('stands down when the "Set my diet" button is riding the same message', () => {
+    const msg = renderVerdict({ ...base, noDietSet: true, suppressDietCta: true });
+    expect(msg).not.toContain(CTA);
+  });
+
+  it('stands down when the real picklist is riding the same message', () => {
+    const msg = renderVerdict({ mode: 'disclosure', vegCall: { verdict: 'safe' }, suppressDietCta: true });
+    expect(msg).not.toContain(CTA);
+  });
+
+  // Stale "why" snapshots and any caller not yet passing the field.
+  it('falls back to the old profileLabel test when noDietSet is absent', () => {
+    expect(renderVerdict({ ...base, profileLabel: null })).toContain(CTA);
+    expect(renderVerdict({ ...base, profileLabel: 'Vegan' })).not.toContain(CTA);
+  });
+});
+
+// ============================================
+// Streamlining the disclosure verdict (2026-07-28, from a live message).
+// A ✅ cheese scan carried, in order: the veg call, a full sub-ingredient
+// dump, the receipt line, a calm allergy line, a typed diet CTA, and then an
+// ask naming the SAME ingredients again. Six blocks, two of them duplicates.
+// ============================================
+describe('renderVerdict — disclosure verdicts do not repeat themselves', () => {
+  const cheese = (extra = {}) => renderVerdict({
+    mode: 'disclosure', productName: 'Cheese Blend',
+    vegCall: { verdict: 'safe' }, hasAllergyTag: true,
+    notable: [
+      { category: 'dairy_free', name: 'Cheddar Cheese (cultured milk, salt, enzymes)' },
+      { category: 'onion_garlic_potato', name: 'Potato Starch (added to prevent caking)' },
+    ],
+    ...extra,
+  });
+
+  it('drops "Also found" when an ask is about to name the same things', () => {
+    expect(cheese({ askingAboutTags: new Set(['milk_solids', 'potato']) })).not.toContain('Also found');
+  });
+
+  it('keeps "Also found" when nothing else is asking', () => {
+    expect(cheese()).toContain('🔍 Also found:');
+  });
+
+  it('drops a sub-ingredient list from the name', () => {
+    const msg = cheese();
+    expect(msg).toContain('Cheddar Cheese, Potato Starch');
+    expect(msg).not.toContain('cultured milk');
+    expect(msg).not.toContain('prevent caking');
+  });
+
+  it('KEEPS a short alias, which is often the word the reader knows', () => {
+    const msg = renderVerdict({
+      mode: 'disclosure', productName: 'Parle-G', vegCall: { verdict: 'safe' },
+      notable: [{ category: 'gluten_free', name: 'wheat (maida)' }],
+    });
+    expect(msg).toContain('wheat (maida)');
+  });
+
+  it('no longer carries the calm allergy line on a confident ✅', () => {
+    expect(cheese()).not.toContain(ALLERGY_SELFCHECK_CALM);
+  });
+
+  // The prominent variant is the safety one (P1-29b) and must survive.
+  it('still promotes the ⚠️ self-check when the read is NOT confident', () => {
+    const msg = renderVerdict({
+      mode: 'disclosure', productName: 'Some Sweet', hasAllergyTag: true,
+      vegCall: { verdict: 'not_safe', deciding: { name: 'Gelatin' } },
+    });
+    expect(msg).toContain(ALLERGY_SELFCHECK);
+  });
+});
+
+// ============================================
+// The unearned-diet claim, on the two surfaces the first fix MISSED
+// (2026-07-28). Both bypass renderVerdict's profileParts machinery and read
+// profileLabel directly, so both were still telling an allergy-only user they
+// were Vegetarian after the main verdict stopped doing it.
+// ============================================
+describe('receiptLine / why — never claim an unpicked diet either', () => {
+  const assumed = [{ label: 'Vegetarian', kind: 'default' }, { label: 'Peanut allergy', kind: 'avoid' }];
+  const picked = [{ label: 'Vegan', kind: 'identity' }];
+
+  it('receiptLine marks an assumed diet instead of stating it', () => {
+    expect(receiptLine(null, 'Vegetarian, Peanut allergy', assumed))
+      .toBe('checked against: no peanut · vegetarian (assumed)');
+  });
+
+  it('receiptLine is unchanged for a diet the user picked', () => {
+    expect(receiptLine(null, 'Vegan', picked)).toBe('checked against: Vegan');
+  });
+
+  it('receiptLine keeps its old behaviour with no parts (stale snapshots)', () => {
+    expect(receiptLine('Parle-G', 'Vegan')).toBe('Parle-G · checked against: Vegan');
+    expect(receiptLine(null, null)).toContain('no diet set');
+  });
+
+  it('prepared food stops claiming the diet', () => {
+    const msg = renderPreparedFoodVerdict({
+      dishName: 'samosa', typicalConcerns: ['potato'],
+      profileLabel: 'Vegetarian, Peanut allergy', profileParts: assumed,
+    });
+    expect(msg).toContain('no peanut · vegetarian (assumed)');
+    expect(msg).not.toContain('checked against: Vegetarian, Peanut allergy');
+  });
+
+  it('"why" names only what the user actually chose', () => {
+    const msg = renderWhyExplanation({
+      evald: { mode: 'verdict', verdict: 'safe', profileLabel: 'Vegetarian, Peanut allergy', profileParts: assumed },
+      explained: [], productName: 'Snack', profileLabel: 'Vegetarian, Peanut allergy', profileParts: assumed,
+    });
+    expect(msg).toContain('Nothing here matches your Peanut allergy restrictions.');
+    expect(msg).not.toContain('your Vegetarian, Peanut allergy restrictions');
+  });
+
+  it('"why" says nothing was flagged when the user chose nothing at all', () => {
+    const msg = renderWhyExplanation({
+      evald: { mode: 'verdict', verdict: 'safe', profileLabel: 'Vegetarian', profileParts: [{ label: 'Vegetarian', kind: 'default' }] },
+      explained: [], productName: 'Snack',
+    });
+    expect(msg).toContain('Nothing here was flagged.');
+  });
+
+  it('"why" is unchanged for a picked diet', () => {
+    const msg = renderWhyExplanation({
+      evald: { mode: 'verdict', verdict: 'safe', profileLabel: 'Vegan', profileParts: picked },
+      explained: [], productName: 'Snack', profileLabel: 'Vegan', profileParts: picked,
+    });
+    expect(msg).toContain('Nothing here matches your Vegan restrictions.');
+  });
+});

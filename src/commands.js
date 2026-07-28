@@ -466,7 +466,8 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
     const evald = evaluateVerdict(snapshot.taggedIngredients, snapshot.profile);
     const explained = explainIngredients(snapshot.taggedIngredients, snapshot.profile);
     const msg = renderWhyExplanation({
-      evald, explained, productName: snapshot.productName, profileLabel: snapshot.profile?.profileLabel,
+      evald, explained, productName: snapshot.productName,
+      profileLabel: snapshot.profile?.profileLabel, profileParts: snapshot.profile?.profileParts,
     });
     await sendMessage(phone, msg, env);
     return true;

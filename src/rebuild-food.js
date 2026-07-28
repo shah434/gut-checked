@@ -11,9 +11,10 @@ import { validateUpcChecksum, productNamesRoughlyMatch, lookupByUpc, lookupIngre
 import { serializePending } from './pending.js';
 import { DIET_PICKLIST, getCapabilitiesMenu, getWelcomeMessage } from './onboarding.js';
 import { incrementFlagHits } from './category-ask.js';
-import { loadLedger, recordScan, recordShown, saveLedger, canAsk, DIET_ASK_KEY } from './ask-ledger.js';
+import { loadLedger, recordScan, recordShown, saveLedger, canAsk, dietClock, DIET_ASK_KEY } from './ask-ledger.js';
 import { nextAsk } from './next-ask.js';
-import { effectiveRestrictions, hasConfirmedAllergy } from './profiles.js';
+import { effectiveRestrictions, hasConfirmedAllergy, hasConfirmedDiet } from './profiles.js';
+import { dietGapLine } from './diet-counterfactual.js';
 // INGREDIENTS_JSON_INSTRUCTION is no longer used here — both image branches
 // get ingredients from structured tool output (identify.js) rather than a
 // JSON block appended to prose. Left exported in prompts.js for now; the
@@ -83,7 +84,7 @@ const HEALTH_DEFLECTION_LINE = 'I check ingredients, not nutrition.';
 async function maybeSendFirstScanDietAsk({ phone, user, intent, env, ctx, isDisclosure }) {
   if (!isDisclosure) return false;
   const ledger = loadLedger(user);
-  const appearances = Number(ledger?.scans) || 0;
+  const appearances = dietClock(ledger);
   if (!canAsk(ledger, DIET_ASK_KEY, appearances)) return false;
   const rec = serializePending({ need: 'diet_pick', intent });
   if (!rec) return false;
@@ -124,7 +125,7 @@ const MERGED_BODY_LIMIT = 1024;
 // (the caller's own "never two asks in one turn" flag).
 async function sendVerdictWithOptionalDietAsk({ phone, verdictMsg, user, intent, env, ctx, isDisclosure }) {
   const ledger = loadLedger(user);
-  const appearances = Number(ledger?.scans) || 0;
+  const appearances = dietClock(ledger);
   if (!isDisclosure || !canAsk(ledger, DIET_ASK_KEY, appearances)) {
     await sendMessage(phone, verdictMsg, env);
     return false;
@@ -166,8 +167,29 @@ async function sendVerdictWithOptionalDietAsk({ phone, verdictMsg, user, intent,
 //
 // Returns true only when the ask actually went out, so the caller knows
 // whether to record it against the ledger.
-async function sendVerdictWithAsk({ phone, verdictMsg, ask, env }) {
+// The always-available escape hatch (2026-07-28). A verdict that carries no
+// ask has a FREE interactive slot — a WhatsApp message can hold buttons or a
+// list, never both, so the turns where nothing is being asked are exactly the
+// turns that can afford this at zero cost.
+//
+// It replaces a typed instruction ('Type "change my diet"') with one tap.
+// Everything else worth doing in this app is tappable; this was the last
+// affordance that made the user type a phrase, and the phrase was easy to get
+// wrong ("my diet" opens the read-only view instead).
+//
+// The id IS the words, so a tap and a typed "set my diet" resolve through the
+// SAME path — classify.js's RE_STRICTNESS_MENU already matches it, which is
+// why this needs no new routing and no pending record of its own.
+const SET_DIET_BUTTON = [{ id: 'Set my diet', title: 'Set my diet' }];
+
+async function sendVerdictWithAsk({ phone, verdictMsg, ask, env, offerDietButton = false }) {
   if (!ask) {
+    if (offerDietButton) {
+      // sendButtons degrades to plain text on any failure, so the verdict
+      // itself can never be lost to this.
+      await sendButtons(phone, verdictMsg, SET_DIET_BUTTON, env);
+      return false;
+    }
     await sendMessage(phone, verdictMsg, env);
     return false;
   }
@@ -333,7 +355,8 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         console.log(`[image] branch=C dish="${dishName}" concerns=${typicalConcerns.length} latency=${Date.now() - t0}ms`);
 
         const msg = renderPreparedFoodVerdict({
-          dishName, typicalConcerns, productName: null, profileLabel: profile.profileLabel,
+          dishName, typicalConcerns, productName: null,
+          profileLabel: profile.profileLabel, profileParts: profile.profileParts,
         });
 
         logScanHistory(env, ctx, phone, {
@@ -700,7 +723,10 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // appearance arithmetic the backoff does stays meaningful; a cache hit
     // must never let a re-scan of one packet fast-forward a backoff window.
     let ledger = loadLedger(user);
-    if (incremented) ledger = recordScan(ledger);
+    // Always ticks — `newEvidence:false` on a cache hit advances only the
+    // diet ask's clock, not the appearance clock the evidence-driven asks
+    // use. See recordScan: three cache hits froze the diet re-ask entirely.
+    ledger = recordScan(ledger, { newEvidence: incremented });
 
     // The one ask for this turn — precedence, eligibility, rendering and the
     // pending record, all decided in one pure, tested function (next-ask.js)
@@ -715,6 +741,34 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // is the duplicate this field exists to prevent.
     const askingAboutTags = new Set(ask?.coversTags || []);
 
+    // The "Set my diet" button (2026-07-28) — only when nothing else is
+    // claiming this message's one interactive slot, and only for someone who
+    // genuinely hasn't told us a diet.
+    //
+    // hasConfirmedDiet, NOT profile.hasProfile: a user who flagged a peanut
+    // allergy HAS a profile and still has no diet — and the typed CTA this
+    // replaces was keyed on profileLabel, so that exact user has been getting
+    // no diet affordance at all, on any surface. They are the population this
+    // button is for.
+    //
+    // opening:false — this is an affordance on a message already being sent,
+    // not an unprompted interruption, so the global cooldown doesn't apply.
+    // Retirement and backoff still do: someone who has twice said "not now"
+    // stops seeing it, and falls back to the typed footer line.
+    const dietStillOpen = !hasConfirmedDiet(user)
+      && canAsk(ledger, DIET_ASK_KEY, dietClock(ledger), { opening: false });
+    const offerDietButton = !ask && dietStillOpen;
+
+    // The reason to tap it (diet-counterfactual.js). Only computed when the
+    // button is actually going out — it is the button's justification, not a
+    // standalone remark, and a nudge with nothing to tap would be a dead end.
+    //
+    // Silent on most labels by design: it speaks only when an offered diet
+    // would have caught something this user's own rules did not. It names the
+    // INGREDIENT, never a diet or a tradition — see the module header for why
+    // that line is the whole design and not a wording preference.
+    const dietNudge = offerDietButton ? dietGapLine(taggedIngredients, profile) : null;
+
     const verdictMsg = imageIntro + renderVerdict({
       ...evald, productName,
       // No footer hint when an ask is riding this same message
@@ -727,7 +781,29 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       // of the same gate: the footer's "change my diet" CTA stands down
       // exactly when the real picklist is riding this message, and there is
       // only one place that decides that.
-      suppressDietCta: ask?.kind === 'diet_pick', askingAboutTags,
+      //
+      // ...and equally when the "Set my diet" BUTTON is riding it. A typed
+      // instruction one line above a button offering the identical thing is
+      // two versions of one offer — the same duplicate, in the same two
+      // modalities, that askingAboutTags exists to stop for allergens.
+      // ANY ask, not just the diet picklist (2026-07-28). Live: an add-loop
+      // offer ("Want any of these flagged?") arrived with '💡 Customize
+      // further by typing "change my diet"' one line above it — two calls to
+      // action, one tappable and one typed, competing in the same message.
+      // This is the identical fix, for the identical reason, that the typed
+      // "flag X" CTA already got: an ask wins the turn outright, because it
+      // is the one thing the user can act on with a tap.
+      suppressDietCta: !!ask || offerDietButton,
+      // The add loop's picker lists every flaggable tag on the label, which
+      // is a superset of the allergy-tier "I also found" block — so that
+      // block stands down rather than showing a shorter, contradicting list.
+      askEnumerates: ask?.kind === 'rule_add_offer',
+      // Whether this user has actually told us a diet. renderVerdict fell
+      // back to `!profileLabel`, which is false for anyone carrying a flagged
+      // allergy — so the one group with a profile but no diet never saw the
+      // CTA at all.
+      noDietSet: !hasConfirmedDiet(user),
+      askingAboutTags,
     });
 
     // Two KV writes deferred off the hot path (P1 perf): the re-scan log and
@@ -771,7 +847,12 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     if (ask) {
       await updateUser(phone, { pending_action: ask.pending, ...ask.fields }, env);
     }
-    const askFiredThisTurn = await sendVerdictWithAsk({ phone, verdictMsg, ask, env });
+    // The nudge sits with the button, under the verdict — one message, one
+    // call to action, the reason immediately above the thing that acts on it.
+    const bodyToSend = dietNudge ? `${verdictMsg}\n\n${dietNudge}` : verdictMsg;
+    const askFiredThisTurn = await sendVerdictWithAsk({
+      phone, verdictMsg: bodyToSend, ask, env, offerDietButton,
+    });
     if (askFiredThisTurn) {
       ledger = recordShown(ledger, ask.key, ask.appearances);
       logAsk(env, ctx, phone, ask.kind, 'shown');

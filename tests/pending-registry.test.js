@@ -526,7 +526,11 @@ describe('resolvePending — category_pick fuzzy replies (context-aware fallback
     const pending = catPending();
     const params = baseParams({ pending, text: 'yeah', user: { pending_action: pending, confirmed_profiles: [] } });
     expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
-    expect(params.user.pending_action).toBeNull();
+    // The CATEGORY pending is resolved; what's armed now is the chained diet
+    // ask (2026-07-28), because this user confirmed an allergy and still has
+    // no diet. See the decline case below for the same reply shape WITHOUT
+    // the chain.
+    expect(JSON.parse(params.user.pending_action).need).toBe('diet_pick');
     expect(calls.some((c) => c.url.includes('api.anthropic.com'))).toBe(false);
   });
 
@@ -535,6 +539,9 @@ describe('resolvePending — category_pick fuzzy replies (context-aware fallback
     const pending = catPending();
     const params = baseParams({ pending, text: 'no', user: { pending_action: pending, declined_asks: [] } });
     expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    // Stays null: the diet chain fires on a POSITIVE answer only. Following
+    // someone's "no" with a bigger question is the bait-and-switch the gate
+    // in sendChainedDietAsk exists to prevent.
     expect(params.user.pending_action).toBeNull();
     expect(calls.some((c) => c.url.includes('api.anthropic.com'))).toBe(false);
   });
@@ -558,7 +565,9 @@ describe('resolvePending — category_pick fuzzy replies (context-aware fallback
     const pending = catPending();
     const params = baseParams({ pending, text: 'yes please flag that', user: { pending_action: pending, confirmed_profiles: [] } });
     expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
-    expect(params.user.pending_action).toBeNull();
+    // Category pending resolved, diet chain armed in its place — same as the
+    // deterministic-pre-check case above.
+    expect(JSON.parse(params.user.pending_action).need).toBe('diet_pick');
   });
 
   it('an "unclear" re-asks and keeps the pending', async () => {
@@ -1184,5 +1193,100 @@ describe('applyUnflag — the follow-up offer never talks over an open question'
     await applyUnflag('15551234567', user, 'peanut', { ...env, KV: makeKV() });
     const wa = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
     expect(wa.some((b) => b.includes('"type":"list"'))).toBe(true);
+  });
+});
+
+// ============================================
+// The chained diet ask (2026-07-28) — the picker riding a confirmation the
+// user just earned, instead of arriving cold on a scan.
+//
+// Someone who has just tapped "yes, flag peanut" is the most engaged they
+// will ever be, and the ledger already treats a follow-up inside an exchange
+// as cheap. The gates below are what keep it from becoming a nag.
+// ============================================
+describe('chained diet ask — after a POSITIVE allergy answer only', () => {
+  const catPending = () => ({
+    need: 'category_pick', intent: intent(), categoryId: 'gluten_free',
+    choices: ['Gluten-free', 'None — just those ingredients'],
+  });
+  const waSends = (calls) =>
+    calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => String(c.opts?.body || ''));
+
+  it('arms the diet picker for a user who confirmed an allergy but has no diet', async () => {
+    const calls = mockFetch();
+    const pending = catPending();
+    const params = baseParams({ pending, text: '1', user: { pending_action: pending, confirmed_profiles: [] } });
+    await resolvePending(params, PROFILE_ASK_NEEDS);
+    expect(JSON.parse(params.user.pending_action).need).toBe('diet_pick');
+    const sends = waSends(calls);
+    expect(sends.some((b) => b.includes('"type":"list"'))).toBe(true);
+  });
+
+  it('rides the confirmation as ONE message, never two', async () => {
+    const calls = mockFetch();
+    const pending = catPending();
+    const params = baseParams({ pending, text: '1', user: { pending_action: pending, confirmed_profiles: [] } });
+    await resolvePending(params, PROFILE_ASK_NEEDS);
+    const sends = waSends(calls);
+    expect(sends).toHaveLength(1);
+    // The confirmation text is the list's own lead-in, not a separate send.
+    expect(sends[0]).toContain("I'll check labels for that from now on");
+    expect(sends[0]).toContain("One more and you're set");
+  });
+
+  it('does NOT chain for a user who already picked a diet', async () => {
+    const calls = mockFetch();
+    const pending = catPending();
+    const params = baseParams({
+      pending, text: '1',
+      user: { pending_action: pending, base_diet: 'vegan', confirmed_profiles: ['vegan'] },
+    });
+    await resolvePending(params, PROFILE_ASK_NEEDS);
+    expect(params.user.pending_action).toBeNull();
+    const sends = waSends(calls);
+    expect(sends.some((b) => b.includes('"type":"list"'))).toBe(false);
+  });
+
+  // The flag that matters most: an allergy confirmation leaves the user with
+  // a profile (hasProfile true) while still having told us nothing about
+  // their diet. Gating on hasProfile instead of hasConfirmedDiet would have
+  // silently skipped every user this feature is for.
+  it('does NOT chain for an overlay user, whose overlay evidences the pick', async () => {
+    const calls = mockFetch();
+    const pending = catPending();
+    const params = baseParams({
+      pending, text: '1',
+      user: { pending_action: pending, base_diet: 'vegetarian', religious_overlay: 'jain' },
+    });
+    await resolvePending(params, PROFILE_ASK_NEEDS);
+    expect(params.user.pending_action).toBeNull();
+  });
+
+  it('does NOT chain after a DECLINE — a "no" is not an invitation', async () => {
+    const calls = mockFetch();
+    const pending = catPending();
+    const params = baseParams({ pending, text: 'no', user: { pending_action: pending, declined_asks: [] } });
+    await resolvePending(params, PROFILE_ASK_NEEDS);
+    expect(params.user.pending_action).toBeNull();
+    expect(waSends(calls).some((b) => b.includes('"type":"list"'))).toBe(false);
+  });
+
+  it('does NOT chain once the shared diet budget is spent', async () => {
+    const calls = mockFetch();
+    const pending = catPending();
+    const params = baseParams({
+      pending, text: '1',
+      user: {
+        pending_action: pending, confirmed_profiles: [],
+        // The user answered the diet question already, on another surface.
+        ask_state: { scans: 3, asks: { diet: { shown: 1, at_appearances: 3, at_scan: 3, soft: 0, outcome: 'accepted' } } },
+      },
+    });
+    await resolvePending(params, PROFILE_ASK_NEEDS);
+    expect(params.user.pending_action).toBeNull();
+    // The confirmation still goes out — exactly once, on its own.
+    const sends = waSends(calls);
+    expect(sends).toHaveLength(1);
+    expect(sends[0]).not.toContain("One more and you're set");
   });
 });

@@ -54,6 +54,18 @@ export const SYMBOL = {
 export const ALLERGY_SELFCHECK =
   '⚠️ For your allergy, double-check the printed label yourself before eating.';
 
+// RETIRED 2026-07-28. It rode every confident-✅ scan that happened to
+// contain an allergy-tier ingredient, which for a cheese or a biscuit is most
+// of them — so it became a line users stopped reading, sitting between the
+// answer and the actual next action.
+//
+// The PROMINENT variant above is untouched and still non-negotiable (P1-29b):
+// it fires on ❌ and on any read where being wrong has consequences. Dropping
+// the calm one removes noise from the case where we are confident and the
+// news is good; it removes no warning from the case where we are not.
+//
+// Kept exported so a stale cached verdict or an old test referencing it
+// resolves rather than throwing.
 export const ALLERGY_SELFCHECK_CALM =
   'For allergies, a quick look at the label never hurts.';
 
@@ -80,11 +92,50 @@ export const DISCLOSURE_ORDER = ['gluten_free', 'peanut', 'onion_garlic_potato',
 // "change my diet" is what actually triggers the picker (classify.js's
 // RE_STRICTNESS_MENU → ask_level). Wording here must stay in sync with that
 // trigger phrase, not the other one.
-export function receiptLine(productName, profileLabel) {
-  const against = profileLabel
-    ? `checked against: ${profileLabel}`
+// `profileParts` (optional) is what makes this honest for a user who never
+// picked a diet. Without it this line read "checked against: Vegetarian,
+// Peanut allergy" straight off profileLabel — the same unearned claim fixed
+// in the main verdict on 2026-07-28, still live on the two surfaces that use
+// THIS function (prepared-food photos and "why"), because both bypass the
+// profileParts machinery entirely. Found by auditing for other places the
+// bug shows up rather than assuming the first fix covered them.
+//
+// The "checked against:" wording is left alone on purpose. The main verdict
+// says "🔍 Checked as:" and these say "checked against:" — a real
+// inconsistency, but unifying it is a shape change on two surfaces and a
+// separate decision from removing a false statement.
+export function receiptLine(productName, profileLabel, profileParts = null) {
+  const parts = Array.isArray(profileParts) && profileParts.length
+    ? [...profileParts]
+        .sort((a, b) => (a.kind === 'default' ? 1 : 0) - (b.kind === 'default' ? 1 : 0))
+        .map(checkedAsPart)
+    : null;
+  const label = parts ? parts.join(' · ') : profileLabel;
+  const against = label
+    ? `checked against: ${label}`
     : 'checked against: no diet set — say "change my diet" anytime';
   return productName ? `${productName} · ${against}` : against;
+}
+
+// Two very different things arrive in parentheses on a label, and only one is
+// worth showing in a one-line summary:
+//
+//   "wheat (maida)"                                    ← an ALIAS. Keep it:
+//       it is often the word the reader actually knows the thing by.
+//   "Cheddar Cheese (cultured milk, salt, enzymes)"    ← a SUB-INGREDIENT
+//       list. Drop it: it turns a scannable line into a paragraph and tells
+//       the reader nothing they can act on. Live example, 2026-07-28.
+//
+// The heuristic is commas and length, and it is deliberately biased toward
+// KEEPING: a gloss with no comma and under 20 characters is an alias, and
+// wrongly keeping one costs a few characters, while wrongly dropping one
+// could remove the name someone recognises. Nothing here affects matching —
+// display only, and the full name still appears under "why".
+function shortNotableName(name) {
+  return String(name || '')
+    .replace(/\s*\(([^)]*)\)/g, (whole, inner) =>
+      (inner.includes(',') || inner.length > 20) ? '' : whole)
+    .trim();
 }
 
 // Order a caller's notable-ingredient list into the P1-22 disclosure sequence.
@@ -282,11 +333,6 @@ function avoidTerm(label) {
 
 export function renderVerdict(v) {
   const body = [];
-  // Disclosure-mode-only: whether the footer gets the calm allergy variant
-  // (see the disclosure branch below for why verdict mode doesn't use this —
-  // it shows named allergens in the body instead).
-  let allergyCalm = false;
-
   if (v.mode === 'disclosure') {
     // Allergy-line prominence (see ALLERGY_SELFCHECK above). "Confident safe"
     // = a disclosure whose veg call came back clean. Anything else (❌, or a
@@ -295,7 +341,6 @@ export function renderVerdict(v) {
     // body instead of the footer.
     const confidentSafe = v.vegCall?.verdict === 'safe';
     const allergyProminent = !!v.hasAllergyTag && !confidentSafe;
-    allergyCalm = !!v.hasAllergyTag && confidentSafe;
 
     const sym = v.vegCall ? SYMBOL[v.vegCall.verdict] : '';
     body.push(`${sym} ${v.productName || 'This'}`.trim());
@@ -308,8 +353,21 @@ export function renderVerdict(v) {
       body.push('', `🚫 Contains: ${named(v.vegCall.deciding)}.`);
     }
 
-    if (v.notable && v.notable.length) {
-      body.push('', `🔍 Also found: ${v.notable.map((n) => n.name).join(', ')}.`);
+    // Stands down entirely when an ask is riding this message (2026-07-28).
+    // Live: "🔍 Also found: Medium White Cheddar Cheese (cultured milk, salt,
+    // enzymes), Potato Starch (added to prevent caking)." sat four lines above
+    // "I also spotted milk solids and potato" — the same finding, twice, in
+    // two registers. Same rule the typed "flag X" CTA already follows: any ask
+    // wins the turn, because it is the one the user can act on.
+    //
+    // The parenthetical gloss is dropped even when it does show: it is the
+    // label's own sub-ingredient list, which turns a scannable line into a
+    // paragraph without telling the reader anything they can act on.
+    const asking = v.askingAboutTags instanceof Set
+      ? v.askingAboutTags
+      : new Set(v.askingAboutTags || []);
+    if (v.notable && v.notable.length && !asking.size) {
+      body.push('', `🔍 Also found: ${v.notable.map((n) => shortNotableName(n.name)).join(', ')}.`);
     }
 
     // Same "what was this measured against" line as verdict mode, stating
@@ -321,7 +379,7 @@ export function renderVerdict(v) {
     // Promoted allergy line sits WITH the body — this is the "we might be
     // wrong and it matters" case.
     if (allergyProminent) body.push('', ALLERGY_SELFCHECK);
-    return finishVerdict(v, body, allergyCalm);
+    return finishVerdict(v, body);
   }
 
   // -- Verdict mode (confirmed diet): minimal shape (2026-07-26 v6) -----------
@@ -401,7 +459,19 @@ export function renderVerdict(v) {
   // evaluateWithProfile already excludes anything covered by a confirmed
   // restriction, so whatever's left here is genuinely new information, not
   // a repeat of the diet-clause violation named above.
-  if (v.allergens && v.allergens.length) {
+  // `askEnumerates` — the riding ask shows its OWN full list of everything it
+  // can flag (the add loop's picker). Then this block must stand down, or the
+  // message contradicts itself: live 2026-07-28, the verdict listed ONE thing
+  // ("⚠️ I also found: • Cultured milk") and the picker beneath it offered
+  // TWO (milk AND potato), because this block is allergy-tier only while
+  // flaggableFromScan returns everything flaggable. The user read the
+  // one-item list as the whole story and was surprised by the picker.
+  //
+  // Deliberately NOT extended to every ask. A category ask offers two rows
+  // about one category, so the list still adds real information beside it —
+  // that was the 2026-07-27 call (the CTA yields, the list stays) and it
+  // stands. Only an ask that already enumerates a SUPERSET replaces it.
+  if (v.allergens && v.allergens.length && !v.askEnumerates) {
     body.push('', '⚠️ I also found:', ...v.allergens.map((a) => `• ${named(a)}`));
     // The typed CTA is suppressed for any allergen an INTERACTIVE ask is
     // about to cover in this same turn (askingAboutTags — see the header).
@@ -433,13 +503,13 @@ export function renderVerdict(v) {
     }
   }
 
-  return finishVerdict(v, body, allergyCalm);
+  return finishVerdict(v, body);
 }
 
 // Shared tail: the calm allergy footer variant, the rotating hint, and the
 // "no diet set" CTA. Both mode branches above build their own body, then
 // converge on this identical footer logic.
-function finishVerdict(v, body, allergyCalm) {
+function finishVerdict(v, body) {
   // Footer stack: the calm allergy variant (confident ✅ only), the rotating
   // hint, then — permanent, zero-cost (2026-07-24 affordance, moved from the
   // receipt line into the footer, then reworded 2026-07-25) — the "no diet
@@ -447,9 +517,15 @@ function finishVerdict(v, body, allergyCalm) {
   // to append the real diet-ask picklist onto this same message (that would
   // be two competing CTAs back to back — see suppressDietCta above).
   const footer = [];
-  if (allergyCalm) footer.push(ALLERGY_SELFCHECK_CALM);
   if (v.hint) footer.push(v.hint);
-  if (!v.profileLabel && !v.suppressDietCta) footer.push('💡 Customize further by typing "change my diet"');
+  // `noDietSet` when the caller knows (it consults hasConfirmedDiet), falling
+  // back to the old `!profileLabel` test for callers that don't pass it —
+  // including stale "why" snapshots. The fallback is why this line was
+  // invisible to the very users who most need it: someone who flagged a
+  // peanut allergy has a profileLabel ("Vegetarian, Peanut allergy") and no
+  // diet, so the CTA suppressed itself for the one group with no other way in.
+  const noDietSet = v.noDietSet ?? !v.profileLabel;
+  if (noDietSet && !v.suppressDietCta) footer.push('💡 Customize further by typing "change my diet"');
 
   return [
     body.join('\n'),
@@ -481,6 +557,15 @@ function reasoningLine(evald) {
   if (evald.verdict === 'uncertain') {
     return evald.uncertain.reason.charAt(0).toUpperCase() + evald.uncertain.reason.slice(1) + '.';
   }
+  // Same unearned claim as the receipt line, in prose: "Nothing here matches
+  // your Vegetarian, Peanut allergy restrictions" for a user who only ever
+  // flagged peanut. With parts available, name only what they actually chose;
+  // with nothing chosen at all, say so plainly rather than inventing a diet.
+  const chosen = (Array.isArray(evald.profileParts) ? evald.profileParts : [])
+    .filter((x) => x.kind !== 'default')
+    .map((x) => x.label);
+  if (chosen.length) return `Nothing here matches your ${chosen.join(', ')} restrictions.`;
+  if (Array.isArray(evald.profileParts) && evald.profileParts.length) return `Nothing here was flagged.`;
   return evald.profileLabel
     ? `Nothing here matches your ${evald.profileLabel} restrictions.`
     : `Nothing here was flagged.`;
@@ -505,7 +590,7 @@ function rankIngredient(ing) {
   return 3;
 }
 
-export function renderWhyExplanation({ evald, explained, productName, profileLabel }) {
+export function renderWhyExplanation({ evald, explained, productName, profileLabel, profileParts = evald?.profileParts || null }) {
   const lines = [reasoningLine(evald)];
   if (explained.length) {
     const ordered = explained
@@ -519,7 +604,7 @@ export function renderWhyExplanation({ evald, explained, productName, profileLab
   return assemble([
     lines.join('\n'),
     '',
-    receiptLine(productName, profileLabel),
+    receiptLine(productName, profileLabel, profileParts),
   ]);
 }
 
@@ -530,7 +615,7 @@ export function renderWhyExplanation({ evald, explained, productName, profileLab
 // Claude's confidence score, it's structural. The watchlist lookup below is
 // used ONLY to decide whether to show the allergy self-check line (P1-45:
 // inferred-but-unconfirmed evidence may ADD caution, never relax or verdict).
-export function renderPreparedFoodVerdict({ dishName, typicalConcerns, productName, profileLabel, hint }) {
+export function renderPreparedFoodVerdict({ dishName, typicalConcerns, productName, profileLabel, profileParts, hint }) {
   const concerns = typicalConcerns || [];
   const hasAllergyTag = concerns.some((c) => {
     const t = findTagByAlias(c);
@@ -550,7 +635,7 @@ export function renderPreparedFoodVerdict({ dishName, typicalConcerns, productNa
   return assemble([
     lines.join('\n'),
     '',
-    receiptLine(productName, profileLabel),
+    receiptLine(productName, profileLabel, profileParts),
     footer.length ? footer.join('\n') : '',
   ]);
 }

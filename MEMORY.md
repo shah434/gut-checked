@@ -11,7 +11,7 @@ copy is worse than no copy.
 delete entries once they stop being true. Prune aggressively; length is the
 enemy of this file being read.
 
-**Last updated:** 2026-07-27
+**Last updated:** 2026-07-28
 
 ---
 
@@ -86,12 +86,20 @@ Also flagged in `docs/CODE_ANALYSIS_2026-07-26.md` §5.1: `APP_SECRET` unset.
 
 ## 4. Current state
 
-**`main` is deployed to PRODUCTION** (2026-07-27, worker `asksamta-ingredient`,
-version `359dccee`). That deploy carried two things at once: the profile-edit
-consolidation from the earlier session (committed to `main` but never shipped)
-and the nine commits that followed it. Migrations 017/018/019 were run in both
-Supabase projects by Anish, and the staging smoke test was walked before the
-promotion.
+**`main` is deployed to PRODUCTION** (2026-07-28, worker `asksamta-ingredient`,
+version `026ac9f4`, commit `cb02a72`). Migration 020 has been run in BOTH
+Supabase projects. This deploy carried the recommendation-engine ask-layer
+rebuild — see §7e, which is the section to read before touching anything in
+the ask/verdict-copy area.
+
+CAUTION on this one: ~3,300 lines across 38 files shipped after roughly
+twenty minutes of live testing, during which THREE real bugs surfaced (§7e).
+Two were wrong models rather than wrong code, so no test would have caught
+them. Treat unreviewed surfaces here as unproven, not proven.
+
+The previous prod version was `359dccee` (2026-07-27), which carried the
+profile-edit consolidation plus nine commits. Migrations 017/018/019 were run
+in both projects by Anish then.
 
 Everything the profile-edit review opened is now closed except the items in
 §7b's "still open" list, none of which is a known defect.
@@ -474,8 +482,13 @@ invisible allergy subset of it.
 **Still open:** the real fix for 3+ rules is a hosted multi-select form opened
 from a link (WhatsApp in-app browser) — the worker can serve it itself, no Meta
 Flow asset and no business verification, which Flows would need and the
-business does not have. Deferred, not rejected. `resolveJainCustomizePick`
-still uses digit replies; it was out of scope here.
+business does not have. Deferred, not rejected; still the plan as of
+2026-07-28 (Parth confirmed: external form, not a Flow). `flows/customize.json`
+and `flow-customize.js` are consequently DEAD WEIGHT — built, wired, never
+switched on, and now superseded. Delete them when the hosted form lands.
+
+`resolveJainCustomizePick` no longer uses digit replies (2026-07-27 numbers
+purge, §7e) — it matches names via `matchVarianceReply`.
 
 
 ## 7d. The prompt never carried the user's allergies (fixed 2026-07-27)
@@ -512,7 +525,118 @@ answer and a scan cannot disagree. Three things matter about it:
 An entitled 'allow' removes the tag from this block too, so a customized
 ingredient can't be re-asserted at Claude after the user turned it off.
 
+## 7e. The ask layer (rebuilt 2026-07-27/28)
+
+The engine that asks users to customize their profile as they scan. Read this
+before touching `next-ask.js`, `ask-ledger.js`, `rule-add.js` or verdict copy.
+
+**One pure function decides the ask.** `nextAsk()` (`next-ask.js`) returns a
+descriptor or null; the caller sends, persists and logs. Precedence: diet >
+variance > add-loop > category, never two in one turn. It was extracted
+because the precedence existed ONLY as statement order between three
+`await send...` calls in `rebuild-food.js` — no test could reach it, which is
+how a duplicate ask survived a month. Add new asks HERE, not at the call site.
+
+**The ask rides the verdict's own message.** One notification, not two,
+falling back to two sends when the merged body would exceed 1024 chars.
+
+**`ask_state` (migration 020) is the one suppression record.** Backoff is
+measured in APPEARANCES, not days — `flag_hits` already counts exactly that,
+and time can't tell apart someone who buys peanut products weekly from someone
+who hit one by accident. Ignored → re-ask after +3 appearances, then +8, then
+retired. Two soft "not right now" replies retire it SOONER than ignoring does,
+because a soft no is an active answer. Any negative answer arms a 2-scan
+global cooldown on OPENING asks; follow-ups inside an engaged exchange are
+exempt and cheap.
+
+- **`ask_state` is ALWAYS written on its own** (`saveLedger`). `updateUser`
+  PATCHes every field in one request, so bundling it meant a missing column
+  failed the profile write it rode along with — tapping "Peanut allergy"
+  would silently not store the allergy. Ask bookkeeping must never be able to
+  fail a real write. Do not re-bundle it.
+- **`declined_asks` is still dual-written** and folded in at read time
+  (`withLegacyDeclines`). Dropping the column needs its own migration once the
+  ledger has filled in.
+
+**'accepted' is terminal — so it is WRONG for a tool.** Recording the add
+loop's success as 'accepted' switched the loop off permanently after one use
+(found live). A question is answered forever; a tool should stay available.
+Use `resetAsk` for tools, `recordOutcome` for questions.
+
+**NEVER number a user-facing option list.** A row id IS the option's name, so
+a tap and a typed name resolve through one path — membership, not index
+arithmetic. Digits are still ACCEPTED by every resolver purely so pickers sent
+before 2026-07-27 resolve until they expire (7 days for `city_pick`, the
+longest). See CLAUDE.md for the full rule.
+
+**Widening is FLAG-DIRECTION ONLY.** `promoteToCategoryRule` widens a tag to
+its category in two cases: tag-id-equals-category-id (peanut, sesame, …), and
+a tag whose ONLY category is allergy-tier (`wheat` → `gluten_free`, added
+2026-07-28 after "shouldn't wheat be flagged as gluten?" — bare `wheat` left
+barley and rye unprotected). Guards: exactly one category, and ALLERGY_ONLY —
+without the second, `onion` (`['jain','baps']`) would widen one flag into a
+religious overlay the user never claimed. It is called from `planAddRules` and
+nowhere else, which is what makes it safe. Widening an UNFLAG would strip
+protection nobody asked to remove.
+
+**Verdict copy.** "🔍 Checked as: Vegetarian · no peanut" states the profile on
+every verdict, including disclosure mode ("no diet set yet"). Rationale: a
+wrong profile is otherwise invisible — it silently produces wrong answers and
+the user blames the app. This matters MORE as customizing gets faster, since
+the same speed fills a wrong profile in too. Identity-vs-avoidance is decided
+once, in `profileParts` (`profiles.js`), because only that layer knows who put
+a restriction there; deriving it from label text downstream is how you get
+"_Not suitable for your garlic diet_" (a real bug, 2026-07-27).
+
+**Three bugs found live in ~20 minutes, all wrong MODELS not wrong code:**
+accepted-retires-a-tool; wheat flagged narrowly; the typed CTA firing beside a
+button ask (tag-scoped suppression was tried first and still read as two
+competing instructions — ANY ask now suppresses it outright).
+
+**Disproved:** MEMORY's warning against renumbering the diet picklist did NOT
+apply to moving its ids to NAMES — that warning is about remapping which diet
+a number means. Names remap nothing, `DIET_PICK_MAP` is untouched, and a stale
+"1" still resolves to Vegetarian. Verified all six titles parse to the same
+diet their digit produced before making the change.
+
+**Also disproved:** the `!user.overlay_strictness` gate on the prose verdict
+guards claimed "the hasSafeVerdict block below covers set users". No such
+block exists anywhere in the file — it was deleted at some point and the gate
+outlived it, so any user carrying a stale `overlay_strictness` got NO ✅→✋
+upgrade at all. Un-gated 2026-07-27. **Nobody has measured how many users
+that was.**
+
+**What the app understands is narrower than what people say.** Three of the
+live bugs came from typing something natural: "fasting menu" hit Claude's
+improvised sub-menu because only "pachkhan" reached the real one. The other
+entry points ("change my diet", "my scans", "kitchen report") have NOT been
+audited for the same gap.
+
 ## 8. Next, in order
+
+**Open from the ask-layer rebuild (§7e), highest value first:**
+
+0a. **Audit the other entry points for phrasing coverage.** Three of the three
+    live bugs found on 2026-07-28 came from typing something natural that the
+    app didn't recognise. "change my diet", "my scans", "kitchen report",
+    "my profile" have not been checked. Cheapest bug-per-minute available.
+0b. **Hosted multi-select form** (§7c) — the overflow row from the add loop's
+    picker, and eventually a real profile editor. Worker-served, token in the
+    URL, never the phone number.
+0c. **Tradition resurfacing** — ask about the BEHAVIOUR ("do you avoid onion
+    and garlic?"), never the identity ("are you Swaminarayan?"), then offer
+    the tradition as a bundle. Never set `religious_overlay` from inferred
+    behaviour; evidence earns the individual flag, only an explicit yes earns
+    the overlay. BLOCKED on Parth's ingredient signal list (which ingredients
+    are strong vs weak signals, hard vs negotiable).
+0d. **Wire prepared-food and legacy-Jain scans into `nextAsk`.** They still
+    get only the diet ask. `next-ask.js` makes this small now, but their data
+    shapes differ enough to check rather than assume.
+0e. **Measure the stale-`overlay_strictness` population** (§7e) — one query,
+    tells you the blast radius of the ✅→✋ hole that was open.
+0f. **Drop `declined_asks`** once the ledger has filled in.
+
+**Longer-standing:**
 
 1. **Fetch the real product page from Brave results** instead of using SERP
    snippets. Highest-value remaining lever on answer rate.

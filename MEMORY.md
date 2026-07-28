@@ -679,7 +679,7 @@ full 90-day TTL. Now v5.
 `withLegacyDeclines` should let that suppress the NEW, differently-worded ask
 has NOT been decided or checked.
 
-## 7g. The diet question (2026-07-28) — PR #89 merged, PR #90 open
+## 7g. The diet question (2026-07-28) — PRs #89 + #90, both shipped
 
 Two bugs and three new surfaces, all from one thread: "is the disclosure path
 worth it?" It is — it is the zero-setup first answer, it stops a DB default
@@ -757,8 +757,56 @@ not "missing" gelatin.
 - #89's RE-ASK schedule has never run end to end on staging. Only the bug-1
   wording was checked live.
 
+**FOUR MORE BUGS, all found by LIVE testing, none catchable by unit tests —
+every one was correct logic wired to the wrong input:**
+
+1. **The diet clock froze.** `recordScan` only ticked on new evidence, and
+   three cache hits left the counter at 1 across six scans. That exclusion is
+   right for appearance-based asks (it stops re-scanning one packet to
+   fast-forward a peanut backoff) and wrong for the diet ask, which is not
+   evidence-driven — a re-scan is still a use, and nobody games their way
+   toward BEING ASKED something. Two clocks now: `scans` (evidence) and
+   `all_scans` via `dietClock()` (diet only).
+2. **The ask became unreachable the moment anyone configured anything.** Step
+   1 of next-ask is gated on `isDisclosure`, and flagging ANY rule ends
+   disclosure mode. A second rung now runs LAST, gated on `hasConfirmedDiet`
+   — last on purpose, so it never preempts an allergy ask for a user who
+   already carries rules.
+3. **The chained ask almost never fired.** Skipping the scan-1 picklist arms a
+   3-appearance backoff, which then blocked the question at the single most
+   engaged moment there is. `canAsk({ followUp: true })` skips the cooldown
+   AND the gap — both exist to space out INTERRUPTIONS — while retirement and
+   the `shown` count still cap the total.
+4. **The add loop's "Done" led nowhere.** Two or more flaggable ingredients
+   routes to the loop rather than the category ask, so Done is the common
+   exit, and the chain was only on the "ran out of rows" branch.
+
+**THE LESSON, stated plainly because it recurred FIVE times in one day:**
+`profile.hasProfile` is not `hasConfirmedDiet(user)`. Flagging one allergy
+gives a user a profile while they have still told us nothing about their diet.
+Every surface that conflated the two got it wrong the same way — the verdict
+copy, the profile view, the typed CTA, the receipt line on prepared food and
+"why", and the ask gate. When touching anything diet-shaped, ask which of the
+two you actually mean.
+
+**Verdict copy streamlined the same day** (from a live ✅ cheese scan carrying
+six blocks, two of them duplicates): "Also found" stands down when an ask
+names the same things; sub-ingredient glosses are dropped from notable names
+but SHORT aliases kept ("wheat (maida)" survives, a test caught the
+over-trim); the calm allergy line is retired (the prominent ⚠️ one is
+untouched and still P1-29b non-negotiable); ANY ask suppresses the typed diet
+CTA; and the verdict's "⚠️ I also found" stands down for an ask that
+enumerates a superset — the add loop only, since a category ask's two rows
+don't replace the list (the 2026-07-27 call, upheld by four tests that
+blocked the broader version).
+
 **Deliberately not done:** the typed path ("I don't eat potato") does not chain
-to the picker; only the two tapped paths do.
+to the picker; only the two tapped paths do. Prepared-food scans still carry
+NO diet affordance at all — no button, no CTA — so a user who mostly photos
+cooked food is never offered a diet on that path. The receipt line also reads
+"🔍 Checked as:" in the main verdict and "checked against:" on prepared
+food/"why" — a real inconsistency, left alone as a shape change needing
+sign-off.
 
 ## 8. Next, in order
 

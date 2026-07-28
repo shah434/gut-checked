@@ -249,6 +249,51 @@ export function withLegacyDeclines(ledger, user) {
   return { ...ledger, asks };
 }
 
+// The diet ask's own legacy marker, folded in the same way (2026-07-28).
+//
+// `diet_ask_sent_at` was a one-shot timestamp: set the first time the picker
+// went out, whether or not the user answered, and read as "never ask again".
+// So a single ignored picklist on someone's second-ever message ended the
+// most valuable question in the product, permanently. The ledger replaces it
+// with a backoff schedule — but every user already carrying the timestamp
+// needs a starting position, or they would all become eligible at once on
+// deploy and get re-asked in a burst.
+//
+// Seeded as shown-once with `at_appearances = ledger.scans`: "as if we asked
+// them just now", so the normal +3 gap runs from deploy rather than from
+// whenever the original ask went out. outcome stays null — silence is not a
+// decline, which is the entire premise of this module.
+export function withLegacyDietAsk(ledger, user, key) {
+  if (!user?.diet_ask_sent_at) return ledger;
+  if (ledger.asks?.[key]) return ledger;
+  return {
+    ...ledger,
+    asks: {
+      ...ledger.asks,
+      [key]: { shown: 1, at_appearances: num(ledger.scans), at_scan: num(ledger.scans), soft: 0, outcome: null },
+    },
+  };
+}
+
+// The one way to read a ledger. Both legacy folds are applied here rather
+// than at each call site: a site that forgot withLegacyDietAsk would re-ask
+// every already-asked user immediately, which is precisely the burst the
+// seeding exists to prevent. Callers should never compose these by hand.
+export function loadLedger(user, dietAskKey = DIET_ASK_KEY) {
+  return withLegacyDietAsk(withLegacyDeclines(readLedger(user), user), user, dietAskKey);
+}
+
+// One key for the whole diet question, whatever surface raises it — the
+// scan-1 picklist, a later re-ask, or a chained offer after an allergy
+// confirm. Same rule as TRADITION_ASK_KEY: asked once, however it was
+// reached. Three surfaces with three independent budgets is how a user ends
+// up prompted about their diet on five scans in a row.
+//
+// Lives here, not in onboarding.js, because ask-ledger is what every
+// consumer already imports and the key must not travel with the picklist's
+// presentation.
+export const DIET_ASK_KEY = 'diet';
+
 export const __test = { BACKOFF_APPEARANCES, MAX_SOFT, COOLDOWN_SCANS };
 
 // Persist the ledger ON ITS OWN, never bundled with anything else.

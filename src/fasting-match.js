@@ -95,6 +95,26 @@ const NORMALIZED_TERMS = Object.entries(FAST_TERMS).map(
   ([term, category]) => [normalize(term), category, term]
 );
 
+// Explicit English requests for the fast menu. Anchored and exact — NOT
+// FAST_TERMS entries, because the token loop below is fuzzy (Levenshtein) and
+// a 4-letter "fast" would match "last", "past" and "cast" within edit
+// distance 1. Anchoring instead keeps "fast delivery" and "how fast does this
+// expire" out of the fasting flow.
+//
+//   "fasting menu" / "fast list" / "fasting options" / "types of fast"
+//   "what fast am I observing" / "which fasts can I do" / "show me fasts"
+//   a whole message that is just "fasting" / "fasts" / "fast"
+//
+// That last one is only safe because it is anchored to the ENTIRE message: a
+// bare "fast" alone is a fasting question in this app, while "fast" inside a
+// sentence is usually the adjective.
+const RE_FAST_MENU_PHRASE = new RegExp([
+  '\\b(?:fast(?:ing)?\\s+(?:menu|list|options|types|kinds))\\b',
+  '\\b(?:menu|list|types|kinds)\\s+of\\s+fast(?:s|ing)?\\b',
+  '\\b(?:what|which|show\\s+me)\\s+(?:the\\s+)?fasts?\\b',
+  '^\\s*fast(?:ing|s)?\\s*[?.!]*\\s*$',
+].join('|'), 'i');
+
 /**
  * Scan a message for any fast-term variant.
  * Returns: { matched, category, term, matchedToken }
@@ -118,6 +138,25 @@ export function detectFastTerm(text) {
   }
 
   const tokens = text.split(/[\s,.\?!;:()\[\]"']+/).filter(Boolean);
+  // English phrasings of "show me the fast menu" (2026-07-28, live bug:
+  // "fasting menu" produced Claude's own prompt sub-menu instead of the
+  // code-driven FAST_MENU_LIST, because ONLY the word "pachkhan" and its
+  // transliterations reached pachkhan_general).
+  //
+  // A separate EXACT-phrase pass, not new entries in FAST_TERMS: the token
+  // loop below is fuzzy (Levenshtein), and a 4-letter "fast" would match
+  // "last", "past" and "cast" within edit distance 1. These are anchored
+  // instead, so "fast delivery" and "how fast does this expire" can't reach
+  // the fasting flow.
+  //
+  // Treated as a GENERAL hit, not returned immediately, so a specific fast
+  // named in the same message still wins ("ekasan menu" → ekasan).
+  let phraseGeneral = null;
+  if (RE_FAST_MENU_PHRASE.test(text)) {
+    phraseGeneral = {
+      matched: true, category: 'pachkhan_general', term: 'pachkhan', matchedToken: text.trim(),
+    };
+  }
   let general = null; // remember a pachkhan_general hit, but keep looking for specific
 
   for (const raw of tokens) {
@@ -145,5 +184,5 @@ export function detectFastTerm(text) {
   }
 
   // No specific fast found — return the general match if there was one
-  return general || { matched: false, category: null, term: null, matchedToken: null };
+  return general || phraseGeneral || { matched: false, category: null, term: null, matchedToken: null };
 }

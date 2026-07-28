@@ -87,10 +87,19 @@ Also flagged in `docs/CODE_ANALYSIS_2026-07-26.md` §5.1: `APP_SECRET` unset.
 ## 4. Current state
 
 **`main` is deployed to PRODUCTION** (2026-07-28, worker `asksamta-ingredient`,
-version `026ac9f4`, commit `cb02a72`). Migration 020 has been run in BOTH
-Supabase projects. This deploy carried the recommendation-engine ask-layer
-rebuild — see §7e, which is the section to read before touching anything in
-the ask/verdict-copy area.
+version `9ba1bd8d`, commit `e31ad29`). No new migration — everything added
+since rides inside the existing `ask_state` JSON (migration 020, already run
+in BOTH Supabase projects).
+
+This deploy carried the diet-question work, PRs #89 and #90 — see §7g, and
+read it before touching anything diet- or ask-shaped. The earlier
+recommendation-engine ask-layer rebuild is §7e.
+
+Live-verified on staging before shipping: the re-ask schedule, the add-loop
+Done chain, the streamlined verdict, and the two surfaces that were still
+claiming an unpicked diet. NOT verified live: how often the counterfactual
+nudge speaks on real labels, and the `disclosure_only` share of scans — the
+query has now been proposed five times and still never run.
 
 CAUTION on this one: ~3,300 lines across 38 files shipped after roughly
 twenty minutes of live testing, during which THREE real bugs surfaced (§7e).

@@ -10,9 +10,21 @@ describe('nextFooterHint', () => {
     }
   });
 
-  it('rotates — does not always return the same hint across a run of values', () => {
+  // The pool is down to ONE hint (2026-07-27): 'Say "my profile"...' was
+  // removed because the new "🔍 Checked as:" line shows the profile inline
+  // on every verdict, which beats inviting a round trip to go look at it.
+  // The rotation MECHANISM stays — it costs nothing and the pool grows
+  // again the moment there's a second thing worth saying — so this pins
+  // that it still indexes safely rather than that it varies.
+  it('indexes safely across a run of seeds, whatever the pool size', () => {
     const seen = new Set([0, 1, 2, 3].map((n) => nextFooterHint(n)));
-    expect(seen.size).toBeGreaterThan(1);
+    expect(seen.size).toBeGreaterThanOrEqual(1);
+    for (const hint of seen) expect(typeof hint).toBe('string');
+  });
+
+  it('no longer advertises "my profile" — the verdict states the profile inline now', () => {
+    const all = [0, 1, 2, 3].map((n) => nextFooterHint(n)).join(' ');
+    expect(all.toLowerCase()).not.toContain('my profile');
   });
 
   it('is deterministic for the same input', () => {

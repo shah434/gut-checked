@@ -8,7 +8,7 @@
 // ============================================
 
 import { describe, it, expect } from 'vitest';
-import { stripTags, stripLevelMenu, stripLeadingFalseVerdict, stripLoneSurrogates, buildHistoryUpdate } from '../src/utils.js';
+import { stripTags, stripLoneSurrogates, buildHistoryUpdate } from '../src/utils.js';
 import { classify } from '../src/classify.js';
 import { detectFastTerm } from '../src/fasting-match.js';
 
@@ -145,91 +145,20 @@ describe('stripTags', () => {
 });
 
 // ============================================
-// stripLevelMenu — removes Claude's self-generated level menu
+// stripLevelMenu and stripLeadingFalseVerdict were DELETED on 2026-07-27
+// along with the rest of the legacy strictness machinery. Both only ever
+// repaired prose that talked about strict/moderate/flexible levels, and the
+// prompt now forbids Claude from producing any such prose — see the note
+// left in utils.js. Their tests go with them rather than pinning helpers
+// nothing calls.
+//
+// The verdict guards they sat next to in rebuild-food.js are NOT strictness
+// machinery and survive: a ✅ SAFE header above a ✗ ingredient line is still
+// upgraded to ✋ NOT SAFE, and that upgrade now applies to EVERY user — it
+// used to be gated on strictness being unset, which silently left legacy
+// users unguarded.
 // ============================================
 
-// ============================================
-// stripLeadingFalseVerdict — removes a wrong opening NOT SAFE for unset users
-// ============================================
-
-describe('stripLeadingFalseVerdict', () => {
-  const threshold = "✅ SAFE if you're Flexible or more relaxed — ✋ not permitted at Moderate, Strict, or Very Strict, since alcohol is avoided at stricter levels.";
-
-  it('strips a leading NOT SAFE paragraph when a threshold line follows', () => {
-    const input = `✋ NOT SAFE — Labatt Blue Light
-
-Alcohol is not permitted at Strict or Very Strict, and only allowed at Flexible and Relaxed. Beer contains fermented grains.
-
-Since your strictness isn't set yet, here's where this falls: ${threshold}`;
-    expect(stripLeadingFalseVerdict(input)).toBe(threshold);
-  });
-
-  it('leaves a correct threshold-only response untouched', () => {
-    expect(stripLeadingFalseVerdict(threshold)).toBe(threshold);
-  });
-
-  it('leaves a genuine always-banned NOT SAFE untouched (no threshold line follows)', () => {
-    const alwaysBanned = '✋ NOT SAFE — contains chicken, never permitted at any level.';
-    expect(stripLeadingFalseVerdict(alwaysBanned)).toBe(alwaysBanned);
-  });
-
-  it('leaves a correct ✅ SAFE response untouched', () => {
-    const safe = '✅ SAFE — plain rice and dal are fine at every level.';
-    expect(stripLeadingFalseVerdict(safe)).toBe(safe);
-  });
-
-  it('handles empty / null input', () => {
-    expect(stripLeadingFalseVerdict('')).toBe('');
-    expect(stripLeadingFalseVerdict(null)).toBe('');
-  });
-});
-
-describe('stripLevelMenu', () => {
-  const verdict = "✅ SAFE if you're Moderate or more relaxed — ✋ not permitted at Strict or Very Strict, since potato is a root vegetable the stricter levels avoid.";
-
-  it('removes a self-generated "Which level fits you best?" menu', () => {
-    const input = `${verdict}
-
-Which level fits you best?
-1 — Very Strict
-2 — Strict
-3 — Moderate
-4 — Flexible
-5 — Relaxed`;
-    expect(stripLevelMenu(input)).toBe(verdict);
-  });
-
-  it('NEVER eats the threshold verdict line (which names Strict/Moderate)', () => {
-    expect(stripLevelMenu(verdict)).toBe(verdict);
-  });
-
-  it('removes the bare numbered level list on its own', () => {
-    const input = `Here you go.
-1 — Very Strict
-2 — Strict
-3 — Moderate
-4 — Flexible
-5 — Relaxed`;
-    expect(stripLevelMenu(input)).toBe('Here you go.');
-  });
-
-  it('leaves an unrelated numbered list alone', () => {
-    const input = `Try these swaps:
-1 — hing instead of onion
-2 — jaggery instead of honey`;
-    expect(stripLevelMenu(input)).toBe(input);
-  });
-
-  it('leaves a plain verdict with no menu untouched', () => {
-    const clean = '✅ SAFE — plain rice and dal are fine at every level.';
-    expect(stripLevelMenu(clean)).toBe(clean);
-  });
-
-  it('handles empty / null input', () => {
-    expect(stripLevelMenu('')).toBe('');
-    expect(stripLevelMenu(null)).toBe('');
-  });
-});
 
 // ============================================
 // detectFastTerm

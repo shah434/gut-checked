@@ -1,0 +1,218 @@
+import { describe, it, expect } from 'vitest';
+import {
+  readLedger, canAsk, recordShown, recordOutcome, recordScan,
+  stopAsking, resumeAsking, withLegacyDeclines, resetAsk, __test,
+} from '../src/ask-ledger.js';
+
+const { MAX_SOFT, COOLDOWN_SCANS } = __test;
+
+describe('readLedger — never throws, never partial', () => {
+  it('returns a fresh ledger for absent, null and non-object state', () => {
+    for (const user of [undefined, null, {}, { ask_state: null }, { ask_state: 'nope' }, { ask_state: [] }]) {
+      expect(readLedger(user)).toEqual({ scans: 0, cooldown_until: 0, stopped: false, asks: {} });
+    }
+  });
+
+  it('drops garbage entries but keeps good ones alongside them', () => {
+    const l = readLedger({ ask_state: { scans: 4, asks: {
+      peanut: { shown: 2, at_appearances: 3, at_scan: 1, soft: 0, outcome: null },
+      broken: 'not an object',
+      alsobroken: null,
+    } } });
+    expect(Object.keys(l.asks)).toEqual(['peanut']);
+    expect(l.scans).toBe(4);
+  });
+
+  it('coerces negative and non-numeric counters to 0 rather than trusting them', () => {
+    const l = readLedger({ ask_state: { scans: -5, asks: { peanut: { shown: 'x', at_appearances: -2 } } } });
+    expect(l.scans).toBe(0);
+    expect(l.asks.peanut).toEqual({ shown: 0, at_appearances: 0, at_scan: 0, soft: 0, outcome: null });
+  });
+
+  it('drops an outcome it does not recognize instead of preserving it', () => {
+    // An unknown outcome must never be able to retire an ask — that is the
+    // failure direction that silently loses a safety prompt.
+    const l = readLedger({ ask_state: { asks: { peanut: { shown: 1, outcome: 'weird' } } } });
+    expect(l.asks.peanut.outcome).toBe(null);
+    expect(canAsk(l, 'peanut', 99)).toBe(true);
+  });
+});
+
+describe('canAsk — the ignore backoff', () => {
+  it('asks freely when never asked before', () => {
+    expect(canAsk(readLedger({}), 'peanut', 1)).toBe(true);
+  });
+
+  it('does not re-ask on the very next appearance', () => {
+    // The actual bug: peanut appeared again, so the old code asked again.
+    let l = recordShown(readLedger({}), 'peanut', 1);
+    expect(canAsk(l, 'peanut', 2)).toBe(false);
+  });
+
+  it('re-asks after 3 more appearances, then after 8 more, then never', () => {
+    let l = recordShown(readLedger({}), 'peanut', 1);
+    expect(canAsk(l, 'peanut', 3)).toBe(false);
+    expect(canAsk(l, 'peanut', 4)).toBe(true);      // 1 + 3
+
+    l = recordShown(l, 'peanut', 4);
+    expect(canAsk(l, 'peanut', 11)).toBe(false);
+    expect(canAsk(l, 'peanut', 12)).toBe(true);     // 4 + 8
+
+    l = recordShown(l, 'peanut', 12);
+    expect(canAsk(l, 'peanut', 9999)).toBe(false);  // retired for good
+  });
+
+  it('measures the gap from the appearance count at SEND time, per ask', () => {
+    let l = recordShown(readLedger({}), 'peanut', 10);
+    expect(canAsk(l, 'peanut', 12)).toBe(false);
+    expect(canAsk(l, 'peanut', 13)).toBe(true);
+  });
+
+  it('keeps separate budgets per key', () => {
+    let l = recordShown(readLedger({}), 'peanut', 1);
+    expect(canAsk(l, 'peanut', 2)).toBe(false);
+    expect(canAsk(l, 'sesame', 2)).toBe(true);
+  });
+
+  it('gives once-ever behaviour to asks with no appearance count', () => {
+    // diet_pick / kitchen_report pass 0 and can never satisfy a gap.
+    let l = recordShown(readLedger({}), 'diet_pick', 0);
+    expect(canAsk(l, 'diet_pick', 0)).toBe(false);
+  });
+});
+
+describe('canAsk — terminal outcomes', () => {
+  it('never re-asks after accepted or declined', () => {
+    for (const outcome of ['accepted', 'declined']) {
+      const l = recordOutcome(recordShown(readLedger({}), 'peanut', 1), 'peanut', outcome);
+      expect(canAsk(l, 'peanut', 9999)).toBe(false);
+    }
+  });
+
+  it(`retires after ${MAX_SOFT} soft replies — sooner than the ignore budget`, () => {
+    let l = readLedger({});
+    l = recordOutcome(recordShown(l, 'peanut', 1), 'peanut', 'soft');
+    l = { ...l, scans: 99 };                       // clear the cooldown
+    expect(canAsk(l, 'peanut', 5)).toBe(true);     // one soft: comes back
+
+    l = recordOutcome(recordShown(l, 'peanut', 5), 'peanut', 'soft');
+    l = { ...l, scans: 199 };
+    expect(canAsk(l, 'peanut', 9999)).toBe(false); // two softs: done
+  });
+
+  it('a re-ask reopens the question, clearing a stale soft outcome', () => {
+    let l = recordOutcome(recordShown(readLedger({}), 'peanut', 1), 'peanut', 'soft');
+    l = recordShown(l, 'peanut', 5);
+    expect(l.asks.peanut.outcome).toBe(null);
+    expect(l.asks.peanut.soft).toBe(1);            // the soft COUNT survives
+  });
+});
+
+describe('the global cooldown', () => {
+  it('suppresses an opening ask about a DIFFERENT thing after a negative answer', () => {
+    let l = recordOutcome(readLedger({}), 'peanut', 'soft');
+    expect(canAsk(l, 'sesame', 5)).toBe(false);
+    for (let i = 0; i < COOLDOWN_SCANS; i++) l = recordScan(l);
+    expect(canAsk(l, 'sesame', 5)).toBe(true);
+  });
+
+  it('does NOT suppress a follow-up inside an exchange the user engaged with', () => {
+    const l = recordOutcome(readLedger({}), 'peanut', 'soft');
+    expect(canAsk(l, 'sesame', 5, { opening: false })).toBe(true);
+  });
+
+  it('an accepted answer clears the cooldown instead of arming it', () => {
+    let l = recordOutcome(readLedger({}), 'peanut', 'soft');
+    expect(canAsk(l, 'sesame', 5)).toBe(false);
+    l = recordOutcome(l, 'wheat', 'accepted');
+    expect(canAsk(l, 'sesame', 5)).toBe(true);
+  });
+
+  it('declined arms the cooldown too, not just soft', () => {
+    const l = recordOutcome(readLedger({}), 'peanut', 'declined');
+    expect(canAsk(l, 'sesame', 5)).toBe(false);
+  });
+});
+
+describe('recordScan — the clock', () => {
+  it('advances only when called, so a cache hit can never fast-forward a backoff', () => {
+    let l = readLedger({});
+    l = recordScan(recordScan(l));
+    expect(l.scans).toBe(2);
+  });
+});
+
+describe('the hard stop', () => {
+  it('silences every ask, including follow-ups, until resumed', () => {
+    const l = stopAsking(readLedger({}));
+    expect(canAsk(l, 'peanut', 9999)).toBe(false);
+    expect(canAsk(l, 'peanut', 9999, { opening: false })).toBe(false);
+    expect(canAsk(resumeAsking(l), 'peanut', 1)).toBe(true);
+  });
+});
+
+describe('withLegacyDeclines', () => {
+  it('folds an existing declined_asks array in as real declines', () => {
+    const l = withLegacyDeclines(readLedger({}), { declined_asks: ['peanut', 'jain'] });
+    expect(canAsk(l, 'peanut', 9999)).toBe(false);
+    expect(canAsk(l, 'jain', 9999)).toBe(false);
+  });
+
+  it('never overwrites a ledger entry with the legacy array', () => {
+    let l = recordShown(readLedger({}), 'peanut', 1);
+    l = withLegacyDeclines(l, { declined_asks: ['peanut'] });
+    expect(l.asks.peanut.outcome).toBe(null);      // ledger wins
+    expect(l.asks.peanut.shown).toBe(1);
+  });
+
+  it('ignores a malformed array without throwing', () => {
+    const l = withLegacyDeclines(readLedger({}), { declined_asks: [null, 42, 'peanut'] });
+    expect(Object.keys(l.asks)).toEqual(['peanut']);
+  });
+});
+
+describe('purity', () => {
+  it('never mutates the ledger it is given', () => {
+    const l = readLedger({ ask_state: { scans: 1, asks: { peanut: { shown: 1 } } } });
+    const snapshot = JSON.parse(JSON.stringify(l));
+    recordShown(l, 'peanut', 5);
+    recordOutcome(l, 'peanut', 'declined');
+    recordScan(l);
+    stopAsking(l);
+    expect(l).toEqual(snapshot);
+  });
+});
+
+describe('resetAsk — a tool is not a question', () => {
+  it('wipes the record so the ask can fire again', () => {
+    // The add loop recorded 'accepted' when the user opened its picker, and
+    // 'accepted' is terminal — so ONE successful use switched the loop off
+    // permanently and the next scan fell through to the old category ask
+    // (found live, 2026-07-27). Retirement must come from rejection, never
+    // from success.
+    let l = recordOutcome(recordShown(readLedger({}), 'rule_add', 0), 'rule_add', 'accepted');
+    expect(canAsk(l, 'rule_add', 0)).toBe(false);
+    l = resetAsk(l, 'rule_add');
+    expect(canAsk(l, 'rule_add', 0)).toBe(true);
+  });
+
+  it('clears the global cooldown too', () => {
+    let l = recordOutcome(readLedger({}), 'peanut', 'soft');
+    expect(canAsk(l, 'sesame', 5)).toBe(false);
+    l = resetAsk(l, 'rule_add');
+    expect(canAsk(l, 'sesame', 5)).toBe(true);
+  });
+
+  it('leaves other asks untouched', () => {
+    let l = recordOutcome(readLedger({}), 'peanut', 'declined');
+    l = resetAsk(l, 'rule_add');
+    expect(canAsk(l, 'peanut', 99)).toBe(false);
+  });
+
+  it('does not mutate its input', () => {
+    const l = recordOutcome(recordShown(readLedger({}), 'rule_add', 0), 'rule_add', 'accepted');
+    const snap = JSON.parse(JSON.stringify(l));
+    resetAsk(l, 'rule_add');
+    expect(l).toEqual(snap);
+  });
+});

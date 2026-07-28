@@ -18,6 +18,7 @@
 
 import { CATEGORIES, ancestorsOf } from './watchlist.js';
 import { PRIORITY } from './ask-queue.js';
+import { canAsk } from './ask-ledger.js';
 
 // Row label -> the profile fields that picking it writes. 'Both' and the
 // "None" rows are resolved separately (see resolveCategoryPick below).
@@ -82,6 +83,15 @@ function mergeActions(a, b) {
   };
 }
 
+// The appearance count for a CATEGORY ask — how many scans have contained
+// something this category would flag. Exported because the ask ledger
+// measures its backoff against exactly this number, and re-deriving it at
+// the call site would let the two definitions drift (the trigger threshold
+// and the backoff clock have to agree or the arithmetic means nothing).
+export function appearancesForCategory(catId, flagHits) {
+  return discriminatorHits(catId, flagHits);
+}
+
 // Sum of confirmed-flag hits across a category's discriminator tags.
 function discriminatorHits(catId, flagHits) {
   const cat = CATEGORIES[catId];
@@ -132,8 +142,22 @@ export function incrementFlagHits(user, taggedIngredients) {
 // threshold and baps's minConfirmed(1) threshold are independent checks.
 const RELIGIOUS_OVERLAY_CATS = ['jain', 'baps', 'halal'];
 
-export function findTriggeredCategory(user, flagHits, profile, currentScanTags) {
-  const declined = Array.isArray(user?.declined_asks) ? user.declined_asks : [];
+// `ledger` (ask-ledger.js, 2026-07-27) replaces the declined_asks lookup that
+// used to be the only suppression here. The difference that matters: an
+// IGNORED ask now suppresses too, on an appearance-based backoff, where
+// before only an explicit "None" tap did — so a user who never answered got
+// the identical ask on every qualifying scan forever. The appearance count
+// the backoff measures against is discriminatorHits, which this function
+// already computes for the threshold check, so nothing new is derived.
+// Passing null keeps the old always-eligible behaviour for callers that
+// haven't been migrated.
+export function findTriggeredCategory(user, flagHits, profile, currentScanTags, ledger = null) {
+  // Legacy fallback, same shape as findVariancePointToAsk's: with no ledger
+  // the raw declined_asks array is still honoured. Without this a caller
+  // that forgot the argument would silently re-ask everything every user has
+  // ever declined — a default that fails toward MORE asking is the wrong way
+  // for this argument to be optional.
+  const declined = ledger ? [] : (Array.isArray(user?.declined_asks) ? user.declined_asks : []);
   const confirmedCats = new Set(
     (profile?.restrictions || []).flatMap((r) => ancestorsOf(r.category))
   );
@@ -158,8 +182,13 @@ export function findTriggeredCategory(user, flagHits, profile, currentScanTags) 
     if (overlayAlreadySet && RELIGIOUS_OVERLAY_CATS.includes(catId)) continue;
     const cat = CATEGORIES[catId];
     if (cat.discriminators.every((tag) => restrictedTags.has(tag))) continue;
-    if (discriminatorHits(catId, flagHits) < cat.minConfirmed) continue;
+    const hits = discriminatorHits(catId, flagHits);
+    if (hits < cat.minConfirmed) continue;
     if (!cat.discriminators.some((tag) => scanTags.has(tag))) continue;
+    // Ledger last: it's the only check that needs the appearance count, and
+    // putting it after the cheap structural gates keeps a retired ask from
+    // costing anything on the scans where it wouldn't have fired anyway.
+    if (ledger && !canAsk(ledger, catId, hits)) continue;
     return catId;
   }
   return null;
@@ -180,8 +209,13 @@ const ALLERGY_CATEGORIES = ['peanut', 'tree_nut', 'sesame', 'soy', 'shellfish'];
 // both, since it just checks for a leading "None").
 const NONE_BUTTON_LABEL = 'None';
 
-// Builds the list-message payload for a category's ask (P1-41). Row ids are
-// '1'..N — same typed-token convention as DIET_PICKLIST/fast_pick. ALSO
+// Builds the list-message payload for a category's ask (P1-41). A row's id
+// IS its title (2026-07-27) — numbers are gone from every user-facing option
+// list, and this is the same discipline the rule-removal picker moved to:
+// a tap sends the row id, so making the id the title means a tap and a typed
+// name arrive as the same token and resolution is membership, not index
+// arithmetic. It also removes the failure the digit form had — a bare digit
+// sent for an unrelated reason could resolve against an armed picker. ALSO
 // returns `buttons` — a 2-button rendering (main option + short "None") —
 // whenever there are exactly 2 rows, so the caller can send a one-tap
 // button message instead of a list that needs an extra "open" tap first
@@ -196,11 +230,15 @@ export function buildCategoryAsk(catId) {
   const body = isAllergy
     ? `I've flagged ${cat.label.replace(' allergy', '').toLowerCase()} a couple of times — want me to always call that out for you?`
     : `I've noticed a few things I'd flag for ${cat.label} — want me to start checking labels against that automatically?`;
-  const rows = cat.pickerRows.map((title, i) => ({ id: String(i + 1), title }));
+  const rows = cat.pickerRows.map((title) => ({ id: title, title }));
+  // The button's id stays the FULL row title even where its display title is
+  // shortened to fit WhatsApp's 20-char cap ("None — just this ingredient" →
+  // "None"): the id is what resolution matches on, and it must keep naming
+  // the row it came from.
   const buttons = rows.length === 2
     ? [{ id: rows[0].id, title: rows[0].title }, { id: rows[1].id, title: NONE_BUTTON_LABEL }]
     : null;
-  const fallbackText = `${body}\n\n${rows.map((r) => `${r.id} — ${r.title}`).join('\n')}`;
+  const fallbackText = `${body}\n\n${rows.map((r) => `• ${r.title}`).join('\n')}`;
   return { body, buttonLabel: 'Choose', rows, buttons, fallbackText };
 }
 
@@ -221,7 +259,7 @@ export function buildCategoryReask(catId) {
   // otherwise a failed interactive send degrades to the ORIGINAL ask's
   // text, not the nudge that was actually intended (caught by hand-
   // inspecting the rendered output before deploying, 2026-07-25).
-  const fallbackText = `${body}\n\n${ask.rows.map((r) => `${r.id} — ${r.title}`).join('\n')}`;
+  const fallbackText = `${body}\n\n${ask.rows.map((r) => `• ${r.title}`).join('\n')}`;
   return { ...ask, body, fallbackText };
 }
 

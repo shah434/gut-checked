@@ -32,6 +32,7 @@
 
 import {
   effectiveRestrictions, overlayCategoryFor, canUnflag, REMOVABLE_CATEGORIES,
+  ALLERGY_ONLY_CATEGORIES,
 } from './profiles.js';
 import { CATEGORIES, TAGS, TIERS, allTriggersForCategory } from './watchlist.js';
 
@@ -175,11 +176,39 @@ export { REMOVABLE_CATEGORIES };
 // Applied centrally in planAddRules so every entry point — the dictionary
 // clause, the Haiku single-tag fallback, the multi-term clauses and the diet
 // ask's typed path — lands in the same state.
+// SECOND widening, 2026-07-27 (Parth, live: "shouldn't wheat be flagged as
+// gluten?"). A tag whose ONLY category is an allergy-tier one widens to that
+// category. `wheat` lives in ['gluten_free'] — a different id, so the
+// tag-id-equals-category-id rule above never fired — and flagging the bare
+// tag left barley, rye and wheat_starch unprotected. Someone flagging wheat
+// means "I can't have gluten", not "I can't have this one grain". Same
+// failure family as "I'm sensitive to dairy" flagging whey_casein alone.
+//
+// It lives HERE rather than in the add loop that found it, so the typed and
+// tapped paths land in one state: before this, tapping a wheat row wrote
+// category:gluten_free while typing "flag wheat" wrote the bare tag, giving
+// two users who asked for the same thing different protection.
+//
+// Two guards, both load-bearing:
+//   EXACTLY ONE category — milk_solids is ['dairy_free','vegan'], so widening
+//     is ambiguous and it stays a tag.
+//   ALLERGY_ONLY — those categories "can only ever mean the user confirmed a
+//     real allergy". Without it, onion (['jain','baps']) would widen a single
+//     flag into a religious overlay the user never claimed.
+//
+// FLAG DIRECTION ONLY. promoteToCategoryRule is called from planAddRules and
+// nowhere else, which is what makes this safe: widening a flag errs toward
+// protection, widening an UNFLAG would strip protection the user never asked
+// to remove (MEMORY §7b). Do not reach for this from an unflag path.
 export function promoteToCategoryRule(ruleId) {
   const { kind, id } = parseRuleId(ruleId);
-  return kind === 'tag' && REMOVABLE_CATEGORIES.includes(id) && CATEGORIES[id]
-    ? categoryRuleId(id)
-    : ruleId;
+  if (kind !== 'tag') return ruleId;
+  if (REMOVABLE_CATEGORIES.includes(id) && CATEGORIES[id]) return categoryRuleId(id);
+  const cats = TAGS[id]?.category || [];
+  if (cats.length === 1 && ALLERGY_ONLY_CATEGORIES.includes(cats[0]) && CATEGORIES[cats[0]]) {
+    return categoryRuleId(cats[0]);
+  }
+  return ruleId;
 }
 
 // The categories this user has confirmed that they're entitled to remove.

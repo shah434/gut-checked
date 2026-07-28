@@ -276,10 +276,24 @@ describe('category rules', () => {
     for (const id of ['peanut', 'tree_nut', 'sesame', 'soy', 'shellfish', 'egg']) {
       expect(promoteToCategoryRule(id)).toBe(categoryRuleId(id));
     }
-    // lactose is a TAG inside dairy_free, not a category of its own — it must
-    // stay narrow, which is exactly what the category ask's own
-    // "Lactose-free (certified dairy OK)" row writes.
-    for (const id of ['lactose', 'wheat', 'milk_solids', 'onion']) {
+    // A tag whose ONLY category is allergy-tier widens to it (2026-07-27,
+    // live: "shouldn't wheat be flagged as gluten?"). Flagging bare `wheat`
+    // left barley/rye/wheat_starch unprotected, and nothing in the product
+    // means "just wheat, not gluten" — gluten_free's picker offers the
+    // category or nothing.
+    for (const id of ['wheat', 'barley', 'rye', 'wheat_starch']) {
+      expect(promoteToCategoryRule(id)).toBe(categoryRuleId('gluten_free'));
+    }
+    // These must still stay narrow, each for its own reason:
+    //  lactose      — a TAG inside dairy_free with TWO categories
+    //                 (dairy_free, vegan). It also has a real user-facing
+    //                 meaning of its own: the category ask's "Lactose-free
+    //                 (certified dairy OK)" row writes exactly this.
+    //  milk_solids  — two categories, so widening is ambiguous.
+    //  onion        — categories are ['jain','baps']; widening a single flag
+    //                 into a religious overlay the user never claimed is the
+    //                 failure the ALLERGY_ONLY guard exists to prevent.
+    for (const id of ['lactose', 'milk_solids', 'onion', 'garlic']) {
       expect(promoteToCategoryRule(id)).toBe(id);
     }
   });

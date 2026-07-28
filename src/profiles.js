@@ -99,6 +99,14 @@ export function canUnflag(user, tag) {
   return REMOVABLE_CATEGORIES.includes(tag) && confirmed.includes(tag);
 }
 
+// 'milk_solids' → 'Milk solids'. Underscores out, first letter up; nothing
+// cleverer, because a tag id is already a deliberate short name and any
+// further prettifying would just be guessing at words we didn't choose.
+function humanizeTagId(id) {
+  const words = String(id || '').replace(/_/g, ' ').trim();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : words;
+}
+
 // effectiveRestrictions(user) → the `profile` contract consumed by
 // verdict-eval.js evaluateVerdict:
 //   { hasProfile, profileLabel, restrictions:[{category,label,violatingTags}],
@@ -108,7 +116,7 @@ export function canUnflag(user, tag) {
 // legacy community/strictness columns from BOTH staging and prod (verified
 // 2026-07-24), so there's no cross-schema fallback to carry here anymore.
 export function effectiveRestrictions(user) {
-  const empty = { hasProfile: false, profileLabel: null, restrictions: [], overrides: {}, strictness: null };
+  const empty = { hasProfile: false, profileLabel: null, profileParts: [], restrictions: [], overrides: {}, strictness: null };
   if (!user) return empty;
 
   const overlay = user.religious_overlay;
@@ -155,7 +163,15 @@ export function effectiveRestrictions(user) {
     // deciding.violates reading as lowercase raw ids ("Vegetarian, peanut,
     // sesame" / a verdict bullet "Not peanut") — found 2026-07-25 live-
     // testing the verdict reformat.
-    const label = CATEGORIES[tag]?.label || TAGS[tag].id;
+    // Humanised, not the raw tag id (2026-07-27). The fallback used to be
+    // TAGS[tag].id verbatim, so a personal rule rendered as "garlic" beside
+    // properly-cased category labels ("Vegetarian, garlic") and an
+    // underscored id rendered as "milk_solids" — visible in the profile
+    // view, the scan_history snapshot and anywhere else profileLabel is
+    // shown. Display only: `category` stays `tag:<id>`, so nothing that
+    // MATCHES on a rule id is affected, including the verdict cache
+    // fingerprint (which keys on category, not label).
+    const label = CATEGORIES[tag]?.label || humanizeTagId(TAGS[tag].id);
     restrictions.push({ category: `tag:${tag}`, label, violatingTags: [tag] });
   };
 
@@ -212,12 +228,40 @@ export function effectiveRestrictions(user) {
   const baseDietCats = new Set(BASE_DIET_CATEGORIES[baseDiet] || []);
   const displayLabel = (r) =>
     dietLabelOverride && baseDietCats.has(r.category) ? dietLabelOverride : r.label;
-  const labelParts = [...new Set(
-    restrictions.filter((r) => !isSubsumedByAnother(r.category)).map(displayLabel)
-  )];
+  const shownRestrictions = restrictions.filter((r) => !isSubsumedByAnother(r.category));
+  const labelParts = [...new Set(shownRestrictions.map(displayLabel))];
   const profileLabel = labelParts.length ? labelParts.join(', ') : null;
 
-  return { hasProfile: true, profileLabel, restrictions, overrides, strictness };
+  // profileParts — the same list, but tagged with what KIND of thing each
+  // entry is, so a renderer can say "Vegetarian · no peanut" instead of
+  // listing an identity and an avoidance in one undifferentiated run
+  // ("Vegetarian, Peanut allergy"). Only the classification lives here;
+  // the wording is verdict.js's business.
+  //
+  // The split is who PUT the restriction there, which is knowable only at
+  // this point: a category reached through the user's base diet or their
+  // overlay is an IDENTITY they chose ("I'm Vegetarian", "I'm Jain").
+  // Anything else — a confirmed allergy, a category ask, a personal
+  // ingredient rule, a block override — is something they asked to AVOID.
+  // Deriving it downstream from the label text would be guesswork, and
+  // "no Vegetarian" is exactly the failure that invites.
+  //
+  // profileLabel is deliberately unchanged and still the full flat string:
+  // the profile view, the "why" snapshot and the verdict's own diet line all
+  // consume it, and a complete list reads as more trustworthy than one that
+  // quietly drops entries (2026-07-26 call, reopened and upheld).
+  const overlayCat = overlay ? OVERLAY_CATEGORY[overlay] : null;
+  const identityCats = new Set([...baseDietCats, ...(overlayCat ? [overlayCat] : [])]);
+  const seenPart = new Set();
+  const profileParts = [];
+  for (const r of shownRestrictions) {
+    const label = displayLabel(r);
+    if (seenPart.has(label)) continue;
+    seenPart.add(label);
+    profileParts.push({ label, kind: identityCats.has(r.category) ? 'identity' : 'avoid' });
+  }
+
+  return { hasProfile: true, profileLabel, profileParts, restrictions, overrides, strictness };
 }
 
 // The categories that can ONLY ever mean "the user confirmed a real

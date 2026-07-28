@@ -235,8 +235,8 @@ function toPlace(r) {
 // whose city falls outside the top 4 know how to narrow it down.
 // List-message form of the ambiguous-city picker. Row ids are '1'..'4' — the
 // exact tokens the city_pick pending already accepts, so a tap and a typed
-// number are identical downstream. fallbackText is the classic numbered
-// picker, sent if the interactive message fails.
+// tap and typed reply are identical downstream. fallbackText is the same
+// picker as bulleted text, sent if the interactive message fails.
 export function formatCandidateList(cityRaw, candidates) {
   const labels = candidates.map(c => `${c.admin1 || ''}|${c.country || ''}`);
   const hasDupe = (i) => labels.some((l, j) => j !== i && l === labels[i]);
@@ -244,10 +244,17 @@ export function formatCandidateList(cityRaw, candidates) {
     const region = c.admin1
       ? (hasDupe(i) && c.admin2 ? `${c.admin2}, ${c.admin1}` : c.admin1)
       : '';
+    // The id is the FULL disambiguated string, not an index (2026-07-27):
+    // numbers are gone from every user-facing option list, and "Columbus"
+    // alone is exactly the ambiguity this picker exists to resolve — so the
+    // token a tap sends has to carry the region and country too. It lands in
+    // the same fuzzy matcher that already handles a user TYPING "Columbus
+    // Ohio USA", so tap and typed reply resolve through one path.
+    const detail = [region, c.country].filter(Boolean).join(', ');
     return {
-      id: String(i + 1),
+      id: [c.name, detail].filter(Boolean).join(', '),
       title: c.name,
-      description: [region, c.country].filter(Boolean).join(', '),
+      description: detail,
     };
   });
   return {
@@ -266,8 +273,8 @@ export function formatCandidatePicker(cityRaw, candidates) {
     const region = c.admin1
       ? (hasDupe(i) && c.admin2 ? `${c.admin2}, ${c.admin1}` : c.admin1)
       : '';
-    return `${i + 1} — ${c.name}${region ? ', ' + region : ''}${c.country ? ', ' + c.country : ''}`;
+    return `• ${c.name}${region ? ', ' + region : ''}${c.country ? ', ' + c.country : ''}`;
   }).join('\n');
   return `I found a few places called "${cityRaw}". Which one?\n\n${lines}\n\n` +
-    `Reply with the number — or type a more specific name, e.g. *Columbus, Ohio* or *Columbus, GA*.`;
+    `Type the one you mean — e.g. *Columbus, Ohio* or *Columbus, GA*.`;
 }

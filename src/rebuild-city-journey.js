@@ -167,7 +167,11 @@ export async function handleCityJourney(phone, text, user, intent, env, journey)
   if (intent.journey === 'food' && pending && pending.intent.journey === journey.name && CITY_NEEDS.has(pending.need) && isBareReply(text)) {
     const reply = (text || '').trim();
 
-    // Resume A: numbered pick from a city_pick list.
+    // Resume A: a pick from a city_pick list. The digit branch is legacy
+    // only — a picker armed before numbers were removed lives 7 DAYS, the
+    // longest window of any pending here, so it has to keep resolving. A tap
+    // on a current picker sends the full "Columbus, Ohio, United States"
+    // string and falls through to the fuzzy matcher below.
     if (pending.need === 'city_pick') {
       const n = /^[1-9][0-9]?$/.test(reply) ? parseInt(reply, 10) : null;
       const picked = n && pending.choices[n - 1];
@@ -238,10 +242,12 @@ export async function handleCityJourney(phone, text, user, intent, env, journey)
         }
       }
       // Still couldn't resolve — ask again
-      const max = pending.choices.length;
+      // No "reply with 1-N" anymore (2026-07-27) — the picker doesn't number
+      // its options, so telling the user to send a number would point at
+      // something that isn't on their screen.
       const msg = n
-        ? `That number wasn't in the list. Reply with 1–${max}, or type the full city name 🙏🏾`
-        : `I couldn't find that city. Reply with 1–${max}, or type the full city name with state or country 🙏🏾`;
+        ? `That wasn't one of the options 🙏🏾 Type the city name with its state or country — e.g. *Columbus, Ohio*`
+        : `I couldn't find that city. Type the full city name with state or country 🙏🏾`;
       await sendMessage(phone, msg, env);
       return true; // keep pending so they can retry
     }

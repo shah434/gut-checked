@@ -1,0 +1,39 @@
+-- 020_ask_ledger.sql — one record of what we asked, when, and what came
+-- back (src/ask-ledger.js). Staging and prod use SEPARATE Supabase projects
+-- — run this in BOTH SQL editors. Additive and idempotent, safe to run
+-- anytime.
+--
+-- Replaces four bespoke suppression mechanisms that between them could not
+-- express the most common outcome: the user ignored the ask. `declined_asks`
+-- only recorded an explicit "None" tap, so silence wrote nothing at all and
+-- an ignored ask repeated on every qualifying scan forever.
+--
+-- Shape (validated on read by readLedger — anything else is treated as a
+-- fresh ledger, never a partial one):
+--
+--   {
+--     "scans": 14,               -- new-evidence scans; the clock for backoff
+--     "cooldown_until": 16,      -- no OPENING ask until scans reaches this
+--     "stopped": false,          -- the hard "stop asking me" escape
+--     "asks": {
+--       "peanut": {
+--         "shown": 2,            -- times this ask has gone out
+--         "at_appearances": 4,   -- flag_hits for the subject AT SEND TIME
+--         "at_scan": 9,
+--         "soft": 1,             -- "not right now" replies
+--         "outcome": null        -- null | accepted | declined | soft
+--       }
+--     }
+--   }
+--
+-- Backoff is measured in APPEARANCES (how many more times the subject turned
+-- up in something the user scanned), not elapsed time — see ask-ledger.js's
+-- header for why. `flag_hits` already counts exactly that, so no new counter
+-- ships with this.
+--
+-- `declined_asks` is deliberately NOT dropped here. It still holds real,
+-- user-given declines for every existing user, and withLegacyDeclines folds
+-- it in at read time. Dropping it needs its own migration once no code reads
+-- it and the ledger has had time to fill in.
+alter table users
+  add column if not exists ask_state jsonb not null default '{}'::jsonb;

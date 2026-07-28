@@ -1,0 +1,282 @@
+// ============================================
+// next-ask.test.js — the ask PRECEDENCE and mutual exclusion, which until
+// this extraction (2026-07-27) existed only as statement order in an async
+// function with `await sendButtons` between the branches. No test could
+// reach it, which is how the duplicate-ask bug survived a month: the
+// individual predicates were pure and well tested, but the thing that
+// actually decided what a user saw was not.
+// ============================================
+import { describe, it, expect } from 'vitest';
+import { nextAsk } from '../src/next-ask.js';
+import { readLedger, recordShown, recordOutcome, stopAsking } from '../src/ask-ledger.js';
+import { effectiveRestrictions } from '../src/profiles.js';
+
+const intent = { journey: 'food', params: {} };
+
+const disclosure = () => ({ mode: 'disclosure', vegCall: { verdict: 'safe' } });
+const verdictOn = (tag, violates = 'Jain') => ({
+  mode: 'verdict', verdict: 'not_safe',
+  deciding: { name: 'x', tag, detail: null, violates },
+});
+
+// A user with a confirmed diet, so evald.mode==='verdict' is coherent.
+const vegUser = (extra = {}) => ({ base_diet: 'vegetarian', diet_ask_sent_at: '2026-07-01T00:00:00Z', ...extra });
+const jainUser = (extra = {}) => vegUser({ religious_overlay: 'jain', ...extra });
+
+function call(user, evald, { flagHits = {}, scanTags = [], ledger = null } = {}) {
+  const profile = effectiveRestrictions(user);
+  return nextAsk({
+    user, profile, evald, flagHits, currentScanTags: scanTags,
+    ledger: ledger || readLedger(user), intent,
+    now: new Date('2026-07-27T12:00:00Z'),
+  });
+}
+
+describe('precedence — never two asks in one turn', () => {
+  it('the diet ask outranks everything for a dietless user', () => {
+    // Wheat present and over threshold, which WOULD trigger gluten_free —
+    // but a user with no diet gets the diet question first, because without
+    // it every verdict is a disclosure rather than an answer.
+    const ask = call({}, disclosure(), { flagHits: { wheat: 5 }, scanTags: ['wheat'] });
+    expect(ask.kind).toBe('diet_pick');
+  });
+
+  it('the variance ask outranks the category ask for an overlay user', () => {
+    // potato decides the verdict (variance point for Jain) AND wheat is over
+    // gluten_free's threshold in the same scan. Variance wins.
+    const ask = call(jainUser(), verdictOn('potato'), {
+      flagHits: { potato: 1, wheat: 5 }, scanTags: ['potato', 'wheat'],
+    });
+    expect(ask.kind).toBe('variance_pick');
+    expect(ask.key).toBe('potato');
+  });
+
+  it('falls through to the category ask when neither of the others applies', () => {
+    const ask = call(vegUser(), verdictOn('wheat', 'Vegetarian'), {
+      flagHits: { wheat: 1 }, scanTags: ['wheat'],
+    });
+    expect(ask.kind).toBe('category_pick');
+    expect(ask.key).toBe('gluten_free');
+  });
+
+  it('returns null when nothing is eligible', () => {
+    expect(call(vegUser(), verdictOn(null, 'Vegetarian'), { scanTags: [] })).toBe(null);
+  });
+
+  it('a dietless user whose diet ask already went out is NOT re-asked it', () => {
+    const ask = call({ diet_ask_sent_at: '2026-07-01T00:00:00Z' }, disclosure(), {
+      flagHits: { wheat: 5 }, scanTags: ['wheat'],
+    });
+    // Disclosure mode with the diet ask spent — falls through, and a
+    // dietless user has no confirmed restrictions, so gluten_free is live.
+    expect(ask?.kind).toBe('category_pick');
+  });
+});
+
+describe('coversTags — what the verdict CTA must stand down for', () => {
+  it('a variance ask covers exactly its own tag', () => {
+    const ask = call(jainUser(), verdictOn('potato'), { flagHits: { potato: 1 }, scanTags: ['potato'] });
+    expect(ask.coversTags).toEqual(['potato']);
+  });
+
+  it('a category ask covers every discriminator, not just the one that fired', () => {
+    // This is what lets a peanut ask silence the CTA for a "may contain
+    // peanuts" caution line as well as the direct hit.
+    const ask = call(vegUser(), verdictOn('wheat', 'Vegetarian'), {
+      flagHits: { wheat: 1 }, scanTags: ['wheat'],
+    });
+    expect(ask.coversTags).toEqual(expect.arrayContaining(['wheat', 'barley', 'rye']));
+  });
+
+  it('the diet ask covers no tags — it is not about an ingredient', () => {
+    expect(call({}, disclosure(), {}).coversTags).toEqual([]);
+  });
+});
+
+describe('the ledger gates every evidence-driven ask', () => {
+  it('suppresses a category ask already shown, without falling through to another', () => {
+    const user = vegUser();
+    const ledger = recordShown(readLedger(user), 'gluten_free', 1);
+    expect(call(user, verdictOn('wheat', 'Vegetarian'), {
+      flagHits: { wheat: 2 }, scanTags: ['wheat'], ledger,
+    })).toBe(null);
+  });
+
+  it('suppresses a variance ask already answered', () => {
+    const user = jainUser();
+    const ledger = recordOutcome(recordShown(readLedger(user), 'potato', 1), 'potato', 'accepted');
+    expect(call(user, verdictOn('potato'), {
+      flagHits: { potato: 9 }, scanTags: ['potato'], ledger,
+    })).toBe(null);
+  });
+
+  it('the hard stop silences evidence-driven asks', () => {
+    const user = vegUser();
+    const ledger = stopAsking(readLedger(user));
+    expect(call(user, verdictOn('wheat', 'Vegetarian'), {
+      flagHits: { wheat: 5 }, scanTags: ['wheat'], ledger,
+    })).toBe(null);
+  });
+
+  it('does NOT silence the diet ask, which is not evidence-driven', () => {
+    // Deliberate: the diet pick is gated on diet_ask_sent_at, so a user who
+    // said "stop asking" about ingredients still gets the one question that
+    // makes every future verdict an answer instead of a disclosure.
+    const ledger = stopAsking(readLedger({}));
+    expect(call({}, disclosure(), { ledger }).kind).toBe('diet_pick');
+  });
+});
+
+describe('relevance — the ask must be about the label in their hand', () => {
+  it('will not fire a category ask on a scan that contains none of its tags', () => {
+    // Cumulative hits are over threshold, but THIS scan is unrelated.
+    expect(call(vegUser(), verdictOn(null, 'Vegetarian'), {
+      flagHits: { wheat: 9 }, scanTags: ['salt'],
+    })).toBe(null);
+  });
+});
+
+describe('the descriptor is sendable', () => {
+  it('the diet ask is a list, with a fallback that does NOT renumber the gappy ids', () => {
+    const ask = call({}, disclosure(), {});
+    expect(ask.buttons).toBe(null);
+    expect(ask.rows.length).toBeGreaterThan(0);
+    expect(ask.buttonLabel).toBeTruthy();
+    // Ids run 1,2,3,4,6,8 on purpose (halal/non-veg are no longer offered
+    // but keep their ids so a stale 24h pending resolves to the diet the
+    // user actually tapped). A numbered fallback reads as a bug, and the
+    // merged path had been re-deriving one.
+    expect(ask.fallbackSuffix).not.toMatch(/\b6 — /);
+    expect(ask.fallbackSuffix).toContain('Vegetarian');
+  });
+
+  it('the variance ask is two buttons, no list', () => {
+    const ask = call(jainUser(), verdictOn('potato'), { flagHits: { potato: 1 }, scanTags: ['potato'] });
+    expect(ask.buttons).toHaveLength(2);
+    expect(ask.rows).toBe(null);
+  });
+
+  it('every descriptor carries a serialized pending', () => {
+    for (const ask of [
+      call({}, disclosure(), {}),
+      call(jainUser(), verdictOn('potato'), { flagHits: { potato: 1 }, scanTags: ['potato'] }),
+      call(vegUser(), verdictOn('wheat', 'Vegetarian'), { flagHits: { wheat: 1 }, scanTags: ['wheat'] }),
+    ]) {
+      expect(typeof ask.pending).toBe('string');
+      expect(ask.pending.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('only the diet ask carries extra fields to persist', () => {
+    expect(call({}, disclosure(), {}).fields).toEqual({ diet_ask_sent_at: '2026-07-27T12:00:00.000Z' });
+    expect(call(jainUser(), verdictOn('potato'), { flagHits: { potato: 1 }, scanTags: ['potato'] }).fields)
+      .toEqual({});
+  });
+
+  it('appearances is the ledger clock reading, summed for a category', () => {
+    const varianceAsk = call(jainUser(), verdictOn('potato'), { flagHits: { potato: 3 }, scanTags: ['potato'] });
+    expect(varianceAsk.appearances).toBe(3);
+
+    const catAsk = call(vegUser(), verdictOn('wheat', 'Vegetarian'), {
+      flagHits: { wheat: 2, barley: 1 }, scanTags: ['wheat'],
+    });
+    expect(catAsk.appearances).toBe(3);
+  });
+});
+
+describe('purity', () => {
+  it('does not mutate the user it is given', () => {
+    const user = jainUser({ flag_hits: { potato: 1 } });
+    const snapshot = JSON.parse(JSON.stringify(user));
+    call(user, verdictOn('potato'), { flagHits: { potato: 5 }, scanTags: ['potato'] });
+    expect(user).toEqual(snapshot);
+  });
+});
+
+// ============================================
+// The ADD loop's opening rung (PR 5, 2026-07-27). One flaggable ingredient
+// stays with the category ask — that's a sharp question with a real answer
+// on it. SEVERAL go to the loop, because the category ask resolves exactly
+// one dimension per scan, so a user with a wheat AND a sesame sensitivity
+// would need several separate scans to express both.
+// ============================================
+const ing = (name, tag) => ({ name, tag, confidence: 1, source: 'dictionary' });
+
+function callWithScan(user, evald, taggedIngredients, { flagHits = {}, ledger = null } = {}) {
+  const profile = effectiveRestrictions(user);
+  return nextAsk({
+    user, profile, evald, flagHits,
+    currentScanTags: taggedIngredients.map((i) => i.tag).filter(Boolean),
+    taggedIngredients, ledger: ledger || readLedger(user), intent,
+    now: new Date('2026-07-27T12:00:00Z'),
+  });
+}
+
+describe('the ADD loop vs the category ask', () => {
+  it('TWO or more flaggable ingredients → the loop', () => {
+    const ask = callWithScan(vegUser(), verdictOn('wheat', 'Vegetarian'), [
+      ing('wheat flour', 'wheat'), ing('sesame seeds', 'sesame'),
+    ], { flagHits: { wheat: 1, sesame: 1 } });
+    expect(ask.kind).toBe('rule_add_offer');
+    expect(ask.buttons).toHaveLength(2);
+    expect(ask.body).toContain('wheat and sesame');
+  });
+
+  it('ONE flaggable ingredient stays with the category ask', () => {
+    const ask = callWithScan(vegUser(), verdictOn('wheat', 'Vegetarian'), [
+      ing('wheat flour', 'wheat'),
+    ], { flagHits: { wheat: 1 } });
+    expect(ask.kind).toBe('category_pick');
+  });
+
+  it('covers every tag it names, so no typed CTA duplicates it', () => {
+    const ask = callWithScan(vegUser(), verdictOn('wheat', 'Vegetarian'), [
+      ing('wheat flour', 'wheat'), ing('peanut oil', 'peanut'),
+    ], { flagHits: { wheat: 1, peanut: 1 } });
+    expect(ask.coversTags).toEqual(['wheat', 'peanut']);
+  });
+
+  it('ignores ingredients the user is already protected from', () => {
+    // Only ONE genuinely flaggable thing left → back to the category ask.
+    const user = vegUser({ confirmed_profiles: ['vegetarian', 'peanut'] });
+    const ask = callWithScan(user, verdictOn('wheat', 'Vegetarian'), [
+      ing('peanut oil', 'peanut'), ing('wheat flour', 'wheat'),
+    ], { flagHits: { wheat: 1, peanut: 1 } });
+    expect(ask.kind).toBe('category_pick');
+  });
+
+  it('the diet ask still outranks it', () => {
+    const ask = callWithScan({}, disclosure(), [
+      ing('wheat flour', 'wheat'), ing('sesame seeds', 'sesame'),
+    ]);
+    expect(ask.kind).toBe('diet_pick');
+  });
+
+  it('the variance ask still outranks it', () => {
+    const ask = callWithScan(jainUser(), verdictOn('potato'), [
+      ing('potato starch', 'potato'), ing('wheat flour', 'wheat'), ing('sesame', 'sesame'),
+    ], { flagHits: { potato: 1 } });
+    expect(ask.kind).toBe('variance_pick');
+  });
+
+  it('backs off after being answered, falling through to the category ask', () => {
+    const user = vegUser();
+    const ledger = recordOutcome(recordShown(readLedger(user), 'rule_add', 0), 'rule_add', 'soft');
+    const ask = callWithScan(user, verdictOn('wheat', 'Vegetarian'), [
+      ing('wheat flour', 'wheat'), ing('sesame seeds', 'sesame'),
+    ], { flagHits: { wheat: 1, sesame: 1 }, ledger });
+    expect(ask?.kind).not.toBe('rule_add_offer');
+  });
+
+  it('retires after two soft replies and never comes back', () => {
+    const user = vegUser();
+    let ledger = readLedger(user);
+    ledger = recordOutcome(recordShown(ledger, 'rule_add', 0), 'rule_add', 'soft');
+    ledger = recordOutcome(recordShown(ledger, 'rule_add', 5), 'rule_add', 'soft');
+    ledger = { ...ledger, scans: 500 };   // far past any cooldown
+    const ask = callWithScan(user, verdictOn('wheat', 'Vegetarian'), [
+      ing('wheat flour', 'wheat'), ing('sesame seeds', 'sesame'),
+    ], { flagHits: { wheat: 1, sesame: 1 }, ledger });
+    expect(ask?.kind).not.toBe('rule_add_offer');
+  });
+});

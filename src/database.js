@@ -330,7 +330,7 @@ export async function updateUser(phone, fields, env) {
     'pending_action',
     'history_1_q', 'history_1_a', 'history_2_q', 'history_2_a', 'history_3_q', 'history_3_a',
     'message_count', 'last_message_at',
-    'flag_hits', 'scheduled_reminders', 'declined_asks',
+    'flag_hits', 'scheduled_reminders', 'declined_asks', 'ask_state',
     'diet_ask_sent_at', 'pantry_check_started_at', 'pantry_check_count', 'pantry_check_flagged_count',
     'kitchen_report_offered_at',
   ]);

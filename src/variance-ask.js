@@ -18,6 +18,7 @@
 
 import { CATEGORIES } from './watchlist.js';
 import { overlayCategoryFor } from './profiles.js';
+import { canAsk } from './ask-ledger.js';
 
 // Human-readable phrasing for each variance-point tag — short, generic
 // concept names (not the specific ingredient text as scanned), matching
@@ -69,15 +70,26 @@ function isOverlayVariancePoint(tag, user) {
 // tagged ingredient. Returns null when there's nothing to ask (no
 // variance-point tag decided this verdict, or the user already has an
 // override or previously declined this exact tag).
-export function findVariancePointToAsk(evald, user) {
+// `ledger` (ask-ledger.js, 2026-07-27) subsumes the declined_asks check —
+// and adds the case it never covered, an ask the user simply ignored. The
+// appearance count is flag_hits for this tag, i.e. how many scans have
+// actually contained it, which is the only honest clock for "have they had
+// enough chances to answer this". Passing null keeps the pre-ledger
+// behaviour for callers not yet migrated.
+export function findVariancePointToAsk(evald, user, ledger = null) {
   const tag = evald?.deciding?.tag;
   if (!isOverlayVariancePoint(tag, user)) return null;
 
   const overrides = Array.isArray(user?.ingredient_overrides) ? user.ingredient_overrides : [];
   if (overrides.some((o) => o?.tag === tag)) return null; // already has an override, either direction
 
-  const declined = Array.isArray(user?.declined_asks) ? user.declined_asks : [];
-  if (declined.includes(tag)) return null; // already said "avoid it always"
+  if (ledger) {
+    const appearances = Number(user?.flag_hits?.[tag]) || 0;
+    if (!canAsk(ledger, tag, appearances)) return null;
+  } else {
+    const declined = Array.isArray(user?.declined_asks) ? user.declined_asks : [];
+    if (declined.includes(tag)) return null; // already said "avoid it always"
+  }
 
   return tag;
 }
@@ -144,8 +156,12 @@ export function buildOverlayCustomizePicker(user) {
   // avoided (default)" expecting that to REINFORCE avoiding it, not flip it
   // to allowed (caught live on staging testing). Tap is always a toggle;
   // the wording now says so explicitly on every row.
-  const rows = tags.map((tag, i) => ({
-    id: String(i + 1),
+  // A row's id IS its tag (2026-07-27) — numbers are gone from every
+  // user-facing option list, and this is the same discipline the rule-removal
+  // picker moved to: a tap sends the row id, so a tap and a typed NAME
+  // resolve through one path instead of two.
+  const rows = tags.map((tag) => ({
+    id: tag,
     title: varianceLabelCapitalized(tag),
     description: allowedTags.has(tag)
       ? 'Tap to avoid — currently allowed'
@@ -153,12 +169,67 @@ export function buildOverlayCustomizePicker(user) {
   }));
   return {
     // WhatsApp's list UI only lets you tap one row at a time (no native
-    // multi-select) — typing several numbers is the only way to toggle more
-    // than one in a single reply, so the body teaches that explicitly
-    // (2026-07-26, explicit request: users need to toggle multiple at once).
-    body: 'Tap an ingredient to toggle it, or type a few numbers at once (like "1, 3") to toggle several:',
+    // multi-select) — typing is the only way to toggle more than one in a
+    // single reply, so the body teaches that explicitly (2026-07-26, explicit
+    // request: users need to toggle multiple at once). It now teaches NAMES
+    // rather than "1, 3": a mistyped digit landed on a DIFFERENT ingredient
+    // silently, and a bare digit sent for any unrelated reason could resolve
+    // against an armed picker.
+    body: 'Tap an ingredient to toggle it, or type a few at once (like "potato, honey") to toggle several:',
     buttonLabel: 'Customize',
     rows,
     tags,
   };
+}
+
+// Resolve a customize-picker reply to the tags it names. Returns [] when
+// nothing matches, so the caller falls through to normal routing rather than
+// acting on a guess.
+//
+// Accepts a tap (one row id), one or more typed names, or — for a picker
+// armed before numbers were removed, which lives 30 minutes — bare digits
+// against the offered order. Splits on commas, slashes and "and", then
+// matches each fragment against the tag id or its label.
+//
+// An UNMATCHED fragment is dropped rather than failing the whole reply: a
+// batch that names three ingredients and one typo should still toggle the
+// three. An AMBIGUOUS fragment is dropped too — on a rule the user relies
+// on, doing nothing beats doing the wrong thing.
+export function matchVarianceReply(reply, tags) {
+  const offered = Array.isArray(tags) ? tags : [];
+  const raw = (reply || '').trim();
+  if (!raw || !offered.length) return [];
+
+  const norm = (s) => (s || '').toLowerCase().replace(/[^a-z]+/g, ' ').trim();
+
+  // Exact row-id match first — that's a tap, and it must never be re-parsed
+  // as prose (a tag like 'honey' is also a word someone might type).
+  if (offered.includes(raw)) return [raw];
+
+  // Split on separators only — NOT on whitespace, or "root vegetables" and
+  // "sprouted pulses" would each shatter into fragments that match nothing.
+  // The one exception is an all-digits fragment ("1 2"), which the legacy
+  // numbered picker accepted space-separated; it's unambiguous because no
+  // label contains a digit.
+  const fragments = raw.split(/[,;/]|\band\b|\+/i)
+    .flatMap((f) => (/^[\s\d]+$/.test(f) ? f.trim().split(/\s+/) : [f]));
+
+  const out = [];
+  for (const frag of fragments) {
+    // Digits FIRST — `norm` strips them to the empty string, so checking
+    // emptiness before this would silently drop every legacy numbered reply.
+    const digits = frag.trim().match(/^([1-9])$/);
+    if (digits) {
+      const legacy = offered[Number(digits[1]) - 1];
+      if (legacy) out.push(legacy);
+      continue;
+    }
+    const t = norm(frag);
+    if (!t) continue;
+    const hits = offered.filter((tag) => norm(tag) === t || norm(varianceLabel(tag)) === t);
+    if (hits.length === 1) { out.push(hits[0]); continue; }
+    const partial = offered.filter((tag) => norm(varianceLabel(tag)).startsWith(t) || norm(tag).startsWith(t));
+    if (partial.length === 1) out.push(partial[0]);
+  }
+  return [...new Set(out)];
 }

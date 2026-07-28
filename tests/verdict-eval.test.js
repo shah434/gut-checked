@@ -37,7 +37,10 @@ describe('evaluateVerdict — disclosure mode (no diet)', () => {
       [ing('may contain tree nuts', 'cross_contamination:tree_nut')],
       null
     );
-    expect(out.cautions).toEqual([{ name: 'may contain tree nuts', detail: 'shared facility' }]);
+    // `tag` is the SUBJECT tag ('tree_nut', not 'cross_contamination:tree_nut')
+    // — added 2026-07-27 so renderVerdict can tell which allergens an
+    // interactive ask already covers. Nothing renders it.
+    expect(out.cautions).toEqual([{ name: 'may contain tree nuts', detail: 'shared facility', tag: 'tree_nut' }]);
     expect(out.hasAllergyTag).toBe(true);
   });
 
@@ -218,8 +221,8 @@ describe('evaluateVerdict — verdict mode', () => {
       profile('Peanut allergy', [restriction('peanut', 'Peanut allergy', ['peanut'])])
     );
     expect(out.allergens).toEqual([
-      { name: 'sesame seeds', detail: null },
-      { name: 'may contain tree nuts', detail: 'shared facility' },
+      { name: 'sesame seeds', detail: null, tag: 'sesame' },
+      { name: 'may contain tree nuts', detail: 'shared facility', tag: 'tree_nut' },
     ]);
   });
 

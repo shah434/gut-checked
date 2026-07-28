@@ -282,3 +282,79 @@ describe('overlayCategoryFor', () => {
     expect(overlayCategoryFor(undefined)).toBeNull();
   });
 });
+
+// ============================================
+// profileParts (2026-07-27) — the identity/avoid split behind the verdict's
+// "🔍 Checked as: Vegetarian · no peanut" line.
+//
+// The classification can only be made HERE, because it turns on who put the
+// restriction there: a category reached via base_diet or the overlay is an
+// identity the user chose; anything else is something they asked to avoid.
+// Downstream that information is gone, and guessing from the label text is
+// how you end up rendering "no Vegetarian".
+// ============================================
+describe('effectiveRestrictions — profileParts', () => {
+  const partsOf = (user) => effectiveRestrictions(user).profileParts
+    .map((p) => `${p.kind}:${p.label}`);
+
+  it('marks the base diet as an identity', () => {
+    expect(partsOf({ base_diet: 'vegetarian', confirmed_profiles: ['vegetarian'] }))
+      .toEqual(['identity:Vegetarian']);
+  });
+
+  it('marks the religious overlay as an identity, alongside the base diet', () => {
+    expect(partsOf({ base_diet: 'vegetarian', religious_overlay: 'jain' }))
+      .toEqual(expect.arrayContaining(['identity:Vegetarian', 'identity:Jain']));
+  });
+
+  it('marks a confirmed allergy as an avoidance, not an identity', () => {
+    const parts = partsOf({
+      base_diet: 'vegetarian',
+      confirmed_profiles: ['vegetarian', 'peanut'],
+    });
+    expect(parts).toContain('identity:Vegetarian');
+    expect(parts).toContain('avoid:Peanut allergy');
+  });
+
+  it('marks a personal ingredient rule as an avoidance', () => {
+    const parts = partsOf({
+      base_diet: 'vegetarian',
+      confirmed_profiles: ['vegetarian'],
+      restricted_ingredients: ['onion'],
+    });
+    // Humanised, not the raw tag id (2026-07-27) — 'garlic' beside
+    // 'Vegetarian' read as a typo, and 'milk_solids' showed its underscore.
+    expect(parts).toContain('avoid:Onion');
+  });
+
+  it('respects the same display collapsing as profileLabel — Vegan is one part, not three', () => {
+    const user = { base_diet: 'vegan', confirmed_profiles: ['vegetarian', 'eggless', 'vegan'] };
+    const { profileLabel, profileParts } = effectiveRestrictions(user);
+    expect(profileParts).toHaveLength(1);
+    expect(profileParts[0]).toEqual({ label: 'Vegan', kind: 'identity' });
+    // And it stays in lock-step with the flat label the profile view uses.
+    expect(profileParts.map((p) => p.label).join(', ')).toBe(profileLabel);
+  });
+
+  it('carries the eggetarian display override, so it is not labelled Vegetarian', () => {
+    const parts = partsOf({ base_diet: 'eggetarian', confirmed_profiles: ['vegetarian'] });
+    expect(parts).toEqual(['identity:Eggetarian']);
+  });
+
+  it('is empty in disclosure mode', () => {
+    expect(effectiveRestrictions({}).profileParts).toEqual([]);
+    expect(effectiveRestrictions(null).profileParts).toEqual([]);
+  });
+
+  it('labels and order match profileLabel exactly', () => {
+    // profileParts must never become a second, drifting opinion about what
+    // the user's profile IS — it is profileLabel plus a classification.
+    const user = {
+      base_diet: 'vegetarian', religious_overlay: 'jain',
+      confirmed_profiles: ['vegetarian', 'peanut'],
+      restricted_ingredients: ['onion'],
+    };
+    const { profileLabel, profileParts } = effectiveRestrictions(user);
+    expect(profileParts.map((p) => p.label).join(', ')).toBe(profileLabel);
+  });
+});

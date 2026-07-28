@@ -51,7 +51,7 @@ import { updateUser, deleteUser } from './database.js';
 import { DIET_PICK_MAP } from './onboarding.js';
 import { parseDietAndAllergiesLocally, resolveUnresolvedAllergyTerms } from './diet-allergy-parser.js';
 import { resolveCategoryPick, buildCategoryAsk, buildCategoryReask } from './category-ask.js';
-import { buildOverlayCustomizePicker, buildVarianceAsk, buildVarianceReask, varianceLabel } from './variance-ask.js';
+import { buildOverlayCustomizePicker, buildVarianceAsk, buildVarianceReask, varianceLabel, matchVarianceReply } from './variance-ask.js';
 import { interpretPendingReply } from './pending-interpreter.js';
 import { classifyYesNo } from './yes-no.js';
 import { buildKitchenReportText } from './kitchen-report.js';
@@ -66,6 +66,11 @@ import {
 } from './profile-edit.js';
 import { parseProfileEdit, shouldTryProfileEdit, isActionableEdit } from './edit-parser.js';
 import { logAsk } from './ask-events.js';
+import { readLedger, withLegacyDeclines, recordOutcome, resetAsk, saveLedger } from './ask-ledger.js';
+import {
+  buildAddPicker, matchAddReply, ruleIdForTag, tagPhrase,
+  ADD_ASK_KEY, ADD_DONE_ROW_ID, ADD_PICK_TOKEN, ADD_NOT_NOW_TOKEN,
+} from './rule-add.js';
 import { logProfileEdit } from './edit-events.js';
 import { PANTRY_CHECK_INVITE, PANTRY_CHECK_ENABLED } from './pantry-check.js';
 import { deleteScanHistory } from './scan-history.js';
@@ -511,6 +516,12 @@ async function resolveResetConfirm({ phone, text, messageType, user, env, track 
       pantry_check_count: 0,
       pantry_check_flagged_count: 0,
     }, env);
+    // The ask ledger is part of the same clean slate, written separately so
+    // it can never fail the reset itself (see saveLedger). Leaving it would
+    // carry every backoff window and retirement across the reset, so a user
+    // who reset precisely BECAUSE their profile was wrong would find the app
+    // had quietly stopped offering to fix it.
+    await saveLedger(updateUser, phone, {}, env);
     // 2026-07-25: "reset" is now a genuine clean slate — scan_history isn't
     // touched by ON DELETE CASCADE the way it is on full account deletion
     // (that only fires on deleteUser), so a reset alone used to leave every
@@ -894,10 +905,17 @@ async function resolveDietPick({ phone, trimmed, messageType, user, env, ctx: wa
     return true;
   }
 
+  // LEGACY digit branch (2026-07-27). Row ids are diet NAMES now, so a tap on
+  // the current picker falls straight through to the typed path below — which
+  // resolves all six titles to exactly the diets these digits produce
+  // (verified before the change). This stays only because a diet_pick pending
+  // lives 24h, so a tap on a picker sent before the deploy still arrives as
+  // "1". Note it is NOT a renumbering: the map is untouched, so a stale "1"
+  // still means Vegetarian and can never land on a different diet.
   const pick = /^[1-7]$/.test(norm) ? DIET_PICK_MAP[norm] : null;
   if (!pick) {
-    // Not a recognized digit/skip/button token — try the typed path
-    // ("vegetarian, allergic to peanuts and sesame") before giving up.
+    // A tapped name, or genuinely typed text ("vegetarian, allergic to
+    // peanuts and sesame") — one path for both.
     return resolveDietPickFreeText({ phone, trimmed, user, env, waitCtx });
   }
 
@@ -956,11 +974,54 @@ async function resolveDietPick({ phone, trimmed, messageType, user, env, ctx: wa
   return true;
 }
 
+// A profile ask ("want me to always flag peanut?") fires UNPROMPTED off a
+// scan and then sits for 24h. The user's next message is very often not an
+// answer to it — and when that message is a QUESTION, it never is.
+//
+// Live bug (2026-07-27): with a peanut category ask armed, "can i eat peanut
+// butter?" was handed to the interpreter, which called it `unclear` rather
+// than `unrelated` — the topics match, after all — so the app re-asked "Are
+// you sure? I can flag peanut for you" and the user's actual question went
+// unanswered. The escape hatch already existed (`unrelated` clears the
+// pending and falls through); the model just judged wrong on a case where
+// topical similarity is high and answer-ness is nil.
+//
+// Same heuristic shouldTryProfileEdit already uses, and for the same reason:
+// "a message whose primary act is a QUESTION goes to the food journey".
+// Cheaper too — it skips the interpreter call entirely.
+//
+// Clearing rather than leaving it armed matches the `unrelated` branch: the
+// ask can re-fire on a later scan (flag_hits persist and nothing is added to
+// declined_asks), so nothing is lost, and the question can't be swallowed a
+// second time.
+function isQuestionNotAnswer(trimmed) {
+  return /\?\s*$/.test(trimmed || '');
+}
+
 async function resolveCategoryPickReply({ phone, trimmed, messageType, user, env, ctx: waitCtx, track, pending }) {
-  // Exact digit first (a tap/typed number) — the common case, no model call.
-  const norm = trimmed.toLowerCase();
-  const idx = /^[1-9]$/.test(norm) ? Number(norm) - 1 : -1;
-  let label = idx >= 0 ? pending.choices[idx] : null;
+  // Membership, not index arithmetic (2026-07-27): a row id IS its title
+  // now, so a tap and a typed name arrive as the same token and both resolve
+  // here with no model call. Matched case- and punctuation-insensitively
+  // against the choices THIS pending stored, so a mid-flight wording change
+  // can't shift what a stale record thinks was offered.
+  //
+  // The bare digit is still accepted, and only because a category_pick armed
+  // before this change offered a numbered list and lives 24h — a tap on one
+  // of those rows still arrives as "2". Ambiguity resolves to NOTHING rather
+  // than a guess: on a safety rule, doing nothing beats doing the wrong thing.
+  const norm = (s) => (s || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const target = norm(trimmed);
+  let label = pending.choices.find((c) => norm(c) === target) || null;
+  if (!label && /^[1-9]$/.test(trimmed.trim())) {
+    label = pending.choices[Number(trimmed.trim()) - 1] || null;
+  }
+  if (!label) {
+    // A reply that uniquely PREFIXES one row ("peanut" for "Peanut allergy",
+    // "none" for "None — just this ingredient"). One hit resolves; two or
+    // more fall through to the interpreter rather than picking a side.
+    const hits = pending.choices.filter((c) => target && norm(c).startsWith(target));
+    if (hits.length === 1) label = hits[0];
+  }
 
   // Cheap deterministic yes/no pre-check (2026-07-24) — ONLY safe when
   // there are exactly 2 rows (the main confirm + "None"), the shape most
@@ -978,6 +1039,13 @@ async function resolveCategoryPickReply({ phone, trimmed, messageType, user, env
   // Off-script free-text reply ("yeah go for it", "the first one", "sounds
   // good") — interpret it against the exact question that was posed, reusing
   // buildCategoryAsk as the single source of truth (2026-07-24).
+  if (!label && messageType === 'text' && isQuestionNotAnswer(trimmed)) {
+    await updateUser(phone, { pending_action: null }, env);
+    user.pending_action = null;
+    logAsk(env, waitCtx, phone, 'category_pick', 'unrelated_question');
+    return false; // falls through to normal dispatch — answer the question
+  }
+
   if (!label && messageType === 'text' && trimmed) {
     const ask = buildCategoryAsk(pending.categoryId);
     const interp = await interpretPendingReply({
@@ -1025,17 +1093,33 @@ async function resolveCategoryPickReply({ phone, trimmed, messageType, user, env
 
   user.pending_action = null;
   if (action.decline) {
+    // declined_asks is still written alongside the ledger (2026-07-27).
+    // Dual-write on purpose for now: the array is the only record existing
+    // users have, withLegacyDeclines reads it, and a rollback that dropped
+    // the ledger must not silently un-decline everyone. It comes out in its
+    // own migration once the ledger has had time to fill in.
     const declined = Array.isArray(user.declined_asks) ? user.declined_asks : [];
     await updateUser(phone, {
       pending_action: null,
       declined_asks: [...new Set([...declined, pending.categoryId])],
     }, env);
+    // Separate write, always — see saveLedger. Bundled, a missing ask_state
+    // column would take the decline down with it.
+    await saveLedger(updateUser, phone,
+      recordOutcome(withLegacyDeclines(readLedger(user), user), pending.categoryId, 'declined'), env);
     await sendMessage(phone, `Got it — I'll leave that alone and just flag the specific ingredients 🙏🏾`, env);
     logAsk(env, waitCtx, phone, 'category_pick', 'declined');
     return true;
   }
 
+  // Retiring the ask on ACCEPT matters beyond bookkeeping: picking
+  // "Lactose-free (certified dairy OK)" writes a lactose tag but neither a
+  // confirmed_profiles entry nor a declined_asks one, so findTriggeredCategory
+  // had nothing to suppress dairy_free with and re-asked on the next
+  // qualifying scan indefinitely. The ledger closes that generically — an
+  // answered ask is answered, whatever shape the answer happened to write.
   const fields = { pending_action: null };
+  const acceptLedger = recordOutcome(withLegacyDeclines(readLedger(user), user), pending.categoryId, 'accepted');
   if (action.base_diet) fields.base_diet = action.base_diet;
   if (action.religious_overlay) fields.religious_overlay = action.religious_overlay;
   if (action.confirmed_profiles?.length) {
@@ -1068,6 +1152,9 @@ async function resolveCategoryPickReply({ phone, trimmed, messageType, user, env
     });
   }
   await updateUser(phone, fields, env);
+  // The PROFILE write above must land on its own — this is the one that
+  // matters, and it must not be able to fail because of ask bookkeeping.
+  await saveLedger(updateUser, phone, acceptLedger, env);
   await sendMessage(
     phone,
     `Got it — I'll check labels for that from now on. If anything's different for you, just tell me and I'll remember.`,
@@ -1094,6 +1181,12 @@ async function resolveVariancePick({ phone, trimmed, messageType, user, env, ctx
     const yn = classifyYesNo(trimmed);
     if (yn === 'yes') choice = 'fine';
     else if (yn === 'no') choice = 'avoid';
+  }
+  if (!choice && messageType === 'text' && isQuestionNotAnswer(trimmed)) {
+    await updateUser(phone, { pending_action: null }, env);
+    user.pending_action = null;
+    logAsk(env, waitCtx, phone, 'variance_pick', 'unrelated_question');
+    return false; // same reasoning as the category ask above
   }
   if (!choice && messageType === 'text' && trimmed) {
     // Off-script free-text reply to an active variance ask ("yeah that's
@@ -1137,12 +1230,20 @@ async function resolveVariancePick({ phone, trimmed, messageType, user, env, ctx
   if (!choice) return false;
 
   user.pending_action = null;
+  const ledger = withLegacyDeclines(readLedger(user), user);
   if (choice === 'avoid') {
+    // 'accepted', not 'declined' — the user answered the question and chose
+    // the strict side. Recording it as a decline would arm the global
+    // cooldown (ask-ledger.js), suppressing an unrelated ask on the next
+    // couple of scans, which is precisely backwards for someone who just
+    // engaged. See the dual-write note on the category decline above for why
+    // declined_asks is still written alongside.
     const declined = Array.isArray(user.declined_asks) ? user.declined_asks : [];
     await updateUser(phone, {
       pending_action: null,
       declined_asks: [...new Set([...declined, tag])],
     }, env);
+    await saveLedger(updateUser, phone, recordOutcome(ledger, tag, 'accepted'), env);
     await sendMessage(phone, `Got it — I'll flag that for you 🙏🏾`, env);
   } else {
     // planVariance, not a hand-rolled merge (2026-07-27): it applies canUnflag,
@@ -1151,6 +1252,7 @@ async function resolveVariancePick({ phone, trimmed, messageType, user, env, ctx
     // switch in between used to leave the stale row applying anyway.
     const plan = planVariance(user, { allow: [tag] }, 'variance_ask');
     await updateUser(phone, { pending_action: null, ...plan.fields }, env);
+    await saveLedger(updateUser, phone, recordOutcome(ledger, tag, 'accepted'), env);
     Object.assign(user, plan.fields);
     logProfileEdit(env, waitCtx, phone, 'variance_ask', {
       unflagged: plan.allowed, refused: plan.refused,
@@ -1167,18 +1269,17 @@ async function resolveVariancePick({ phone, trimmed, messageType, user, env, ctx
 }
 
 async function resolveJainCustomizePick({ phone, trimmed, user, env, pending, ctx: waitCtx }) {
-  const norm = trimmed.toLowerCase();
   // Multiple ingredients in one reply (2026-07-26, explicit request):
-  // WhatsApp's list UI has no native multi-select, so typing several digits
-  // ("1, 3" or "1 3") is the only way to toggle more than one without a
-  // round trip per ingredient. Every distinct digit 1-9 in the reply is
-  // treated as a row pick; anything outside the current list's range is
-  // silently dropped rather than failing the whole batch (a stray/stale
-  // digit shouldn't block the rest of an otherwise-valid reply).
-  const picked = [...new Set([...norm.matchAll(/[1-9]/g)].map((m) => Number(m[0]) - 1))]
-    .filter((i) => i < pending.choices.length);
-  if (!picked.length) return false;
-  const tags = picked.map((i) => pending.choices[i]);
+  // WhatsApp's list UI has no native multi-select, so typing is the only way
+  // to toggle more than one without a round trip per ingredient.
+  //
+  // matchVarianceReply owns the parsing now (2026-07-27) — it takes NAMES
+  // ("potato, honey") as well as a tap, and still accepts bare digits for a
+  // picker armed before numbers were removed. The digit form it replaces
+  // scanned the whole reply for any 1-9 character, so a message that merely
+  // CONTAINED a digit could silently toggle an ingredient rule.
+  const tags = matchVarianceReply(trimmed, pending.choices);
+  if (!tags.length) return false;
 
   const existingAllowed = new Set(
     readOverrides(user).filter((o) => o.action === 'allow').map((o) => o.tag)
@@ -1227,6 +1328,117 @@ async function resolveJainCustomizePick({ phone, trimmed, user, env, pending, ct
   return true;
 }
 
+// ── The ADD loop (rule-add.js, 2026-07-27) ─────────────────────────────────
+// Two needs: the unprompted OFFER that rides a scan, and the PICKER the user
+// opens by tapping through it. Mirrors the removal loop's resolvers, with the
+// one difference that matters — the offer is app-initiated, so its outcome
+// is recorded against the ask ledger, silence included (via its 5-min TTL).
+//
+// ADD_ASK_KEY is defined in rule-add.js — see its note on why one key.
+
+// Arms rule_add_pick and sends the list. Shared by the offer's "Pick them"
+// and by every subsequent rung of the loop, so the pending and the message
+// can never disagree about what was offered.
+async function sendAddPicker(phone, user, tags, env, { justFlagged = null, ledger = null } = {}) {
+  const picker = buildAddPicker(tags, { justFlagged });
+  const rec = serializePending({
+    need: 'rule_add_pick', intent: { journey: 'food', params: {} }, choices: picker.tags,
+  });
+  if (!rec) return false;
+  await updateUser(phone, { pending_action: rec }, env);
+  if (ledger) await saveLedger(updateUser, phone, ledger, env);
+  user.pending_action = rec;
+  await sendList(
+    phone, picker.body, picker.buttonLabel, picker.rows, env,
+    `${picker.body}\n\n${picker.rows.map((r) => `• ${r.title}`).join('\n')}`
+  );
+  return true;
+}
+
+async function resolveRuleAddOffer({ phone, trimmed, messageType, user, env, ctx: waitCtx, track, pending }) {
+  if (messageType !== 'text') return false;
+  const reply = (trimmed || '').trim();
+
+  if (reply === ADD_NOT_NOW_TOKEN || /^(not right now|not now|no thanks|nope|no)$/i.test(reply)) {
+    track('rule_add_not_now');
+    // 'soft', NOT 'declined'. They didn't say these ingredients are
+    // irrelevant — they said not now, which is what most people actually mean
+    // and what the old two-way asks never let them express, leaving silence
+    // as the only way to say it. The ledger retires the ask after two softs
+    // and arms the short global cooldown, so the next scan doesn't turn round
+    // and ask about something else.
+    const ledger = recordOutcome(withLegacyDeclines(readLedger(user), user), ADD_ASK_KEY, 'soft');
+    await updateUser(phone, { pending_action: null }, env);
+    await saveLedger(updateUser, phone, ledger, env);
+    user.pending_action = null;
+    await sendMessage(phone, `No problem — I'll keep pointing things out as I find them 🙏🏾`, env);
+    logAsk(env, waitCtx, phone, 'rule_add_offer', 'declined');
+    return true;
+  }
+
+  if (reply === ADD_PICK_TOKEN || /^(pick them|pick|yes|sure|ok|okay|yeah)$/i.test(reply)) {
+    track('rule_add_open');
+    // resetAsk, NOT recordOutcome('accepted') — 'accepted' is terminal, and
+    // recording it here switched the loop off permanently after ONE use
+    // (found live, 2026-07-27). The loop is a tool, not a question: using it
+    // successfully means it works and should stay available for the next
+    // scan that turns up something new. Only rejection retires it.
+    // resetAsk also clears the global cooldown, which is right for someone
+    // who just opted into configuring.
+    const ledger = resetAsk(withLegacyDeclines(readLedger(user), user), ADD_ASK_KEY);
+    logAsk(env, waitCtx, phone, 'rule_add_offer', 'accepted');
+    return sendAddPicker(phone, user, pending.choices, env, { ledger });
+  }
+
+  // Not an answer to this — fall through to normal routing rather than
+  // swallowing a real message. The offer's own short TTL clears it.
+  return false;
+}
+
+async function resolveRuleAddPick({ phone, trimmed, messageType, user, env, ctx: waitCtx, track }) {
+  // A list tap arrives normalized to 'text' (worker.js), so this rejects only
+  // genuine non-text messages — notably an image whose CAPTION happens to
+  // name an ingredient, which must be scanned, not treated as a picker reply.
+  if (messageType !== 'text') return false;
+  const pending = readPending(user.pending_action);
+  const offered = pending?.choices || [];
+  const picked = matchAddReply(trimmed, offered);
+  if (!picked) return false;   // unrecognized reply never blocks the conversation
+
+  if (picked === ADD_DONE_ROW_ID) {
+    track('rule_add_done');
+    await updateUser(phone, { pending_action: null }, env);
+    user.pending_action = null;
+    await sendMessage(phone, `Okay — that's everything 🙏🏾`, env);
+    return true;
+  }
+
+  track('rule_add_pick');
+  // planAddRules, never a hand-rolled write: it promotes a declared allergy
+  // to its CATEGORY (so cross-contamination is covered), records rule_added_at
+  // and clears any stale 'allow' override, none of which a bare append does.
+  const plan = planAddRules(user, [ruleIdForTag(picked)], 'add_loop');
+  await updateUser(phone, plan.fields, env);
+  Object.assign(user, plan.fields);
+  logProfileEdit(env, waitCtx, phone, 'add_loop', {
+    flagged: plan.added, already_active: plan.alreadyActive,
+  });
+
+  // Keep going while they're engaged. A follow-up inside an exchange the user
+  // just tapped into is cheap — they're looking at the screen — which is a
+  // different thing entirely from an unprompted ask across days. The loop
+  // ends on Done, on silence (30-min TTL), or when nothing is left.
+  const remaining = offered.filter((t) => t !== picked);
+  if (remaining.length) {
+    const sent = await sendAddPicker(phone, user, remaining, env, { justFlagged: picked });
+    if (sent) return true;
+  }
+  await updateUser(phone, { pending_action: null }, env);
+  user.pending_action = null;
+  await sendMessage(phone, `Flagged ${tagPhrase(picked)} 🙏🏾 I'll watch for it from now on.`, env);
+  return true;
+}
+
 // ── Registry ─────────────────────────────────────────────────────────────────
 
 const HANDLERS = {
@@ -1241,6 +1453,8 @@ const HANDLERS = {
   diet_switch_confirm: resolveDietSwitchConfirm,
   rule_remove_more: resolveRuleRemoveMore,
   rule_clear_confirm: resolveRuleClearConfirm,
+  rule_add_offer: resolveRuleAddOffer,
+  rule_add_pick: resolveRuleAddPick,
 };
 
 // The needs this registry actually owns — pending.js's ALLOWED_NEEDS can be
@@ -1257,7 +1471,14 @@ export const REGISTERED_NEEDS = Object.keys(HANDLERS);
 // even LOOKED UP after those journey claims run. Collapsing both groups
 // into a single early call would silently change that precedence.
 export const EARLY_NEEDS = ['delete_confirm', 'reset_confirm', 'rule_remove_pick', 'kitchen_report_offer', 'diet_switch_confirm', 'rule_remove_more', 'rule_clear_confirm'];
-export const PROFILE_ASK_NEEDS = ['diet_pick', 'category_pick', 'variance_pick', 'jain_customize_pick'];
+// rule_add_offer/rule_add_pick join the PROFILE_ASK group, not EARLY_NEEDS.
+// EARLY_NEEDS resolve BEFORE journey-claim checks, which is right for a
+// confirmation the user is mid-way through; a profiling ask must not outrank
+// a fresh "sunset in NYC". The removal loop's own unprompted picker sits in
+// EARLY_NEEDS and needed a 5-min TTL and an ownership guard to stop a stale
+// one swallowing real messages — putting these in the later group avoids
+// that class of problem rather than mitigating it.
+export const PROFILE_ASK_NEEDS = ['diet_pick', 'category_pick', 'variance_pick', 'jain_customize_pick', 'rule_add_offer', 'rule_add_pick'];
 
 // params: { phone, text, trimmed?, messageType, user, env, ctx, track, pending }
 // `trimmed` is optional — derived from `text` if omitted, so callers that

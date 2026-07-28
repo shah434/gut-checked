@@ -612,6 +612,73 @@ improvised sub-menu because only "pachkhan" reached the real one. The other
 entry points ("change my diet", "my scans", "kitchen report") have NOT been
 audited for the same gap.
 
+## 7f. The tradition ask (shipped 2026-07-28)
+
+`tradition-ask.js`. Replaces the worst ask the product had: the category ask
+raised `baps` off a SINGLE onion/garlic hit and guessed one tradition outright
+("Are you Swaminarayan?"). Onion is in a huge share of Indian packaged food,
+so it asked nearly every new user about their religion off a snack label.
+jain/baps are out of `ask-queue`'s PRIORITY; the CATEGORIES entries, their
+rules and every existing profile are untouched.
+
+**Two rules that decided the whole design:**
+
+1. **Never guess which tradition.** Jain and Swaminarayan share the
+   onion/garlic rule and differ on nearly everything else — BAPS eat potato
+   and root veg freely — so label contents genuinely cannot tell them apart.
+   Both are offered as buttons; the user picks. A menu is also far less
+   presumptuous than guessing at someone's identity.
+2. **The product tells you NOTHING about the person.** A samosa mix has onion,
+   garlic and potato, and a Jain, a Swaminarayan and someone with no rules at
+   all all scan the same packet. The label trigger is therefore a VOLUME
+   CONTROL, not evidence — it decides how often we ask, never how confident we
+   are. Real evidence is what the user DOES.
+
+**Three entry points, one ask.** (1) they flag onion/garlic/potato through the
+add loop — strongest, nothing inferred; (2) they type it ("I don't eat
+potato"); (3) a scan matches onion + garlic + (potato/root veg/ginger) — the
+backup, and the only one competing for the per-scan slot.
+
+**mushroom and honey are deliberately NOT triggers.** "I don't eat mushroom"
+is usually a dislike; "I don't eat honey" is usually vegan. Answering "are you
+Jain?" to either is a non-sequitur.
+
+**Ginger counts in any form, read off the ingredient NAME, not a tag.** Dried
+ginger is PERMITTED (Parth, 2026-07-28) and therefore untagged — `sunth` came
+out of `other_root_veg`'s aliases, where it had been flagging permitted food.
+A broad `ginger` alias would risk shadowing `ginger root`, which IS
+restricted, since alias lookup is fuzzy containment. Keeping the hint in a
+regex over names keeps it completely separate from the rule: ginger nudges
+toward asking a question, never toward flagging food.
+
+**`leafy_veg` is the first OPT-IN tag.** `category: []` is what makes it
+opt-in — every restriction derives from a category's trigger set, so a tag in
+no category can never be auto-flagged. `optIn: ['jain']` then keeps it out of
+everyone else's add-loop offer (spinach and coriander are in a huge share of
+products). Offered once, right after someone picks Jain. The watchlist shape
+test allows an empty category ONLY when `optIn` is present.
+
+**Final ask precedence** (next-ask.js): diet > variance > **add-loop** >
+allergy > tradition > lifestyle.
+
+The add-loop sitting above the allergy ask was a CHANGE from the agreed plan,
+made because the tests showed the plan was wrong: the loop OFFERS the allergen
+too, alongside everything else on the label, so it serves the same safety
+purpose while resolving more per exchange — and flagging an allium through it
+is what reaches the tradition question by the strong path. Allergies still
+outrank tradition, which was the point of that ordering.
+
+**Bump CACHE_SCHEMA_VERSION whenever a change alters what a verdict SAYS.**
+Missed on the first tradition-ask deploy and caught by asking "what did this
+break": the sunth removal and the new `profileParts` field both change
+rendered output, so v4 entries would have served pre-fix behaviour for the
+full 90-day TTL. Now v5.
+
+**Open:** Swaminarayan extras (Parth sending). And users who declined the OLD
+"Are you Swaminarayan?" ask carry `jain`/`baps` in `declined_asks` — whether
+`withLegacyDeclines` should let that suppress the NEW, differently-worded ask
+has NOT been decided or checked.
+
 ## 8. Next, in order
 
 **Open from the ask-layer rebuild (§7e), highest value first:**
@@ -623,12 +690,7 @@ audited for the same gap.
 0b. **Hosted multi-select form** (§7c) — the overflow row from the add loop's
     picker, and eventually a real profile editor. Worker-served, token in the
     URL, never the phone number.
-0c. **Tradition resurfacing** — ask about the BEHAVIOUR ("do you avoid onion
-    and garlic?"), never the identity ("are you Swaminarayan?"), then offer
-    the tradition as a bundle. Never set `religious_overlay` from inferred
-    behaviour; evidence earns the individual flag, only an explicit yes earns
-    the overlay. BLOCKED on Parth's ingredient signal list (which ingredients
-    are strong vs weak signals, hard vs negotiable).
+0c. ~~Tradition resurfacing~~ — SHIPPED 2026-07-28, see §7f.
 0d. **Wire prepared-food and legacy-Jain scans into `nextAsk`.** They still
     get only the diet ask. `next-ask.js` makes this small now, but their data
     shapes differ enough to check rather than assume.

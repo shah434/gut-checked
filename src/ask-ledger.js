@@ -59,7 +59,7 @@ const MAX_SOFT = 2;
 // those are cheap (see the loop in §7c) and this never sees them.
 const COOLDOWN_SCANS = 2;
 
-const EMPTY = () => ({ scans: 0, cooldown_until: 0, stopped: false, asks: {} });
+const EMPTY = () => ({ scans: 0, all_scans: 0, cooldown_until: 0, stopped: false, asks: {} });
 
 function isPlainObject(v) {
   return !!v && typeof v === 'object' && !Array.isArray(v);
@@ -102,6 +102,10 @@ export function readLedger(user) {
   }
   return {
     scans: num(raw.scans),
+    // Backfilled from `scans` for any ledger written before all_scans existed
+    // (2026-07-28). Undercounts their cache hits to date, which is the safe
+    // direction: it can only delay a re-ask, never fire one early.
+    all_scans: Math.max(num(raw.all_scans), num(raw.scans)),
     cooldown_until: num(raw.cooldown_until),
     stopped: raw.stopped === true,
     asks,
@@ -215,9 +219,30 @@ export function resetAsk(ledger, key) {
 // forward through a backoff window. Same premise as flag_hits' own cache-hit
 // exclusion, and the two counters must stay in step for the appearance
 // arithmetic above to mean anything.
-export function recordScan(ledger) {
+// `newEvidence` false = a cache hit, i.e. a re-scan of a product already
+// seen. It still advances `all_scans` but not `scans`, because the two
+// counters answer different questions and only one of them can be gamed:
+//
+//   scans      — "how much NEW evidence have I seen". Drives every
+//                appearance-based ask. Must exclude cache hits, or someone
+//                could re-scan one packet to fast-forward a backoff window.
+//   all_scans  — "how much has this person used the product". Drives the
+//                DIET ask, which is not evidence-driven at all: a re-scan is
+//                still a use, and someone who scans the same three snacks
+//                repeatedly is still building a habit. Nobody games their way
+//                toward being ASKED a question, so the exclusion buys nothing
+//                here and costs the ask its clock.
+//
+// Found live 2026-07-28: three cache hits in a test run left the diet clock
+// frozen, so the scan-4 re-ask never arrived. The arithmetic was right; the
+// counter was the wrong one.
+export function recordScan(ledger, { newEvidence = true } = {}) {
   const base = ledger || EMPTY();
-  return { ...base, scans: base.scans + 1 };
+  return {
+    ...base,
+    scans: newEvidence ? base.scans + 1 : base.scans,
+    all_scans: num(base.all_scans) + 1,
+  };
 }
 
 // The hard escape: "stop asking me". Global, permanent, and deliberately not
@@ -270,7 +295,7 @@ export function withLegacyDietAsk(ledger, user, key) {
     ...ledger,
     asks: {
       ...ledger.asks,
-      [key]: { shown: 1, at_appearances: num(ledger.scans), at_scan: num(ledger.scans), soft: 0, outcome: null },
+      [key]: { shown: 1, at_appearances: dietClock(ledger), at_scan: num(ledger.scans), soft: 0, outcome: null },
     },
   };
 }
@@ -293,6 +318,13 @@ export function loadLedger(user, dietAskKey = DIET_ASK_KEY) {
 // consumer already imports and the key must not travel with the picklist's
 // presentation.
 export const DIET_ASK_KEY = 'diet';
+
+// The diet ask's clock — every scan, including re-scans. See recordScan for
+// why this question uses a different counter from the evidence-driven asks.
+// One accessor so no caller has to remember which of the two it wants.
+export function dietClock(ledger) {
+  return Math.max(num(ledger?.all_scans), num(ledger?.scans));
+}
 
 export const __test = { BACKOFF_APPEARANCES, MAX_SOFT, COOLDOWN_SCANS };
 

@@ -67,7 +67,7 @@ import {
 import { DIET_IDENTITY_KEYS, hasConfirmedDiet } from './profiles.js';
 import { parseProfileEdit, shouldTryProfileEdit, isActionableEdit } from './edit-parser.js';
 import { logAsk } from './ask-events.js';
-import { loadLedger, recordOutcome, resetAsk, saveLedger, canAsk, recordShown, DIET_ASK_KEY } from './ask-ledger.js';
+import { loadLedger, recordOutcome, resetAsk, saveLedger, canAsk, recordShown, dietClock, DIET_ASK_KEY } from './ask-ledger.js';
 import {
   traditionAskEligible, buildTraditionAsk, resolveTraditionPick, traditionExtras,
   flagSuggestsTradition, TRADITION_ASK_KEY, TRADITION_DECLINED_TEXT,
@@ -1459,7 +1459,14 @@ async function resolveRuleAddPick({ phone, trimmed, messageType, user, env, ctx:
     track('rule_add_done');
     await updateUser(phone, { pending_action: null }, env);
     user.pending_action = null;
-    await sendMessage(phone, `Okay — that's everything 🙏🏾`, env);
+    // "Done" is the OTHER way out of this loop, and it was the one the chain
+    // missed (found live 2026-07-28: a scan with two flaggable ingredients
+    // routes to the add loop instead of the category ask, so tapping Done
+    // was the common exit and it led nowhere). Someone who has just finished
+    // flagging is exactly as engaged as someone the loop ran out of rows for.
+    const doneText = `Okay — that's everything 🙏🏾`;
+    const chained = await sendChainedDietAsk(phone, user, env, waitCtx, pending?.intent, doneText);
+    if (!chained) await sendMessage(phone, doneText, env);
     return true;
   }
 
@@ -1539,7 +1546,7 @@ async function resolveRuleAddPick({ phone, trimmed, messageType, user, env, ctx:
 async function sendChainedDietAsk(phone, user, env, waitCtx, intent, leadIn) {
   if (hasConfirmedDiet(user)) return false;
   const ledger = loadLedger(user);
-  const appearances = Number(ledger?.scans) || 0;
+  const appearances = dietClock(ledger);
   if (!canAsk(ledger, DIET_ASK_KEY, appearances, { opening: false })) return false;
 
   const rec = serializePending({ need: 'diet_pick', intent: intent || { journey: 'food', params: {} } });

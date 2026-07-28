@@ -11,7 +11,7 @@ import { validateUpcChecksum, productNamesRoughlyMatch, lookupByUpc, lookupIngre
 import { serializePending } from './pending.js';
 import { DIET_PICKLIST, getCapabilitiesMenu, getWelcomeMessage } from './onboarding.js';
 import { incrementFlagHits } from './category-ask.js';
-import { loadLedger, recordScan, recordShown, saveLedger, canAsk, DIET_ASK_KEY } from './ask-ledger.js';
+import { loadLedger, recordScan, recordShown, saveLedger, canAsk, dietClock, DIET_ASK_KEY } from './ask-ledger.js';
 import { nextAsk } from './next-ask.js';
 import { effectiveRestrictions, hasConfirmedAllergy, hasConfirmedDiet } from './profiles.js';
 import { dietGapLine } from './diet-counterfactual.js';
@@ -84,7 +84,7 @@ const HEALTH_DEFLECTION_LINE = 'I check ingredients, not nutrition.';
 async function maybeSendFirstScanDietAsk({ phone, user, intent, env, ctx, isDisclosure }) {
   if (!isDisclosure) return false;
   const ledger = loadLedger(user);
-  const appearances = Number(ledger?.scans) || 0;
+  const appearances = dietClock(ledger);
   if (!canAsk(ledger, DIET_ASK_KEY, appearances)) return false;
   const rec = serializePending({ need: 'diet_pick', intent });
   if (!rec) return false;
@@ -125,7 +125,7 @@ const MERGED_BODY_LIMIT = 1024;
 // (the caller's own "never two asks in one turn" flag).
 async function sendVerdictWithOptionalDietAsk({ phone, verdictMsg, user, intent, env, ctx, isDisclosure }) {
   const ledger = loadLedger(user);
-  const appearances = Number(ledger?.scans) || 0;
+  const appearances = dietClock(ledger);
   if (!isDisclosure || !canAsk(ledger, DIET_ASK_KEY, appearances)) {
     await sendMessage(phone, verdictMsg, env);
     return false;
@@ -722,7 +722,10 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // appearance arithmetic the backoff does stays meaningful; a cache hit
     // must never let a re-scan of one packet fast-forward a backoff window.
     let ledger = loadLedger(user);
-    if (incremented) ledger = recordScan(ledger);
+    // Always ticks — `newEvidence:false` on a cache hit advances only the
+    // diet ask's clock, not the appearance clock the evidence-driven asks
+    // use. See recordScan: three cache hits froze the diet re-ask entirely.
+    ledger = recordScan(ledger, { newEvidence: incremented });
 
     // The one ask for this turn — precedence, eligibility, rendering and the
     // pending record, all decided in one pure, tested function (next-ask.js)
@@ -752,7 +755,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // Retirement and backoff still do: someone who has twice said "not now"
     // stops seeing it, and falls back to the typed footer line.
     const dietStillOpen = !hasConfirmedDiet(user)
-      && canAsk(ledger, DIET_ASK_KEY, Number(ledger?.scans) || 0, { opening: false });
+      && canAsk(ledger, DIET_ASK_KEY, dietClock(ledger), { opening: false });
     const offerDietButton = !ask && dietStillOpen;
 
     // The reason to tap it (diet-counterfactual.js). Only computed when the

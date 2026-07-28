@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   readLedger, canAsk, recordShown, recordOutcome, recordScan,
-  stopAsking, resumeAsking, withLegacyDeclines, resetAsk, loadLedger, DIET_ASK_KEY, __test,
+  stopAsking, resumeAsking, withLegacyDeclines, resetAsk, loadLedger, dietClock, DIET_ASK_KEY, __test,
 } from '../src/ask-ledger.js';
 
 const { MAX_SOFT, COOLDOWN_SCANS } = __test;
@@ -9,7 +9,7 @@ const { MAX_SOFT, COOLDOWN_SCANS } = __test;
 describe('readLedger — never throws, never partial', () => {
   it('returns a fresh ledger for absent, null and non-object state', () => {
     for (const user of [undefined, null, {}, { ask_state: null }, { ask_state: 'nope' }, { ask_state: [] }]) {
-      expect(readLedger(user)).toEqual({ scans: 0, cooldown_until: 0, stopped: false, asks: {} });
+      expect(readLedger(user)).toEqual({ scans: 0, all_scans: 0, cooldown_until: 0, stopped: false, asks: {} });
     }
   });
 
@@ -260,5 +260,46 @@ describe('loadLedger — legacy diet marker', () => {
 
   it('still folds legacy declines, so it can replace the old two-call idiom', () => {
     expect(loadLedger({ declined_asks: ['peanut'] }).asks.peanut.outcome).toBe('declined');
+  });
+});
+
+// ============================================
+// Two clocks (2026-07-28). Found live: three cache hits in a row froze the
+// diet re-ask, because it was reading the counter that deliberately excludes
+// them. The arithmetic was right; the counter was the wrong one.
+// ============================================
+describe('recordScan — evidence clock vs diet clock', () => {
+  it('a cache hit advances the diet clock but not the appearance clock', () => {
+    const l = recordScan(readLedger({}), { newEvidence: false });
+    expect(l.scans).toBe(0);
+    expect(dietClock(l)).toBe(1);
+  });
+
+  it('a new-evidence scan advances both', () => {
+    const l = recordScan(readLedger({}));
+    expect(l.scans).toBe(1);
+    expect(dietClock(l)).toBe(1);
+  });
+
+  // The reason the exclusion exists at all, and why it must stay for asks
+  // that ARE evidence-driven: re-scanning one packet must not fast-forward a
+  // peanut backoff window.
+  it('re-scanning the same packet never advances the appearance clock', () => {
+    let l = readLedger({});
+    for (let i = 0; i < 10; i++) l = recordScan(l, { newEvidence: false });
+    expect(l.scans).toBe(0);
+    expect(dietClock(l)).toBe(10);
+  });
+
+  it('the diet re-ask now arrives for a user whose scans are all cache hits', () => {
+    let l = recordScan(readLedger({}));                 // scan 1, fires
+    l = recordShown(l, DIET_ASK_KEY, dietClock(l));
+    for (let i = 0; i < 3; i++) l = recordScan(l, { newEvidence: false });
+    expect(canAsk(l, DIET_ASK_KEY, dietClock(l))).toBe(true);
+  });
+
+  it('backfills all_scans from scans for a ledger written before it existed', () => {
+    const l = readLedger({ ask_state: { scans: 7, asks: {} } });
+    expect(dietClock(l)).toBe(7);
   });
 });

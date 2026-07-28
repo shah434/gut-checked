@@ -41,7 +41,7 @@ import {
 } from './tradition-ask.js';
 import { findVariancePointToAsk, buildVarianceAsk } from './variance-ask.js';
 import { flaggableFromScan, buildAddOffer, ADD_ASK_KEY } from './rule-add.js';
-import { canAsk, DIET_ASK_KEY } from './ask-ledger.js';
+import { canAsk, dietClock, DIET_ASK_KEY } from './ask-ledger.js';
 
 // The ADD loop's backoff clock is the ledger's own scan counter, not an
 // appearance count: the question isn't about one ingredient, so "how many
@@ -120,14 +120,14 @@ export function nextAsk({ user, profile, evald, flagHits, currentScanTags, tagge
   // `diet_ask_sent_at` is still WRITTEN below (dual-write, same posture as
   // declined_asks): it is what loadLedger seeds legacy users from, and a
   // rollback must not re-ask everyone.
-  if (isDisclosure && canAsk(ledger, DIET_ASK_KEY, ledgerScans(ledger))) {
+  if (isDisclosure && canAsk(ledger, DIET_ASK_KEY, dietClock(ledger))) {
     const pending = serializePending({ need: 'diet_pick', intent });
     if (pending) {
       return {
         // key/appearances MUST match what canAsk read above — the caller
         // feeds them straight to recordShown, and a mismatch would store the
         // send under a key the gate never checks, re-firing every scan.
-        kind: 'diet_pick', key: DIET_ASK_KEY, appearances: ledgerScans(ledger), coversTags: [],
+        kind: 'diet_pick', key: DIET_ASK_KEY, appearances: dietClock(ledger), coversTags: [],
         body: DIET_PICKLIST.body,
         buttons: null,
         rows: DIET_PICKLIST.rows,

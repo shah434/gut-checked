@@ -991,7 +991,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       flagged_tags: [...new Set((taggedIngredients || []).map((t) => t.tag).filter(Boolean))],
       verdict: legacyVerdict,
       profile_snapshot: profile.profileLabel
-        ? [profile.profileLabel, profile.strictness].filter(Boolean)
+        ? [profile.profileLabel]
         : [],
     });
   }

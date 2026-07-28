@@ -46,42 +46,24 @@ describe('stripLoneSurrogates — no unpaired surrogates reach the Claude body',
 
 describe('profile_update journey', () => {
 
-  it('"make me strict" → profile_update, strictness_level: strict', () => {
-    const r = classify('make me strict');
-    expect(r.journey).toBe('profile_update');
-    expect(r.params.strictness_level).toBe('strict');
-    expect(r.prompt_blocks).toEqual([]);
+  // Level words no longer produce a strictness_level — strictness.js is gone
+  // (2026-07-28) and nothing stores a level. They are kept ONLY so a habit
+  // phrase from the old product doesn't dead-end into a generic Claude
+  // answer, and they now open the customize picker, which is what "make me
+  // stricter" actually means today.
+  it('old level words open the customize picker instead of setting a level', () => {
+    // NB: classify's 2nd arg is hasImage (a boolean). Passing {} makes every
+    // message look like a photo and routes it straight to the label scan.
+    for (const t of ['make me strict', 'set me to moderate', "I'm flexible", 'make me very strict', 'moderate', 'relaxed', 'set me to flex']) {
+      const c = classify(t);
+      expect(c.journey, t).toBe('profile_update');
+      expect(c.params.ask_level, t).toBe(true);
+      expect(c.params.strictness_level, t).toBeUndefined();
+    }
   });
 
-  it('"set me to moderate" → profile_update', () => {
-    const r = classify('set me to moderate');
-    expect(r.journey).toBe('profile_update');
-    expect(r.params.strictness_level).toBe('moderate');
-  });
 
-  it('"I\'m flexible" → profile_update, canonicalized to flex', () => {
-    const r = classify("I'm flexible");
-    expect(r.journey).toBe('profile_update');
-    expect(r.params.strictness_level).toBe('flex');
-  });
 
-  it('"make me very strict" → profile_update, strict (backward-compat synonym)', () => {
-    const r = classify('make me very strict');
-    expect(r.journey).toBe('profile_update');
-    expect(r.params.strictness_level).toBe('strict');
-  });
-
-  it('"relaxed" (bare) → profile_update, flex (backward-compat synonym)', () => {
-    const r = classify('relaxed');
-    expect(r.journey).toBe('profile_update');
-    expect(r.params.strictness_level).toBe('flex');
-  });
-
-  it('"set me to flex" → profile_update, flex', () => {
-    const r = classify('set me to flex');
-    expect(r.journey).toBe('profile_update');
-    expect(r.params.strictness_level).toBe('flex');
-  });
 
   it('"I\'m BAPS" → profile_update, community: baps', () => {
     const r = classify("I'm BAPS");

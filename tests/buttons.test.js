@@ -228,20 +228,24 @@ describe('classify — level-less strictness change shows the picker', () => {
     expect(intent.params.ask_level).toBe(true);
   });
 
-  it('"change my strictness to strict" still extracts the level directly (no picker)', async () => {
+  // Was: "still extracts the level directly (no picker)". Nothing stores a
+  // level since strictness.js was deleted (2026-07-28), so naming one is no
+  // longer a shortcut past the picker — it IS the picker. Kept as a routing
+  // test so these phrasings can't silently start dead-ending again.
+  it('"change my strictness to strict" opens the picker like every other level phrasing', async () => {
     const { classify } = await import('../src/classify.js');
     const intent = classify('change my strictness to strict');
     expect(intent.journey).toBe('profile_update');
-    expect(intent.params.strictness_level).toBe('strict');
-    expect(intent.params.ask_level).toBeUndefined();
+    expect(intent.params.ask_level).toBe(true);
+    expect(intent.params.strictness_level).toBeUndefined();
   });
 
-  it('"change my diet to moderate" extracts the level directly (no picker)', async () => {
+  it('"change my diet to moderate" opens the picker too', async () => {
     const { classify } = await import('../src/classify.js');
     const intent = classify('change my diet to moderate');
     expect(intent.journey).toBe('profile_update');
-    expect(intent.params.strictness_level).toBe('moderate');
-    expect(intent.params.ask_level).toBeUndefined();
+    expect(intent.params.ask_level).toBe(true);
+    expect(intent.params.strictness_level).toBeUndefined();
   });
 
   it('unrelated "change" sentences do not trigger the picker', async () => {

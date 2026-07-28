@@ -58,31 +58,12 @@ You can also ask me to:
   return { body, buttonLabel, rows };
 }
 
-// Neither Jain nor BAPS has a strictness-level concept anymore (Jain
-// migration first, then the BAPS strictness-removal migration completed the
-// same treatment) — both default to the strictest ruleset and customize
-// contextually via the per-scan "Avoid it always / It's fine for me" ask
-// (variance-ask.js) as specific ingredients come up, not an upfront level
-// pick. These are the two pieces of copy that explain that model when a
-// user asks about it directly (the "details" command, or "change my
-// strictness"/"what level am I").
-export const JAIN_NO_LEVELS_EXPLAINER =
-  `Jain profiles don't use a fixed strictness level anymore 🙏🏾 I check every scan against the strictest Jain rules by default — no onion, garlic, potato, mushroom, honey, and a few others.
-
-If something's fine for your family (like other root vegetables or sprouted pulses), just tell me when I flag it — tap *It's fine for me* and I'll remember for every scan after that.`;
-
-export const BAPS_NO_LEVELS_EXPLAINER =
-  `BAPS profiles don't use a fixed strictness level anymore 🙏🏾 I check every scan against the strictest BAPS rules by default — no onion or garlic in any form.
-
-If that's not how your family practices, just tell me when I flag it — tap *It's fine for me* and I'll remember for every scan after that.`;
-
-export function getStrictnessDetails(community) {
-  if (community === 'jain') return JAIN_NO_LEVELS_EXPLAINER;
-  if (community === 'baps') return BAPS_NO_LEVELS_EXPLAINER;
-  // No strictness concept applies to any other community — the caller
-  // should not have intercepted "details" for them in the first place.
-  return null;
-}
+// The Jain/BAPS "no levels" explainers and getStrictnessDetails were DELETED
+// 2026-07-28 along with strictness.js. They existed only to explain a feature
+// that had already been removed — and every phrase that used to reach them
+// ("make me strict", "change my strictness", "details") now opens the
+// customize picker instead, which is the thing those users were actually
+// after.
 
 // Post-first-scan diet ask (P1-39, F4) — the primary profiling path for the
 // pivot's new (non-Jain) audience. Fires once per user, ever, right after

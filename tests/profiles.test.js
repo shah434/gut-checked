@@ -126,8 +126,12 @@ describe('effectiveRestrictions — overlays', () => {
   });
 
   it('jain overlay adds the jain watchlist restriction (Jain migration Phase 3 — no more legacy prose engine)', () => {
+    // overlay_strictness is still PASSED here on purpose: real rows in prod
+    // still carry a value from before the migrations. It must simply be
+    // ignored — `strictness` came off the profile contract 2026-07-28 with
+    // strictness.js, and nothing reads the column anymore.
     const r = effectiveRestrictions({ religious_overlay: 'jain', overlay_strictness: 'moderate' });
-    expect(r.strictness).toBe('moderate');
+    expect(r.strictness).toBeUndefined();
     expect(catOf(r, 'jain')).toBeDefined();
     // onion/garlic are tagged directly onto 'jain' now (no shared 'nong' parent).
     expect(catOf(r, 'jain').violatingTags).toEqual(expect.arrayContaining(['onion', 'garlic', 'potato']));

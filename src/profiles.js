@@ -1,20 +1,17 @@
 // ============================================
 // profiles.js — profile templates and effective-restriction resolution.
 //
-// Front door for "what does this user's profile restrict" — callers import
-// through here instead of reaching into strictness.js directly.
-// strictness.js is down to legacy level-WORD recognition only now (neither
-// Jain nor BAPS writes a level anywhere); this file re-exports just that
-// (LEVEL_WORD_PATTERN/parseStrictnessInput/RULESET_VERSION) and adds
-// effectiveRestrictions(user), the real profile-resolution logic.
+// Front door for "what does this user's profile restrict".
+//
+// strictness.js is GONE (2026-07-28). No community has had strictness levels
+// since the Jain and BAPS migrations; what survived was recognition of the
+// old level words so a habit phrase ("make me strict") reached an explainer
+// rather than confused routing. Those phrases now open the customize picker
+// instead — which is what they actually mean today — so the explainer, the
+// level words and the overlay_strictness column are all retired together.
 // ============================================
 
-import {
-  LEVEL_WORD_PATTERN, RULESET_VERSION, parseStrictnessInput,
-} from './strictness.js';
 import { CATEGORIES, TAGS, allTriggersForCategory, ancestorsOf } from './watchlist.js';
-
-export { LEVEL_WORD_PATTERN, RULESET_VERSION, parseStrictnessInput };
 
 // base_diet → the watchlist categories it expands to. Vegetarian is the
 // default lens (its animal-derived flags); vegan is the superset; eggetarian
@@ -109,18 +106,18 @@ function humanizeTagId(id) {
 
 // effectiveRestrictions(user) → the `profile` contract consumed by
 // verdict-eval.js evaluateVerdict:
-//   { hasProfile, profileLabel, restrictions:[{category,label,violatingTags}],
-//     overrides:{[tag]:'allow'|'block'}, strictness }
+//   { hasProfile, profileLabel, profileParts, restrictions, overrides }
+//
+// `strictness` was removed from this contract 2026-07-28 with strictness.js.
 //
 // Reads the pivot profile columns directly — migration 007 dropped the
 // legacy community/strictness columns from BOTH staging and prod (verified
 // 2026-07-24), so there's no cross-schema fallback to carry here anymore.
 export function effectiveRestrictions(user) {
-  const empty = { hasProfile: false, profileLabel: null, profileParts: [], restrictions: [], overrides: {}, strictness: null };
+  const empty = { hasProfile: false, profileLabel: null, profileParts: [], restrictions: [], overrides: {} };
   if (!user) return empty;
 
   const overlay = user.religious_overlay;
-  const strictness = user.overlay_strictness ?? null;
   const baseDiet = user.base_diet ?? 'vegetarian';
   const confirmed = Array.isArray(user.confirmed_profiles) ? user.confirmed_profiles : [];
   const restrictedIngredients = Array.isArray(user.restricted_ingredients) ? user.restricted_ingredients : [];
@@ -261,7 +258,7 @@ export function effectiveRestrictions(user) {
     profileParts.push({ label, kind: identityCats.has(r.category) ? 'identity' : 'avoid' });
   }
 
-  return { hasProfile: true, profileLabel, profileParts, restrictions, overrides, strictness };
+  return { hasProfile: true, profileLabel, profileParts, restrictions, overrides };
 }
 
 // The categories that can ONLY ever mean "the user confirmed a real

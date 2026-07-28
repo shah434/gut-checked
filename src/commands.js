@@ -11,7 +11,7 @@
 import { readPending, serializePending } from './pending.js';
 import { sendMessage, sendButtons, sendList } from './whatsapp.js';
 import { clearReminders, activeReminders, cancelSummary, listRemindersText } from './reminders.js';
-import { getCapabilitiesMenu, getWelcomeMessage, getStrictnessDetails, DIET_PICKLIST, DIET_REPICK_BODY, DIET_PICK_MAP } from './onboarding.js';
+import { getCapabilitiesMenu, getWelcomeMessage, DIET_PICKLIST, DIET_REPICK_BODY, DIET_PICK_MAP } from './onboarding.js';
 import { getProfileViewText, buildRemovableRulesPicker, PROFILE_EDIT_BUTTONS } from './profile-view.js';
 import { buildKitchenReportText } from './kitchen-report.js';
 import { buildRecentScansText } from './scan-list.js';
@@ -251,26 +251,10 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
     return true;
   }
 
-  // -- "details" keyword — strictness level explainer --------------------
-  // Fires when strictness question is pending (show the breakdown; the
-  // pending stays 'strictness' untouched so the buttons already on screen
-  // are still tappable — no need to re-send the menu), OR when the user
-  // says "details" with no other pending context (treat as "what does my
-  // strictness level mean?").
-  if (messageType === 'text' && text.trim().toLowerCase() === 'details') {
-    const detailsPending = readPending(user.pending_action);
-    if (detailsPending?.need === 'strictness' || !detailsPending) {
-      const details = getStrictnessDetails(overlayCategoryFor(user));
-      // null for anyone without a strictness concept at all (general/vegan/
-      // etc — never had one; nong/halal — never had one either) — fall
-      // through to normal routing instead of a confusing non-answer.
-      if (details) {
-        track('details');
-        await sendMessage(phone, details, env);
-        return true;
-      }
-    }
-  }
+  // The "details" → strictness-explainer branch was DELETED 2026-07-28 with
+  // strictness.js. "details" is still an alias of "why" (see the verdict
+  // renderer), which is the meaning that actually survived; the explainer it
+  // used to reach only ever described a feature that no longer exists.
 
   // -- "my profile" keyword — profile view (P1-51, docs/PRD.md F5) --------
   // Anchored to the WHOLE message (bare phrase only), not a substring match

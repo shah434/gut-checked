@@ -75,7 +75,7 @@ async function mergeUserKVOnly(phone, fields, env) {
 //   undefined                          — fetch error
 const PROFILE_SELECT_FIELDS = [
   'city', 'language',
-  'religious_overlay', 'overlay_strictness', 'base_diet',
+  'religious_overlay', 'base_diet',
   'confirmed_profiles', 'restricted_ingredients', 'ingredient_overrides',
   // Absent until migration 017 runs; profile-edit.js gates every write on it
   // being present here, so an un-migrated environment simply shows no dates.

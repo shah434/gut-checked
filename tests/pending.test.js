@@ -28,11 +28,11 @@ describe('pending — round trip', () => {
     expect(back.choices).toBeUndefined();
   });
 
-  it('strictness need round-trips', () => {
-    const stored = serializePending({ need: 'strictness', intent: intent('food') });
-    const back = readPending(stored);
-    expect(back.need).toBe('strictness');
-    expect(back.intent.journey).toBe('food');
+  // The 'strictness' need was DELETED 2026-07-28 with strictness.js. It had
+  // not been armed by anything for weeks — no community has levels — so this
+  // pins that it is refused rather than silently accepted.
+  it('refuses the retired strictness need', () => {
+    expect(serializePending({ need: 'strictness', intent: intent() })).toBe(null);
   });
 
   it('diet_pick need round-trips (P1-39)', () => {

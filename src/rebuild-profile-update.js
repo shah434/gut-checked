@@ -8,7 +8,7 @@
 import { serializePending } from './pending.js';
 import { sendMessage, sendList, sendFlow } from './whatsapp.js';
 import { updateUser } from './database.js';
-import { JAIN_NO_LEVELS_EXPLAINER, BAPS_NO_LEVELS_EXPLAINER, DIET_PICKLIST, DIET_REPICK_BODY } from './onboarding.js';
+import { DIET_PICKLIST, DIET_REPICK_BODY } from './onboarding.js';
 import { buildOverlayCustomizePicker } from './variance-ask.js';
 import { hasCustomizableVariancePoints, buildCustomizeFlowData } from './flow-customize.js';
 
@@ -32,20 +32,11 @@ export async function handleProfileUpdate(phone, text, user, intent, env) {
   const isJain = user.religious_overlay === 'jain';
   const isBaps = user.religious_overlay === 'swaminarayan';
 
-  // A stray level word ("very strict", "moderate", "flex") — classify.js
-  // still recognizes these as habit/muscle-memory from before either
-  // migration. For Jain/BAPS, explain the new model instead of silently
-  // doing nothing (there's no overlay_strictness write anymore — the field
-  // is meaningless for every community now). For anyone else, this was
-  // never actionable anyway — fall through to normal routing.
-  if (intent.params.strictness_level) {
-    if (isJain || isBaps) {
-      await updateUser(phone, { pending_action: null }, env);
-      await sendMessage(phone, isJain ? JAIN_NO_LEVELS_EXPLAINER : BAPS_NO_LEVELS_EXPLAINER, env);
-      return true;
-    }
-    return false;
-  }
+  // The `strictness_level` branch was DELETED 2026-07-28 with strictness.js.
+  // classify.js no longer produces that param at all: a stray level word
+  // ("very strict", "moderate", "flex") now sets ask_level, so it lands in
+  // the SAME customize picker below instead of reaching an explainer that
+  // only described a feature which no longer existed.
 
   // Level-less change request ("change my strictness"/"change my diet") →
   // explainer PLUS the self-serve ingredient picker — no level to pick, but
@@ -54,7 +45,6 @@ export async function handleProfileUpdate(phone, text, user, intent, env) {
   // underlying ingredient_overrides data, different entry point).
   if (intent.params.ask_level) {
     if (isJain || isBaps) {
-      await sendMessage(phone, isJain ? JAIN_NO_LEVELS_EXPLAINER : BAPS_NO_LEVELS_EXPLAINER, env);
       // Customize Flow (Phase 2): a proper checkbox screen, set several
       // ingredients at once, instead of the list picker's tap-one-toggle-
       // repeat. Only usable once the Flow is published in Meta's WhatsApp

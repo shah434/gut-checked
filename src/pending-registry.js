@@ -525,7 +525,6 @@ async function resolveResetConfirm({ phone, text, messageType, user, env, track 
     await updateUser(phone, {
       base_diet: 'vegetarian',
       religious_overlay: null,
-      overlay_strictness: null,
       ...planResetRules(user).fields,
       declined_asks: [],
       // Back to TRUE disclosure mode — a reset user re-earns the P1-39

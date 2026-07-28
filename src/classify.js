@@ -31,7 +31,6 @@
 // ============================================
 
 import { detectFastTerm } from './fasting-match.js';
-import { LEVEL_WORD_PATTERN, parseStrictnessInput } from './profiles.js';
 
 // ── Bare topic nouns → the journey they open ────────────────────────────────
 // A message that is essentially JUST one of these (no real question, no food)
@@ -72,11 +71,17 @@ const RE_ACCOUNT  = /\b(delete me|delete my account|delete my data|remove my dat
 const RE_CITY_STATEMENT = /^(?:my (?:city|location|place) is|i live in|i'?m (?:from|in)|set (?:my )?(?:city|location) to|change my (?:city|location) to|update my (?:city|location) to)\s+(\d{5}|[a-zA-Z][a-zA-Z0-9\s,]+?)[?.!]*$/i;
 // Level word alternation is sourced from strictness.js so the 3 levels +
 // synonyms ("very strict", "flex", "relaxed", "monk") all route correctly.
+// The old level vocabulary, inlined here now that strictness.js is gone.
+// This is the last place in the codebase that knows these words, and it
+// knows them only to route them somewhere useful — nothing reads or writes a
+// level.
+const LEVEL_WORDS = 'very[ -]?strict|strict|moderate|mod|flexible|flex|relaxed|relax|monk(?:[ -]level)?|maharaj';
+
 const RE_STRICTNESS_UPDATE = new RegExp(
-  `\\b(?:make (?:me|it)|set (?:me|it|my (?:strict\\w*|level|setting\\w*|preference\\w*|diet\\w*)) to|i'?m|i am|changed? (?:my (?:strict\\w*|level|setting\\w*|diet\\w*) |it )?to|switch (?:me )?to|update (?:my (?:strict\\w*|level|setting\\w*|diet\\w*) )?to)\\s+(${LEVEL_WORD_PATTERN})\\b`,
+  `\\b(?:make (?:me|it)|set (?:me|it|my (?:strict\\w*|level|setting\\w*|preference\\w*|diet\\w*)) to|i'?m|i am|changed? (?:my (?:strict\\w*|level|setting\\w*|diet\\w*) |it )?to|switch (?:me )?to|update (?:my (?:strict\\w*|level|setting\\w*|diet\\w*) )?to)\\s+(${LEVEL_WORDS})\\b`,
   'i',
 );
-const RE_BARE_LEVEL = new RegExp(`^(${LEVEL_WORD_PATTERN})[.!?]*$`, 'i');
+const RE_BARE_LEVEL = new RegExp(`^(${LEVEL_WORDS})[.!?]*$`, 'i');
 // Anchored at both ends so "I'm Jain, can I eat X?" doesn't fire.
 const RE_COMMUNITY_UPDATE = /^(?:i'?m|i am|make me|set (?:my community )?to|switch (?:my community|me) to|change (?:my community|me) to|i follow)\s+(?:a\s+)?(baps|jain)[?.!]*$/i;
 
@@ -259,16 +264,17 @@ export function classify(message, hasImage = false) {
 
   // 5c. PROFILE UPDATE — explicit strictness or community declaration.
   if (!isSunset && !isRestaurant && !isCalendar) {
-    const strictnessStmt = text.match(RE_STRICTNESS_UPDATE);
-    // Also catch bare level words sent alone ("Moderate", "very strict", "flex")
-    // so replies to the strictness question always update the DB, even without pending.
-    const bareLevel = RE_BARE_LEVEL.exec(text.trim());
-    const levelWord = strictnessStmt?.[1] || bareLevel?.[1];
-    // Canonicalize to a level key ("flexible"→"flex", "very strict"→"very_strict").
-    const levelKey = levelWord ? parseStrictnessInput(levelWord) : null;
-    if (levelKey) {
+    // Old strictness LEVEL words ("make me strict", a bare "moderate").
+    //
+    // Nothing stores a level anymore — strictness.js was deleted 2026-07-28.
+    // These phrases are kept purely so a habit from the old product doesn't
+    // dead-end into Claude answering something generic, which is the failure
+    // the phrasing audit spent a whole commit removing. They now open the
+    // CUSTOMIZE picker (ask_level), which is what "make me stricter" actually
+    // means today: adjust what gets flagged for you.
+    if (RE_STRICTNESS_UPDATE.test(text) || RE_BARE_LEVEL.test(text.trim())) {
       intent.journey = 'profile_update';
-      intent.params.strictness_level = levelKey;
+      intent.params.ask_level = true;
       intent.prompt_blocks = [];
       return intent;
     }

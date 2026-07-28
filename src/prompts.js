@@ -8,7 +8,12 @@
 // every other confirmed profile. RULES_JAIN was deleted as dead code.
 // ============================================
 
-import { RULESET_VERSION } from './profiles.js';
+// Bump on any prompt-content rule change. Embedded in CORE_IDENTITY so a
+// deploy busts the shared 1h prompt cache instead of serving stale rules.
+// Lived in strictness.js until 2026-07-28 — nothing to do with strictness,
+// it just happened to sit there, and it was the one load-bearing thing in
+// that file when the rest was deleted.
+export const RULESET_VERSION = 'rules-v9';
 
 export const CORE_IDENTITY = `
 PROMPT VERSION: ${RULESET_VERSION}

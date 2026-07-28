@@ -200,7 +200,6 @@ export default {
         overlay: user?.religious_overlay ?? null,
         base_diet: user?.base_diet ?? null,
         acquired_via: user?.acquired_via ?? null,
-        strictness_set: user ? !!user.overlay_strictness : null,
         is_new_user: isNewUser,
       });
 
@@ -342,7 +341,7 @@ export default {
       if (freshProfile && freshProfile.exists && user) {
         const PROFILE_FIELDS = [
           'city', 'language',
-          'religious_overlay', 'overlay_strictness', 'base_diet',
+          'religious_overlay', 'base_diet',
           'confirmed_profiles', 'restricted_ingredients', 'ingredient_overrides',
         ];
         for (const f of PROFILE_FIELDS) {

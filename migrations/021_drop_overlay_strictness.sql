@@ -1,0 +1,25 @@
+-- 021_drop_overlay_strictness.sql — remove the last trace of the strictness
+-- engine. Staging and prod use SEPARATE Supabase projects — run this in BOTH
+-- SQL editors.
+--
+-- DESTRUCTIVE, unlike every migration before it: this DROPS a column and the
+-- historical values in it. That is the intent (Parth, 2026-07-28: "get rid of
+-- the overlay_strictness bc we dont really use it anywhere"), but it cannot be
+-- undone, so the safety argument is worth stating.
+--
+-- Nothing reads it. Verified before writing this:
+--   * no community has had a strictness level since the Jain and BAPS
+--     migrations, and nothing has WRITTEN this column in weeks
+--   * src/strictness.js and the whole level surface were deleted in c5ab79b
+--   * `strictness` came off the effectiveRestrictions contract in the same
+--     commit, so no verdict, prompt, profile view or scan_history row
+--     consumes it
+--   * a test pins that passing overlay_strictness to effectiveRestrictions is
+--     IGNORED rather than honoured
+--
+-- ORDER MATTERS: deploy the code that stopped reading this column FIRST, then
+-- run this. That deploy is already live (prod ec0677cb). Running it against
+-- an older deploy would break every user read, because the column was in
+-- database.js's explicit select list until that same commit.
+alter table users
+  drop column if exists overlay_strictness;

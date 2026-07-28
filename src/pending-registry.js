@@ -971,7 +971,10 @@ async function resolveDietPick({ phone, trimmed, messageType, user, env, ctx: wa
   // removal) and customize via the same contextual "It's fine for me"
   // ask — only the example ingredient differs per overlay.
   const customizeLine = pick.religious_overlay === 'swaminarayan'
-    ? `If your family's practice differs — like being flexible on onion/garlic — just tell me and I'll remember.`
+    // "flexible" avoided on purpose (2026-07-28): it was one of the three old
+    // strictness LEVEL names, and none of those words should appear in
+    // user-facing copy anymore, even used in its ordinary sense.
+    ? `If your family's practice differs — like eating onion or garlic — just tell me and I'll remember.`
     : pick.religious_overlay
     ? `If your family's practice differs — like eating potatoes — just tell me and I'll remember.`
     : `If anything's different for you, just tell me and I'll remember.`;

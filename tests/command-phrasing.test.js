@@ -107,3 +107,40 @@ describe('the classify.js copy of the diet-menu pattern stays in sync', () => {
     expect(m[1]).toBe(RE_DIET_MENU.toString());
   });
 });
+
+// ============================================
+// The three strictness levels must not be OFFERED anywhere (2026-07-28).
+// Recognising the words is deliberate and stays — typing "make me strict"
+// opens the customize picker rather than dead-ending. What must never come
+// back is presenting Strict / Moderate / Monk-level as a CHOICE.
+// ============================================
+describe('no user-facing surface offers a strictness level', () => {
+  const LEVEL_WORDS = /\b(?:very[ -]?strict|monk|maharaj|moderate|flexible)\b/i;
+
+  it('the diet picklist offers none of them', async () => {
+    const { DIET_PICKLIST } = await import('../src/onboarding.js');
+    for (const row of DIET_PICKLIST.rows) expect(row.title).not.toMatch(LEVEL_WORDS);
+    expect(DIET_PICKLIST.body).not.toMatch(LEVEL_WORDS);
+    expect(DIET_PICKLIST.fallbackText).not.toMatch(LEVEL_WORDS);
+  });
+
+  it('the welcome and capabilities copy offers none of them', async () => {
+    const { getWelcomeMessage, getCapabilitiesMenu } = await import('../src/onboarding.js');
+    const menu = getCapabilitiesMenu();
+    for (const text of [getWelcomeMessage(), menu.body, ...menu.rows.map((r) => r.title)]) {
+      expect(text).not.toMatch(LEVEL_WORDS);
+    }
+  });
+
+  it('the prompt forbids Claude from using the words at all', async () => {
+    const { CORE_IDENTITY } = await import('../src/prompts.js');
+    // Not "absent" — the prompt names them precisely in order to ban them.
+    expect(CORE_IDENTITY).toMatch(/never use the words "strict\/moderate\/flexible"/i);
+  });
+
+  it('no overlay customize picker row is a level', async () => {
+    const { buildOverlayCustomizePicker } = await import('../src/variance-ask.js');
+    const { rows } = buildOverlayCustomizePicker({ religious_overlay: 'jain' });
+    for (const r of rows) expect(r.title).not.toMatch(LEVEL_WORDS);
+  });
+});

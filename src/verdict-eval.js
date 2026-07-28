@@ -14,6 +14,8 @@
 //     { hasProfile, profileLabel, restrictions, overrides }
 //       hasProfile   — false ⇒ disclosure mode (no diet set)
 //       profileLabel — receipt string ("Vegan, Nut allergy") | null
+//       profileParts — same entries tagged identity|avoid, for the
+//         "Checked as: Vegan · no peanut" line (verdict.js)
 //       restrictions — [{ category, label, violatingTags: string[] }]
 //                       violatingTags = the tag ids this restriction forbids,
 //                       already resolved for strictness/overrides upstream
@@ -91,16 +93,30 @@ function tagDetail(tagId) {
 }
 
 // Cross-contamination tags (alwaysWarn) → ⚠️ cautions, never suppressed by any
-// profile or override (P1-13). Returns [{ name, detail }].
+// profile or override (P1-13). Returns [{ name, detail, tag }].
+//
+// `tag` is the SUBJECT tag, not the raw tag id: 'cross_contamination:peanut'
+// is reported as 'peanut'. The only consumer is renderVerdict's ask-dedupe
+// check (which allergens is an interactive ask already covering this turn),
+// and an ask is about the subject — a category ask for peanut covers both the
+// direct hit and the "may contain peanuts" line, since confirming it turns
+// both into a hard ❌. Renders are unaffected: nothing prints `tag`.
 function collectCautions(taggedIngredients) {
   const cautions = [];
   for (const ing of taggedIngredients) {
     const t = TAGS[ing.tag];
     if (t && t.alwaysWarn) {
-      cautions.push({ name: ing.name, detail: 'shared facility' });
+      cautions.push({ name: ing.name, detail: 'shared facility', tag: subjectTag(ing.tag) });
     }
   }
   return cautions;
+}
+
+// 'cross_contamination:peanut' → 'peanut'; every other tag id unchanged.
+export function subjectTag(tagId) {
+  if (typeof tagId !== 'string') return null;
+  const i = tagId.indexOf(':');
+  return i === -1 ? tagId : tagId.slice(i + 1);
 }
 
 // ── Disclosure mode (P1-22): no diet set ─────────────────────────────────────
@@ -184,14 +200,14 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
   const allergenMap = new Map();
   for (const ing of taggedIngredients) {
     if (ing.tag && isAllergyTag(ing.tag) && !restrictedTags.has(ing.tag) && !allergenMap.has(ing.name)) {
-      allergenMap.set(ing.name, { name: ing.name, detail: tagDetail(ing.tag) });
+      allergenMap.set(ing.name, { name: ing.name, detail: tagDetail(ing.tag), tag: subjectTag(ing.tag) });
     }
   }
   for (const c of cautions) {
     if (allergenMap.has(c.name)) {
       allergenMap.get(c.name).detail = c.detail;
     } else {
-      allergenMap.set(c.name, { name: c.name, detail: c.detail });
+      allergenMap.set(c.name, { name: c.name, detail: c.detail, tag: c.tag });
     }
   }
   const allergens = [...allergenMap.values()];
@@ -225,7 +241,7 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
       name: h.ing.name, tag: h.ing.tag, detail: tagDetail(h.ing.tag), violates: h.restriction.label,
     }));
     return {
-      mode: 'verdict', verdict: 'not_safe', profileLabel: profile.profileLabel,
+      mode: 'verdict', verdict: 'not_safe', profileLabel: profile.profileLabel, profileParts: profile.profileParts,
       // `deciding` stays the FIRST violation only — other callers
       // (variance-ask.js's findVariancePointToAsk, rebuild-food.js's
       // uncertainty auto-lookup) key off "the one tag that just decided this
@@ -239,7 +255,7 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
 
   if (uncertainHit) {
     return {
-      mode: 'verdict', verdict: 'uncertain', profileLabel: profile.profileLabel,
+      mode: 'verdict', verdict: 'uncertain', profileLabel: profile.profileLabel, profileParts: profile.profileParts,
       uncertain: {
         reason: `${uncertainHit.ing.name} — source isn't specified for ${uncertainHit.restriction.label}`,
         nextAction: 'Want me to check the manufacturer, or is the label clearer up close?',
@@ -256,7 +272,7 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
   }
 
   return {
-    mode: 'verdict', verdict: 'safe', profileLabel: profile.profileLabel,
+    mode: 'verdict', verdict: 'safe', profileLabel: profile.profileLabel, profileParts: profile.profileParts,
     deciding: null, cautions, hasAllergyTag, allergens,
   };
 }

@@ -125,14 +125,24 @@ function assemble(parts) {
 //                 violating ingredient, for the verdict renderer's "Why?"
 //                 line; falls back to [deciding] if absent)
 //   cautions      [{ name, detail? }]                (cross-contam, folds into `allergens`)
-//   allergens     [{ name, detail? }]                (2026-07-25 — every allergy-tier
+//   allergens     [{ name, detail?, tag? }]           (2026-07-25 — every allergy-tier
 //                 ingredient present, verdict-mode only; drives "Note -
-//                 Other allergens detected")
+//                 Other allergens detected". `tag` is the SUBJECT tag, added
+//                 2026-07-27 solely so askingAboutTags below can match it)
 //   uncertain     { reason, nextAction }             (required when verdict==='uncertain', P1-24)
 //
 //   -- disclosure mode --
 //   vegCall       { verdict:'safe'|'not_safe', deciding? }  (the one allowed call, P1-22)
 //   notable       [{ category, name }]               (already ordered, or pass through orderNotable)
+//
+//   askingAboutTags Set<string> | string[]  (2026-07-27) — the tags an
+//     INTERACTIVE ask is about to cover in this same turn. Any allergen whose
+//     `tag` is in here loses its typed 'Type "flag X"' CTA, because the
+//     buttons already ask that exact question and asking it twice in two
+//     modalities is what this field exists to stop. The caller must therefore
+//     decide its ask BEFORE rendering — see rebuild-food.js, where
+//     findTriggeredCategory is hoisted above the render for this reason.
+//     Empty/absent means "no ask this turn": every allergen keeps its CTA.
 //
 //   suppressDietCta boolean  (2026-07-25) — true when the caller is about to
 //     append the actual diet-ask picklist onto this same turn (see
@@ -171,6 +181,87 @@ function assemble(parts) {
 // must demonstrate working phrasing, not just say "type which ones"). No
 // dashed divider in either mode (2026-07-26) — a blank line separates
 // sections in both now.
+// "no peanut" reads; "no Peanut allergy" and "no Gluten-free" do not. Turns a
+// restriction's display label into the thing being avoided.
+//
+// Only the two documented label SHAPES are rewritten — "X allergy" and
+// "X-free" — because those are the two CATEGORIES.label conventions. Anything
+// else (a personal ingredient rule like `onion`, whose label is the tag id)
+// is already the bare thing and only needs lowercasing. No attempt is made to
+// be clever about unknown shapes: a wrong rewrite here misstates someone's
+// safety rules back to them.
+function avoidPhrase(label) {
+  const s = (label || '').trim();
+  const allergy = s.match(/^(.+?)\s+allergy$/i);
+  if (allergy) return `no ${allergy[1].toLowerCase()}`;
+  const free = s.match(/^(.+?)-free$/i);
+  if (free) return `no ${free[1].toLowerCase()}`;
+  return `no ${s.toLowerCase()}`;
+}
+
+// "🔍 Checked as: Vegetarian · no peanut · no onion" (2026-07-27, replacing
+// "🔍 I checked this based on your preferences: Vegetarian, Jain, Peanut
+// allergy").
+//
+// The point is not brevity. It is that the profile a verdict was computed
+// against should be VISIBLE on every verdict, because a wrong profile is
+// otherwise invisible — it just quietly produces wrong answers, and the user
+// has no reason to suspect the profile rather than the app. Seeing it stated
+// is what makes someone notice "no onion" is wrong and fix it. That matters
+// more as customizing gets faster: the same speed that fills a profile in
+// also fills a wrong one in.
+//
+// Identities render plain, avoidances take "no" — see profileParts
+// (profiles.js) for why that split can only be made there. Falls back to the
+// flat profileLabel when profileParts is absent, so a caller that hasn't been
+// updated (or a stale "why" snapshot, which stores the profile it rendered
+// against) still produces a correct line rather than nothing.
+// Disclosure mode's version of the same line. A user with no diet set is
+// EXACTLY who most needs to know what the answer was measured against —
+// otherwise a disclosure reads as if it were a personal verdict, which is
+// the specific confusion the diet picklist's own copy was rewritten to
+// address ("from their side the first scan read as a dodged question").
+// Stating the gap is also how the line gets DISCOVERED: profiled users learn
+// to trust and check it because they saw it before they had a profile.
+//
+// Status only, no call to action — the footer already carries 'Customize
+// further by typing "change my diet"', and repeating the instruction one
+// line above it reads as nagging. This says what happened; the footer says
+// what to do about it.
+const CHECKED_AS_NO_DIET = '🔍 Checked as: no diet set yet — general ingredients only';
+
+function renderCheckedAs(v) {
+  const parts = Array.isArray(v.profileParts) && v.profileParts.length
+    ? v.profileParts.map((p) => (p.kind === 'avoid' ? avoidPhrase(p.label) : p.label))
+    : (v.profileLabel ? v.profileLabel.split(', ') : []);
+  if (parts.length) return `🔍 Checked as: ${parts.join(' · ')}`;
+  return v.mode === 'disclosure' ? CHECKED_AS_NO_DIET : null;
+}
+
+// "_Not suitable for your Vegetarian diet_" is right for a diet identity and
+// nonsense for a personal ingredient rule — a live scan (2026-07-27) produced
+// "_Not suitable for your garlic diet_" for a user who had simply flagged
+// garlic. A rule you added is not a diet you follow.
+//
+// Identity vs avoidance is already decided in profiles.js (profileParts), so
+// this reuses that classification rather than inventing a second, drifting
+// opinion about it. With no profileParts to consult (a stale "why" snapshot),
+// it falls back to the diet phrasing — the shape every pre-2026-07-27 message
+// used, so an old snapshot renders as it always did.
+function violationLine(v, violatedLabel) {
+  const parts = Array.isArray(v.profileParts) ? v.profileParts : null;
+  if (!parts || !parts.length) return `_Not suitable for your ${violatedLabel} diet_`;
+  const match = parts.find((p) => p.label === violatedLabel);
+  return match && match.kind === 'avoid'
+    ? `_You avoid ${avoidTerm(violatedLabel)}_`
+    : `_Not suitable for your ${violatedLabel} diet_`;
+}
+
+// "Peanut allergy" → "peanut"; shares avoidPhrase's rules without its "no".
+function avoidTerm(label) {
+  return avoidPhrase(label).replace(/^no /, '');
+}
+
 export function renderVerdict(v) {
   const body = [];
   // Disclosure-mode-only: whether the footer gets the calm allergy variant
@@ -202,6 +293,12 @@ export function renderVerdict(v) {
     if (v.notable && v.notable.length) {
       body.push('', `🔍 Also found: ${v.notable.map((n) => n.name).join(', ')}.`);
     }
+
+    // Same "what was this measured against" line as verdict mode, stating
+    // the gap instead of a profile (2026-07-27). Placed BEFORE the promoted
+    // allergy line so the escalation stays the last thing read in the body.
+    const checkedAsDisclosure = renderCheckedAs(v);
+    if (checkedAsDisclosure) body.push('', checkedAsDisclosure);
 
     // Promoted allergy line sits WITH the body — this is the "we might be
     // wrong and it matters" case.
@@ -236,7 +333,7 @@ export function renderVerdict(v) {
     // only passes `violations` still gets the diet line right.
     const violatedLabel = v.deciding?.violates || violations[0]?.violates || null;
     body.push(`❌ ${v.productName || 'This'}`);
-    if (violatedLabel) body.push('', `_Not suitable for your ${violatedLabel} diet_`);
+    if (violatedLabel) body.push('', violationLine(v, violatedLabel));
     if (violations.length === 1) {
       body.push('', `🚫 Contains: ${named(violations[0])}.`);
     } else if (violations.length > 1) {
@@ -256,23 +353,57 @@ export function renderVerdict(v) {
     // construction order (base_diet/overlay categories first, personal
     // allergy flags last — profiles.js), so the first part is reliably the
     // user's own top-level diet identity, not a personal add-on.
-    const dietLabel = prefParts[0] || null;
+    // The first IDENTITY part, not simply the first part (2026-07-27). This
+    // used to take prefParts[0] on the reasoning that profileLabel is built
+    // identity-first — true for every base_diet EXCEPT non_vegetarian, whose
+    // BASE_DIET_CATEGORIES entry is [] (profiles.js). Such a user carrying
+    // only a personal rule would have had a ✅ read "_Suitable for your
+    // garlic diet_", the same nonsense the ❌ path was just fixed for. It was
+    // correct by luck, not by construction.
+    const identityLabel = Array.isArray(v.profileParts) && v.profileParts.length
+      ? (v.profileParts.find((p) => p.kind === 'identity')?.label || null)
+      : (prefParts[0] || null);
     body.push(`✅ ${v.productName || 'This'}`);
-    if (dietLabel) body.push('', `_Suitable for your ${dietLabel} diet_`);
+    if (identityLabel) body.push('', `_Suitable for your ${identityLabel} diet_`);
   }
 
-  if (prefParts.length) {
-    body.push('', `🔍 I checked this based on your preferences: ${prefParts.join(', ')}.`);
-  }
+  const checkedAs = renderCheckedAs(v);
+  if (checkedAs) body.push('', checkedAs);
 
   // Only lists allergens the user HASN'T already told us about —
   // evaluateWithProfile already excludes anything covered by a confirmed
   // restriction, so whatever's left here is genuinely new information, not
   // a repeat of the diet-clause violation named above.
   if (v.allergens && v.allergens.length) {
-    const first = v.allergens[0].name.toLowerCase();
     body.push('', '⚠️ I also found:', ...v.allergens.map((a) => `• ${named(a)}`));
-    body.push('', `💡 Type "flag ${first}" (or whichever ones apply) if you'd like me to remember ${first} for future scans.`);
+    // The typed CTA is suppressed for any allergen an INTERACTIVE ask is
+    // about to cover in this same turn (askingAboutTags — see the header).
+    // Both used to fire: the verdict said 'Type "flag peanut"' and the
+    // category ask arrived two seconds later with [Peanut allergy] [None],
+    // asking the identical question in a second modality. They were built a
+    // month apart and never reconciled (found in the recommendation-engine
+    // review, 2026-07-27). Buttons win — one tap beats typing — so the CTA
+    // yields, but only for the tags actually being asked about: a scan whose
+    // ask is about gluten must still invite "flag sesame" for the sesame it
+    // ALSO found, or the mixed case silently loses its self-serve path.
+    // Tag-scoped suppression was the first cut of this (keep the CTA for any
+    // allergen the ask does NOT cover). Live testing killed it: a scan with a
+    // peanut category ask still printed 'Type "flag wheat fibre"' just above
+    // the buttons, and the message read as two competing instructions
+    // regardless of the fact that they named different ingredients.
+    //
+    // So ANY ask riding this message suppresses the CTA outright. Nothing is
+    // stranded by that: the add loop's picker lists every flaggable tag on
+    // the label, and a category ask's own turn ends in one tap, after which
+    // the next scan is free to offer the rest.
+    const asking = v.askingAboutTags instanceof Set
+      ? v.askingAboutTags
+      : new Set(v.askingAboutTags || []);
+    const uncovered = asking.size ? [] : v.allergens;
+    if (uncovered.length) {
+      const first = uncovered[0].name.toLowerCase();
+      body.push('', `💡 Type "flag ${first}" (or whichever ones apply) if you'd like me to remember ${first} for future scans.`);
+    }
   }
 
   return finishVerdict(v, body, allergyCalm);

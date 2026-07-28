@@ -70,7 +70,12 @@ export async function sendButtons(to, bodyText, buttons, env, headerImageUrl = n
   if (!res.ok) {
     const errBody = await res.text();
     console.log(`[whatsapp] sendButtons_error status=${res.status} to=${await hashPhone(to)} body=${errBody.slice(0, 200)} — falling back to text`);
-    const textVersion = `${bodyText}\n\n${capped.map(b => `${b.id} — ${b.title}`).join('\n')}`;
+    // Bulleted TITLES, not "{id} — {title}" (2026-07-27). With digit ids that
+    // rendered "1 — Peanut allergy" and taught a numbered reply; ids are words
+    // now, so it would have read "peanut — Peanut allergy". Numbers are gone
+    // from every user-facing option list, and the title is the thing a user
+    // would naturally type back.
+    const textVersion = `${bodyText}\n\n${capped.map(b => `• ${b.title}`).join('\n')}`;
     await sendMessage(to, textVersion, env);
   }
 }

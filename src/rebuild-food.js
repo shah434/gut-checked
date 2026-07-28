@@ -5,13 +5,14 @@ import { formatEventsForClaude } from './calendar.js';
 import { callClaude, CLAUDE_UNAVAILABLE } from './claude.js';
 import { sendMessage, sendList, sendButtons } from './whatsapp.js';
 import { updateUser } from './database.js';
-import { buildSystemPrompt, buildHistoryMessages, buildHistoryUpdate, stripTags, stripLevelMenu, stripLeadingFalseVerdict } from './utils.js';
+import { buildSystemPrompt, buildHistoryMessages, buildHistoryUpdate, stripTags } from './utils.js';
 import { searchProductIngredients } from './search.js';
 import { validateUpcChecksum, productNamesRoughlyMatch, lookupByUpc, lookupIngredientsByName, resolveUncertainVeganStatus } from './off-lookup.js';
 import { serializePending } from './pending.js';
 import { DIET_PICKLIST, getCapabilitiesMenu, getWelcomeMessage } from './onboarding.js';
-import { incrementFlagHits, findTriggeredCategory, buildCategoryAsk } from './category-ask.js';
-import { findVariancePointToAsk, buildVarianceAsk } from './variance-ask.js';
+import { incrementFlagHits } from './category-ask.js';
+import { readLedger, withLegacyDeclines, recordScan, recordShown, saveLedger } from './ask-ledger.js';
+import { nextAsk } from './next-ask.js';
 import { effectiveRestrictions, hasConfirmedAllergy } from './profiles.js';
 // INGREDIENTS_JSON_INSTRUCTION is no longer used here — both image branches
 // get ingredients from structured tool output (identify.js) rather than a
@@ -135,6 +136,53 @@ async function sendVerdictWithOptionalDietAsk({ phone, verdictMsg, user, intent,
   await sendList(phone, listBody, DIET_PICKLIST.buttonLabel, DIET_PICKLIST.rows, env, fallbackText);
   logAsk(env, ctx, phone, 'diet_pick', 'shown');
   return true;
+}
+
+// -- Generalized verdict + ask send (2026-07-27) --------------------------
+// Rides WHICHEVER ask won (next-ask.js) on the verdict's own message — one
+// notification, not two. This is sendVerdictWithOptionalDietAsk's shape
+// generalized past the diet pick: the diet ask had been getting the merged
+// treatment since 2026-07-24 while the variance and category asks still went
+// out as a second, separate message two seconds behind the verdict.
+//
+// Ordering is deliberate and matters: the pending is persisted BEFORE the
+// send, so a fast tap can never arrive at a user with no armed pending. The
+// cost is that a failed send leaves a pending armed for a question the user
+// never saw — which the pending TTLs already absorb, and which is far
+// cheaper than dropping a real answer on the floor.
+//
+// Returns true only when the ask actually went out, so the caller knows
+// whether to record it against the ledger.
+async function sendVerdictWithAsk({ phone, verdictMsg, ask, env }) {
+  if (!ask) {
+    await sendMessage(phone, verdictMsg, env);
+    return false;
+  }
+
+  const merged = `${verdictMsg}\n\n${ask.body}`;
+  if (merged.length <= MERGED_BODY_LIMIT) {
+    await sendAskBody(phone, merged, ask, env);
+    return true;
+  }
+  // Too long to merge — the OLD two-message shape. A verdict with several
+  // bullets, a promoted allergy line and a long product name genuinely
+  // reaches the cap, and a blind truncation would cut the verdict itself.
+  await sendMessage(phone, verdictMsg, env);
+  await sendAskBody(phone, ask.body, ask, env);
+  return true;
+}
+
+// Renders one ask against whatever body it ended up with (merged or alone).
+// fallbackText is rebuilt from THAT body rather than inherited: a failed
+// interactive send must degrade to the text the user was ACTUALLY going to
+// see, not to the ask's standalone wording (the same trap buildCategoryReask
+// documents).
+async function sendAskBody(phone, body, ask, env) {
+  if (ask.buttons) {
+    await sendButtons(phone, body, ask.buttons, env);
+    return;
+  }
+  await sendList(phone, body, ask.buttonLabel, ask.rows, env, `${body}${ask.fallbackSuffix || ''}`);
 }
 
 export async function handleRebuildFood(phone, text, user, intent, env, context) {
@@ -612,16 +660,61 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     const imageIntro = (isNewUser && messageType === 'image')
       ? `Hi, I'm Samta 😄 I help check your ingredients so you can eat healthy.\n\n`
       : '';
-    // Suppress the verdict's own "customize your diet" footer CTA whenever
-    // the real diet-ask picklist is about to ride the same turn (below) —
-    // two competing "set your diet" prompts back to back reads as noise.
-    // Mirrors sendVerdictWithOptionalDietAsk's own isDisclosure &&
-    // !diet_ask_sent_at gate exactly, since that's what actually decides
-    // whether the ask fires.
-    const willShowDietAsk = evald.mode === 'disclosure' && !user.diet_ask_sent_at;
+    // -- The ONE ask for this turn (2026-07-27) ----------------------------
+    // Decided BEFORE the verdict renders, for two reasons: the verdict's own
+    // typed 'Type "flag peanut"' CTA must stand down for whatever the buttons
+    // are about to ask (askingAboutTags), and the ask now rides the verdict's
+    // own message rather than following it as a second send. Previously the
+    // decision happened ~140 lines below the render, so both fired: the same
+    // peanut question went out twice, two seconds apart, once to type and
+    // once to tap.
+    //
+    // Precedence (diet > variance > category, never two in one turn) now
+    // lives in next-ask.js as one pure function. It used to exist only as
+    // statement ORDER between three `await send...` calls, which is why no
+    // test could reach the mutual exclusion the duplicate-ask bug hid in.
+    //
+    // Only NEW evidence counts toward flag_hits — see the persist site below.
+    const incremented = !cacheHit;
+    const updatedFlagHits = incremented ? incrementFlagHits(user, taggedIngredients) : (user.flag_hits || {});
+    const currentScanTags = taggedIngredients.map((t) => t?.tag).filter(Boolean);
+
+    // The ask ledger (ask-ledger.js) decides whether an otherwise-eligible
+    // ask has already had its chances. withLegacyDeclines folds in the
+    // declined_asks array every existing user still carries, so a decline
+    // given before this shipped keeps suppressing its ask. The clock ticks
+    // on the SAME condition as flag_hits — new evidence only — so the
+    // appearance arithmetic the backoff does stays meaningful; a cache hit
+    // must never let a re-scan of one packet fast-forward a backoff window.
+    let ledger = withLegacyDeclines(readLedger(user), user);
+    if (incremented) ledger = recordScan(ledger);
+
+    // The one ask for this turn — precedence, eligibility, rendering and the
+    // pending record, all decided in one pure, tested function (next-ask.js)
+    // instead of the if-else chain that used to sit between the sends here.
+    const ask = nextAsk({
+      user, profile, evald, flagHits: updatedFlagHits,
+      currentScanTags, taggedIngredients, ledger, intent,
+    });
+
+    // Whatever the ask is about, the verdict's own typed "flag X" CTA stands
+    // down for it — the same question in two modalities, two seconds apart,
+    // is the duplicate this field exists to prevent.
+    const askingAboutTags = new Set(ask?.coversTags || []);
+
     const verdictMsg = imageIntro + renderVerdict({
-      ...evald, productName, hint: pantryHint || allergyHint || nextFooterHint(user.message_count),
-      suppressDietCta: willShowDietAsk,
+      ...evald, productName,
+      // No footer hint when an ask is riding this same message
+      // (2026-07-27, live): the hint landed BETWEEN the verdict body and
+      // the question, so the message read as three unrelated endings
+      // stacked up. One message, one call to action — and the ask is
+      // always the more useful of the two.
+      hint: ask ? null : (pantryHint || allergyHint || nextFooterHint(user.message_count)),
+      // Derived from the ask itself now, rather than a parallel re-statement
+      // of the same gate: the footer's "change my diet" CTA stands down
+      // exactly when the real picklist is riding this message, and there is
+      // only one place that decides that.
+      suppressDietCta: ask?.kind === 'diet_pick', askingAboutTags,
     });
 
     // Two KV writes deferred off the hot path (P1 perf): the re-scan log and
@@ -652,16 +745,24 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       profile: { hasProfile: profile.hasProfile, profileLabel: profile.profileLabel, restrictions: profile.restrictions, overrides: profile.overrides },
     }));
 
-    // Merges the diet ask onto this same send for a user's first-ever
-    // disclosure verdict (item 3, 2026-07-24), falling back to a plain send
-    // otherwise. MUST stay here, before the pantry-completion messages
-    // below — moving it after them would let a pantry-completion message
-    // jump ahead of the verdict itself (P1-28: the verdict is always the
-    // first thing sent this turn). evald is already fully computed above,
-    // so isDisclosure is safe to evaluate at this point.
-    const dietAskFiredThisTurn = await sendVerdictWithOptionalDietAsk({
-      phone, verdictMsg, user, intent, env, ctx, isDisclosure: evald.mode === 'disclosure',
-    });
+    // Merges whichever ask won onto this same send (2026-07-27) — one
+    // notification, not two. MUST stay here, before the pantry-completion
+    // messages below: moving it after them would let a pantry-completion
+    // message jump ahead of the verdict itself (P1-28: the verdict is always
+    // the first thing sent this turn).
+    //
+    // The pending is written BEFORE the send so a fast tap can't land on a
+    // user with no armed pending. Only the ask's own fields ride this write;
+    // flag_hits and ask_state are settled in the tail below, which runs on
+    // every path including the no-ask one.
+    if (ask) {
+      await updateUser(phone, { pending_action: ask.pending, ...ask.fields }, env);
+    }
+    const askFiredThisTurn = await sendVerdictWithAsk({ phone, verdictMsg, ask, env });
+    if (askFiredThisTurn) {
+      ledger = recordShown(ledger, ask.key, ask.appearances);
+      logAsk(env, ctx, phone, ask.kind, 'shown');
+    }
     console.log(`[perf] sent=${Date.now() - t0}ms TOTAL engine=new verdict=${evald.verdict || evald.vegCall?.verdict} cache=${cacheHit ? 'hit' : 'miss'}`);
 
     // Pantry Check count + completion report — a real, separate follow-up
@@ -710,87 +811,25 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     const historyQuestion = `[sent a photo${productName ? ` of ${productName}` : ' of a food label'}]`;
     ctx.waitUntil(updateUser(phone, buildHistoryUpdate(user, historyQuestion, verdictMsg), env));
 
-    // -- Variance-point ask trigger (P1-46; BAPS strictness removal) ------
-    // Jain and BAPS only — variance-ask.js's findVariancePointToAsk already
-    // resolves the correct category per-user internally (overlayCategoryFor),
-    // so this outer check is a cheap early-out, not the safety mechanism:
-    // it avoids building/serializing a pending record for every scan of
-    // every other user. Historical note: honey is ALSO a vegan category
-    // discriminator, which is exactly why findVariancePointToAsk resolves
-    // by the user's OWN overlay rather than just checking tag membership
-    // (caught before shipping in the Jain migration's Phase 2 PR — an
-    // ungated tag-only check misfired on confirmed-Vegan users whose
-    // verdict decided on honey). Reuses evald.deciding — the tag that JUST
-    // decided this verdict — the single most relevant, timely thing to ask
-    // about, not a separate re-scan. Same precedence family as the diet
-    // ask: never two asks in one turn.
-    let varianceAskFiredThisTurn = false;
-    if (!dietAskFiredThisTurn && profile.restrictions.some((r) => r.category === 'jain' || r.category === 'baps')) {
-      const varianceTag = findVariancePointToAsk(evald, user);
-      if (varianceTag) {
-        const ask = buildVarianceAsk(varianceTag);
-        const rec = serializePending({ need: 'variance_pick', intent, tag: varianceTag });
-        if (rec) {
-          await updateUser(phone, { pending_action: rec }, env);
-          await sendButtons(phone, ask.body, ask.buttons, env);
-          varianceAskFiredThisTurn = true;
-        }
-      }
-    }
-
-    // -- Category ask trigger (P1-40/41, F4) -------------------------------
-    // Layered-restriction / skipper follow-up: once confirmed dictionary
-    // flags cross a category's discriminator threshold, ask that category's
-    // own question IMMEDIATELY (P1-40: "don't wait for extra occasions") —
-    // same precedence rule as the diet ask above, which also fires
-    // regardless of any stale pending already in flight. An unanswered ask
-    // must never permanently block a later, more specific one: with a
-    // pending guard here, a user who ignores one ask (7-day strictness TTL)
-    // would never see ANY contextual ask again for up to a week. Only
-    // exception: never send two asks in the SAME turn (dietAskFiredThisTurn,
-    // varianceAskFiredThisTurn).
-    // Only NEW evidence counts. A cache hit means this exact product identity
-    // was already scanned — re-counting it would let ONE product cross a
-    // multi-hit threshold by itself (e.g. re-scanning a single dairy bar twice
-    // = milk_solids:2 = vegan's minConfirmed), which contradicts the
-    // consistency cache's own premise that a re-scan is the same evidence, not
-    // new evidence. Reuse the cacheHit signal already computed above. The ask
-    // logic still runs on a hit (in case an earlier ask was suppressed that
-    // turn by the diet ask), it just doesn't inflate the counter.
-    const incremented = !cacheHit;
-    const updatedFlagHits = incremented ? incrementFlagHits(user, taggedIngredients) : (user.flag_hits || {});
-    let categorySent = false;
-    if (!dietAskFiredThisTurn && !varianceAskFiredThisTurn) {
-      const currentScanTags = taggedIngredients.map((t) => t?.tag).filter(Boolean);
-      const triggeredCat = findTriggeredCategory(user, updatedFlagHits, profile, currentScanTags);
-      if (triggeredCat) {
-        const ask = buildCategoryAsk(triggeredCat);
-        const rec = serializePending({
-          need: 'category_pick', intent,
-          categoryId: triggeredCat, choices: ask.rows.map((r) => r.title),
-        });
-        if (rec) {
-          await updateUser(phone, { pending_action: rec, flag_hits: updatedFlagHits }, env);
-          // A 2-option ask (the common case) sends as one-tap buttons —
-          // forcing a list's extra "open" step for a binary choice read as
-          // one step too many (live finding, 2026-07-25). 3+ row asks
-          // (dairy_free, eggless, vegetarian, vegan) stay list-only —
-          // buildCategoryAsk only produces `buttons` when it's safe to.
-          if (ask.buttons) {
-            await sendButtons(phone, ask.body, ask.buttons, env);
-          } else {
-            await sendList(phone, ask.body, ask.buttonLabel, ask.rows, env, ask.fallbackText);
-          }
-          logAsk(env, ctx, phone, 'category_pick', 'shown');
-          categorySent = true;
-        }
-      }
-    }
-    // Persist the counter only when it actually changed (a miss) and wasn't
-    // already written alongside a category ask above.
-    if (!categorySent && incremented) {
-      ctx.waitUntil(updateUser(phone, { flag_hits: updatedFlagHits }, env));
-    }
+    // Persist the scan-level counters. flag_hits only when it actually
+    // changed (a cache hit is a re-scan of a product already seen, and
+    // counting it again would let ONE product cross a multi-hit threshold by
+    // itself). ask_state ALWAYS, because recordScan advanced its clock on
+    // this scan even when no ask fired — that clock is what every backoff
+    // window is measured in, so dropping it would freeze every pending
+    // backoff indefinitely.
+    //
+    // This replaces the two separate variance/category send blocks that used
+    // to live here (2026-07-27). Both are now decided by next-ask.js and sent
+    // merged onto the verdict above, so what's left is bookkeeping — the ask
+    // precedence they encoded moved into one pure function that a test can
+    // actually reach.
+    // TWO writes, not one: updateUser PATCHes every field it's given in a
+    // single request, so bundling these would let a missing ask_state column
+    // fail the flag_hits update too — and flag_hits is what every ask
+    // threshold counts. Both are deferred; neither blocks the reply.
+    if (incremented) ctx.waitUntil(updateUser(phone, { flag_hits: updatedFlagHits }, env));
+    ctx.waitUntil(saveLedger(updateUser, phone, ledger, env));
 
     // -- Kitchen report offer at 5th lifetime scan (P1-56, F5) -------------
     // Lowest-priority proactive addition — only offered when nothing else
@@ -801,7 +840,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // precedence machinery) — if the literal 5th scan lands on one of those,
     // the offer still fires on the next scan through here, still exactly
     // once, just not necessarily at scan #5 in that edge case.
-    if (KITCHEN_REPORT_OFFER_ENABLED && !dietAskFiredThisTurn && !varianceAskFiredThisTurn && !categorySent && !user.kitchen_report_offered_at) {
+    if (KITCHEN_REPORT_OFFER_ENABLED && !askFiredThisTurn && !user.kitchen_report_offered_at) {
       // Cost review: skip the count query for users who plainly can't be at
       // scan 5 yet. Every scan is also a message (message_count increments
       // on every turn, scans included), so message_count is a strict upper
@@ -826,71 +865,56 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     return true;
   }
 
-  // MULTILEVEL marker: the prompt emits this for an unset user when the verdict
-  // is level-dependent. Detect before stripping — it drives the reactive ask.
-  const multiLevelVerdict = /MULTILEVEL:\s*true/i.test(response);
-
+  // -- Legacy strictness machinery DELETED (2026-07-27) ------------------
+  // What used to sit here: a MULTILEVEL marker check, an `if
+  // (!user.overlay_strictness)` block running stripLeadingFalseVerdict and a
+  // strictness-preamble stripper, and an unconditional stripLevelMenu call.
+  // All of it corrected prose that referenced strict/moderate/flexible.
+  //
+  // Neither Jain nor BAPS has had a strictness level since those migrations,
+  // nothing writes overlay_strictness anymore (the one remaining reference
+  // sets it to null on reset), and prompts.js now instructs Claude twice,
+  // explicitly, to NEVER use those words or emit the marker. So every one of
+  // these correction paths was chasing output the model can no longer
+  // produce.
   let cleanResponse = stripTags(response)
     .replace(/TODAY_IS_TITHI:\s*(true|false)/gi, '')
     .replace(/TODAY_TITHI_NAME:.*$/gim, '')
-    .replace(/^.*MULTILEVEL:\s*true.*$/gim, '')
     .trim();
 
-  // For unset users: Claude sometimes leads with ✋ NOT SAFE (wrong — treating
-  // a level-dependent food like alcohol as always-banned) then self-corrects to
-  // the proper threshold line. Strip the false opening, keep the threshold.
-  if (!user.overlay_strictness) {
-    // Leading false NOT SAFE followed by a threshold line (e.g. alcohol bug).
-    cleanResponse = stripLeadingFalseVerdict(cleanResponse);
-    // Transition phrases Claude adds when it knows strictness is unset:
-    // "Since your strictness isn't set yet, here's where this falls: ✅ SAFE…"
-    // Strip just the preamble clause, leave the threshold line intact.
-    cleanResponse = cleanResponse
-      .replace(/^[^\n]*\bstrictness(?:\s+isn?'?t?\s+set|'?s\s+not\s+set|\s+is(?:n'?t)?\s+set)\b[^:—]*[:—]\s*/im, '')
-      .trim();
+  // -- Verdict guards (prose path only) ----------------------------------
+  // These are NOT strictness machinery and stay: they upgrade a verdict when
+  // the header contradicts the ingredient lines beneath it, which is a
+  // model-drift problem, not a levels problem.
+  //
+  //   UNCERTAIN header + a ✗ line → NOT SAFE. An always-banned ingredient
+  //   (gelatin) must beat a merely uncertain one (natural flavors) for the
+  //   header; Claude sometimes lets the uncertain item win.
+  //   SAFE header + a ✗ line → NOT SAFE.
+  //   SAFE header + a ⚠️ line inside a label scan → UNCERTAIN. The
+  //   *Ingredients:* header is required, since ⚠️ appears in ordinary prose
+  //   too and would otherwise false-positive.
+  //
+  // The `if (!multiLevelVerdict)` wrapper that used to gate all three is
+  // gone with the marker. So is the `!user.overlay_strictness` condition on
+  // the last two — and that one was a live safety hole, not just dead
+  // weight. Its comment claimed "the hasSafeVerdict block below covers set
+  // users"; there is no such block anywhere in this file. It was deleted at
+  // some point and the gate outlived it, so any user still carrying an
+  // overlay_strictness value from before the migrations got NO ✅→✋ upgrade
+  // at all: a prose label scan listing a ✗ ingredient could be headed ✅ SAFE
+  // and reach them uncorrected. Now every user is guarded.
+  if (/^⚠️\s*UNCERTAIN/i.test(cleanResponse.trimStart()) && /^✗/m.test(cleanResponse)) {
+    cleanResponse = cleanResponse.replace(/^⚠️\s*UNCERTAIN/, '✋ NOT SAFE');
+    console.log('[verdict] upgraded UNCERTAIN→NOT SAFE: always-banned ✗ ingredient present');
   }
-
-  // Suppress any level menu Claude generated itself — the prompt tells it the
-  // system appends that question, but it sometimes adds its own. We own the ask
-  // (capped below), so strip Claude's unconditionally, or a menu would keep
-  // appearing even after the cap. Our question is appended later, untouched.
-  cleanResponse = stripLevelMenu(cleanResponse);
-
-  // Guard: ⚠️ UNCERTAIN header but a ✗ line exists → always-banned ingredient
-  // present. Claude sometimes picks UNCERTAIN when an uncertain ingredient
-  // (natural flavors) co-exists with an always-banned one (gelatin), letting the
-  // uncertain item "win" the header. Always-banned beats uncertain — upgrade.
-  //
-  // Gap 1: ✅ SAFE header + ✗ ingredient line (unset user) → must be NOT SAFE.
-  // The hasSafeVerdict block below covers set users; unset users were unguarded.
-  // ✗ at line-start is exclusively a label-scan ingredient marker — no false-positive risk.
-  //
-  // Gap 2: ✅ SAFE header + ⚠️ ingredient line (unset user) → must be UNCERTAIN.
-  // ⚠️ appears in general responses too (warnings, notes), so this guard requires the
-  // *Ingredients:* header to confirm we're actually in a label scan format.
-  //
-  // NONE of these apply when multiLevelVerdict is true: that means Claude already
-  // gave the merged threshold line ("✅ SAFE if you're on a Flexible diet — ⚠️
-  // uncertain on a Strict or Moderate diet..."), which correctly encodes SAFE at
-  // the loosest level and uncertain/not-permitted at stricter ones in one line.
-  // Blindly swapping "✅ SAFE" for "⚠️ UNCERTAIN" there mangled a CORRECT response
-  // into "⚠️ UNCERTAIN if you're on a Flexible diet — ⚠️ uncertain on a Strict or
-  // Moderate diet..." — these guards predate the merged-line format and were only
-  // ever meant for the standalone all-or-nothing badges (case a/c, no marker).
-  if (!multiLevelVerdict) {
-    if (/^⚠️\s*UNCERTAIN/i.test(cleanResponse.trimStart()) && /^✗/m.test(cleanResponse)) {
-      cleanResponse = cleanResponse.replace(/^⚠️\s*UNCERTAIN/, '✋ NOT SAFE');
-      console.log('[verdict] upgraded UNCERTAIN→NOT SAFE: always-banned ✗ ingredient present');
-    }
-
-    if (!user.overlay_strictness && /^✅\s*SAFE/i.test(cleanResponse.trimStart())) {
-      if (/^✗/m.test(cleanResponse)) {
-        cleanResponse = cleanResponse.replace(/^✅\s*SAFE/, '✋ NOT SAFE');
-        console.log('[verdict] upgraded SAFE→NOT SAFE (unset): ✗ ingredient present');
-      } else if (/^\*Ingredients:\*\s*$/m.test(cleanResponse) && /^⚠️/m.test(cleanResponse)) {
-        cleanResponse = cleanResponse.replace(/^✅\s*SAFE/, '⚠️ UNCERTAIN');
-        console.log('[verdict] upgraded SAFE→UNCERTAIN (unset): ⚠️ ingredient in label scan');
-      }
+  if (/^✅\s*SAFE/i.test(cleanResponse.trimStart())) {
+    if (/^✗/m.test(cleanResponse)) {
+      cleanResponse = cleanResponse.replace(/^✅\s*SAFE/, '✋ NOT SAFE');
+      console.log('[verdict] upgraded SAFE→NOT SAFE: ✗ ingredient present');
+    } else if (/^\*Ingredients:\*\s*$/m.test(cleanResponse) && /^⚠️/m.test(cleanResponse)) {
+      cleanResponse = cleanResponse.replace(/^✅\s*SAFE/, '⚠️ UNCERTAIN');
+      console.log('[verdict] upgraded SAFE→UNCERTAIN: ⚠️ ingredient in label scan');
     }
   }
 

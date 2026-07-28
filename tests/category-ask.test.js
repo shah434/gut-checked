@@ -4,7 +4,8 @@
 // profile-write mapping. Sending and pending wiring are exercised live.
 // ============================================
 import { describe, it, expect } from 'vitest';
-import { incrementFlagHits, findTriggeredCategory, buildCategoryAsk, buildCategoryReask, resolveCategoryPick } from '../src/category-ask.js';
+import { incrementFlagHits, findTriggeredCategory, buildCategoryAsk, buildCategoryReask, resolveCategoryPick, appearancesForCategory } from '../src/category-ask.js';
+import { readLedger, recordShown, recordOutcome, withLegacyDeclines } from '../src/ask-ledger.js';
 import { effectiveRestrictions } from '../src/profiles.js';
 
 describe('incrementFlagHits', () => {
@@ -139,11 +140,14 @@ describe('findTriggeredCategory', () => {
 });
 
 describe('buildCategoryAsk', () => {
-  it('builds numbered rows matching the category pickerRows', () => {
+  it('builds NAME-ided rows matching the category pickerRows', () => {
     const ask = buildCategoryAsk('gluten_free');
     expect(ask.rows.map((r) => r.title)).toEqual(['Gluten-free', 'None — just those ingredients']);
-    expect(ask.rows[0].id).toBe('1');
-    expect(ask.fallbackText).toContain('1 — Gluten-free');
+    // A row id IS its title (2026-07-27) — a tap and a typed name arrive as
+    // the same token, and numbers are gone from every user-facing option list.
+    expect(ask.rows[0].id).toBe('Gluten-free');
+    expect(ask.fallbackText).toContain('• Gluten-free');
+    expect(ask.fallbackText).not.toMatch(/^\s*\d+\s*[—\-.)]/m);
   });
 
   // Live finding (2026-07-25): a 2-option ask was forcing a list's extra
@@ -152,9 +156,12 @@ describe('buildCategoryAsk', () => {
   // fitting WhatsApp's 20-char button cap).
   it('produces a 2-button rendering for a 2-row category, with a short "None" label', () => {
     const ask = buildCategoryAsk('peanut');
+    // The button ID keeps the FULL row title even though the DISPLAY title
+    // is shortened to fit WhatsApp's 20-char cap — the id is what resolution
+    // matches on, so it must keep naming the row it came from.
     expect(ask.buttons).toEqual([
-      { id: '1', title: 'Peanut allergy' },
-      { id: '2', title: 'None' },
+      { id: 'Peanut allergy', title: 'Peanut allergy' },
+      { id: 'None — just this ingredient', title: 'None' },
     ]);
     // Every button title must actually fit WhatsApp's 20-char cap.
     for (const b of ask.buttons) expect(b.title.length).toBeLessThanOrEqual(20);
@@ -261,5 +268,79 @@ describe('resolveCategoryPick', () => {
 
   it('an unrecognized label returns null', () => {
     expect(resolveCategoryPick('gluten_free', 'Not a real row')).toBeNull();
+  });
+});
+
+// ============================================
+// Ask-ledger integration (2026-07-27). The trigger's ONLY suppression used
+// to be an explicit decline; an ignored ask repeated on every qualifying
+// scan forever. These pin the backoff at the boundary the trigger owns —
+// ask-ledger.test.js owns the schedule arithmetic itself.
+// ============================================
+describe('findTriggeredCategory — ask ledger', () => {
+  const glutenUser = () => ({});
+  const hits = (n) => ({ wheat: n });
+
+  it('still fires the first time, with an empty ledger', () => {
+    const user = glutenUser();
+    const ledger = readLedger(user);
+    expect(findTriggeredCategory(user, hits(1), effectiveRestrictions(user), ['wheat'], ledger))
+      .toBe('gluten_free');
+  });
+
+  it('does NOT re-fire on the very next appearance after being shown', () => {
+    // The bug: this returned 'gluten_free' again, and again, indefinitely.
+    const user = glutenUser();
+    let ledger = recordShown(readLedger(user), 'gluten_free', 1);
+    expect(findTriggeredCategory(user, hits(2), effectiveRestrictions(user), ['wheat'], ledger))
+      .toBe(null);
+  });
+
+  it('re-fires once enough further appearances have accumulated', () => {
+    const user = glutenUser();
+    let ledger = recordShown(readLedger(user), 'gluten_free', 1);
+    expect(findTriggeredCategory(user, hits(4), effectiveRestrictions(user), ['wheat'], ledger))
+      .toBe('gluten_free');
+  });
+
+  it('never re-fires once answered', () => {
+    const user = glutenUser();
+    let ledger = recordOutcome(recordShown(readLedger(user), 'gluten_free', 1), 'gluten_free', 'accepted');
+    expect(findTriggeredCategory(user, hits(99), effectiveRestrictions(user), ['wheat'], ledger))
+      .toBe(null);
+  });
+
+  it('measures backoff against the CATEGORY appearance count, summing its discriminators', () => {
+    // gluten_free's discriminators are wheat/barley/rye — the clock is their
+    // sum, which is what appearancesForCategory exists to keep in one place.
+    expect(appearancesForCategory('gluten_free', { wheat: 2, barley: 1, rye: 1 })).toBe(4);
+    const user = glutenUser();
+    let ledger = recordShown(readLedger(user), 'gluten_free', 1);
+    // 1 + 3 required: wheat alone is short, but wheat+barley clears it.
+    expect(findTriggeredCategory(user, { wheat: 3 }, effectiveRestrictions(user), ['wheat'], ledger))
+      .toBe(null);
+    expect(findTriggeredCategory(user, { wheat: 3, barley: 1 }, effectiveRestrictions(user), ['wheat'], ledger))
+      .toBe('gluten_free');
+  });
+
+  it('honours a legacy declined_asks entry once folded in', () => {
+    const user = { declined_asks: ['gluten_free'] };
+    const ledger = withLegacyDeclines(readLedger(user), user);
+    expect(findTriggeredCategory(user, hits(9), effectiveRestrictions(user), ['wheat'], ledger))
+      .toBe(null);
+  });
+
+  it('falls back to declined_asks when NO ledger is passed', () => {
+    // An optional argument must never default toward MORE asking.
+    const user = { declined_asks: ['gluten_free'] };
+    expect(findTriggeredCategory(user, hits(9), effectiveRestrictions(user), ['wheat']))
+      .toBe(null);
+  });
+
+  it('the global cooldown suppresses an unrelated category too', () => {
+    const user = glutenUser();
+    const ledger = recordOutcome(readLedger(user), 'peanut', 'soft');
+    expect(findTriggeredCategory(user, hits(5), effectiveRestrictions(user), ['wheat'], ledger))
+      .toBe(null);
   });
 });

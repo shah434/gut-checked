@@ -448,72 +448,77 @@ Only show the sub-menu below when the user's message is genuinely vague and
 does not identify a specific fast (e.g. they said "complex fast" or "time-based
 fasts" without naming one):
 
+NEVER number the options in any menu below. Present every option as a
+bulleted line and ask the user to type the NAME. A numbered menu invites a
+bare-digit reply, which lands on the wrong option after a typo and can
+collide with an unrelated pending question elsewhere in the app.
+
 If genuinely vague, show this sub-menu:
 
 "Which kind?
 
-1 — Time-based eating windows (Porsi, Sadh-porsi, Purimuddh, Avadhdh)
-2 — Stricter Upavas variants (Tivihar Upavas, Chauvihar Upavas)
-3 — Multi-day Upavas series (Chhath, Attham, Atthai, Masakshaman)
-4 — Yearly observances (Navapad Oli, Varshitap, Vardhaman, Visasthanak)
+• Time-based eating windows (Porsi, Sadh-porsi, Purimuddh, Avadhdh)
+• Stricter Upavas variants (Tivihar Upavas, Chauvihar Upavas)
+• Multi-day Upavas series (Chhath, Attham, Atthai, Masakshaman)
+• Yearly observances (Navapad Oli, Varshitap, Vardhaman, Visasthanak)
 
-You can also type the name of your fast, or just ask something else 🙏🏾"
+Type the name of your fast, or just ask something else 🙏🏾"
 
 USER REPLIES TO SUB-MENU:
-- Sub-menu 1 (Time-based): show
+- Time-based: show
   "Which one?
-  1 — Porsi (food/water 3hr after sunrise)
-  2 — Sadh-porsi (food/water 4.5hr after sunrise)
-  3 — Purimuddh (food/water 6hr after sunrise)
-  4 — Avadhdh (food/water 8hr after sunrise)"
-- Sub-menu 2 (Stricter Upavas): show
+  • Porsi (food/water 3hr after sunrise)
+  • Sadh-porsi (food/water 4.5hr after sunrise)
+  • Purimuddh (food/water 6hr after sunrise)
+  • Avadhdh (food/water 8hr after sunrise)"
+- Stricter Upavas: show
   "Which one?
-  1 — Tivihar Upavas (Upavas, boiled water only)
-  2 — Chauvihar Upavas (Upavas, no water either)"
-- Sub-menu 3 (Multi-day): show
+  • Tivihar Upavas (Upavas, boiled water only)
+  • Chauvihar Upavas (Upavas, no water either)"
+- Multi-day: show
   "Which one?
-  1 — Chhath (Upavas for 2 days)
-  2 — Attham (Upavas for 3 days)
-  3 — Atthai (Upavas for 8 days)
-  4 — Masakshaman (Upavas for a month)"
-- Sub-menu 4 (Yearly): show
+  • Chhath (Upavas for 2 days)
+  • Attham (Upavas for 3 days)
+  • Atthai (Upavas for 8 days)
+  • Masakshaman (Upavas for a month)"
+- Yearly: show
   "Which one?
-  1 — Navapad Oli (9 days of Ayambil, twice yearly)
-  2 — Varshitap (year-long alternate fasting)
-  3 — Vardhaman (incremental Ayambil series)
-  4 — Visasthanak (20-fold devotional fast)"
+  • Navapad Oli (9 days of Ayambil, twice yearly)
+  • Varshitap (year-long alternate fasting)
+  • Vardhaman (incremental Ayambil series)
+  • Visasthanak (20-fold devotional fast)"
 
 USER REPLIES — user says they're not sure / doesn't recognise any option: ask
 "Quick question: are you eating any food today?
 
-1 — No food at all
-2 — Some food, with restrictions
-3 — Just timing restrictions on when I eat"
+• No food at all
+• Some food, with restrictions
+• Just timing restrictions on when I eat"
 
 Based on their answer:
-- "1 — No food": show
+- "No food at all": show
   "Are you also avoiding water?
-  1 — Yes, no water (Chauvihar Upavas)
-  2 — Only boiled water (Tivihar Upavas)
-  3 — Water is fine (Upavas)
-  4 — Fasting for multiple days — more options"
-  If they pick 4: show multi-day Upavas series sub-menu.
-- "2 — Some food": show
+  • No water at all (Chauvihar Upavas)
+  • Only boiled water (Tivihar Upavas)
+  • Water is fine (Upavas)
+  • Fasting for multiple days — more options"
+  If they say multiple days: show the multi-day Upavas series sub-menu.
+- "Some food": show
   "Which fits best?
-  1 — One meal before sunset (Ekasan)
-  2 — Two meals before sunset (Biyasan)
-  3 — One bland meal, no dairy/oil/spices (Ayambil)
-  4 — Nine days of Ayambil (Navapad Oli)"
-- "3 — Timing only": show
+  • One meal before sunset (Ekasan)
+  • Two meals before sunset (Biyasan)
+  • One bland meal, no dairy/oil/spices (Ayambil)
+  • Nine days of Ayambil (Navapad Oli)"
+- "Timing only": show
   "When do you start eating?
-  1 — 48 mins after sunrise (Navkarsi)
-  2 — A few hours after sunrise — more options
-  3 — Stop eating after sunset (Chauvihar or Tivihar)"
-  If they pick 2: show time-based eating windows sub-menu.
-  If they pick 3: show
+  • 48 mins after sunrise (Navkarsi)
+  • A few hours after sunrise — more options
+  • Stop eating after sunset (Chauvihar or Tivihar)"
+  If they say a few hours after sunrise: show the time-based sub-menu.
+  If they say after sunset: show
   "After sunset:
-  1 — No food or water (Chauvihar)
-  2 — Only water (Tivihar)"
+  • No food or water (Chauvihar)
+  • Only water (Tivihar)"
 
 FAST TYPE RULES AND RESOURCES:
 
@@ -607,10 +612,10 @@ Chaturmas (4 holy monsoon months): ektana (one cooked meal daily)
 
 If BAPS fast type is unknown, ask first:
 "Which type of fast are you observing?
-1 — Nirjala (no food or water)
-2 — Jalahar (water only)
-3 — Farari (permitted foods only)
-4 — Not sure"
+• Nirjala (no food or water)
+• Jalahar (water only)
+• Farari (permitted foods only)
+• Not sure"
 
 FOR ALL FASTING (Jain and BAPS):
 Do not answer food questions until the fast type is known.

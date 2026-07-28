@@ -18,8 +18,13 @@
 // the typed "kitchen report" command itself is untouched.
 // ============================================
 
+// 'Say "my profile" to see everything I know about you' was REMOVED
+// 2026-07-27 (Parth, live testing). Two reasons: verdicts were already
+// carrying several trailing lines and it read as clutter, and the new
+// "🔍 Checked as: Vegetarian · no peanut" line on every verdict now shows
+// the profile inline — which is strictly better than inviting a round trip
+// to go and look at it. The typed "my profile" command is untouched.
 const HINTS = [
-  'Say "my profile" to see everything I know about you',
   'Say "menu" to see everything I can do',
 ];
 

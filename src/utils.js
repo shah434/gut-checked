@@ -104,32 +104,18 @@ export async function hashPhone(phone) {
   return h;
 }
 
-// For unset users: Claude sometimes opens with ✋ NOT SAFE (a Step 1 verdict)
-// for a level-dependent food like alcohol, then self-corrects to the proper
-// threshold line ("✅ SAFE if you're Flexible..."). The opening NOT SAFE
-// paragraph is wrong — strip it and keep only the threshold line.
-export function stripLeadingFalseVerdict(text) {
-  if (!/^✋\s*NOT SAFE/i.test((text || '').trimStart())) return text || '';
-  const thresholdMatch = text.match(/((?:✅|✋)[^\n]*if you'?re\b[\s\S]+)/i);
-  if (!thresholdMatch) return text;
-  return thresholdMatch[1].trim();
-}
-
-// Remove any strictness/level menu Claude generated on its own. The prompt tells
-// it the system appends that question automatically, but it sometimes tacks on
-// "Which level fits you best?\n1 — Very Strict … 5 — Relaxed". We own the ask
-// (capped per-user), so this strips Claude's version unconditionally — leaving
-// the verdict intact. Our own question, when appended, comes AFTER this runs.
-export function stripLevelMenu(text) {
-  return (text || '')
-    // A "pick your level" question line.
-    .replace(/^[^\n]*\b(?:which|what'?s|pick your|choose your)\b[^\n]*\b(?:level|strict\w*)\b[^\n]*\?\s*$/gim, '')
-    .replace(/^[^\n]*\blevel fits you\b[^\n]*$/gim, '')
-    // Bare numbered level-menu lines: "1 — Very Strict", "5 — Relaxed", etc.
-    .replace(/^\s*[1-5]\s*[—–-]\s*(?:very strict|strict|moderate|flex(?:ible)?|relaxed)\b.*$/gim, '')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
+// stripLeadingFalseVerdict and stripLevelMenu were DELETED here on
+// 2026-07-27, with the rest of the legacy strictness machinery in
+// rebuild-food.js. Both existed only to repair prose that talked about
+// strict/moderate/flexible levels: one stripped a wrong ✋ NOT SAFE opening
+// that preceded a "✅ SAFE if you're Flexible..." threshold line, the other
+// stripped a numbered level menu Claude sometimes wrote itself.
+//
+// Neither can fire anymore. No community has had strictness levels since the
+// Jain and BAPS migrations, nothing writes overlay_strictness, and prompts.js
+// instructs Claude twice, explicitly, never to use those words or emit the
+// MULTILEVEL marker. Keeping them meant two regexes over every prose response
+// that could only ever match model output the prompt forbids.
 
 // Interactive replies (button taps / list picks) carry a payload id we chose
 // at send time. IDs are always the exact token the typed flow already accepts

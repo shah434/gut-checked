@@ -33,65 +33,73 @@ const FAST_RULES = {
   navkarsi:  `*Navkarsi* — no food or water for 48 minutes after sunrise. After that, full Jain rules apply.`,
 };
 
+// Row order for both menus, and the one place the sequence is declared.
+// Numbers are GONE from every user-facing surface (2026-07-27, explicit
+// request) — see MENU_ROWS below for the display copy, and rulesForReply for
+// what a reply may now say.
+//
+// The legacy digit → category map stays, and only for that: a `fast_pick`
+// pending armed BEFORE this deployed offered a numbered list, lives 30
+// minutes, and a user tapping one of its rows still sends '3'. Resolving
+// that to Ekasan costs one lookup; refusing it would answer the wrong fast
+// or none at all. Nothing renders from this.
 const MENU_NUM = {
   1: 'upvas_chovihar', 2: 'upvas_tivihar', 3: 'ekasan', 4: 'ayambil',
   5: 'biyasan', 6: 'chauvihar', 7: 'tivihar', 8: 'navkarsi',
 };
 
+// category → { title, detail }. The single source for both the text menus
+// and the interactive ones, so the two can no longer drift (they were
+// hand-kept in sync as "VERBATIM" duplicates before).
+const MENU_ROWS = [
+  { id: 'upvas_chovihar', title: 'Upvas Chovihar', detail: 'no food, no water at all' },
+  { id: 'upvas_tivihar',  title: 'Upvas Tivihar',  detail: 'no food, boiled water allowed' },
+  { id: 'ekasan',         title: 'Ekasan',         detail: 'one meal before sunset' },
+  { id: 'ayambil',        title: 'Ayambil',        detail: 'bland meal, no dairy/oil' },
+  { id: 'biyasan',        title: 'Biyasan',        detail: 'two meals before sunset' },
+  { id: 'chauvihar',      title: 'Chauvihar',      detail: 'nothing after sunset, including water' },
+  { id: 'tivihar',        title: 'Tivihar',        detail: 'nothing after sunset, boiled water ok' },
+  { id: 'navkarsi',       title: 'Navkarsi',       detail: 'no food 48 min after sunrise' },
+];
+
+const bullet = (r) => `• *${r.title}* — ${r.detail}`;
+
 export const UPVAS_MENU = `Which type of Upvas?
 
-1 — Upvas Chovihar (no food, no water at all)
-2 — Upvas Tivihar (no food, boiled water allowed)
+${MENU_ROWS.slice(0, 2).map(bullet).join('\n')}
 
-Type 1, 2, or the name 🙏🏾`;
+Type the name 🙏🏾`;
 
 export const FAST_MENU = `What fast are you observing?
 
-1 — Upvas Chovihar (no food, no water at all)
-2 — Upvas Tivihar (no food, boiled water allowed)
-3 — Ekasan (one meal before sunset)
-4 — Ayambil (bland meal, no dairy/oil)
-5 — Biyasan (two meals before sunset)
-6 — Chauvihar (nothing after sunset, including water)
-7 — Tivihar (nothing after sunset, boiled water ok)
-8 — Navkarsi (no food 48 min after sunrise)
+${MENU_ROWS.map(bullet).join('\n')}
 
-You can also type the name of your fast, or just ask something else 🙏🏾`;
+Type the name of your fast, or just ask something else 🙏🏾`;
 
-// Interactive forms of the two menus. Row/button ids are the exact digits the
-// typed flow accepts (fast_pick: 1-8, upvas_pick: 1-2), so a tap and a typed
-// number are identical downstream. Wording stays VERBATIM from the text menus
-// above — titles + descriptions are the same strings, split at the paren.
-// fallbackText restores the classic text menu if the interactive send fails.
+// Interactive forms of the two menus. A row's `id` IS the fast's category id
+// (2026-07-27) — the same discipline the rule-removal picker moved to, and
+// for the same reasons: a tap and a typed NAME now arrive as the same kind of
+// token, so resolution is membership rather than index arithmetic. What the
+// digits cost while they lasted: a typo landed on a DIFFERENT fast, and a
+// bare digit sent for any unrelated reason could resolve against an armed
+// picker. Rows and copy both derive from MENU_ROWS, so the interactive and
+// text menus cannot drift.
 export const FAST_MENU_LIST = {
   body: `What fast are you observing?
 
 You can also type the name of your fast, or just ask something else 🙏🏾`,
   buttonLabel: 'Choose your fast',
-  rows: [
-    { id: '1', title: 'Upvas Chovihar', description: 'no food, no water at all' },
-    { id: '2', title: 'Upvas Tivihar',  description: 'no food, boiled water allowed' },
-    { id: '3', title: 'Ekasan',         description: 'one meal before sunset' },
-    { id: '4', title: 'Ayambil',        description: 'bland meal, no dairy/oil' },
-    { id: '5', title: 'Biyasan',        description: 'two meals before sunset' },
-    { id: '6', title: 'Chauvihar',      description: 'nothing after sunset, including water' },
-    { id: '7', title: 'Tivihar',        description: 'nothing after sunset, boiled water ok' },
-    { id: '8', title: 'Navkarsi',       description: 'no food 48 min after sunrise' },
-  ],
+  rows: MENU_ROWS.map((r) => ({ id: r.id, title: r.title, description: r.detail })),
   fallbackText: FAST_MENU,
 };
 
 export const UPVAS_MENU_BUTTONS = {
   body: `Which type of Upvas?
 
-*Upvas Chovihar* — no food, no water at all
-*Upvas Tivihar* — no food, boiled water allowed
+${MENU_ROWS.slice(0, 2).map(bullet).join('\n')}
 
 Tap one, or type the name 🙏🏾`,
-  buttons: [
-    { id: '1', title: 'Upvas Chovihar' },
-    { id: '2', title: 'Upvas Tivihar' },
-  ],
+  buttons: MENU_ROWS.slice(0, 2).map((r) => ({ id: r.id, title: r.title })),
 };
 
 // Build the full reply for a known flat fast. null if not a flat-menu fast.
@@ -103,7 +111,61 @@ export function rulesFor(category) {
 }
 
 // number 1-8 → rules. 9+ / invalid → null (caller lets prompt handle).
+// Legacy only — see MENU_NUM. New replies go through rulesForReply.
 export function rulesForNumber(n) {
   const cat = MENU_NUM[n];
   return cat ? rulesFor(cat) : null;
+}
+
+// Resolve a fast_pick/upvas_pick reply to its category id, or null.
+//
+// Accepts, in order of confidence:
+//   1. a row/button id — what a tap on the current menus sends
+//   2. the fast's NAME as typed ("ekasan", "Upvas Chovihar", "chauvihar"),
+//      punctuation- and case-insensitive
+//   3. a bare digit — ONLY from a menu sent before numbers were removed
+//      (30-min pending TTL, so this window is short and self-closing)
+//
+// Deliberately anchored to the WHOLE reply: "can I have dal during tivihar?"
+// is a verdict question, not a menu pick, and must fall through to the food
+// journey rather than being answered with Tivihar's rules. That is why this
+// takes the trimmed reply and not a search over it.
+//
+// `allowed` scopes the match to the menu actually on screen — upvas_pick
+// offers two rows, and without the scope a user replying "ekasan" to the
+// Upvas question would get Ekasan's rules for a question that never offered
+// it.
+export function resolveFastReply(reply, allowed = null) {
+  const raw = (reply || '').trim();
+  if (!raw) return null;
+  const pool = allowed ? MENU_ROWS.filter((r) => allowed.includes(r.id)) : MENU_ROWS;
+
+  const norm = (s) => (s || '').toLowerCase().replace(/[^a-z]+/g, '');
+  const target = norm(raw);
+  if (!target) {
+    // All-punctuation/digits: the only thing left worth trying is the legacy
+    // digit, handled below.
+    return /^[1-8]$/.test(raw) && pool.some((r) => r.id === MENU_NUM[Number(raw)])
+      ? MENU_NUM[Number(raw)]
+      : null;
+  }
+
+  const hit = pool.find((r) => norm(r.id) === target || norm(r.title) === target);
+  if (hit) return hit.id;
+
+  // "Chovihar"/"Chauvihar" alone, when Upvas Chovihar is what's on offer —
+  // people drop the "Upvas" prefix constantly. Only applied when it can't be
+  // ambiguous: `chauvihar` is ALSO a fast in its own right, so this must
+  // never fire when both are in the pool.
+  const shortForms = { chovihar: 'upvas_chovihar', chauvihar: 'upvas_chovihar' };
+  const short = shortForms[target];
+  if (short && pool.some((r) => r.id === short) && !pool.some((r) => r.id === 'chauvihar')) {
+    return short;
+  }
+
+  if (/^[1-8]$/.test(raw)) {
+    const legacy = MENU_NUM[Number(raw)];
+    if (legacy && pool.some((r) => r.id === legacy)) return legacy;
+  }
+  return null;
 }

@@ -73,7 +73,7 @@ describe('renderVerdict — verdict mode (minimal shape, 2026-07-26 v6)', () => 
     // 3rd exists → "details" bullet appended.
     expect(msg).toContain('🚫 Contains ingredients like:\n• gelatin (animal-derived)\n• tree nut paste\n• Type "details" to see the rest.');
     // Preferences line now shows the FULL profileLabel, unfiltered (2026-07-26).
-    expect(msg).toContain('🔍 I checked this based on your preferences: Vegan, Nut allergy.');
+    expect(msg).toContain('🔍 Checked as: Vegan · Nut allergy');
     expect(msg).toContain('⚠️ I also found:\n• tree nut paste\n• may contain tree nuts (shared facility)');
     // Self-serve invite models the actual "flag X" trigger phrase — a bare
     // reply doesn't match RE_EDIT_SIGNAL (commands.js), so the CTA must not
@@ -108,7 +108,7 @@ describe('renderVerdict — verdict mode (minimal shape, 2026-07-26 v6)', () => 
     expect(msg).not.toContain('Contains ingredients like');
     expect(msg).not.toContain('details');
     // The one preference IS the violated one — still shown in full (unfiltered list).
-    expect(msg).toContain('🔍 I checked this based on your preferences: Peanut allergy.');
+    expect(msg).toContain('🔍 Checked as: Peanut allergy');
   });
 
   it('✅ safe names the user\'s primary diet pick in italics, no ingredient listing when nothing is allergy-tier', () => {
@@ -122,7 +122,7 @@ describe('renderVerdict — verdict mode (minimal shape, 2026-07-26 v6)', () => 
     expect(msg).not.toContain('I also found');
     expect(msg).not.toContain('contains ingredients');
     // Full profile list shown, unfiltered.
-    expect(msg).toContain('🔍 I checked this based on your preferences: Vegetarian, Peanut allergy.');
+    expect(msg).toContain('🔍 Checked as: Vegetarian · Peanut allergy');
   });
 
   it('a ✅ still names allergens under "⚠️ I also found:" (P1-29b non-negotiable self-check, now with specifics instead of a generic sentence) and invites a flag with working phrasing', () => {
@@ -139,6 +139,94 @@ describe('renderVerdict — verdict mode (minimal shape, 2026-07-26 v6)', () => 
     expect(msg).not.toContain(ALLERGY_SELFCHECK);
   });
 
+  // -- askingAboutTags: the verdict CTA must not duplicate an interactive ask --
+  // The bug this closes (2026-07-27): a peanut scan sent the verdict's typed
+  // 'Type "flag peanut"' CTA AND, two seconds later, a category ask with
+  // [Peanut allergy] [None] — the same question in two modalities, built a
+  // month apart, neither aware of the other.
+  it('drops the typed flag CTA for an allergen an interactive ask already covers', () => {
+    const msg = renderVerdict({
+      mode: 'verdict', verdict: 'safe',
+      productName: 'Safe Snack', profileLabel: 'Vegetarian',
+      deciding: null, hasAllergyTag: true,
+      allergens: [{ name: 'peanut oil', tag: 'peanut' }],
+      askingAboutTags: new Set(['peanut']),
+    });
+    // The allergen is still NAMED — only the redundant CTA goes.
+    expect(msg).toContain('⚠️ I also found:\n• peanut oil');
+    expect(msg).not.toContain('Type "flag');
+  });
+
+  // REVERSED 2026-07-27 after live testing. This used to keep the CTA for any
+  // allergen the ask didn't cover; in practice a peanut ask still printed
+  // 'Type "flag wheat fibre"' directly above the buttons, and the message
+  // read as two competing instructions even though they named different
+  // ingredients. ANY ask now suppresses the CTA outright.
+  it('drops the CTA entirely when an ask rides the message, even for an allergen it does not cover', () => {
+    const msg = renderVerdict({
+      mode: 'verdict', verdict: 'safe',
+      productName: 'Safe Snack', profileLabel: 'Vegetarian',
+      deciding: null, hasAllergyTag: true,
+      allergens: [{ name: 'peanut oil', tag: 'peanut' }, { name: 'sesame seeds', tag: 'sesame' }],
+      askingAboutTags: new Set(['peanut']),
+    });
+    // Both allergens are still NAMED under "⚠️ I also found:" — only the
+    // typed instruction goes. Nothing is stranded: the add loop's picker
+    // lists every flaggable tag on the label.
+    expect(msg).toContain('• sesame seeds');
+    expect(msg).not.toContain('Type "flag');
+  });
+
+  it('a cross-contamination caution is covered by its SUBJECT tag, not its raw tag id', () => {
+    const msg = renderVerdict({
+      mode: 'verdict', verdict: 'safe',
+      productName: 'Safe Snack', profileLabel: 'Vegetarian',
+      deciding: null, hasAllergyTag: true,
+      // verdict-eval reports 'cross_contamination:peanut' as tag 'peanut',
+      // so a peanut ask covers the "may contain" line too — confirming it
+      // turns both into a hard ❌.
+      allergens: [{ name: 'may contain peanuts', detail: 'shared facility', tag: 'peanut' }],
+      askingAboutTags: new Set(['peanut']),
+    });
+    expect(msg).toContain('• may contain peanuts (shared facility)');
+    expect(msg).not.toContain('Type "flag');
+  });
+
+  it('no ask this turn → every allergen keeps its CTA (absent and empty behave alike)', () => {
+    const base = {
+      mode: 'verdict', verdict: 'safe',
+      productName: 'Safe Snack', profileLabel: 'Vegetarian',
+      deciding: null, hasAllergyTag: true,
+      allergens: [{ name: 'peanut oil', tag: 'peanut' }],
+    };
+    expect(renderVerdict(base)).toContain('💡 Type "flag peanut oil"');
+    expect(renderVerdict({ ...base, askingAboutTags: new Set() })).toContain('💡 Type "flag peanut oil"');
+    expect(renderVerdict({ ...base, askingAboutTags: [] })).toContain('💡 Type "flag peanut oil"');
+  });
+
+  it('accepts askingAboutTags as a plain array, not only a Set', () => {
+    const msg = renderVerdict({
+      mode: 'verdict', verdict: 'safe',
+      productName: 'Safe Snack', profileLabel: 'Vegetarian',
+      deciding: null, hasAllergyTag: true,
+      allergens: [{ name: 'peanut oil', tag: 'peanut' }],
+      askingAboutTags: ['peanut'],
+    });
+    expect(msg).not.toContain('Type "flag');
+  });
+
+  it('an untagged allergen is still NAMED, though the CTA goes with the rest', () => {
+    const msg = renderVerdict({
+      mode: 'verdict', verdict: 'safe',
+      productName: 'Safe Snack', profileLabel: 'Vegetarian',
+      deciding: null, hasAllergyTag: true,
+      allergens: [{ name: 'mystery nut thing' }],
+      askingAboutTags: new Set(['peanut']),
+    });
+    expect(msg).toContain('• mystery nut thing');
+    expect(msg).not.toContain('Type "flag');
+  });
+
   it('❓ uncertain gets its own "Can\'t say for sure" italic line, reason under "❓ Why:", allergens still noted, full preferences shown', () => {
     const msg = renderVerdict({
       mode: 'verdict', verdict: 'uncertain',
@@ -152,7 +240,7 @@ describe('renderVerdict — verdict mode (minimal shape, 2026-07-26 v6)', () => 
     expect(msg).toContain('❓ Why: natural flavors — source unclear');
     expect(msg).toContain('Want me to check the maker?');
     expect(msg).toContain('⚠️ I also found:\n• peanut flour');
-    expect(msg).toContain('🔍 I checked this based on your preferences: Peanut allergy.');
+    expect(msg).toContain('🔍 Checked as: Peanut allergy');
   });
 
   it('never shows the "I also found" section at all when no allergy-tier ingredient is present', () => {
@@ -410,5 +498,229 @@ describe('renderPreparedFoodVerdict (P1-29a)', () => {
     });
     expect(msg).toContain('checked against: Vegan');
     expect(msg).toContain('Reply "why" for details');
+  });
+});
+
+// ============================================
+// "🔍 Checked as:" (2026-07-27) — replaces "I checked this based on your
+// preferences: Vegetarian, Jain, Peanut allergy".
+//
+// The point is not brevity. A wrong profile is otherwise INVISIBLE: it just
+// quietly produces wrong answers, and the user has no reason to suspect the
+// profile rather than the app. Stating it on every verdict is what lets
+// someone notice "no onion" is wrong and fix it — which matters more as
+// customizing gets faster, since the same speed fills a WRONG profile in too.
+// ============================================
+describe('renderVerdict — the "Checked as:" line', () => {
+  const base = {
+    mode: 'verdict', verdict: 'safe', productName: 'Snack', deciding: null,
+  };
+
+  it('renders identities plain and avoidances with "no"', () => {
+    const msg = renderVerdict({
+      ...base,
+      profileLabel: 'Vegetarian, Jain, Peanut allergy',
+      profileParts: [
+        { label: 'Vegetarian', kind: 'identity' },
+        { label: 'Jain', kind: 'identity' },
+        { label: 'Peanut allergy', kind: 'avoid' },
+      ],
+    });
+    expect(msg).toContain('🔍 Checked as: Vegetarian · Jain · no peanut');
+  });
+
+  it('strips the "-free" suffix rather than saying "no Gluten-free"', () => {
+    const msg = renderVerdict({
+      ...base,
+      profileParts: [
+        { label: 'Vegetarian', kind: 'identity' },
+        { label: 'Gluten-free', kind: 'avoid' },
+        { label: 'Dairy-free', kind: 'avoid' },
+      ],
+    });
+    expect(msg).toContain('🔍 Checked as: Vegetarian · no gluten · no dairy');
+  });
+
+  it('leaves a bare personal ingredient rule alone but for casing', () => {
+    const msg = renderVerdict({
+      ...base,
+      profileParts: [
+        { label: 'Jain', kind: 'identity' },
+        { label: 'onion', kind: 'avoid' },
+      ],
+    });
+    expect(msg).toContain('🔍 Checked as: Jain · no onion');
+  });
+
+  it('never says "no" in front of an identity', () => {
+    // The failure this whole split exists to prevent.
+    const msg = renderVerdict({
+      ...base,
+      profileParts: [{ label: 'Vegetarian', kind: 'identity' }],
+    });
+    expect(msg).toContain('🔍 Checked as: Vegetarian');
+    expect(msg).not.toContain('no vegetarian');
+  });
+
+  it('falls back to the flat profileLabel when profileParts is absent', () => {
+    // A stale "why" snapshot stores the profile it rendered against, and
+    // predates profileParts — it must still produce a correct line, not none.
+    const msg = renderVerdict({ ...base, profileLabel: 'Vegetarian, Peanut allergy' });
+    expect(msg).toContain('🔍 Checked as: Vegetarian · Peanut allergy');
+  });
+
+  it('shows nothing at all when there is no profile', () => {
+    const msg = renderVerdict({ ...base, profileLabel: null, profileParts: [] });
+    expect(msg).not.toContain('Checked as:');
+  });
+
+  it('shows the FULL list, including the restriction just named in the verdict', () => {
+    // 2026-07-26 call, upheld: a complete list reads as more trustworthy than
+    // one that quietly drops the entry it just cited above.
+    const msg = renderVerdict({
+      mode: 'verdict', verdict: 'not_safe', productName: 'Bar',
+      violations: [{ name: 'peanut', detail: null, violates: 'Peanut allergy' }],
+      profileParts: [
+        { label: 'Vegetarian', kind: 'identity' },
+        { label: 'Peanut allergy', kind: 'avoid' },
+      ],
+    });
+    expect(msg).toContain('🔍 Checked as: Vegetarian · no peanut');
+  });
+});
+
+// ============================================
+// Disclosure mode's "Checked as:" (2026-07-27). A user with no diet set is
+// exactly who most needs to know what the answer was measured against —
+// without it a disclosure reads as though it were a personal verdict, which
+// is the confusion the diet picklist copy was already rewritten to address.
+// It's also how the line gets DISCOVERED: someone learns to trust and check
+// it before they have a profile at all.
+// ============================================
+describe('renderVerdict — "Checked as:" in disclosure mode', () => {
+  const disclosure = (extra = {}) => renderVerdict({
+    mode: 'disclosure', productName: 'Some Snack',
+    vegCall: { verdict: 'safe' }, notable: [], cautions: [], ...extra,
+  });
+
+  it('states the gap instead of a profile', () => {
+    expect(disclosure()).toContain('🔍 Checked as: no diet set yet — general ingredients only');
+  });
+
+  it('carries no call to action — the footer already has one', () => {
+    // Status here, instruction in the footer. Repeating "change my diet" one
+    // line above itself reads as nagging.
+    const msg = disclosure();
+    const checkedLine = msg.split('\n').find((l) => l.startsWith('🔍 Checked as:'));
+    expect(checkedLine).not.toContain('change my diet');
+    expect(msg).toContain('💡 Customize further by typing "change my diet"');
+  });
+
+  it('still appears when the diet picklist is riding this same message', () => {
+    // suppressDietCta drops the FOOTER cta only — the status line is not a
+    // competing CTA, and the picklist below it makes more sense with it.
+    const msg = disclosure({ suppressDietCta: true });
+    expect(msg).toContain('🔍 Checked as: no diet set yet');
+    expect(msg).not.toContain('💡 Customize further');
+  });
+
+  it('sits above the promoted allergy line, so the escalation reads last', () => {
+    const msg = disclosure({
+      vegCall: { verdict: 'not_safe', deciding: { name: 'gelatin' } },
+      hasAllergyTag: true,
+    });
+    expect(msg.indexOf('🔍 Checked as:')).toBeLessThan(msg.indexOf(ALLERGY_SELFCHECK));
+  });
+
+  it('a verdict-mode message with no profile at all still shows nothing', () => {
+    // Only disclosure mode gets the no-diet wording; an empty verdict-mode
+    // profile is a bug, not a state to narrate.
+    const msg = renderVerdict({
+      mode: 'verdict', verdict: 'safe', productName: 'Snack',
+      deciding: null, profileLabel: null, profileParts: [],
+    });
+    expect(msg).not.toContain('Checked as:');
+  });
+});
+
+// ============================================
+// "_Not suitable for your garlic diet_" (live, 2026-07-27). A rule you ADDED
+// is not a diet you FOLLOW. Reuses profileParts' identity/avoid split rather
+// than inventing a second opinion about which is which.
+// ============================================
+describe('renderVerdict — the violated-rule line', () => {
+  it('says "diet" for a diet identity', () => {
+    const msg = renderVerdict({
+      mode: 'verdict', verdict: 'not_safe', productName: 'X',
+      deciding: { name: 'gelatin', violates: 'Vegetarian' },
+      profileParts: [{ label: 'Vegetarian', kind: 'identity' }],
+    });
+    expect(msg).toContain('_Not suitable for your Vegetarian diet_');
+  });
+
+  it('says "you avoid" for a personal ingredient rule', () => {
+    const msg = renderVerdict({
+      mode: 'verdict', verdict: 'not_safe', productName: 'X',
+      deciding: { name: 'Garlic Powder', violates: 'garlic' },
+      profileParts: [
+        { label: 'Vegetarian', kind: 'identity' },
+        { label: 'garlic', kind: 'avoid' },
+      ],
+    });
+    expect(msg).toContain('_You avoid garlic_');
+    expect(msg).not.toContain('garlic diet');
+  });
+
+  it('drops the "allergy"/"-free" suffix the same way the Checked as line does', () => {
+    const msg = renderVerdict({
+      mode: 'verdict', verdict: 'not_safe', productName: 'X',
+      deciding: { name: 'peanut oil', violates: 'Peanut allergy' },
+      profileParts: [{ label: 'Peanut allergy', kind: 'avoid' }],
+    });
+    expect(msg).toContain('_You avoid peanut_');
+  });
+
+  it('falls back to the diet phrasing with no profileParts, as every old message did', () => {
+    // A stale "why" snapshot stores the profile it rendered against and
+    // predates profileParts — it must render as it always did, not break.
+    const msg = renderVerdict({
+      mode: 'verdict', verdict: 'not_safe', productName: 'X',
+      deciding: { name: 'gelatin', violates: 'Vegetarian' },
+      profileLabel: 'Vegetarian',
+    });
+    expect(msg).toContain('_Not suitable for your Vegetarian diet_');
+  });
+});
+
+describe('renderVerdict — the ✅ diet line names an IDENTITY, never a rule', () => {
+  it('picks the first identity even when an avoidance sorts ahead of it', () => {
+    // Reachable via base_diet 'non_vegetarian', whose BASE_DIET_CATEGORIES
+    // entry is [] — so profileLabel can genuinely start with a personal rule.
+    const msg = renderVerdict({
+      mode: 'verdict', verdict: 'safe', productName: 'Plain Rice', deciding: null,
+      profileParts: [
+        { label: 'garlic', kind: 'avoid' },
+        { label: 'Vegetarian', kind: 'identity' },
+      ],
+    });
+    expect(msg).toContain('_Suitable for your Vegetarian diet_');
+    expect(msg).not.toContain('garlic diet');
+  });
+
+  it('says nothing rather than calling a personal rule a diet', () => {
+    const msg = renderVerdict({
+      mode: 'verdict', verdict: 'safe', productName: 'Plain Rice', deciding: null,
+      profileParts: [{ label: 'garlic', kind: 'avoid' }],
+    });
+    expect(msg).not.toContain('garlic diet');
+    expect(msg).toContain('🔍 Checked as: no garlic');
+  });
+
+  it('still uses the first part when there are no profileParts (stale snapshot)', () => {
+    const msg = renderVerdict({
+      mode: 'verdict', verdict: 'safe', productName: 'Plain Rice', deciding: null,
+      profileLabel: 'Vegetarian, Peanut allergy',
+    });
+    expect(msg).toContain('_Suitable for your Vegetarian diet_');
   });
 });

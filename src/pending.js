@@ -44,7 +44,7 @@ const ALLOWED_JOURNEYS = new Set([
 // (remove_confirm removed 2026-07-26 — allergy-tier unflagging no longer
 // gets an extra Yes/Cancel step; picking it from a removal list IS the
 // confirmation now.)
-const ALLOWED_NEEDS = new Set(['city', 'strictness', 'city_pick', 'fast_pick', 'tithi_followup', 'tithi_food_followup', 'food_followup', 'upvas_pick', 'delete_confirm', 'reminder_confirm', 'diet_pick', 'category_pick', 'variance_pick', 'jain_customize_pick', 'reset_confirm', 'kitchen_report_offer', 'rule_remove_pick', 'diet_switch_confirm', 'rule_remove_more', 'rule_clear_confirm']);
+const ALLOWED_NEEDS = new Set(['city', 'strictness', 'city_pick', 'fast_pick', 'tithi_followup', 'tithi_food_followup', 'food_followup', 'upvas_pick', 'delete_confirm', 'reminder_confirm', 'diet_pick', 'category_pick', 'variance_pick', 'jain_customize_pick', 'reset_confirm', 'kitchen_report_offer', 'rule_remove_pick', 'diet_switch_confirm', 'rule_remove_more', 'rule_clear_confirm', 'rule_add_offer', 'rule_add_pick']);
 // ── Serialize ───────────────────────────────────────────────────────────────
 // Build the JSON string to store in users.pending_action.
 // Returns null if the input is structurally invalid — callers should treat a
@@ -88,6 +88,13 @@ export function serializePending({ need, intent, choices, reminder, categoryId, 
     console.log(`[pending] refuse_serialize rule_clear_confirm_invalid`);
     return null;
   }
+  // The ADD loop (rule-add.js). Both carry the tags THIS scan offered, so the
+  // reply resolves against the list the user actually saw rather than a
+  // recomputed one — same discipline as rule_remove_pick/category_pick.
+  if ((need === 'rule_add_offer' || need === 'rule_add_pick') && !isValidTagChoices(choices)) {
+    console.log(`[pending] refuse_serialize ${need}_invalid`);
+    return null;
+  }
   // diet_switch_confirm (2026-07-25) — holds the ORIGINAL free-text message
   // ("im vegetarian") so a "Yes" confirmation can just re-run it through the
   // same resolveDietPickFreeText parser that would have applied it directly,
@@ -108,6 +115,7 @@ export function serializePending({ need, intent, choices, reminder, categoryId, 
   if (need === 'jain_customize_pick') record.choices = choices;
   if (need === 'rule_remove_pick') record.choices = choices;
   if (need === 'rule_clear_confirm') record.choices = choices;
+  if (need === 'rule_add_offer' || need === 'rule_add_pick') record.choices = choices;
   // Marks the picker the app offered UNPROMPTED (the removal loop) as opposed
   // to one the user opened. Only affects how long it stays live — see TTL_MS.
   if (need === 'rule_remove_pick' && auto) record.auto = true;
@@ -172,6 +180,11 @@ export function readPending(storedValue) {
     console.log(`[pending] event=corrupt reason=jain_customize_pick_invalid`);
     return null;
   }
+  if ((parsed.need === 'rule_add_offer' || parsed.need === 'rule_add_pick')
+      && !isValidTagChoices(parsed.choices)) {
+    console.log(`[pending] event=corrupt reason=${parsed.need}_invalid`);
+    return null;
+  }
   if (parsed.need === 'rule_remove_pick' && !isValidTagChoices(parsed.choices)) {
     console.log(`[pending] event=corrupt reason=rule_remove_pick_invalid`);
     return null;
@@ -195,6 +208,7 @@ export function readPending(storedValue) {
   if (parsed.need === 'variance_pick') clean.tag = parsed.tag;
   if (parsed.need === 'jain_customize_pick') clean.choices = parsed.choices;
   if (parsed.need === 'rule_remove_pick') clean.choices = parsed.choices;
+  if (parsed.need === 'rule_add_offer' || parsed.need === 'rule_add_pick') clean.choices = parsed.choices;
   if (parsed.need === 'rule_clear_confirm') clean.choices = parsed.choices;
   if (parsed.need === 'rule_remove_pick' && parsed.auto === true) clean.auto = true;
   if (parsed.need === 'diet_switch_confirm') clean.text = parsed.text;
@@ -217,6 +231,14 @@ export function readPending(storedValue) {
     rule_remove_pick:    30 * 60 * 1000,           // 30 min — a settings-browse session, same as jain_customize_pick
     diet_switch_confirm: 10 * 60 * 1000,           // 10 min — a "yes" must be prompt, mirrors reset_confirm
     rule_remove_more: 10 * 60 * 1000,             // 10 min — a "yes/no" nudge, same convention as the other confirms
+    // The ADD loop. The OFFER is unprompted — it rides a scan the user
+    // didn't ask a question about — so it expires fast, same reasoning as the
+    // removal loop's `auto` picker: silence is the intended way to decline,
+    // and a stale unprompted pending must not sit there outranking real
+    // messages. The PICKER is one the user opened by tapping "Pick them", so
+    // it gets a browse-length window like every other picker.
+    rule_add_offer:      5 * 60 * 1000,           // 5 min
+    rule_add_pick:      30 * 60 * 1000,           // 30 min
     rule_clear_confirm: 10 * 60 * 1000,           // 10 min — high stakes (bulk), mirrors delete_confirm/reset_confirm
     strictness:          7 * 24 * 60 * 60 * 1000, // 7 days
     city:                7 * 24 * 60 * 60 * 1000,

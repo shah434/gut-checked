@@ -7,7 +7,8 @@
 // here pass a user with an explicit religious_overlay, not `{}`.
 // ============================================
 import { describe, it, expect } from 'vitest';
-import { findVariancePointToAsk, buildVarianceAsk, buildVarianceReask, buildOverlayCustomizePicker } from '../src/variance-ask.js';
+import { findVariancePointToAsk, buildVarianceAsk, buildVarianceReask, buildOverlayCustomizePicker, matchVarianceReply } from '../src/variance-ask.js';
+import { readLedger, recordShown, recordOutcome } from '../src/ask-ledger.js';
 
 const jainUser = (extra = {}) => ({ religious_overlay: 'jain', ...extra });
 const bapsUser = (extra = {}) => ({ religious_overlay: 'swaminarayan', ...extra });
@@ -130,7 +131,10 @@ describe('buildOverlayCustomizePicker — Jain', () => {
   it('rows and tags share the same order — row i describes tags[i]', () => {
     const { rows, tags } = buildOverlayCustomizePicker(jainUser());
     rows.forEach((row, i) => {
-      expect(row.id).toBe(String(i + 1));
+      // A row id IS its tag (2026-07-27) — numbers are gone from every
+      // user-facing option list, so a tap and a typed name are one token.
+      expect(row.id).toBe(tags[i]);
+      expect(row.id).not.toMatch(/^\d+$/);
     });
     expect(tags[0]).toBe('potato');
     expect(rows[0].title).toBe('Potato');
@@ -183,5 +187,110 @@ describe('buildOverlayCustomizePicker — BAPS', () => {
     const { rows } = buildOverlayCustomizePicker(user);
     expect(rows.find((r) => r.title === 'Onion').description).toMatch(/currently allowed/i);
     expect(rows.find((r) => r.title === 'Garlic').description).toMatch(/currently avoided/i);
+  });
+});
+
+// ============================================
+// Ask-ledger integration (2026-07-27). Before this, only an explicit "Avoid
+// it always" tap suppressed the ask — silence repeated it on every scan
+// whose verdict hinged on that variance point.
+// ============================================
+describe('findVariancePointToAsk — ask ledger', () => {
+  it('fires the first time with an empty ledger', () => {
+    const user = jainUser({ flag_hits: { potato: 1 } });
+    expect(findVariancePointToAsk(evald('potato'), user, readLedger(user))).toBe('potato');
+  });
+
+  it('does NOT re-ask on the very next appearance', () => {
+    const user = jainUser({ flag_hits: { potato: 2 } });
+    const ledger = recordShown(readLedger(user), 'potato', 1);
+    expect(findVariancePointToAsk(evald('potato'), user, ledger)).toBeNull();
+  });
+
+  it('comes back after enough further appearances', () => {
+    const user = jainUser({ flag_hits: { potato: 4 } });
+    const ledger = recordShown(readLedger(user), 'potato', 1);
+    expect(findVariancePointToAsk(evald('potato'), user, ledger)).toBe('potato');
+  });
+
+  it('never re-asks once answered either way', () => {
+    const user = jainUser({ flag_hits: { potato: 99 } });
+    for (const outcome of ['accepted', 'declined']) {
+      const ledger = recordOutcome(recordShown(readLedger(user), 'potato', 1), 'potato', outcome);
+      expect(findVariancePointToAsk(evald('potato'), user, ledger)).toBeNull();
+    }
+  });
+
+  it('falls back to declined_asks when no ledger is passed', () => {
+    const user = jainUser({ declined_asks: ['potato'] });
+    expect(findVariancePointToAsk(evald('potato'), user)).toBeNull();
+  });
+
+  it('an existing override still wins regardless of the ledger', () => {
+    const user = jainUser({ ingredient_overrides: [{ tag: 'potato', action: 'allow' }] });
+    expect(findVariancePointToAsk(evald('potato'), user, readLedger(user))).toBeNull();
+  });
+});
+
+// ============================================
+// matchVarianceReply (2026-07-27) — the picker teaches NAMES now, not
+// "1, 3". The digit form it replaces scanned the whole reply for any 1-9
+// character, so a message that merely CONTAINED a digit could silently
+// toggle an ingredient rule.
+// ============================================
+describe('matchVarianceReply', () => {
+  const offered = ['potato', 'other_root_veg', 'honey', 'sprouted_pulses'];
+
+  it('resolves a tap (an exact row id)', () => {
+    expect(matchVarianceReply('potato', offered)).toEqual(['potato']);
+  });
+
+  it('resolves a typed label, including multi-word ones', () => {
+    expect(matchVarianceReply('root vegetables', offered)).toEqual(['other_root_veg']);
+    expect(matchVarianceReply('Sprouted Pulses', offered)).toEqual(['sprouted_pulses']);
+  });
+
+  it('resolves several names in one reply, comma- or and-separated', () => {
+    expect(matchVarianceReply('potato, honey', offered)).toEqual(['potato', 'honey']);
+    expect(matchVarianceReply('potato and honey', offered)).toEqual(['potato', 'honey']);
+  });
+
+  it('does not shatter a multi-word label on its internal space', () => {
+    expect(matchVarianceReply('potato, root vegetables', offered))
+      .toEqual(['potato', 'other_root_veg']);
+  });
+
+  it('still accepts legacy digits, space- or comma-separated', () => {
+    // A picker armed before numbers were removed lives 30 minutes.
+    expect(matchVarianceReply('1', offered)).toEqual(['potato']);
+    expect(matchVarianceReply('1 3', offered)).toEqual(['potato', 'honey']);
+    expect(matchVarianceReply('1, 3', offered)).toEqual(['potato', 'honey']);
+  });
+
+  it('drops an unmatched fragment rather than failing the whole batch', () => {
+    expect(matchVarianceReply('potato, zzzz, honey', offered)).toEqual(['potato', 'honey']);
+  });
+
+  it('drops an out-of-range digit but keeps the valid ones', () => {
+    expect(matchVarianceReply('1, 9', offered)).toEqual(['potato']);
+  });
+
+  it('dedupes a tag named twice', () => {
+    expect(matchVarianceReply('potato, potato', offered)).toEqual(['potato']);
+  });
+
+  it('returns nothing for an unrelated message', () => {
+    // The old digit scan would have toggled a rule off "I ate 2 rotis".
+    expect(matchVarianceReply('I ate 2 rotis today', offered)).toEqual([]);
+    expect(matchVarianceReply('', offered)).toEqual([]);
+    expect(matchVarianceReply('potato', [])).toEqual([]);
+  });
+});
+
+describe('buildOverlayCustomizePicker — no numbers anywhere', () => {
+  it('teaches typing NAMES, not digits', () => {
+    const { body } = buildOverlayCustomizePicker(jainUser());
+    expect(body).not.toMatch(/\d/);
+    expect(body).toContain('potato');
   });
 });

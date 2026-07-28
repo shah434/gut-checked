@@ -100,22 +100,38 @@ const DIET_PICKLIST_BODY =
 export const DIET_PICKLIST = {
   body: DIET_PICKLIST_BODY,
   buttonLabel: 'Choose your diet',
-  // Halal (5) and Non-vegetarian (7) are deliberately NOT offered
-  // (2026-07-27, Anish): this is a vegetarian app, and the picker is the
-  // place it says so. The machinery behind both stays — DIET_PICK_MAP still
-  // resolves them, the parser still recognizes them typed, and any user who
-  // already has one keeps it and sees it rendered honestly in their profile.
-  // The ids are NOT renumbered on purpose. A row id is the token a tap sends,
-  // and a diet_pick pending lives 24h — renumbering would mean a user who
-  // taps a list sent before this deploy silently gets a DIFFERENT diet than
-  // the one they tapped.
+  // Halal and Non-vegetarian are deliberately NOT offered (2026-07-27,
+  // Anish): this is a vegetarian app, and the picker is the place it says so.
+  // The machinery behind both stays — DIET_PICK_MAP still resolves them, the
+  // parser still recognizes them typed, and any user who already has one
+  // keeps it and sees it rendered honestly in their profile.
+  //
+  // A row's id IS its title (2026-07-27) — the last numbered option list in
+  // the app. Two separate things were being conflated before:
+  //
+  //   RENUMBERING (never do this) — collapsing the gappy 1,2,3,4,6,8 into a
+  //   contiguous 1..6 would mean a user who tapped "6" (Swaminarayan) on a
+  //   list sent before the deploy lands on "Skip for now" after it, since a
+  //   diet_pick pending lives 24h. A silent diet corruption.
+  //
+  //   MOVING TO NAMES (this change) — remaps nothing. DIET_PICK_MAP stays
+  //   keyed by the same digits and resolveDietPick still tests them first,
+  //   so a stale tap sending "1" still resolves to Vegetarian for the whole
+  //   24h window. Verified before making the change: all six titles parse to
+  //   exactly the diet their digit produced.
+  //
+  // The effect is that a tap and a typed reply now take ONE path
+  // (resolveDietPickFreeText), which is the better-tested one and also
+  // handles "vegetarian, allergic to peanuts". Two parallel implementations
+  // of "apply a diet" is the condition that produced the vegan→vegetarian
+  // switch bug.
   rows: [
-    { id: '1', title: 'Vegetarian' },
-    { id: '2', title: 'Eggetarian' },
-    { id: '3', title: 'Vegan' },
-    { id: '4', title: 'Jain' },
-    { id: '6', title: 'Swaminarayan' },
-    { id: '8', title: 'Skip for now' },
+    { id: 'Vegetarian', title: 'Vegetarian' },
+    { id: 'Eggetarian', title: 'Eggetarian' },
+    { id: 'Vegan', title: 'Vegan' },
+    { id: 'Jain', title: 'Jain' },
+    { id: 'Swaminarayan', title: 'Swaminarayan' },
+    { id: 'Skip for now', title: 'Skip for now' },
   ],
   // No standalone "No onion-garlic" row (2026-07-23, NONG retirement — see
   // watchlist.js): every onion/garlic-avoiding user picks Jain or

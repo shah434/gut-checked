@@ -5,7 +5,7 @@
 // ============================================
 import { classify } from './src/classify.js';
 import { readPending, serializePending } from './src/pending.js';
-import { rulesFor, rulesForNumber, FAST_MENU_LIST, UPVAS_MENU_BUTTONS } from './src/fasting-rules.js';
+import { rulesFor, resolveFastReply, FAST_MENU_LIST, UPVAS_MENU_BUTTONS } from './src/fasting-rules.js';
 import { handleRebuildSunset, rebuildSunsetClaims } from './src/rebuild-sunset.js';
 import { handleRebuildRestaurant, rebuildRestaurantClaims } from './src/rebuild-restaurant.js';
 import { handleCityUpdate, cityUpdateClaims } from './src/rebuild-city-update.js';
@@ -637,12 +637,15 @@ export default {
         // Upvas type pick: user was asked Chovihar or Tivihar and replied.
         // Anchored at ^ so "can I have dal during tivihar?" doesn't match.
         if (fastPending && fastPending.need === 'upvas_pick') {
-          const norm = reply.toLowerCase().trim();
-          const isChovihar = /^(1|chovihar|chauvihar)\b/i.test(norm);
-          const isTivihar  = /^(2|tivihar)\b/i.test(norm);
-          if (isChovihar || isTivihar) {
+          // resolveFastReply, scoped to the two rows this question offered
+          // (2026-07-27): row ids are fast names now, not digits, so a tap
+          // and a typed name resolve identically. The scope matters — without
+          // it, "ekasan" typed at the Upvas question would be answered with
+          // Ekasan's rules for a question that never offered it.
+          const picked = resolveFastReply(reply, ['upvas_chovihar', 'upvas_tivihar']);
+          if (picked) {
             await updateUser(phone, { pending_action: null }, env);
-            await sendMessage(phone, rulesFor(isChovihar ? 'upvas_chovihar' : 'upvas_tivihar'), env);
+            await sendMessage(phone, rulesFor(picked), env);
             return new Response('OK', { status: 200 });
           }
           // Unrecognised reply — clear pending and fall through to normal routing
@@ -651,8 +654,13 @@ export default {
         }
 
         if (fastPending && fastPending.need === 'fast_pick') {
-          if (/^[1-8]$/.test(reply)) {
-            const rules = rulesForNumber(parseInt(reply, 10));
+          // Row ids are fast names now (2026-07-27); resolveFastReply also
+          // still accepts a bare digit, which is what a tap on a menu sent
+          // before that change delivers. fast_pick lives 30 minutes, so that
+          // window closes on its own.
+          const picked = resolveFastReply(reply);
+          if (picked) {
+            const rules = rulesFor(picked);
             if (rules) {
               await updateUser(phone, { pending_action: null }, env);
               await sendMessage(phone, rules, env);

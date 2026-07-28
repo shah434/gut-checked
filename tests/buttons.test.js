@@ -56,14 +56,19 @@ describe('DIET_PICKLIST — shape + every non-skip id maps to a real pick (P1-39
     expect(DIET_PICKLIST.fallbackText).toContain(DIET_PICKLIST.body);
   });
 
-  // 2026-07-27 (Anish): this is a vegetarian app, so Halal (5) and
-  // Non-vegetarian (7) are no longer OFFERED. Their ids are deliberately not
-  // reused or renumbered — a row id is the token a tap sends and a diet_pick
-  // pending lives 24h, so renumbering would give a user who taps a list sent
-  // before the deploy a different diet than the one they tapped.
-  it('has exactly 6 rows: 5 real picks + Skip for now', () => {
+  // 2026-07-27 (Anish): this is a vegetarian app, so Halal and
+  // Non-vegetarian are no longer OFFERED — though DIET_PICK_MAP still
+  // resolves both for typed input and existing profiles (below).
+  it('has exactly 6 rows: 5 real picks + Skip for now, each ided by NAME', () => {
     expect(DIET_PICKLIST.rows).toHaveLength(6);
-    expect(DIET_PICKLIST.rows.map((r) => r.id)).toEqual(['1', '2', '3', '4', '6', '8']);
+    // Ids are titles, not digits (2026-07-27) — the last numbered option list
+    // in the app. This is NOT a renumbering: DIET_PICK_MAP is untouched and
+    // resolveDietPick still tests digits first, so a tap on a picker sent
+    // before the deploy ("1") still resolves to Vegetarian for its full 24h
+    // life and can never land on a different diet.
+    expect(DIET_PICKLIST.rows.map((r) => r.id))
+      .toEqual(['Vegetarian', 'Eggetarian', 'Vegan', 'Jain', 'Swaminarayan', 'Skip for now']);
+    for (const r of DIET_PICKLIST.rows) expect(r.id).toBe(r.title);
     expect(DIET_PICKLIST.rows[5].title).toBe('Skip for now');
   });
 
@@ -75,13 +80,22 @@ describe('DIET_PICKLIST — shape + every non-skip id maps to a real pick (P1-39
     expect(DIET_PICKLIST.fallbackText.toLowerCase()).not.toContain('non-vegetarian');
   });
 
-  it('every offered non-skip row has a DIET_PICK_MAP entry whose label matches it', () => {
+  // A TAP now resolves through the same typed path as someone writing the
+  // word, so what has to hold is that every row title parses to exactly the
+  // diet its legacy digit produced. This is the check that made the change
+  // safe to make — if a title ever stops parsing, a tap silently no-ops.
+  it('every offered row title parses to the same diet its legacy digit did', async () => {
+    const { parseDietAndAllergiesLocally } = await import('../src/diet-allergy-parser.js');
+    const legacyIdFor = Object.keys(DIET_PICK_MAP)
+      .reduce((m, k) => ({ ...m, [DIET_PICK_MAP[k].label]: k }), {});
     for (const row of DIET_PICKLIST.rows) {
-      if (row.title === 'Skip for now') continue;
-      const pick = DIET_PICK_MAP[row.id];
-      expect(pick, `no DIET_PICK_MAP entry for id ${row.id}`).toBeDefined();
-      expect(pick.base_diet).toBeTruthy();
-      expect(pick.label).toBe(row.title);
+      if (row.title === 'Skip for now') continue;   // handled by the /^skip/ branch
+      const typed = parseDietAndAllergiesLocally(row.title).diet;
+      const legacy = DIET_PICK_MAP[legacyIdFor[row.title]];
+      expect(typed, `"${row.title}" no longer parses as a diet`).toBeTruthy();
+      expect(legacy, `no DIET_PICK_MAP entry labelled ${row.title}`).toBeDefined();
+      expect(typed.base_diet).toBe(legacy.base_diet);
+      expect(typed.religious_overlay || null).toBe(legacy.religious_overlay || null);
     }
   });
 
@@ -172,7 +186,7 @@ describe('sendButtons', () => {
     expect(payload.interactive.action.buttons[0].reply.title).toHaveLength(20);
   });
 
-  it('falls back to a numbered text message when the interactive send fails', async () => {
+  it('falls back to a BULLETED text message when the interactive send fails', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce({ ok: false, status: 400, text: async () => 'bad request' })
       .mockResolvedValueOnce({ ok: true });
@@ -182,8 +196,11 @@ describe('sendButtons', () => {
     const fallback = JSON.parse(fetchMock.mock.calls[1][1].body);
     expect(fallback.type).toBe('text');
     expect(fallback.text.body).toContain('Pick one');
-    expect(fallback.text.body).toContain('1 — Strict');
-    expect(fallback.text.body).toContain('2 — Moderate');
+    // Bulleted titles, not "{id} — {title}" (2026-07-27): ids are words now,
+    // and numbers are gone from every user-facing option list.
+    expect(fallback.text.body).toContain('• Strict');
+    expect(fallback.text.body).toContain('• Moderate');
+    expect(fallback.text.body).not.toMatch(/^\s*\d+\s*[—\-.)]/m);
   });
 });
 
@@ -289,7 +306,7 @@ describe('sendLocationRequest', () => {
 });
 
 describe('formatCandidateList — ambiguous city as a tappable list', () => {
-  it('row ids are 1..N and match the typed picker tokens', async () => {
+  it('row ids are the FULL disambiguated place string, not an index', async () => {
     const { formatCandidateList } = await import('../src/resolveLocation.js');
     const candidates = [
       { name: 'Columbus', admin1: 'Ohio', country: 'United States' },
@@ -297,13 +314,21 @@ describe('formatCandidateList — ambiguous city as a tappable list', () => {
       { name: 'Columbus', admin1: 'Indiana', country: 'United States' },
     ];
     const { body, buttonLabel, rows, fallbackText } = formatCandidateList('columbus', candidates);
-    expect(rows.map(r => r.id)).toEqual(['1', '2', '3']);
+    // "Columbus" alone is exactly the ambiguity this picker resolves, so a
+    // tap has to send the region and country too (2026-07-27). That token
+    // lands in the same fuzzy matcher that handles a user TYPING it.
+    expect(rows.map(r => r.id)).toEqual([
+      'Columbus, Ohio, United States',
+      'Columbus, Georgia, United States',
+      'Columbus, Indiana, United States',
+    ]);
     expect(rows[0].title).toBe('Columbus');
     expect(rows[0].description).toBe('Ohio, United States');
     expect(buttonLabel.length).toBeLessThanOrEqual(20);
     expect(body).toContain('columbus');
-    // fallback keeps the classic numbered picker for old clients / send failures
-    expect(fallbackText).toContain('1 — Columbus, Ohio, United States');
+    // The text fallback carries the same bulleted options as the list.
+    expect(fallbackText).toContain('• Columbus, Ohio, United States');
+    expect(fallbackText).not.toMatch(/^\s*\d+\s*[—\-.)]/m);
   });
 
   it('row title/description respect WhatsApp length caps after send', async () => {
@@ -337,11 +362,15 @@ describe('sendList fallback', () => {
 });
 
 describe('fasting menus — interactive forms stay in lock-step with the typed flow', () => {
-  it('FAST_MENU_LIST rows: ids 1-8 each resolve to real rules; caps respected', async () => {
-    const { FAST_MENU_LIST, UPVAS_MENU_BUTTONS, rulesForNumber, FAST_MENU } = await import('../src/fasting-rules.js');
+  it('FAST_MENU_LIST rows: ids are fast NAMES that resolve to real rules; caps respected', async () => {
+    const { FAST_MENU_LIST, UPVAS_MENU_BUTTONS, rulesFor, resolveFastReply, FAST_MENU } = await import('../src/fasting-rules.js');
     expect(FAST_MENU_LIST.rows).toHaveLength(8);
     for (const row of FAST_MENU_LIST.rows) {
-      expect(rulesForNumber(parseInt(row.id, 10))).toBeTruthy(); // tap id → real rules
+      // A row id is the fast's category id now, not a digit (2026-07-27) —
+      // so a tap and a typed name are the same kind of token downstream.
+      expect(row.id).not.toMatch(/^\d+$/);
+      expect(rulesFor(row.id)).toBeTruthy();          // tap id → real rules
+      expect(resolveFastReply(row.id)).toBe(row.id);  // and round-trips
       expect(row.title.length).toBeLessThanOrEqual(24);
       expect(row.description.length).toBeLessThanOrEqual(72);
       // verbatim rule: every row's wording must exist in the classic text menu
@@ -349,8 +378,60 @@ describe('fasting menus — interactive forms stay in lock-step with the typed f
       expect(FAST_MENU).toContain(row.description);
     }
     expect(FAST_MENU_LIST.fallbackText).toBe(FAST_MENU);
-    expect(UPVAS_MENU_BUTTONS.buttons.map(b => b.id)).toEqual(['1', '2']);
+    expect(UPVAS_MENU_BUTTONS.buttons.map(b => b.id)).toEqual(['upvas_chovihar', 'upvas_tivihar']);
     for (const b of UPVAS_MENU_BUTTONS.buttons) expect(b.title.length).toBeLessThanOrEqual(20);
+  });
+
+  it('no user-facing fasting menu offers a numbered option', async () => {
+    const { FAST_MENU, UPVAS_MENU, FAST_MENU_LIST, UPVAS_MENU_BUTTONS } = await import('../src/fasting-rules.js');
+    // The whole point of the 2026-07-27 pass: numbers are gone from every
+    // surface a user reads. "48 min" and "two meals" are prose, so this
+    // targets the option-marker shape specifically.
+    for (const text of [FAST_MENU, UPVAS_MENU, FAST_MENU_LIST.body, UPVAS_MENU_BUTTONS.body]) {
+      expect(text).not.toMatch(/^\s*\d+\s*[—\-.)]/m);
+      expect(text).not.toMatch(/type\s+\d/i);
+    }
+  });
+});
+
+describe('resolveFastReply', () => {
+  it('resolves a typed name regardless of case and punctuation', async () => {
+    const { resolveFastReply } = await import('../src/fasting-rules.js');
+    expect(resolveFastReply('Ekasan')).toBe('ekasan');
+    expect(resolveFastReply('  ayambil ')).toBe('ayambil');
+    expect(resolveFastReply('Upvas Chovihar')).toBe('upvas_chovihar');
+    expect(resolveFastReply('upvas-tivihar')).toBe('upvas_tivihar');
+  });
+
+  it('still accepts a bare digit from a menu sent before numbers were removed', async () => {
+    const { resolveFastReply } = await import('../src/fasting-rules.js');
+    // fast_pick lives 30 minutes, so this window closes on its own — but
+    // inside it, a tap on the old numbered list must not answer the wrong fast.
+    expect(resolveFastReply('3')).toBe('ekasan');
+    expect(resolveFastReply('8')).toBe('navkarsi');
+    expect(resolveFastReply('9')).toBe(null);
+  });
+
+  it('scopes to the rows actually offered', async () => {
+    const { resolveFastReply } = await import('../src/fasting-rules.js');
+    const upvasOnly = ['upvas_chovihar', 'upvas_tivihar'];
+    expect(resolveFastReply('ekasan', upvasOnly)).toBe(null);
+    expect(resolveFastReply('upvas tivihar', upvasOnly)).toBe('upvas_tivihar');
+  });
+
+  it('accepts the bare "chovihar" short form only where it cannot be ambiguous', async () => {
+    const { resolveFastReply } = await import('../src/fasting-rules.js');
+    const upvasOnly = ['upvas_chovihar', 'upvas_tivihar'];
+    expect(resolveFastReply('chovihar', upvasOnly)).toBe('upvas_chovihar');
+    // On the FULL menu, `chauvihar` is its own fast — the short form must not
+    // hijack it.
+    expect(resolveFastReply('chauvihar')).toBe('chauvihar');
+  });
+
+  it('does not match a fast named mid-sentence — that is a verdict question', async () => {
+    const { resolveFastReply } = await import('../src/fasting-rules.js');
+    expect(resolveFastReply('can I have dal during tivihar?')).toBe(null);
+    expect(resolveFastReply('')).toBe(null);
   });
 });
 

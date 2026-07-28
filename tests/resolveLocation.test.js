@@ -169,22 +169,24 @@ describe('formatCandidatePicker', () => {
     { name: 'London', admin1: 'Ontario', country: 'Canada' },
   ];
 
-  it('numbers each candidate', () => {
+  it('bullets each candidate — no numbers (2026-07-27)', () => {
     const out = formatCandidatePicker('London', candidates);
-    expect(out).toContain('1 — London, England, United Kingdom');
-    expect(out).toContain('2 — London, Ontario, Canada');
+    expect(out).toContain('• London, England, United Kingdom');
+    expect(out).toContain('• London, Ontario, Canada');
+    expect(out).not.toMatch(/^\s*\d+\s*[—\-.)]/m);
   });
 
-  it('includes the format example nudge', () => {
+  it('asks the user to type the one they mean, not a number', () => {
     const out = formatCandidatePicker('London', candidates);
-    expect(out.toLowerCase()).toContain('type a more specific name');
+    expect(out.toLowerCase()).toContain('type the one you mean');
+    expect(out.toLowerCase()).not.toContain('reply with the number');
   });
 
   it('handles a candidate missing admin1', () => {
     const out = formatCandidatePicker('Foo', [
       { name: 'Foo', admin1: null, country: 'Narnia' },
     ]);
-    expect(out).toContain('1 — Foo, Narnia');
+    expect(out).toContain('• Foo, Narnia');
   });
 });
 

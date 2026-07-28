@@ -1,0 +1,217 @@
+// ============================================
+// next-ask.js — which profiling ask (if any) fires on this scan, and
+// everything needed to send it. ONE pure function replacing a ~90-line
+// if-else precedence chain that sat inline in the middle of rebuild-food.js's
+// hot path.
+//
+// Why it had to come out of there (recommendation-engine review, 2026-07-27):
+//
+//  1. The precedence and mutual exclusion between the asks — which is where
+//     the duplicate-ask bug lived for a month — existed only as statement
+//     ORDER in an async function with `await sendButtons` between the
+//     branches. No test could reach it. The individual predicates
+//     (findTriggeredCategory, findVariancePointToAsk) were pure and well
+//     tested; the thing that actually decided what a user saw was not.
+//  2. Living inside ONE scan branch is what produced the coverage gaps:
+//     prepared-food and legacy-Jain scans got no category or variance ask at
+//     all. maybeSendFirstScanDietAsk was extracted for exactly this reason
+//     when the same bug hit the diet ask; this is the rest of that job.
+//  3. Merging an ask onto the verdict's own message (one notification, not
+//     two) requires knowing WHICH ask won and HOW to render it *before* the
+//     verdict is rendered. That's this descriptor.
+//
+// PURE — no I/O, no env, no sending, and the clock is injected. The caller
+// sends, persists and logs. `serializePending` is pure (pending.js), so the
+// pending record is built here too: an ask that cannot be serialized must
+// not be offered at all, and that decision belongs with the decision.
+//
+// PRECEDENCE, unchanged from the chain it replaces: diet > variance >
+// category, never two in one turn. The diet ask outranks everything because
+// it is the one ask worth interrupting for — without a diet, every verdict
+// is a disclosure rather than an answer.
+// ============================================
+
+import { serializePending } from './pending.js';
+import { DIET_PICKLIST } from './onboarding.js';
+import { CATEGORIES } from './watchlist.js';
+import { findTriggeredCategory, buildCategoryAsk, appearancesForCategory } from './category-ask.js';
+import { findVariancePointToAsk, buildVarianceAsk } from './variance-ask.js';
+import { flaggableFromScan, buildAddOffer, ADD_ASK_KEY } from './rule-add.js';
+import { canAsk } from './ask-ledger.js';
+
+// The ADD loop's backoff clock is the ledger's own scan counter, not an
+// appearance count: the question isn't about one ingredient, so "how many
+// times has peanut come up" is the wrong measure. "How many scans have you
+// done since I last asked" is the right one.
+function ledgerScans(ledger) {
+  return Number(ledger?.scans) || 0;
+}
+
+// The rows/afterword a text fallback appends under an interactive ask's
+// body. Derived from DIET_PICKLIST's OWN fallbackText rather than rebuilt
+// from its rows: the picker's ids are deliberately gappy (1,2,3,4,6,8 —
+// halal and non-veg are no longer offered but keep their ids so a stale
+// 24h pending still resolves to the diet the user tapped), and a fallback
+// that renumbers them reads as a bug. The merged diet-ask path had been
+// re-deriving numbered rows here, quietly reintroducing exactly the gappy
+// list that was removed on purpose.
+const DIET_FALLBACK_SUFFIX = DIET_PICKLIST.fallbackText.startsWith(DIET_PICKLIST.body)
+  ? DIET_PICKLIST.fallbackText.slice(DIET_PICKLIST.body.length)
+  : `\n\n${DIET_PICKLIST.rows.map((r) => r.title).join(' · ')}`;
+
+function categoryFallbackSuffix(ask) {
+  return `\n\n${ask.rows.map((r) => `• ${r.title}`).join('\n')}`;
+}
+
+// Decide the one ask for this turn.
+//
+//   user      the user row (pre-update)
+//   profile   effectiveRestrictions(user) — passed in, not recomputed
+//   evald     evaluateVerdict output for THIS scan
+//   flagHits  the UPDATED per-tag counts (post-incrementFlagHits), so the
+//             ask is judged against this scan's evidence, not the last one's
+//   currentScanTags  the tags THIS scan flagged — what keeps a category ask
+//             contextually relevant to the label in the user's hand
+//   taggedIngredients  the full tagged list, for the ADD loop's offer (it
+//             needs the ingredients themselves, not just their tag ids)
+//   ledger    ask-ledger.js state, already legacy-folded
+//   intent    stored on the pending so the reply can resume the journey
+//   now       injected clock (Date) — keeps this testable
+//
+// Returns null, or a descriptor:
+//
+//   kind          'diet_pick' | 'variance_pick' | 'category_pick'
+//   key           the ask-ledger key to record against
+//   appearances   the ledger's backoff clock reading at send time
+//   coversTags    tags this ask is ABOUT — renderVerdict suppresses its own
+//                 typed "flag X" CTA for these, so the same question is
+//                 never posed twice in two modalities in one turn
+//   body          the ask's own text (the caller concatenates it onto the
+//                 verdict, or sends it alone if the merge would be too long)
+//   buttons       reply buttons, or null when this ask is a list
+//   rows/buttonLabel/fallbackSuffix   the list rendering
+//   pending       serialized pending_action record
+//   fields        extra user fields to persist alongside the pending
+export function nextAsk({ user, profile, evald, flagHits, currentScanTags, taggedIngredients, ledger, intent, now = new Date() }) {
+  const isDisclosure = evald?.mode === 'disclosure';
+
+  // 1. Diet pick — once per user, ever. Gated on diet_ask_sent_at rather
+  // than the ledger: it is not evidence-driven and has no appearance clock,
+  // and the timestamp is also what the PREPARED-FOOD path checks, so moving
+  // it would split one question across two mechanisms.
+  if (isDisclosure && !user?.diet_ask_sent_at) {
+    const pending = serializePending({ need: 'diet_pick', intent });
+    if (pending) {
+      return {
+        kind: 'diet_pick', key: 'diet_pick', appearances: 0, coversTags: [],
+        body: DIET_PICKLIST.body,
+        buttons: null,
+        rows: DIET_PICKLIST.rows,
+        buttonLabel: DIET_PICKLIST.buttonLabel,
+        fallbackSuffix: DIET_FALLBACK_SUFFIX,
+        pending,
+        fields: { diet_ask_sent_at: now.toISOString() },
+      };
+    }
+    // An unserializable pending must never block the verdict, and must not
+    // silently fall through to a DIFFERENT ask either — the user is still
+    // dietless, and a category ask is the wrong question for them.
+    return null;
+  }
+
+  const userWithHits = { ...user, flag_hits: flagHits };
+
+  // 2. Variance point — Jain/BAPS only. The outer overlay check is a cheap
+  // early-out; findVariancePointToAsk resolves the user's own overlay
+  // internally (honey is also a vegan discriminator, which is why tag
+  // membership alone is not enough).
+  const hasOverlay = (profile?.restrictions || []).some((r) => r.category === 'jain' || r.category === 'baps');
+  if (hasOverlay) {
+    const tag = findVariancePointToAsk(evald, userWithHits, ledger);
+    if (tag) {
+      const pending = serializePending({ need: 'variance_pick', intent, tag });
+      if (pending) {
+        const ask = buildVarianceAsk(tag);
+        return {
+          kind: 'variance_pick', key: tag,
+          appearances: Number(flagHits?.[tag]) || 0,
+          coversTags: [tag],
+          body: ask.body, buttons: ask.buttons,
+          rows: null, buttonLabel: null, fallbackSuffix: '',
+          pending, fields: {},
+        };
+      }
+    }
+  }
+
+  // 3. The ADD loop's opening rung — when this scan turned up SEVERAL things
+  // the user could flag and none of them is covered yet.
+  //
+  // Sits above the category ask because it is the better shape for the
+  // several-items case: the category ask resolves exactly one dimension per
+  // scan, so a user with a wheat and a sesame sensitivity needs several
+  // separate scans to express both. The loop takes them in one exchange.
+  //
+  // Threshold is TWO, not one. A single flaggable ingredient is exactly what
+  // the category ask already does well — one sharp question with a real
+  // answer on it — and routing it through a picker would add a tap for
+  // nothing. So: one → category ask, several → loop.
+  //
+  // Keyed in the ledger under ONE key (ADD_ASK_KEY, pending-registry.js), not
+  // per-ingredient: the question is "do you want to configure right now", and
+  // answering it about peanut answers it about wheat too.
+  const flaggable = flaggableFromScan(user, taggedIngredients);
+  if (flaggable.length >= 2 && canAsk(ledger, ADD_ASK_KEY, ledgerScans(ledger))) {
+    const pending = serializePending({ need: 'rule_add_offer', intent, choices: flaggable });
+    if (pending) {
+      // The verdict's "⚠️ I also found:" block has already listed its
+      // allergy-tier hits by the time this renders onto the same message —
+      // the offer must not enumerate them a second time.
+      const alreadyNamed = (evald?.allergens || []).map((a) => a.tag).filter(Boolean);
+      const offer = buildAddOffer(flaggable, { alreadyNamed });
+      return {
+        kind: 'rule_add_offer', key: ADD_ASK_KEY,
+        appearances: ledgerScans(ledger),
+        // Covers every tag it's about, so the verdict's own typed "flag X"
+        // CTA stands down for all of them — the offer already names them.
+        coversTags: flaggable,
+        body: offer.body, buttons: offer.buttons,
+        rows: null, buttonLabel: null, fallbackSuffix: '',
+        pending, fields: {},
+      };
+    }
+  }
+
+  // 4. Category ask. currentScanTags is REQUIRED for relevance, not
+  // optional: without it a category could fire on a scan totally unrelated
+  // to it, because the cumulative flagHits count crossed its threshold on
+  // this turn for some other reason. Defaulting it to [] means "no tags this
+  // scan", which correctly asks nothing rather than asking wrongly.
+  const catId = findTriggeredCategory(user, flagHits, profile, currentScanTags || [], ledger);
+  if (catId) {
+    const ask = buildCategoryAsk(catId);
+    const pending = serializePending({
+      need: 'category_pick', intent, categoryId: catId,
+      choices: ask.rows.map((r) => r.title),
+    });
+    if (pending) {
+      return {
+        kind: 'category_pick', key: catId,
+        appearances: appearancesForCategory(catId, flagHits),
+        // A category ask is about the tags it would START flagging — which
+        // is what makes a peanut ask cover both a direct "Peanuts" line and
+        // a "may contain peanuts" caution (verdict-eval reports the latter
+        // under its subject tag for exactly this comparison).
+        coversTags: CATEGORIES[catId]?.discriminators || [],
+        body: ask.body,
+        buttons: ask.buttons,
+        rows: ask.rows,
+        buttonLabel: ask.buttonLabel,
+        fallbackSuffix: categoryFallbackSuffix(ask),
+        pending, fields: {},
+      };
+    }
+  }
+
+  return null;
+}

@@ -24,7 +24,7 @@ async function sendListCustomizePicker(phone, user, env) {
   const rec = serializePending({ need: 'jain_customize_pick', intent: { journey: 'food', params: {} }, choices: tags });
   if (rec) {
     await updateUser(phone, { pending_action: rec }, env);
-    await sendList(phone, body, buttonLabel, rows, env, `${body}\n\n${rows.map((r) => `${r.id} — ${r.title} (${r.description})`).join('\n')}`);
+    await sendList(phone, body, buttonLabel, rows, env, `${body}\n\n${rows.map((r) => `• ${r.title} (${r.description})`).join('\n')}`);
   }
 }
 

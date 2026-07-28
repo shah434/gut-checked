@@ -679,6 +679,87 @@ full 90-day TTL. Now v5.
 `withLegacyDeclines` should let that suppress the NEW, differently-worded ask
 has NOT been decided or checked.
 
+## 7g. The diet question (2026-07-28) — PR #89 merged, PR #90 open
+
+Two bugs and three new surfaces, all from one thread: "is the disclosure path
+worth it?" It is — it is the zero-setup first answer, it stops a DB default
+becoming a claim, and `isDisclosure` is the trigger for the only profiling ask
+there is. What was broken was its EXIT.
+
+**BUG 1 (#89): `base_diet`'s DB default was being stated as the user's own
+diet.** It defaults to `vegetarian` for every user, picked or not. The moment
+ANY other confirmation landed — one tapped allergy — `hasConfirmation` opened,
+the default expanded into real restrictions, and `profileParts` labelled them
+an IDENTITY. So someone who had never mentioned a diet was told "_Suitable for
+your Vegetarian diet_", "Checked as: Vegetarian · no peanut", and "Diet:
+Vegetarian" in the profile view.
+
+Both obvious fixes were run against the REAL renderer first and both are
+wrong: `identity` claims the diet, `avoid` renders "_You avoid vegetarian_" /
+"no vegetarian". Hence a THIRD kind, `default` — phrased as a fact about the
+food (`_Not vegetarian_`), which is disclosure mode's existing wording, plus
+"(assumed)" in the receipt line. **The restrictions are deliberately
+untouched**: dropping the unearned vegetarian rules would flip a live user's
+gelatin verdict ❌→✅, a safety regression, not a fix. `hasConfirmedDiet()`
+(profiles.js) is the one predicate for "did they actually tell us"; it is the
+gate every new surface below uses.
+
+**STILL OPEN:** separating "picked vegetarian" from "never asked" in the RULES
+(not just the copy) needs a `base_diet_confirmed_at` column. Not done.
+
+**BUG 2 (#90): the typed "change my diet" CTA was gated on `!profileLabel`.**
+False for anyone carrying a flagged allergy — so the exact population with a
+profile but no diet got NO diet affordance on any surface. Same root cause as
+bug 1: the code kept treating "has a profile" as "has a diet".
+
+**ONE KEY FOR THE WHOLE DIET QUESTION (`DIET_ASK_KEY`).** It was the last ask
+still on a one-shot marker: `diet_ask_sent_at` was set whether or not the user
+answered, so a picklist IGNORED on someone's second-ever message ended the most
+valuable question in the product forever. Now on the ledger, clock = total
+scans (it has no subject tag), giving scan 1 → ~4 → ~12 → retired. Four
+surfaces share that ONE key — scan-1 picklist, re-ask, the allergy chain, the
+button — because three surfaces with three budgets is how someone gets asked on
+five scans running. `loadLedger()` is now the only way to read a ledger; a
+caller that forgot the new legacy fold would re-ask every existing user at once
+on deploy, so composing the folds by hand is no longer possible.
+
+- **"Skip for now" records `soft`, NOT `declined`.** Declined is terminal; the
+  row says "for now" and means it. Two skips still retire it.
+- **`accepted` is gated on a REAL diet** on the free-text path, which also
+  accepts allergy-only replies — recording those would retire the diet ask for
+  someone who never gave a diet.
+- **BEHAVIOUR REVERSED:** `stopAsking()` now silences the diet ask too. It was
+  explicitly carved out, with a test documenting that as deliberate. Nothing
+  calls `stopAsking` in `src` today.
+
+**The best moment to ask is right after a tap, not on arrival.** The chained
+picker rides the confirmation of a POSITIVE allergy answer — the ledger already
+treats a follow-up inside an engaged exchange as cheap. Never after a "no":
+following a decline with a bigger question is bait-and-switch. Tradition ask
+still wins its own trigger (it returns early when it fires).
+
+**`diet-counterfactual.js` extends §7f's rule to a second module.** It runs the
+real evaluator against the five OFFERED diets, subtracts what the user's own
+rules already catch, and names the INGREDIENT — never a diet, never a
+tradition. "If you were Jain this would be ❌" was rejected outright: it names
+an identity off a snack label and raises an alarm about food that is fine for
+the reader. The label decides WHETHER to speak, never WHO the user is. The
+subtraction is what keeps it honest — someone already protected from gelatin is
+not "missing" gelatin.
+
+**UNMEASURED, and it matters:**
+- What share of scans are `disclosure_only`. `scan_history` has logged it all
+  along; the query has been proposed four times and never run. It is the
+  baseline for whether ANY of this worked.
+- How often the counterfactual actually speaks. If most Indian packaged labels
+  produce a gap (onion and dairy are everywhere), it will read as repetitive —
+  fix is its own appearance clock, but only worth doing against real labels.
+- #89's RE-ASK schedule has never run end to end on staging. Only the bug-1
+  wording was checked live.
+
+**Deliberately not done:** the typed path ("I don't eat potato") does not chain
+to the picker; only the two tapped paths do.
+
 ## 8. Next, in order
 
 **Open from the ask-layer rebuild (§7e), highest value first:**

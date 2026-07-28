@@ -64,6 +64,7 @@ import {
   flaggableRestrictions, planVariance, planResetRules, readOverrides,
   parseRuleId, isVariancePoint, isRestricted,
 } from './profile-edit.js';
+import { DIET_IDENTITY_KEYS } from './profiles.js';
 import { parseProfileEdit, shouldTryProfileEdit, isActionableEdit } from './edit-parser.js';
 import { logAsk } from './ask-events.js';
 import { readLedger, withLegacyDeclines, recordOutcome, resetAsk, saveLedger, canAsk, recordShown } from './ask-ledger.js';
@@ -84,7 +85,10 @@ import { deleteScanHistory } from './scan-history.js';
 // allergy/lifestyle entry (e.g. 'peanut', 'gluten_free') that also lives in
 // the same array. Used to replace the OLD diet identity on a switch while
 // preserving everything else already confirmed there.
-const DIET_IDENTITY_KEYS = ['vegetarian', 'eggetarian', 'vegan', 'non_vegetarian'];
+// Imported from profiles.js (2026-07-28) rather than declared here: the READ
+// side (hasConfirmedDiet) now depends on exactly the same list to tell "picked
+// a diet" from "carrying base_diet's DB default", and two copies of that list
+// drifting apart would silently mislabel a user's profile.
 
 // ── Shared helpers ──────────────────────────────────────────────────────────
 // Each also used by call sites OUTSIDE pending resolution (armDeleteConfirmation

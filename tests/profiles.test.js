@@ -3,7 +3,7 @@
 // (F2 #3b). Also verifies the cross-schema (new/old column) fallback.
 // ============================================
 import { describe, it, expect } from 'vitest';
-import { effectiveRestrictions, overlayCategoryFor, hasConfirmedAllergy } from '../src/profiles.js';
+import { effectiveRestrictions, overlayCategoryFor, hasConfirmedAllergy, hasConfirmedDiet } from '../src/profiles.js';
 
 const catOf = (r, category) => r.restrictions.find((x) => x.category === category);
 
@@ -360,5 +360,69 @@ describe('effectiveRestrictions — profileParts', () => {
     };
     const { profileLabel, profileParts } = effectiveRestrictions(user);
     expect(profileParts.map((p) => p.label).join(', ')).toBe(profileLabel);
+  });
+});
+
+// ============================================
+// hasConfirmedDiet + the 'default' profileParts kind (2026-07-28).
+//
+// base_diet's DB default is 'vegetarian' for EVERY user, picked or not. Once
+// any other confirmation landed (a tapped allergy), effectiveRestrictions
+// expanded that default into real restrictions AND labelled them an identity
+// — so the verdict told someone who never mentioned a diet that a product was
+// "Suitable for your Vegetarian diet".
+//
+// The rules are deliberately unchanged by the fix: only the KIND moves, so
+// nobody loses protection they had yesterday.
+// ============================================
+describe('hasConfirmedDiet', () => {
+  it('is false for a user carrying only base_diet’s DB default', () => {
+    expect(hasConfirmedDiet({ base_diet: 'vegetarian' })).toBe(false);
+  });
+
+  it('is false when the only confirmation is an allergy', () => {
+    expect(hasConfirmedDiet({ base_diet: 'vegetarian', confirmed_profiles: ['peanut'] })).toBe(false);
+  });
+
+  it('is true once a diet identity is in confirmed_profiles', () => {
+    expect(hasConfirmedDiet({ base_diet: 'vegan', confirmed_profiles: ['vegan'] })).toBe(true);
+  });
+
+  it('is true for an overlay pick, which writes no diet identity of its own', () => {
+    expect(hasConfirmedDiet({ base_diet: 'vegetarian', religious_overlay: 'jain' })).toBe(true);
+  });
+
+  it('is false, never throws, for null', () => {
+    expect(hasConfirmedDiet(null)).toBe(false);
+  });
+});
+
+describe('profileParts kind — identity vs default', () => {
+  const partFor = (user, label) =>
+    effectiveRestrictions(user).profileParts.find((p) => p.label === label);
+
+  it('an unpicked base diet is "default", not "identity"', () => {
+    expect(partFor({ confirmed_profiles: ['peanut'] }, 'Vegetarian').kind).toBe('default');
+  });
+
+  it('a PICKED base diet stays "identity"', () => {
+    expect(partFor({ base_diet: 'vegetarian', confirmed_profiles: ['vegetarian'] }, 'Vegetarian').kind)
+      .toBe('identity');
+  });
+
+  it('an overlay pick keeps its base diet an identity too', () => {
+    expect(partFor({ base_diet: 'vegetarian', religious_overlay: 'jain' }, 'Vegetarian').kind)
+      .toBe('identity');
+  });
+
+  it('the allergy itself is still an avoidance either way', () => {
+    expect(partFor({ confirmed_profiles: ['peanut'] }, 'Peanut allergy').kind).toBe('avoid');
+  });
+
+  // The safety half of the fix: kind changed, rules did not.
+  it('keeps every vegetarian restriction for an unpicked base diet', () => {
+    const r = effectiveRestrictions({ confirmed_profiles: ['peanut'] });
+    expect(r.restrictions.some((x) => x.category === 'vegetarian')).toBe(true);
+    expect(catOf(r, 'vegetarian').violatingTags).toContain('gelatin');
   });
 });

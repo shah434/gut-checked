@@ -724,3 +724,95 @@ describe('renderVerdict — the ✅ diet line names an IDENTITY, never a rule', 
     expect(msg).toContain('_Suitable for your Vegetarian diet_');
   });
 });
+
+// ============================================
+// The 'default' profileParts kind (2026-07-28) — a base diet nobody picked.
+//
+// Two wordings were tried against this renderer first and both failed:
+// 'identity' gave "_Not suitable for your Vegetarian diet_" (claims a diet
+// they never picked) and 'avoid' gave "_You avoid vegetarian_" / "Checked as:
+// no vegetarian" (nonsense). The third branch borrows disclosure mode's
+// wording, which states a fact about the FOOD and is true for every reader.
+// ============================================
+describe('renderVerdict — an assumed base diet is never stated as the user’s', () => {
+  const assumedVeg = [
+    { label: 'Vegetarian', kind: 'default' },
+    { label: 'Peanut allergy', kind: 'avoid' },
+  ];
+
+  const notSafe = (parts) => renderVerdict({
+    mode: 'verdict', verdict: 'not_safe', productName: 'Some Sweet',
+    profileLabel: 'Vegetarian, Peanut allergy', profileParts: parts,
+    deciding: { name: 'Gelatin', detail: 'animal-derived', violates: 'Vegetarian' },
+  });
+
+  const safe = (parts) => renderVerdict({
+    mode: 'verdict', verdict: 'safe', productName: 'Plain Biscuits',
+    profileLabel: 'Vegetarian, Peanut allergy', profileParts: parts,
+  });
+
+  it('❌ states it about the food, not the person', () => {
+    expect(notSafe(assumedVeg)).toContain('_Not vegetarian_');
+  });
+
+  it('❌ never claims a diet the user did not pick', () => {
+    expect(notSafe(assumedVeg)).not.toContain('Not suitable for your Vegetarian diet');
+  });
+
+  it('❌ never renders the avoid shape for a diet', () => {
+    const msg = notSafe(assumedVeg);
+    expect(msg).not.toContain('You avoid vegetarian');
+    expect(msg).not.toContain('no vegetarian');
+  });
+
+  it('✅ names the food, not a diet the user never claimed', () => {
+    const msg = safe(assumedVeg);
+    expect(msg).toContain('_Vegetarian_');
+    expect(msg).not.toContain('Suitable for your Vegetarian diet');
+  });
+
+  it('marks the assumption in the receipt line, and sorts it last', () => {
+    expect(notSafe(assumedVeg)).toContain('🔍 Checked as: no peanut · vegetarian (assumed)');
+  });
+
+  it('sorts the assumption last even when it arrives first in the array', () => {
+    // restrictions are built base-diet-first, so this IS the real input order.
+    expect(safe(assumedVeg)).toContain('no peanut · vegetarian (assumed)');
+  });
+
+  // Regression guards: a user who DID pick keeps every word they had before.
+  it('leaves a picked diet completely unchanged', () => {
+    const picked = [
+      { label: 'Vegetarian', kind: 'identity' },
+      { label: 'Peanut allergy', kind: 'avoid' },
+    ];
+    expect(notSafe(picked)).toContain('_Not suitable for your Vegetarian diet_');
+    expect(safe(picked)).toContain('_Suitable for your Vegetarian diet_');
+    expect(notSafe(picked)).toContain('🔍 Checked as: Vegetarian · no peanut');
+  });
+
+  // A stale "why" snapshot stores no profileParts at all.
+  it('falls back to the pre-2026-07-27 wording with no profileParts', () => {
+    const msg = renderVerdict({
+      mode: 'verdict', verdict: 'not_safe', productName: 'Some Sweet',
+      profileLabel: 'Vegetarian, Peanut allergy',
+      deciding: { name: 'Gelatin', violates: 'Vegetarian' },
+    });
+    expect(msg).toContain('_Not suitable for your Vegetarian diet_');
+    // Unchanged: the no-parts fallback has always split profileLabel and
+    // rejoined it with the receipt line's own separator.
+    expect(msg).toContain('🔍 Checked as: Vegetarian · Peanut allergy');
+  });
+
+  // The personal-rule fix from 2026-07-27 must survive alongside this one.
+  it('still says "_You avoid garlic_" for a personal ingredient rule', () => {
+    const msg = renderVerdict({
+      mode: 'verdict', verdict: 'not_safe', productName: 'Masala Mix',
+      profileLabel: 'Vegetarian, Garlic',
+      profileParts: [{ label: 'Vegetarian', kind: 'default' }, { label: 'Garlic', kind: 'avoid' }],
+      deciding: { name: 'Garlic powder', violates: 'Garlic' },
+    });
+    expect(msg).toContain('_You avoid garlic_');
+    expect(msg).toContain('🔍 Checked as: no garlic · vegetarian (assumed)');
+  });
+});

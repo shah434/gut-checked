@@ -230,10 +230,21 @@ function avoidPhrase(label) {
 // what to do about it.
 const CHECKED_AS_NO_DIET = '🔍 Checked as: no diet set yet — general ingredients only';
 
+// A 'default' part (profiles.js) is a base diet the user never picked — it
+// still governs the verdict, so it must be stated, but stated as the
+// assumption it is. Sorted to the END regardless of restriction order: the
+// rules they actually chose read first, the caveat last.
+function checkedAsPart(p) {
+  if (p.kind === 'avoid') return avoidPhrase(p.label);
+  if (p.kind === 'default') return `${p.label.toLowerCase()} (assumed)`;
+  return p.label;
+}
+
 function renderCheckedAs(v) {
-  const parts = Array.isArray(v.profileParts) && v.profileParts.length
-    ? v.profileParts.map((p) => (p.kind === 'avoid' ? avoidPhrase(p.label) : p.label))
-    : (v.profileLabel ? v.profileLabel.split(', ') : []);
+  const raw = Array.isArray(v.profileParts) && v.profileParts.length
+    ? [...v.profileParts].sort((a, b) => (a.kind === 'default' ? 1 : 0) - (b.kind === 'default' ? 1 : 0))
+    : (v.profileLabel ? v.profileLabel.split(', ').map((label) => ({ label, kind: 'identity' })) : []);
+  const parts = raw.map(checkedAsPart);
   if (parts.length) return `🔍 Checked as: ${parts.join(' · ')}`;
   return v.mode === 'disclosure' ? CHECKED_AS_NO_DIET : null;
 }
@@ -248,13 +259,20 @@ function renderCheckedAs(v) {
 // opinion about it. With no profileParts to consult (a stale "why" snapshot),
 // it falls back to the diet phrasing — the shape every pre-2026-07-27 message
 // used, so an old snapshot renders as it always did.
+// A 'default' base diet gets disclosure mode's phrasing — "_Not vegetarian_"
+// is a statement about the FOOD, true regardless of who is reading it, and
+// it is already the wording a no-diet user sees. Neither of the other two
+// shapes survives here: "_Not suitable for your Vegetarian diet_" claims a
+// diet they never picked, and routing it through the avoid branch renders
+// "_You avoid vegetarian_". Both were checked against the real renderer
+// before this third branch was added.
 function violationLine(v, violatedLabel) {
   const parts = Array.isArray(v.profileParts) ? v.profileParts : null;
   if (!parts || !parts.length) return `_Not suitable for your ${violatedLabel} diet_`;
   const match = parts.find((p) => p.label === violatedLabel);
-  return match && match.kind === 'avoid'
-    ? `_You avoid ${avoidTerm(violatedLabel)}_`
-    : `_Not suitable for your ${violatedLabel} diet_`;
+  if (match?.kind === 'avoid') return `_You avoid ${avoidTerm(violatedLabel)}_`;
+  if (match?.kind === 'default') return `_Not ${violatedLabel.toLowerCase()}_`;
+  return `_Not suitable for your ${violatedLabel} diet_`;
 }
 
 // "Peanut allergy" → "peanut"; shares avoidPhrase's rules without its "no".
@@ -360,11 +378,20 @@ export function renderVerdict(v) {
     // only a personal rule would have had a ✅ read "_Suitable for your
     // garlic diet_", the same nonsense the ❌ path was just fixed for. It was
     // correct by luck, not by construction.
-    const identityLabel = Array.isArray(v.profileParts) && v.profileParts.length
-      ? (v.profileParts.find((p) => p.kind === 'identity')?.label || null)
+    const parts = Array.isArray(v.profileParts) && v.profileParts.length ? v.profileParts : null;
+    const identityLabel = parts
+      ? (parts.find((p) => p.kind === 'identity')?.label || null)
       : (prefParts[0] || null);
+    // No identity, but an ASSUMED base diet — say what the food is, not what
+    // the user is. Same substitution as violationLine's 'default' branch:
+    // "_Vegetarian_" is disclosure mode's own ✅ wording, and it is the only
+    // honest ✅ line available when nobody ever told us their diet.
+    const defaultLabel = parts && !identityLabel
+      ? (parts.find((p) => p.kind === 'default')?.label || null)
+      : null;
     body.push(`✅ ${v.productName || 'This'}`);
     if (identityLabel) body.push('', `_Suitable for your ${identityLabel} diet_`);
+    else if (defaultLabel) body.push('', `_${defaultLabel}_`);
   }
 
   const checkedAs = renderCheckedAs(v);

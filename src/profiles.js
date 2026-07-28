@@ -42,6 +42,36 @@ const BASE_DIET_DISPLAY_LABEL = {
   eggetarian: 'Eggetarian',
 };
 
+// The confirmed_profiles entries that represent a DIET IDENTITY the user
+// actually picked, as opposed to an allergy/lifestyle entry ('peanut',
+// 'gluten_free') that lives in the same array. pending-registry.js imports
+// this to replace the old identity on a diet switch; hasConfirmedDiet below
+// is the read-side use.
+export const DIET_IDENTITY_KEYS = ['vegetarian', 'eggetarian', 'vegan', 'non_vegetarian'];
+
+// Did this user ever actually TELL us their diet?
+//
+// `base_diet` cannot answer this: its DB default is 'vegetarian' for every
+// user, picked or not (migration 007). So a user who only ever confirmed a
+// peanut allergy still carries base_diet='vegetarian', and effectiveRestrictions
+// expands it into real vegetarian restrictions — protective, and correct to
+// keep, but NOT something they said about themselves. Rendering it as an
+// identity produced "_Suitable for your Vegetarian diet_" and
+// "🔍 Checked as: Vegetarian · no peanut" for someone who never claimed to be
+// vegetarian (found 2026-07-28) — the exact "a default silently becomes a
+// claim" failure disclosure mode exists to prevent, leaking back in the
+// moment any OTHER confirmation lands.
+//
+// A pick is evidenced by an overlay (Jain/Swaminarayan/Halal all set one) or
+// by a diet identity in confirmed_profiles — the two things every diet write
+// path produces (pending-registry.js's resolveDietPick / applyDietSwitch).
+export function hasConfirmedDiet(user) {
+  if (!user) return false;
+  if (user.religious_overlay) return true;
+  const confirmed = Array.isArray(user.confirmed_profiles) ? user.confirmed_profiles : [];
+  return confirmed.some((c) => DIET_IDENTITY_KEYS.includes(c));
+}
+
 // religious_overlay → the binary watchlist category it maps to. jain and
 // swaminarayan (BAPS) both resolve through the same watchlist evaluator as
 // everyone else — CATEGORIES.jain/CATEGORIES.baps each carry their own
@@ -243,19 +273,38 @@ export function effectiveRestrictions(user) {
   // Deriving it downstream from the label text would be guesswork, and
   // "no Vegetarian" is exactly the failure that invites.
   //
+  // THIRD KIND: 'default' (2026-07-28) — a base-diet category the user never
+  // picked, reached only through base_diet's DB default (hasConfirmedDiet
+  // above). It is neither: calling it an identity states something they
+  // never said, and calling it an avoidance renders as "no vegetarian" —
+  // both were tried live and both are wrong. It gets its own kind so
+  // verdict.js can phrase it as a fact about the FOOD ("_Not vegetarian_",
+  // disclosure mode's existing wording) rather than a claim about the
+  // person, and mark it "(assumed)" in the receipt line so the assumption is
+  // visible and correctable.
+  //
+  // The RESTRICTIONS are deliberately untouched by this — those rules still
+  // apply in full. Removing them would flip a live user's gelatin verdict
+  // from ❌ to ✅, which is a safety regression, not a fix. Only the wording
+  // changes here.
+  //
   // profileLabel is deliberately unchanged and still the full flat string:
   // the profile view, the "why" snapshot and the verdict's own diet line all
   // consume it, and a complete list reads as more trustworthy than one that
   // quietly drops entries (2026-07-26 call, reopened and upheld).
   const overlayCat = overlay ? OVERLAY_CATEGORY[overlay] : null;
   const identityCats = new Set([...baseDietCats, ...(overlayCat ? [overlayCat] : [])]);
+  const dietConfirmed = hasConfirmedDiet(user);
   const seenPart = new Set();
   const profileParts = [];
   for (const r of shownRestrictions) {
     const label = displayLabel(r);
     if (seenPart.has(label)) continue;
     seenPart.add(label);
-    profileParts.push({ label, kind: identityCats.has(r.category) ? 'identity' : 'avoid' });
+    const kind = identityCats.has(r.category)
+      ? (dietConfirmed ? 'identity' : 'default')
+      : 'avoid';
+    profileParts.push({ label, kind });
   }
 
   return { hasProfile: true, profileLabel, profileParts, restrictions, overrides };

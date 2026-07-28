@@ -92,9 +92,27 @@ export const DISCLOSURE_ORDER = ['gluten_free', 'peanut', 'onion_garlic_potato',
 // "change my diet" is what actually triggers the picker (classify.js's
 // RE_STRICTNESS_MENU → ask_level). Wording here must stay in sync with that
 // trigger phrase, not the other one.
-export function receiptLine(productName, profileLabel) {
-  const against = profileLabel
-    ? `checked against: ${profileLabel}`
+// `profileParts` (optional) is what makes this honest for a user who never
+// picked a diet. Without it this line read "checked against: Vegetarian,
+// Peanut allergy" straight off profileLabel — the same unearned claim fixed
+// in the main verdict on 2026-07-28, still live on the two surfaces that use
+// THIS function (prepared-food photos and "why"), because both bypass the
+// profileParts machinery entirely. Found by auditing for other places the
+// bug shows up rather than assuming the first fix covered them.
+//
+// The "checked against:" wording is left alone on purpose. The main verdict
+// says "🔍 Checked as:" and these say "checked against:" — a real
+// inconsistency, but unifying it is a shape change on two surfaces and a
+// separate decision from removing a false statement.
+export function receiptLine(productName, profileLabel, profileParts = null) {
+  const parts = Array.isArray(profileParts) && profileParts.length
+    ? [...profileParts]
+        .sort((a, b) => (a.kind === 'default' ? 1 : 0) - (b.kind === 'default' ? 1 : 0))
+        .map(checkedAsPart)
+    : null;
+  const label = parts ? parts.join(' · ') : profileLabel;
+  const against = label
+    ? `checked against: ${label}`
     : 'checked against: no diet set — say "change my diet" anytime';
   return productName ? `${productName} · ${against}` : against;
 }
@@ -527,6 +545,15 @@ function reasoningLine(evald) {
   if (evald.verdict === 'uncertain') {
     return evald.uncertain.reason.charAt(0).toUpperCase() + evald.uncertain.reason.slice(1) + '.';
   }
+  // Same unearned claim as the receipt line, in prose: "Nothing here matches
+  // your Vegetarian, Peanut allergy restrictions" for a user who only ever
+  // flagged peanut. With parts available, name only what they actually chose;
+  // with nothing chosen at all, say so plainly rather than inventing a diet.
+  const chosen = (Array.isArray(evald.profileParts) ? evald.profileParts : [])
+    .filter((x) => x.kind !== 'default')
+    .map((x) => x.label);
+  if (chosen.length) return `Nothing here matches your ${chosen.join(', ')} restrictions.`;
+  if (Array.isArray(evald.profileParts) && evald.profileParts.length) return `Nothing here was flagged.`;
   return evald.profileLabel
     ? `Nothing here matches your ${evald.profileLabel} restrictions.`
     : `Nothing here was flagged.`;
@@ -551,7 +578,7 @@ function rankIngredient(ing) {
   return 3;
 }
 
-export function renderWhyExplanation({ evald, explained, productName, profileLabel }) {
+export function renderWhyExplanation({ evald, explained, productName, profileLabel, profileParts = evald?.profileParts || null }) {
   const lines = [reasoningLine(evald)];
   if (explained.length) {
     const ordered = explained
@@ -565,7 +592,7 @@ export function renderWhyExplanation({ evald, explained, productName, profileLab
   return assemble([
     lines.join('\n'),
     '',
-    receiptLine(productName, profileLabel),
+    receiptLine(productName, profileLabel, profileParts),
   ]);
 }
 
@@ -576,7 +603,7 @@ export function renderWhyExplanation({ evald, explained, productName, profileLab
 // Claude's confidence score, it's structural. The watchlist lookup below is
 // used ONLY to decide whether to show the allergy self-check line (P1-45:
 // inferred-but-unconfirmed evidence may ADD caution, never relax or verdict).
-export function renderPreparedFoodVerdict({ dishName, typicalConcerns, productName, profileLabel, hint }) {
+export function renderPreparedFoodVerdict({ dishName, typicalConcerns, productName, profileLabel, profileParts, hint }) {
   const concerns = typicalConcerns || [];
   const hasAllergyTag = concerns.some((c) => {
     const t = findTagByAlias(c);
@@ -596,7 +623,7 @@ export function renderPreparedFoodVerdict({ dishName, typicalConcerns, productNa
   return assemble([
     lines.join('\n'),
     '',
-    receiptLine(productName, profileLabel),
+    receiptLine(productName, profileLabel, profileParts),
     footer.length ? footer.join('\n') : '',
   ]);
 }

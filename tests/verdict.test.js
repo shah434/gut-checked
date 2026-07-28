@@ -919,3 +919,62 @@ describe('renderVerdict — disclosure verdicts do not repeat themselves', () =>
     expect(msg).toContain(ALLERGY_SELFCHECK);
   });
 });
+
+// ============================================
+// The unearned-diet claim, on the two surfaces the first fix MISSED
+// (2026-07-28). Both bypass renderVerdict's profileParts machinery and read
+// profileLabel directly, so both were still telling an allergy-only user they
+// were Vegetarian after the main verdict stopped doing it.
+// ============================================
+describe('receiptLine / why — never claim an unpicked diet either', () => {
+  const assumed = [{ label: 'Vegetarian', kind: 'default' }, { label: 'Peanut allergy', kind: 'avoid' }];
+  const picked = [{ label: 'Vegan', kind: 'identity' }];
+
+  it('receiptLine marks an assumed diet instead of stating it', () => {
+    expect(receiptLine(null, 'Vegetarian, Peanut allergy', assumed))
+      .toBe('checked against: no peanut · vegetarian (assumed)');
+  });
+
+  it('receiptLine is unchanged for a diet the user picked', () => {
+    expect(receiptLine(null, 'Vegan', picked)).toBe('checked against: Vegan');
+  });
+
+  it('receiptLine keeps its old behaviour with no parts (stale snapshots)', () => {
+    expect(receiptLine('Parle-G', 'Vegan')).toBe('Parle-G · checked against: Vegan');
+    expect(receiptLine(null, null)).toContain('no diet set');
+  });
+
+  it('prepared food stops claiming the diet', () => {
+    const msg = renderPreparedFoodVerdict({
+      dishName: 'samosa', typicalConcerns: ['potato'],
+      profileLabel: 'Vegetarian, Peanut allergy', profileParts: assumed,
+    });
+    expect(msg).toContain('no peanut · vegetarian (assumed)');
+    expect(msg).not.toContain('checked against: Vegetarian, Peanut allergy');
+  });
+
+  it('"why" names only what the user actually chose', () => {
+    const msg = renderWhyExplanation({
+      evald: { mode: 'verdict', verdict: 'safe', profileLabel: 'Vegetarian, Peanut allergy', profileParts: assumed },
+      explained: [], productName: 'Snack', profileLabel: 'Vegetarian, Peanut allergy', profileParts: assumed,
+    });
+    expect(msg).toContain('Nothing here matches your Peanut allergy restrictions.');
+    expect(msg).not.toContain('your Vegetarian, Peanut allergy restrictions');
+  });
+
+  it('"why" says nothing was flagged when the user chose nothing at all', () => {
+    const msg = renderWhyExplanation({
+      evald: { mode: 'verdict', verdict: 'safe', profileLabel: 'Vegetarian', profileParts: [{ label: 'Vegetarian', kind: 'default' }] },
+      explained: [], productName: 'Snack',
+    });
+    expect(msg).toContain('Nothing here was flagged.');
+  });
+
+  it('"why" is unchanged for a picked diet', () => {
+    const msg = renderWhyExplanation({
+      evald: { mode: 'verdict', verdict: 'safe', profileLabel: 'Vegan', profileParts: picked },
+      explained: [], productName: 'Snack', profileLabel: 'Vegan', profileParts: picked,
+    });
+    expect(msg).toContain('Nothing here matches your Vegan restrictions.');
+  });
+});

@@ -355,7 +355,8 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         console.log(`[image] branch=C dish="${dishName}" concerns=${typicalConcerns.length} latency=${Date.now() - t0}ms`);
 
         const msg = renderPreparedFoodVerdict({
-          dishName, typicalConcerns, productName: null, profileLabel: profile.profileLabel,
+          dishName, typicalConcerns, productName: null,
+          profileLabel: profile.profileLabel, profileParts: profile.profileParts,
         });
 
         logScanHistory(env, ctx, phone, {

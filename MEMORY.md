@@ -86,29 +86,41 @@ Also flagged in `docs/CODE_ANALYSIS_2026-07-26.md` §5.1: `APP_SECRET` unset.
 
 ## 4. Current state
 
-**`main` is deployed to PRODUCTION** (2026-07-28, worker `asksamta-ingredient`,
-version `9ba1bd8d`, commit `e31ad29`). No new migration — everything added
-since rides inside the existing `ask_state` JSON (migration 020, already run
-in BOTH Supabase projects).
+**`main` is deployed to PRODUCTION** (2026-08-09, worker `asksamta-ingredient`,
+version `d58e72ab`). Staging is `3eea885b`. **Migration 022 has been run in
+BOTH Supabase projects.**
 
-This deploy carried the diet-question work, PRs #89 and #90 — see §7g, and
-read it before touching anything diet- or ask-shaped. The earlier
-recommendation-engine ask-layer rebuild is §7e.
+Three PRs shipped that day, in this order, and the order is the point:
 
-Live-verified on staging before shipping: the re-ask schedule, the add-loop
-Done chain, the streamlined verdict, and the two surfaces that were still
-claiming an unpicked diet. NOT verified live: how often the counterfactual
-nudge speaks on real labels, and the `disclosure_only` share of scans — the
-query has now been proposed five times and still never run.
+- **#91 — scan path lean.** Local ingredient splitting with a code-side
+  verification gate, the footnote tier rendered, halal category dismantled,
+  ~750 lines of dead journeys deleted. Also a LIVE production bug: OFF's
+  `ingredients_text` is contributor-language, so a French Nutella record
+  matched zero English aliases and returned a clean ✅ to a dairy-flagged
+  user. `englishIngredientsText()` closes it. No translation — the two
+  fields disagree on substance on the same record.
+- **#92 — instrumentation.** `barcode_present`, `lookup_source`, `split_gate`
+  on `scan_history`. Queries live in `migrations/022_scan_lookup_metrics.sql`
+  so they cannot drift from the columns.
+- **#93 — pack-format tokens.** Found BY #92, within five rows.
 
-CAUTION on this one: ~3,300 lines across 38 files shipped after roughly
-twenty minutes of live testing, during which THREE real bugs surfaced (§7e).
-Two were wrong models rather than wrong code, so no test would have caught
-them. Treat unreviewed surfaces here as unproven, not proven.
+**Read §7h before touching the scan path.** The short version: fixture-based
+testing said the splitter was fine; instrumentation showed it had never run
+once in production. Both are still true.
 
-The previous prod version was `359dccee` (2026-07-27), which carried the
-profile-edit consolidation plus nine commits. Migrations 017/018/019 were run
-in both projects by Anish then.
+Also live from 2026-08-09: the disclosure-mode veg call now has a third state.
+It previously answered "✅ Vegetarian" for mono- and diglycerides while verdict
+mode answered ❓ for the identical tag — same evaluator, two answers, decided
+by whether the user had set a diet. Found on staging, not by review.
+
+The previous prod version was `9ba1bd8d` (2026-07-28), carrying the
+diet-question work, PRs #89 and #90 — see §7g, and read it before touching
+anything diet- or ask-shaped. The ask-layer rebuild is §7e.
+
+CAUTION carried forward from that deploy: ~3,300 lines across 38 files shipped
+after roughly twenty minutes of live testing, during which THREE real bugs
+surfaced (§7e). Two were wrong models rather than wrong code, so no test would
+have caught them. Treat unreviewed surfaces there as unproven, not proven.
 
 Everything the profile-edit review opened is now closed except the items in
 §7b's "still open" list, none of which is a known defect.
@@ -117,8 +129,8 @@ The image pipeline was rewritten on 2026-07-26 — see
 `docs/CHANGES_IMAGE_PIPELINE_2026-07-26.md` for the full write-up (that doc is
 written for someone with no prior context; read it before touching this area).
 
-Headline: 4 Claude calls per scan → 1 or 2. Front-of-pack 11.3s → 8.4s.
-Back-label 5.8s → 4.8s. Cost $0.0110 → $0.0063.
+Headline from that rewrite: 4 Claude calls per scan → 1 or 2. Front-of-pack
+11.3s → 8.4s. Back-label 5.8s → 4.8s. Cost $0.0110 → $0.0063.
 
 ## 5. Decisions and why
 
@@ -210,18 +222,24 @@ the deploy a different diet than the one they tapped. The text fallback
 switched to NAMES for the same reason it did in the rule picker: gappy numbers
 read as a bug, and the typed path already understands every word.
 
-## 6. Open questions — unmeasured, and they gate real decisions
+## 6. Open questions — three of these are now MEASURABLE
 
-**Branch A vs branch B split in production.** Never measured. Grep prod logs for
-`[image] branch=A` vs `branch=B`. Anish's position is that branch B (front of
-pack) dominates, because users photograph what they see on the shelf without
-picking the product up. Reasonable, but unconfirmed.
+Migration 022 (2026-08-09) added `barcode_present`, `lookup_source` and
+`split_gate` to `scan_history`. The queries are IN that migration file. Most
+of what follows stopped being an argument and became a query nobody has run
+yet.
 
-**OpenFoodFacts coverage on Indian brands.** Unknown and it matters — Parle-G,
-MDH, Haldiram, Gits are plausibly a large share of scans. Test: 30 barcodes from
-an Indian grocery through `lookupByUpc`, report hit rate. Low coverage means
-most front-of-pack scans fall to Brave, which is an accuracy problem as much as
-a latency one.
+**Branch A vs branch B split in production.** Now derivable:
+`select input_kind, count(*) from scan_history group by input_kind`. Anish's
+position is that branch B (front of pack) dominates, because users photograph
+what they see on the shelf without picking the product up. Still unconfirmed,
+but no longer needs a log grep.
+
+**OpenFoodFacts coverage on Indian brands.** Still open and it matters —
+Parle-G, MDH, Haldiram, Gits are plausibly a large share of scans. Now partly
+answerable from `lookup_source`: a high `brave` share IS low OFF coverage.
+The first five instrumented scans were 3 brave / 2 label, but they were one
+user, one session, and Western products — see §7h.
 
 **Repeat rate across users.** From `scan_history`: how concentrated are scans
 across distinct products? Decides whether an ingredient cache is the biggest
@@ -229,6 +247,16 @@ remaining win or nearly worthless.
 
 **Do users actually abandon?** The 11.5s wait was assumed intolerable, never
 measured. The `events` table could answer it (a scan with no follow-up).
+
+**How often does the split gate open?** New, and it decides whether the
+splitter is trustworthy. `clean` means the cheap path held. The DISTRIBUTION
+of the other reasons is the signal, not the rate: one recurring reason is a
+bug with a name; reasons spread evenly mean the approach does not hold on
+real labels.
+
+**`disclosure_only` share of scans.** Proposed six times now, still never run.
+It is one query and it says what fraction of users never set a diet — which
+is the fraction for whom the disclosure path IS the product.
 
 ---
 
@@ -817,6 +845,76 @@ cooked food is never offered a diet on that path. The receipt line also reads
 food/"why" — a real inconsistency, left alone as a shape change needing
 sign-off.
 
+## 7h. The scan path, and what instrumentation cost us to learn (2026-08-09)
+
+**The lesson, stated plainly: a day of fixture-based testing established less
+than five instrumented rows did.**
+
+PR #91 shipped a local ingredient splitter with 50 tests, built against three
+verbatim live OpenFoodFacts records (Oreo `044000032029`, Nutella
+`3017620422003` in FR and EN). Every claim about it was true. It was also
+nearly irrelevant, because those records were fetched BY UPC DIRECTLY, and the
+pipeline almost never gets there. PR #92 shipped instrumentation the same day;
+the first five real scans all carried `lookup_source='brave'` and
+`split_gate=null`. The splitter had never executed in production.
+
+The cause was one gate. `productNamesExactlyMatch` compares the DISTINGUISHING
+tokens of both names as SETS and requires equality:
+
+```
+package front  Skittles Original Fruity Candy   -> {fruity, candy}
+OFF listing    Original fruity candy ounce
+               party size  (brands: Skittles)   -> {fruity, candy, ounce, party}
+```
+
+Brand matched exactly. Every word on the package appeared in the listing. It
+failed on `ounce` and `party` — words no package front prints. `size` was
+already in `GENERIC_NAME_TOKENS`; those two were not. That is a CLASS of OFF
+title ("family pack", "value pack", "sharing", "12 ounce"), and every instance
+cost a Brave call, discarded the structured label, and skipped the splitter.
+`PACK_FORMAT_TOKENS` (PR #93) strips them from both sides.
+
+**Three things about that gate that must not be undone:**
+
+1. **The comparison stays SYMMETRIC.** Accepting when our tokens are a SUBSET
+   of OFF's is the 88 Acres bug rebuilt: `{seed}` is a subset of
+   `{seed, oat}`, so Seed Bar would match Seed + Oat Bar. There is a test
+   pinning that rejection.
+2. **`variety`/`assorted` are NOT packaging.** A variety pack has genuinely
+   different ingredients — the exact thing the gate protects.
+3. **Category nouns stay significant, and this costs us.** "Lays Classic"
+   does NOT match "Classic Potato Chips Party Size" because `potato` remains
+   distinguishing. Stripping it would let a corn product's label render as a
+   potato product's. The miss costs a Brave call; the alternative costs a
+   wrong verdict on a corn allergy. Pinned by a test as an ACCEPTED miss so
+   the next person sees it was a decision, not an oversight.
+
+**On the splitter itself.** It finds top-level boundaries only and does not
+parse nesting, because containment matching already handles nesting.
+`verifySplitPreservesTags` is an OUTCOME check, not a rules check: every
+watchlist tag findable in the raw label must survive into some item, which
+catches split bugs no rule anticipated. `usable: false` returns no items AND
+says so — an empty ingredient list reaching `evaluateVerdict` reads as ✅.
+
+`MAX_ITEM_LEN` is 300 and MEASURED. It was a guess of 120 whose comment
+claimed "~110 chars"; the real Oreo flour group is 133, so the cap shredded
+the fixture. A test pins 133 so a future tightening fails loudly.
+
+**The footnote tier.** 14 dye/seed-oil tags, `category: []`. That empty array,
+not the tier name, is the safety guarantee — restrictions derive
+`violatingTags` from `category`, so a footnote tag can never produce ❌ or ❓.
+There is NO `seed_oil_soybean` tag: containment means "soybean oil" already
+resolves to the `soy` ALLERGY tag and must keep doing so. `palm_oil` is
+ungrouped because it is a fruit oil, not a seed oil.
+
+**Where staging actually is.** The WhatsApp webhook points at the STAGING
+worker, confirmed by tail on 2026-08-09. Messaging the number tests staging,
+not prod. `wrangler tail` kept exiting after ~15s during that session and was
+the wrong tool anyway — the decisive check was one SQL query against
+`scan_history`, and it should have been the first thing tried, not the fourth.
+
+---
+
 ## 8. Next, in order
 
 **Open from the ask-layer rebuild (§7e), highest value first:**
@@ -836,23 +934,39 @@ sign-off.
     tells you the blast radius of the ✅→✋ hole that was open.
 0f. **Drop `declined_asks`** once the ledger has filled in.
 
-**Longer-standing:**
+**Longer-standing — each now has a NUMBER that decides it (§6, migration 022).
+Run the query before building any of these:**
 
 1. **Fetch the real product page from Brave results** instead of using SERP
-   snippets. Highest-value remaining lever on answer rate.
+   snippets. Was "highest-value remaining lever on answer rate" — that ranking
+   predates `lookup_source`. If the brave share is small because OFF-by-name
+   now works (PR #93), this is worth much less than it looked. CHECK FIRST.
 2. **Own the ingredient data.** Write every successful label read into a
    product-keyed table; hand-curate the top ~100-200 SKUs. Only fix that
-   compounds — OFF's coverage won't improve, ours would. Needs a stable key,
-   which needs barcodes to work (below).
-3. **Local WASM barcode decode** (zxing). Verify bundle size against the Workers
-   script limit first. Does nothing for front-of-pack, but it's the only way to
-   get a barcode at all given the above.
-4. Verdict-call streaming, so the verdict line can send before the full
+   compounds — OFF's coverage won't improve, ours would. Gate: the
+   `off_name : brave` ratio. Needs a stable key, which needs barcodes (below).
+   Watch the licensing split — OFF data is ODbL, USDA is CC0, photos differ
+   again; they cannot be commingled in one column.
+3. **Local WASM barcode decode** (zxing). Gate: `barcode_present` vs how many
+   of those got a `upc`. High present + low decoded means build it; low
+   present means users do not photograph barcodes and it is wasted work.
+   Verify bundle size against the Workers script limit first. Does nothing for
+   front-of-pack.
+4. **`cross_contamination:nuts_unspecified`.** APPROVED and never built.
+   Widened advisory aliases — "may contain traces of X", "manufactured in a
+   facility that also processes X", "made on shared equipment with X". Last
+   known safety-tier gap.
+5. Verdict-call streaming, so the verdict line can send before the full
    response completes.
 
 Deliberately deprioritised: parallelising the old calls 2 and 3 (deleted),
 reordering the OFF lookup ahead of the barcode call (obsolete),
 prompt-compliance iteration (structured output made it moot).
+
+**NOT doing: the verdict message layout redesign.** Parth's call, 2026-08-09.
+The observation stands — the verdict body has ~7 possible sections, each added
+by a separate decision, and it reads that way. It is not being acted on. Do
+not re-propose it as a next step; if it comes back it will come back from him.
 
 ---
 

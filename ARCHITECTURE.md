@@ -3,10 +3,17 @@
 ## Overview
 
 ```
-WhatsApp → worker.js → classify() → journey handler → Claude → WhatsApp
+WhatsApp → worker.js → classify() → journey handler → WhatsApp
 ```
 
 Every message goes through four stages: parallel I/O, early exits, journey dispatch, and handler execution.
+
+**Claude is not on the end of that chain any more.** A packaged-label scan is
+decided in code — `evaluateVerdict` computes the verdict and `renderVerdict`
+writes the message. Claude's job on that path is narrower and earlier: read
+what is visible in the photo (`identify.js`) and label ingredient strings.
+Text questions still get Claude prose. If you are looking for where a ✅ or ❌
+is decided, it is `verdict-eval.js`, never a prompt.
 
 ---
 
@@ -52,7 +59,7 @@ Handled before `classify()`. No Claude involved.
 | 1 | `sunset` | Sunset / sunrise time queries (today or tomorrow) |
 | 2 | `restaurant` | Find places to eat |
 | 3 | `city_update` | "my city is X", "I live in X" |
-| 4 | `profile_update` | "make me strict", "I'm BAPS", pending strictness reply |
+| 4 | `profile_update` | Diet / community / personal-rule changes |
 | 5 | `tithi_food_followup` | Short reply after tithi response ending with `?` |
 | 6 | `food_followup` | Short reply after food response ending with `?` |
 | 7 | `tithi_followup` | "yes" after sunset offers fast-day check (Jain only) |
@@ -75,7 +82,7 @@ All share one resolve/pending/resume core in `rebuild-city-journey.js`. Each jou
 
 ```
 Fresh request with city_raw → geocode → save → answer
-                              └ ambiguous → offer numbered picker → save on reply
+                              └ ambiguous → offer picker → save on reply
 Saved city, no city_raw     → answer directly (no re-asking)
 No city anywhere            → store pending_action → ask
 Next message is bare reply  → resume stored intent → answer
@@ -88,32 +95,83 @@ The sunrise-sunset.org API accepts a date param — today and tomorrow both work
 
 ### Food handler (rebuild-food.js)
 
-```
-Image → identifyProduct()
-          ├ Branch A: ingredient label visible → send image to Claude
-          └ Branch B: product front → Brave search → text call to Claude
-Text  → straight Claude call
+The verdict is computed in code, not written by Claude. Claude reads the
+photo and labels ingredient strings; everything after that is deterministic.
 
-After Claude:
-  → strip calendar markers
-  → tithi claim guard (prevent hallucinated fasting claims)
-  → strictness ask if needed (once per session via pending_action)
-  → sendMessage
-  → ctx.waitUntil: deferred history write to Supabase
 ```
+Image → identifyImage()  (identify.js — one vision call, structured output:
+        │                 kind, product name, variant, barcode, ingredients)
+        │
+        ├ Branch A: ingredient panel readable
+        │     → use those strings directly. The label in hand outranks
+        │       every database, including a barcode on the same photo.
+        │
+        └ Branch B: no readable panel → resolve ingredients by RANK,
+              strongest identity first:
+                 1. OpenFoodFacts by barcode   (checksum-gated)
+                 2. OpenFoodFacts by name      (strict brand+token gate)
+                 3. Brave web search           (last resort)
+              Nothing resolved → ask for a better photo. Never guess.
+
+Then, for OFF-sourced text only (`structured`):
+  → splitIngredientText()        split the label locally
+  → verifySplitPreservesTags()   every watchlist tag in the raw label must
+                                 survive into some item
+  → rawLabelReason()             clean → send the numbered list (cheap);
+                                 anything else → send the raw label too
+  → extractIngredientsFromLookup()   Claude labels each item
+
+Then, every path:
+  → retagAgainstWatchlist()  dictionary wins; Claude's tag only fills misses
+  → evaluateVerdict()        the verdict brain (verdict-eval.js)
+  → renderVerdict()          the message (verdict.js)
+  → nextAsk()                at most one profiling ask rides the message
+  → sendMessage
+  → ctx.waitUntil: scan_history, why-snapshot, history, events
+```
+
+Text questions still take a Claude call, except when the question resolves to
+exactly one known ingredient (`findTagByExactAlias`) — then it runs the same
+`evaluateVerdict`/`renderVerdict` path an image scan does, with no model call
+at all, so the two engines cannot disagree.
+
+Prepared-food photos (a plate, not a packet) are uncertain BY CONSTRUCTION:
+that path never calls `evaluateVerdict`, so no confidence score can promote
+one to a hard ✅/❌.
 
 ### Profile update (rebuild-profile-update.js)
 
-Direct Supabase write — no Claude involved. Handles:
-- Fresh: "make me strict", "I'm BAPS"
-- Pending resume: user replied 1/2/3 to the strictness question
+Direct Supabase write — no Claude involved.
+
+Strictness LEVELS are legacy. Jain and BAPS both moved onto the watchlist
+evaluator, and `strictness.js` now only recognises the old level words so an
+existing user's saved value still resolves. A new profile is a diet identity
+plus a set of personal rules; there is no level to pick.
+
+Personal rules are never written directly. Everything goes through
+`planAddRules` / `planUnflag` in `profile-edit.js`, which own the single
+definition of what turning a rule on or off means — and a caller MUST report
+their `stillFlagged` / `refused` back to the user, because those mean the rule
+survived the edit.
 
 ### Fasting (code-driven in worker.js)
 
-Flat lookup against `fasting-rules.js`. No Claude for any named fast. 8 menu options:
-1 Upvas Chovihar, 2 Upvas Tivihar, 3 Ekasan, 4 Ayambil, 5 Biyasan, 6 Chauvihar, 7 Tivihar, 8 Navkarsi.
+Flat lookup against `fasting-rules.js`. No Claude for any named fast. Eight
+options: Upvas Chovihar, Upvas Tivihar, Ekasan, Ayambil, Biyasan, Chauvihar,
+Tivihar, Navkarsi.
 
-Each reply = rules text + YouTube link + elders disclaimer. Claude only invoked for option 9+ (complex fasts).
+NOT numbered, anywhere. A row's id IS its own name (`ekasan`), so a tap and a
+typed name resolve through one path — membership, not index arithmetic.
+Numbers were removed everywhere on 2026-07-27: a typo landed on a DIFFERENT
+option, and a bare digit sent for an unrelated reason could resolve against an
+armed picker. Digits are still ACCEPTED by each resolver, purely so a picker
+armed before that change still works until its pending expires.
+
+`FAST_MENU_LIST` (tappable) and `FAST_MENU` (text fallback) both derive from
+one `MENU_ROWS` table, so they cannot drift.
+
+Each reply = rules text + YouTube link + elders disclaimer. Claude is invoked
+only for fasts beyond the menu.
 
 Bare "upvas" → `upvas_pick` pending → UPVAS_MENU → Chovihar or Tivihar reply.
 Compound terms ("upvas chovihar") detected by pre-pass in `fasting-match.js` before the token loop.
@@ -125,14 +183,19 @@ Compound terms ("upvas chovihar") detected by pre-pass in `fasting-match.js` bef
 One column: `users.pending_action` (Supabase + KV mirror). Shape:
 
 ```js
-{ need: 'city' | 'city_pick' | 'strictness' | 'fast_pick' | 'upvas_pick' |
-        'tithi_followup' | 'tithi_food_followup' | 'food_followup', intent, choices? }
+{ need: 'city' | 'city_pick' | 'fast_pick' | 'upvas_pick' | 'tithi_followup' |
+        'tithi_food_followup' | 'food_followup' | 'delete_confirm' |
+        'reminder_confirm' | 'diet_pick' | 'category_pick' | 'variance_pick' |
+        'jain_customize_pick' | 'reset_confirm' | 'rule_remove_pick' |
+        'diet_switch_confirm' | 'rule_remove_more' | 'rule_clear_confirm' |
+        'rule_add_offer' | 'rule_add_pick' | 'tradition_pick',
+  intent, choices?, reminder? }
 ```
 
 - `readPending()` validates on every read. Returns `null` on any corruption → start fresh.
 - `serializePending()` refuses unknown `need` values or journeys.
 - A fresh classified intent always wins over any pending record.
-- A bare reply ("London", "1", "strict") is claimed by whichever journey is currently pending.
+- A bare reply ("London", "Ekasan", "Peanut allergy") is claimed by whichever journey is currently pending. Option ids ARE their own names — never indexes.
 - Any real food/question message that reaches the stale pending clear → pending is wiped.
 
 ---
@@ -175,30 +238,93 @@ Always sending all USE_CASEs in the static block means the cache key is identica
 
 ## File Map
 
+Sixty files in `src/`. Grouped by what they own rather than listed
+alphabetically — the grouping is the part worth knowing.
+
 ```
 worker.js                      Entry point. Dispatch only — no business logic.
 src/
+  -- routing --
   classify.js                  Single classify() call. Returns structured intent.
-  prompts.js                   All dietary rules and use case prompts. Edit here.
-  utils.js                     buildSystemPrompt(). Two-block static/dynamic split.
-  claude.js                    Anthropic API wrapper. Tracks daily spend in KV.
-  database.js                  getUser / updateUser / createUser / deleteUser.
-  whatsapp.js                  sendMessage / sendReaction / sendImage / getImageAsBase64.
-  pending.js                   serializePending / readPending with validation.
-  onboarding.js                DEFAULT_DIET, getWelcomeMessage, getStrictnessQuestion.
-  calendar.js                  Jain ICS calendar fetch, KV cache, formatEventsForClaude.
-  sunset.js                    Sunrise/sunset lookup. getSunForPlace(place, date?) accepts 'tomorrow'.
-  location.js                  Google Places restaurant search.
-  search.js                    identifyProduct (Claude vision) + searchProductIngredients (Brave).
-  fasting-rules.js             Code-driven fasting rules. No Claude. rulesFor / rulesForNumber.
-  fasting-match.js             Fuzzy matching for transliterated fast names.
-  resolveLocation.js           Open-Meteo geocoder. Returns resolved / ambiguous / missing / error.
-  route-fallback.js            Haiku re-router for ambiguous messages (skipped if text < 3 chars).
-  rebuild-city-journey.js      Shared resolve/pending/resume core for city-needing journeys.
-  rebuild-food.js              Food and image handler (catch-all).
-  rebuild-sunset.js            Sunset journey. Passes sun_date param for tomorrow queries.
-  rebuild-restaurant.js        Restaurant journey (thin wrapper over city-journey core).
-  rebuild-tithi.js             Tithi/calendar journey (thin wrapper over city-journey core).
-  rebuild-city-update.js       Explicit city-update journey ("my city is X").
-  rebuild-profile-update.js    Strictness and community update (direct DB write, no Claude).
+  route-fallback.js            Haiku re-router, fallback only (sunset/restaurant).
+  commands.js                  Keyword early exits (delete, reminders, profile view).
+  pending.js                   The ONE validated pending record. Null on corruption.
+  pending-registry.js          Single dispatch point for pending replies.
+  pending-interpreter.js       Context-aware fallback for pending-ask replies.
+  yes-no.js                    Deterministic yes/no recognizer.
+
+  -- the scan pipeline (see Stage 4) --
+  identify.js                  Vision call. Structured output, not prose.
+  off-lookup.js                OpenFoodFacts by barcode and by name. Strict gates.
+  search.js                    Brave web search — last resort for ingredients.
+  ingredient-split.js          Raw label string -> items. Pure, no model.
+  ingredient-tagging.js        Parse/retag + the split-verification gate.
+  watchlist.js                 The ingredient dictionary. Content-team owned.
+  verdict-eval.js              The verdict brain. Where a call is DECIDED.
+  verdict.js                   The message renderer. Where it is WORDED.
+  verdict-cache.js             Same product + same profile -> same answer.
+  why-snapshot.js              KV snapshot backing "why" / "details".
+  scan-history.js              One row per scan (+ the lookup metrics).
+  scan-list.js                 Mid-session view of what has been scanned.
+
+  -- profile: who the user is, and what they may change --
+  profiles.js                  Templates + effectiveRestrictions (read-time truth).
+  profile-edit.js              The ONE place a personal rule is written.
+  profile-view.js              "my profile".
+  edit-parser.js               Conversational profile edits.
+  diet-allergy-parser.js       Free-text "vegetarian, allergic to peanuts".
+  rule-add.js                  The add loop: several flags from one scan.
+  rebuild-profile-update.js    Direct DB write, no Claude.
+
+  -- asking: at most one ask per turn, budgeted --
+  next-ask.js                  Which ask (if any) fires on this scan.
+  ask-queue.js                 Shared priority ordering.
+  ask-ledger.js                What we asked, when, and what came back.
+  category-ask.js              Contextual category ask.
+  variance-ask.js              Jain variance-point override ask.
+  tradition-ask.js             Resurfacing for users who never answered.
+  diet-counterfactual.js       "What a diet you have not set would have said."
+  onboarding.js                Welcome, diet picklist.
+  flow-customize.js            WhatsApp Flow for customization.
+
+  -- other journeys --
+  rebuild-city-journey.js      Shared resolve/pending/resume core.
+  rebuild-food.js              Food + image handler (catch-all). The big one.
+  rebuild-sunset.js            Thin. Passes sun_date for tomorrow.
+  rebuild-restaurant.js        Thin.
+  rebuild-tithi.js             Thin.
+  rebuild-city-update.js       Explicit "my city is X".
+  fasting-rules.js             Code-driven fasts. No Claude.
+  fasting-match.js             Fuzzy transliterated fast names.
+  pachkhan-times.js            Deterministic Navkarsi clock time.
+  reminders.js                 Reminder text + storage.
+  reminder-schedule.js         Reminder scheduling.
+
+  -- platform --
+  claude.js                    API wrapper. Returns NULL on any failure.
+  whatsapp.js                  Meta API. sendMessage / sendList / sendButtons.
+  database.js                  getUser / updateUser. Supabase first, then KV.
+  utils.js                     buildSystemPrompt (two-block cache), hashPhone.
+  prompts.js                   All dietary rules and prompt text. Edit HERE.
+  calendar.js                  Jain tithi calendar + KV cache.
+  sunset.js                    Sunrise/sunset lookup.
+  location.js                  Google Places.
+  resolveLocation.js           Geocoder. resolved/ambiguous/missing/error.
+  reverseGeocode.js            Coordinates -> place.
+  events.js                    One analytics row per handled message.
+  ask-events.js                Ask funnel telemetry.
+  edit-events.js               What a profile edit wrote or dropped.
+  acquisition.js               acquired_via stamped at signup.
 ```
+
+## Where to look first
+
+| Question | File |
+|---|---|
+| Why did this scan get ✅ / ❌ / ❓ ? | `verdict-eval.js` |
+| Why does the message read like that? | `verdict.js` |
+| Why was this ingredient flagged (or not)? | `watchlist.js` |
+| Why did we not find the product? | `off-lookup.js` (the strict gates) |
+| Why was the user asked that? | `next-ask.js` -> `ask-queue.js` |
+| What can a user change about their profile? | `profiles.js` (`canUnflag`) |
+| What is actually being measured? | `migrations/022_scan_lookup_metrics.sql` |

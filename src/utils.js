@@ -328,7 +328,7 @@ HISTORY WARNING: Conversation history may reference tithis from previous days. T
       // what used to be per-community cache buckets (baps, general) into
       // ONE shared static block for every user — a single write now serves
       // the entire user base, not one community, so the 2x write premium
-      // amortizes over far more reads. And Pantry Check/Kitchen Report are
+      // amortizes over far more reads. And the one-shot offers are
       // explicitly designed to create multi-scan sessions, which is exactly
       // the traffic shape a longer TTL rewards. cacheWrite in claude.js is
       // bumped to 2 to match — keep them in sync if this ever changes back.

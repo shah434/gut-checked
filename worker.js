@@ -438,7 +438,7 @@ export default {
       }
 
       // -- Pending replies owned by pending-registry.js (delete_confirm,
-      // reset_confirm, remove_confirm, rule_remove_pick, kitchen_report_offer)
+      // reset_confirm, remove_confirm, rule_remove_pick)
       // -- resolved BEFORE handleCommand's keyword checks, same position
       // these 5 needs resolved at before this refactor (commands.js's
       // handleCommand used to check each inline, at the very top of its own

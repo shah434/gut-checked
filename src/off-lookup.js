@@ -242,6 +242,40 @@ const OFF_UA = 'AskSamtaIngredientBot/1.0 (+https://www.isitjain.us)'; // OFF's
 // "en:vegetarian", "en:palm-oil-free"]) to a simple yes/no/maybe/unknown per
 // axis. Used to corroborate (never solely decide) an uncertain ❓ verdict —
 // item 2, uncertainty auto-lookup.
+// ── English-text selection (2026-08-09) ──────────────────────────────────
+// OpenFoodFacts `ingredients_text` is whatever language the contributor
+// entered, NOT English. Verified live: product 3017620422003 (Nutella) has
+// lang "fr" and
+//
+//   ingredients_text     "Sucre, huile de palme, NOISETTES 13%, cacao maigre
+//                         7,4%, LAIT écrémé en poudre 6,6%, LACTOSERUM ..."
+//   ingredients_text_en  "Sugar, palm oil, HAZELNUTS 13%, skimmed MILK powder
+//                         8.7%, low-fat cocoa 7.4%, ..."
+//
+// The watchlist is an English alias list, so the French string matches
+// NOTHING: LAIT never resolves to milk_solids, LACTOSERUM never resolves to
+// whey_casein. Every tag comes back null, evaluateVerdict inspects only
+// ing.tag, and a dairy-flagged user scanning Nutella got a confident SAFE off
+// a label nobody could read. A live false negative, not a hypothetical.
+//
+// Fix: take ingredients_text_en when present; otherwise take ingredients_text
+// ONLY when the record is actually English. Anything else returns null and
+// falls through to the next source.
+//
+// Deliberately NOT translating the non-English string. The two fields on that
+// same record disagree on substance — the French one lists LACTOSERUM (whey)
+// and 6,6% milk powder where the English lists 8.7% and no whey at all — so a
+// translation would be a guess about what is in food someone is about to eat.
+// A miss re-asks the user; a guess does not.
+export function englishIngredientsText(product) {
+  const en = product?.ingredients_text_en;
+  if (typeof en === 'string' && en.trim()) return en.trim();
+  const lang = product?.lang || product?.lc;
+  const raw = product?.ingredients_text;
+  if (typeof raw === 'string' && raw.trim() && (lang === 'en' || lang === undefined)) return raw.trim();
+  return null;
+}
+
 function analysisStatus(tags) {
   const t = tags || [];
   const has = (s) => t.includes(s);
@@ -263,7 +297,7 @@ export async function lookupByUpc(upc, env) {
   try {
     console.log('[off] lookupByUpc: querying', upc);
     const res = await fetch(
-      `${OFF_API}/${upc}.json?fields=product_name,ingredients_text,ingredients_analysis_tags`,
+      `${OFF_API}/${upc}.json?fields=product_name,ingredients_text,ingredients_text_en,lang,ingredients_analysis_tags`,
       { headers: { 'User-Agent': OFF_UA } }
     );
     if (!res.ok) {
@@ -272,9 +306,9 @@ export async function lookupByUpc(upc, env) {
     }
     const data = await res.json();
     const productName = data?.product?.product_name;
-    const ingredientsText = data?.product?.ingredients_text;
+    const ingredientsText = englishIngredientsText(data?.product);
     if (!productName || !ingredientsText) {
-      console.log('[off] miss upc=', upc, 'status=', data?.status);
+      console.log(`[off] miss upc=${upc} status=${data?.status} lang=${data?.product?.lang || 'n/a'} had_text=${!!data?.product?.ingredients_text}`);
       return null;
     }
     const result = { productName, ingredientsText, ...analysisStatus(data?.product?.ingredients_analysis_tags) };
@@ -403,13 +437,14 @@ export async function lookupIngredientsByName(productName, env, variant = null) 
     console.log('[off] lookupIngredientsByName: searching', productName);
 
     const gate = (p) =>
-      typeof p?.ingredients_text === 'string' &&
-      p.ingredients_text.trim().length > 0 &&
+      // englishIngredientsText, not a bare ingredients_text check: a French
+      // record passes the "has text" test and then matches zero aliases.
+      englishIngredientsText(p) !== null &&
       productNamesExactlyMatch(productName, p.product_name, p.brands, variant);
 
     const searchUrl = (q) =>
       `${OFF_SEARCH_API}?search_terms=${encodeURIComponent(q)}&json=1&page_size=5` +
-      `&fields=product_name,brands,code,ingredients_text,ingredients_analysis_tags`;
+      `&fields=product_name,brands,code,ingredients_text,ingredients_text_en,lang,ingredients_analysis_tags`;
 
     // Primary query first, with the full retry budget — unchanged behaviour,
     // and it is the query most likely to be right.
@@ -460,7 +495,7 @@ export async function lookupIngredientsByName(productName, env, variant = null) 
     }
     const result = {
       productName: match.product_name,
-      ingredientsText: match.ingredients_text.trim(),
+      ingredientsText: englishIngredientsText(match),
       code: match.code || null,
       ...analysisStatus(match.ingredients_analysis_tags),
     };

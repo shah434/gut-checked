@@ -279,37 +279,53 @@ export const TAG_LIST = [
   // Seed oils are recorded as fact, with no health claim attached. The
   // evidence on them is contested, and this product does not take a side —
   // it reports what is in the packet and lets the reader decide.
+  //
+  // `footnoteGroup` exists only so renderVerdict can collapse a run of related
+  // hits into one readable phrase — "Red 40, Yellow 5 (artificial colors)"
+  // instead of four separate clauses, which is the difference between a line
+  // someone reads and a line they skip. It is OPTIONAL: a footnote tag with no
+  // group renders as its own bare name, which is the right output whenever the
+  // ingredient's name already says what it is (palm oil, vanilla extract).
+  // Only add a group when at least two tags would share it.
+  //
+  // Titanium dioxide sits in 'color' rather than a group of its own because a
+  // whitener IS a color additive — the group label is "artificial colors", not
+  // "dyes", specifically so it reads true for E171 as well as for Red 40.
   { id: 'dye_red_40', aliases: ['red 40', 'red no. 40', 'allura red', 'e129', 'fd&c red no. 40'],
-    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+    category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
   { id: 'dye_red_3', aliases: ['red 3', 'red no. 3', 'erythrosine', 'e127', 'fd&c red no. 3'],
-    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+    category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
   { id: 'dye_yellow_5', aliases: ['yellow 5', 'yellow no. 5', 'tartrazine', 'e102', 'fd&c yellow no. 5'],
-    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+    category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
   { id: 'dye_yellow_6', aliases: ['yellow 6', 'yellow no. 6', 'sunset yellow', 'e110', 'fd&c yellow no. 6'],
-    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+    category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
   { id: 'dye_blue_1', aliases: ['blue 1', 'blue no. 1', 'brilliant blue', 'e133', 'fd&c blue no. 1'],
-    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+    category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
   { id: 'dye_blue_2', aliases: ['blue 2', 'blue no. 2', 'indigotine', 'e132'],
-    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+    category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
   { id: 'dye_green_3', aliases: ['green 3', 'green no. 3', 'fast green', 'e143'],
-    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+    category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
   { id: 'titanium_dioxide', aliases: ['titanium dioxide', 'e171'],
-    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+    category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
   { id: 'seed_oil_canola', aliases: ['canola oil', 'rapeseed oil'],
-    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+    category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'seed_oil', vegStatus: VEG_STATUS.PLANT },
   // NO seed_oil_soybean tag. findTagByAlias does containment matching, so
   // "soybean oil" already resolves to the `soy` ALLERGY tag — and it must
   // keep doing so. A soy-allergic user seeing "soybean oil" filed under a
   // seed-oil footnote instead of their allergy is a false negative on the
   // zero-false-negative tier. The footnote loses; the allergen wins.
   { id: 'seed_oil_sunflower', aliases: ['sunflower oil', 'high oleic sunflower oil'],
-    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+    category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'seed_oil', vegStatus: VEG_STATUS.PLANT },
   { id: 'seed_oil_corn', aliases: ['corn oil'],
-    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+    category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'seed_oil', vegStatus: VEG_STATUS.PLANT },
   { id: 'seed_oil_cottonseed', aliases: ['cottonseed oil'],
-    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+    category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'seed_oil', vegStatus: VEG_STATUS.PLANT },
   { id: 'seed_oil_safflower', aliases: ['safflower oil'],
-    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+    category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'seed_oil', vegStatus: VEG_STATUS.PLANT },
+  // NOT in the seed_oil group, and not an oversight: palm oil is pressed from
+  // the fruit, not the seed. Filing it under "seed oils" would state something
+  // false on a line whose entire claim to attention is that it only reports
+  // facts. Ungrouped, so it renders as its own name — which already says it.
   { id: 'palm_oil', aliases: ['palm oil', 'palm kernel oil', 'palm olein', 'palmolein'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
 

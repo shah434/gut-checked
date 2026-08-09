@@ -138,6 +138,59 @@ function shortNotableName(name) {
     .trim();
 }
 
+// ── Footnotes (2026-08-09) ───────────────────────────────────────────────────
+// One line, last in the body, on EVERY scan that hits a FOOTNOTE-tier tag —
+// identical for every profile, because footnote tags carry no category and so
+// no profile has anything to say about them (see collectFootnotes).
+//
+// It is deliberately the plainest line in the message: no verdict symbol, no
+// adjective, no implied advice. "🧾 Worth knowing: Red 40 (artificial colors)"
+// states a fact and stops. The moment it says "contains artificial dyes ⚠️" it
+// is making a health claim this product does not make and cannot support, and
+// it starts competing with ❌ for the reader's attention — which is the one
+// thing the tier exists to prevent.
+//
+// 🧾 rather than reusing 🔍, which was the first cut: disclosure mode already
+// prints "🔍 Also found: Peanuts." two lines up, and "🔍 Also in here: Red 40"
+// under it read as the same line written twice — nothing told the reader why
+// peanuts and Red 40 were separated. The marker AND the wording both had to
+// diverge. 🧾 is the label itself: this line is a transcription, not a
+// finding. Still functional, not decorative, so P1-21 holds.
+//
+// Named groups collapse a run of related hits into one phrase; an ungrouped
+// tag renders as its bare name (watchlist.js explains when to add a group).
+const FOOTNOTE_GROUP_LABEL = {
+  color: { one: 'artificial color', many: 'artificial colors' },
+  seed_oil: { one: 'seed oil', many: 'seed oils' },
+};
+
+// Bounded so a heavily-additive label can't turn the last line of the message
+// into its longest one. Six is roughly two phrases' worth; past that the line
+// has stopped being a footnote and the "why" breakdown is the right surface.
+const FOOTNOTE_MAX = 6;
+
+export function renderFootnotes(footnotes) {
+  const list = (footnotes || []).slice(0, FOOTNOTE_MAX);
+  if (!list.length) return null;
+  const order = [];
+  const byGroup = new Map();
+  for (const f of list) {
+    // Ungrouped entries each get their own bucket so they never merge with
+    // one another under a shared label they don't have.
+    const key = f.group || `__solo:${f.tag}`;
+    if (!byGroup.has(key)) { byGroup.set(key, []); order.push(key); }
+    byGroup.get(key).push(shortNotableName(f.name));
+  }
+  const phrases = order.map((key) => {
+    const names = byGroup.get(key).join(', ');
+    const label = FOOTNOTE_GROUP_LABEL[key];
+    if (!label) return names;
+    return `${names} (${byGroup.get(key).length > 1 ? label.many : label.one})`;
+  });
+  const more = (footnotes || []).length > FOOTNOTE_MAX ? ' and more' : '';
+  return `🧾 Worth knowing: ${phrases.join(' · ')}${more}`;
+}
+
 // Order a caller's notable-ingredient list into the P1-22 disclosure sequence.
 // Each item: { category, name }. Stable; unknown categories keep input order
 // after the known ones.
@@ -376,6 +429,12 @@ export function renderVerdict(v) {
     const checkedAsDisclosure = renderCheckedAs(v);
     if (checkedAsDisclosure) body.push('', checkedAsDisclosure);
 
+    // Before the promoted allergy line, never after: a footnote is the least
+    // urgent thing in the message and an allergy escalation is the most, so
+    // the escalation keeps the last word.
+    const footnoteDisclosure = renderFootnotes(v.footnotes);
+    if (footnoteDisclosure) body.push('', footnoteDisclosure);
+
     // Promoted allergy line sits WITH the body — this is the "we might be
     // wrong and it matters" case.
     if (allergyProminent) body.push('', ALLERGY_SELFCHECK);
@@ -502,6 +561,11 @@ export function renderVerdict(v) {
       body.push('', `💡 Type "flag ${first}" (or whichever ones apply) if you'd like me to remember ${first} for future scans.`);
     }
   }
+
+  // Last in the body, below even the flag CTA: everything above it is either
+  // the answer or something to act on, and this is neither.
+  const footnoteLine = renderFootnotes(v.footnotes);
+  if (footnoteLine) body.push('', footnoteLine);
 
   return finishVerdict(v, body);
 }

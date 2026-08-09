@@ -112,6 +112,39 @@ function collectCautions(taggedIngredients) {
   return cautions;
 }
 
+// FOOTNOTE-tier hits (2026-08-09): reported, never deciding. Returns
+// [{ name, tag, group }] in scan order, one entry per distinct TAG (a label
+// naming palm oil three times is one footnote, not three).
+//
+// This runs on both modes and is deliberately independent of `profile`: a
+// footnote tag carries `category: []`, so no restriction can forbid it and
+// no override can clear it. There is nothing for a profile to say about it.
+// That is the whole tier — the line appears identically for a vegan, for a
+// peanut-allergic user, and for someone who has set no diet at all.
+//
+// A MODEL-sourced tag is admitted only above the same confidence bar a model
+// tag needs to drive a verdict. The dictionary holds exact strings for these
+// ("red 40", "e129", "cottonseed oil"), so a model tag here means the
+// dictionary did NOT match and Claude supplied the id itself — which is how
+// "vegetable oil" becomes a confident-sounding "canola oil" that was never on
+// the label. A line whose only claim to attention is that it reports facts
+// cannot afford to print a guess.
+function collectFootnotes(taggedIngredients) {
+  const seen = new Set();
+  const out = [];
+  for (const ing of taggedIngredients) {
+    const t = TAGS[ing.tag];
+    if (!t || t.tier !== TIERS.FOOTNOTE || seen.has(ing.tag)) continue;
+    if (ing.source === 'model') {
+      const conf = typeof ing.confidence === 'number' ? ing.confidence : 0;
+      if (conf < MODEL_VERDICT_CONFIDENCE) continue;
+    }
+    seen.add(ing.tag);
+    out.push({ name: ing.name, tag: ing.tag, group: t.footnoteGroup || null });
+  }
+  return out;
+}
+
 // 'cross_contamination:peanut' → 'peanut'; every other tag id unchanged.
 export function subjectTag(tagId) {
   if (typeof tagId !== 'string') return null;
@@ -158,7 +191,10 @@ function evaluateDisclosure(taggedIngredients) {
     }
   }
 
-  return { mode: 'disclosure', profileLabel: null, vegCall, notable, cautions, hasAllergyTag };
+  return {
+    mode: 'disclosure', profileLabel: null, vegCall, notable, cautions, hasAllergyTag,
+    footnotes: collectFootnotes(taggedIngredients),
+  };
 }
 
 // ── Verdict mode (P1-23): confirmed profile / any restrictions ───────────────
@@ -178,6 +214,7 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
   const resolvedSafe = opts.resolvedSafe || new Set();
   const cautions = collectCautions(taggedIngredients);
   const hasAllergyTag = taggedIngredients.some((i) => isAllergyTag(i.tag)) || cautions.length > 0;
+  const footnotes = collectFootnotes(taggedIngredients);
 
   // Every OTHER allergy-tier ingredient present, named — "other" meaning not
   // already something the user told us about. A tag the user has ALREADY
@@ -249,7 +286,7 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
       // additive full list the verdict renderer uses for "Why?".
       deciding: violations[0],
       violations,
-      cautions, hasAllergyTag, allergens,
+      cautions, hasAllergyTag, allergens, footnotes,
     };
   }
 
@@ -267,13 +304,13 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
         category: uncertainHit.restriction.category,
         source: uncertainHit.ing.source,
       },
-      cautions, hasAllergyTag, allergens,
+      cautions, hasAllergyTag, allergens, footnotes,
     };
   }
 
   return {
     mode: 'verdict', verdict: 'safe', profileLabel: profile.profileLabel, profileParts: profile.profileParts,
-    deciding: null, cautions, hasAllergyTag, allergens,
+    deciding: null, cautions, hasAllergyTag, allergens, footnotes,
   };
 }
 

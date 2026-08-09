@@ -215,3 +215,77 @@ describe('the footnote line inside a real message', () => {
     expect(msg).not.toContain('Worth knowing');
   });
 });
+
+// ============================================
+// The disclosure-mode veg call, found on staging 2026-08-09.
+//
+// The bug: this call had two states and matched only on vegStatus === ANIMAL,
+// so a POSSIBLY_ANIMAL ingredient fell through to `safe` — and `safe` renders
+// as the affirmative "✅ Vegetarian", not as "nothing disqualifying found".
+// Verdict mode returned ❓ for the identical tag. Same evaluator, two answers,
+// decided by whether the user happened to have set a diet.
+//
+// Disclosure mode is what every user sees BEFORE they tell us anything, so it
+// was the more-travelled path carrying the wrong answer.
+// ============================================
+describe('disclosure veg call — the third state', () => {
+  const uncertainTags = ['emulsifier_471_472', 'l_cysteine'];
+
+  it('returns ❓, not ✅, for a possibly-animal vegetarian-category tag', () => {
+    for (const tag of uncertainTags) {
+      const out = evaluateVerdict([ing('mono- and diglycerides', tag)], null);
+      expect(out.vegCall.verdict, tag).toBe('uncertain');
+      expect(out.vegCall.deciding.name, tag).toBe('mono- and diglycerides');
+    }
+  });
+
+  it('agrees with verdict mode on the same ingredient — the contradiction is gone', () => {
+    const items = [ing('mono- and diglycerides', 'emulsifier_471_472')];
+    const withDiet = evaluateVerdict(items, profile('Vegetarian', [
+      restriction('vegetarian', 'Vegetarian', ['gelatin', 'emulsifier_471_472']),
+    ]));
+    const noDiet = evaluateVerdict(items, null);
+    expect(withDiet.verdict).toBe('uncertain');
+    expect(noDiet.vegCall.verdict).toBe('uncertain');
+  });
+
+  it('a HARD violator still outranks an uncertain one', () => {
+    const out = evaluateVerdict(
+      [ing('mono- and diglycerides', 'emulsifier_471_472'), ing('gelatin', 'gelatin')],
+      null
+    );
+    expect(out.vegCall.verdict).toBe('not_safe');
+    expect(out.vegCall.deciding.name).toBe('gelatin');
+  });
+
+  it('leaves a genuinely clean product alone', () => {
+    const out = evaluateVerdict([ing('sugar', null), ing('milk', 'milk_solids')], null);
+    expect(out.vegCall.verdict).toBe('safe');
+  });
+
+  it('renders ❓ with a self-contained reason, never a bare shrug', () => {
+    const out = evaluateVerdict([ing('mono- and diglycerides', 'emulsifier_471_472')], null);
+    const msg = renderVerdict({ ...out, productName: 'Sandwich Bread' });
+    expect(msg).toContain('❓ Sandwich Bread');
+    expect(msg).toContain('_Might not be vegetarian_');
+    expect(msg).toContain("the label doesn't say");
+    expect(msg).not.toContain('_Vegetarian_');
+  });
+
+  it('does not repeat the deciding ingredient in the notable list', () => {
+    const out = evaluateVerdict([ing('L-cysteine', 'l_cysteine')], null);
+    expect(out.notable.map((n) => n.name)).not.toContain('L-cysteine');
+  });
+
+  it('"why" explains the ❓ instead of claiming nothing was found', async () => {
+    const { renderWhyExplanation } = await import('../src/verdict.js');
+    const { explainIngredients } = await import('../src/verdict-eval.js');
+    const items = [ing('mono- and diglycerides', 'emulsifier_471_472')];
+    const evald = evaluateVerdict(items, null);
+    const why = renderWhyExplanation({
+      evald, explained: explainIngredients(items, null), productName: 'Bread', profileLabel: null,
+    });
+    expect(why).not.toContain('Nothing here breaks vegetarian');
+    expect(why).toContain("the label doesn't say which");
+  });
+});

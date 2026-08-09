@@ -397,13 +397,29 @@ export function renderVerdict(v) {
 
     const sym = v.vegCall ? SYMBOL[v.vegCall.verdict] : '';
     body.push(`${sym} ${v.productName || 'This'}`.trim());
+    // Three states, matching evaluateDisclosure's veg call. '_Vegetarian_' is
+    // an affirmative CLAIM, not "nothing was found" — which is exactly why an
+    // ingredient whose source the label never states cannot land here. See the
+    // ❓ branch in evaluateDisclosure for the live bug that established this.
     if (v.vegCall) {
-      body.push('', v.vegCall.verdict === 'not_safe' ? '_Not vegetarian_' : '_Vegetarian_');
+      const VEG_LINE = {
+        not_safe: '_Not vegetarian_',
+        uncertain: '_Might not be vegetarian_',
+        safe: '_Vegetarian_',
+      };
+      body.push('', VEG_LINE[v.vegCall.verdict] || VEG_LINE.safe);
     }
 
     const named = (d) => (d.detail ? `${d.name} (${d.detail})` : d.name);
     if (v.vegCall?.verdict === 'not_safe' && v.vegCall.deciding) {
       body.push('', `🚫 Contains: ${named(v.vegCall.deciding)}.`);
+    } else if (v.vegCall?.verdict === 'uncertain' && v.vegCall.deciding) {
+      // Says WHY it can't answer, in the label's own terms. Verdict mode's
+      // equivalent line names the restriction it couldn't clear ("...for
+      // Vegetarian"); here there is no restriction to name, so the reason has
+      // to be self-contained — otherwise ❓ reads as the app malfunctioning
+      // rather than the label being silent.
+      body.push('', `❓ Why: ${v.vegCall.deciding.name} — could come from plants or animals, and the label doesn't say.`);
     }
 
     // Stands down entirely when an ask is riding this message (2026-07-28).
@@ -610,9 +626,16 @@ function finishVerdict(v, body) {
 //   productName
 function reasoningLine(evald) {
   if (evald.mode === 'disclosure') {
-    return evald.vegCall.verdict === 'not_safe'
-      ? `${evald.vegCall.deciding.name} is animal-derived, so this isn't vegetarian.`
-      : `Nothing here breaks vegetarian.`;
+    if (evald.vegCall.verdict === 'not_safe') {
+      return `${evald.vegCall.deciding.name} is animal-derived, so this isn't vegetarian.`;
+    }
+    // Without this branch an uncertain veg call explained itself as "Nothing
+    // here breaks vegetarian" — the ❓ in the message and the ✅ reasoning
+    // under "why", from the same evaluation.
+    if (evald.vegCall.verdict === 'uncertain') {
+      return `${evald.vegCall.deciding.name} can be plant- or animal-derived, and the label doesn't say which.`;
+    }
+    return `Nothing here breaks vegetarian.`;
   }
   if (evald.verdict === 'not_safe') {
     const violates = evald.deciding.violates;

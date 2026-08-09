@@ -168,12 +168,40 @@ function evaluateDisclosure(taggedIngredients) {
     return t && t.category.includes('vegetarian') && t.vegStatus === VEG_STATUS.ANIMAL
       && !isUncertainOnly(i);
   });
-  const vegCall = vegViolator
-    ? { verdict: 'not_safe', deciding: { name: vegViolator.name, detail: tagDetail(vegViolator.tag) } }
-    : { verdict: 'safe' };
 
-  // Notable list: first hit per notable category (excluding the veg violator,
-  // already shown on line 1). Deduped by category.
+  // ❓ is a THIRD veg-call state, added 2026-08-09 after live staging testing.
+  //
+  // The bug it fixes: this call had only safe/not_safe, and only matched on
+  // vegStatus === ANIMAL. POSSIBLY_ANIMAL is not ANIMAL, so mono- and
+  // diglycerides fell through to `safe` — and `safe` here is not "nothing
+  // disqualifying found", it renders as the affirmative claim "✅ Vegetarian".
+  // The identical ingredient returned ❓ in verdict mode, which had the third
+  // state all along. Same tag, same evaluator, two contradictory answers,
+  // decided by whether the user had set a diet.
+  //
+  // Disclosure mode is what every user sees BEFORE they tell us anything, so
+  // it was the more-travelled of the two paths carrying the wrong one.
+  //
+  // Precedence deliberately mirrors evaluateWithProfile: a hard violator
+  // outranks an uncertain one, so a product containing both gelatin and E471
+  // still reads ❌, not ❓.
+  const vegUncertain = vegViolator ? null : taggedIngredients.find((i) => {
+    const t = TAGS[i.tag];
+    return t && t.category.includes('vegetarian') && isUncertainOnly(i);
+  });
+
+  let vegCall;
+  if (vegViolator) {
+    vegCall = { verdict: 'not_safe', deciding: { name: vegViolator.name, detail: tagDetail(vegViolator.tag) } };
+  } else if (vegUncertain) {
+    vegCall = { verdict: 'uncertain', deciding: { name: vegUncertain.name, detail: tagDetail(vegUncertain.tag) } };
+  } else {
+    vegCall = { verdict: 'safe' };
+  }
+
+  // Notable list: first hit per notable category (excluding whichever
+  // ingredient line 1 already named). Deduped by category.
+  const decided = vegViolator || vegUncertain;
   const seen = new Set();
   const notable = [];
   for (const ing of taggedIngredients) {
@@ -185,7 +213,7 @@ function evaluateDisclosure(taggedIngredients) {
     const cats = t.notableGroup ? [...t.category, t.notableGroup] : t.category;
     for (const cat of cats) {
       if (!NOTABLE_LABEL[cat] || seen.has(cat)) continue;
-      if (ing === vegViolator) continue;
+      if (ing === decided) continue;
       seen.add(cat);
       notable.push({ category: cat, name: ing.name });
     }

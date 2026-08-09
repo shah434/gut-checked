@@ -164,3 +164,36 @@ export function rawLabelReason(splitResult, verification) {
   if ((last.match(/\(/g) || []).length > (last.match(/\)/g) || []).length) return 'truncated_tail';
   return null;
 }
+
+// What Claude actually receives on a STRUCTURED-source scan (OpenFoodFacts or
+// USDA), given a split and the gate's verdict.
+//
+// The split list replaces the raw label rather than accompanying it, because
+// it carries the same words in the same order — renumbering costs ~12 tokens
+// where sending both costs ~120. What it buys is that item boundaries are
+// decided by code, so Claude cannot drop, merge, or invent one. That matters:
+// this call has truncated before under load (identify.js records a 700-token
+// cut-off), and a silently shortened ingredient list produces a clean verdict
+// with no gap to notice.
+//
+// When the gate fires the label rides along and Claude gets the last look, at
+// the higher token cost. That path is the exception by design — all three live
+// OpenFoodFacts records tested parse clean and open no gate.
+//
+// NOT for the Brave path. Brave returns arbitrary web text, so the splitter
+// would produce confident nonsense from marketing copy, and Claude's real job
+// there is judging whether the text describes this product at all
+// (`ingredients_found`) — a judgment a numbered list would quietly discard.
+export function buildExtractionInput(rawText, split, reason) {
+  const list = (split?.ingredients || []).map((i, n) => `${n + 1}. ${i.name}`).join('\n');
+  const advisory = (split?.advisory || []).length
+    ? `\n\nAllergen advisory from the same label:\n${split.advisory.join('\n')}`
+    : '';
+  if (!reason) {
+    return `This product's ingredient list, already split into ${split.ingredients.length} items.\n`
+      + `Label each one. Do not add, merge, or drop any:\n${list}${advisory}`;
+  }
+  return `Full label text:\n${rawText}\n\n`
+    + `I split this into ${split.ingredients.length} items, but the split may be unreliable `
+    + `(${reason}). Use the full text above to correct it if needed:\n${list}${advisory}`;
+}

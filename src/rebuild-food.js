@@ -20,7 +20,9 @@ import { dietGapLine } from './diet-counterfactual.js';
 // JSON block appended to prose. Left exported in prompts.js for now; the
 // parse path (parseIngredientsJson) still runs as a defensive no-op.
 import { identifyImage, extractIngredientsFromLookup } from './identify.js';
-import { parseIngredientsJson, parseProductNameLine, retagAgainstWatchlist } from './ingredient-tagging.js';
+import { parseIngredientsJson, parseProductNameLine, retagAgainstWatchlist,
+         verifySplitPreservesTags, rawLabelReason, buildExtractionInput } from './ingredient-tagging.js';
+import { splitIngredientText } from './ingredient-split.js';
 import { findTagByExactAlias } from './watchlist.js';
 import { evaluateVerdict } from './verdict-eval.js';
 import { renderVerdict, renderPreparedFoodVerdict } from './verdict.js';
@@ -478,9 +480,42 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         // and asking for it cost a truncated 700-token response taking 5.0s
         // (staging, 2026-07-26). Only the ingredient list is actually needed.
         searchSnippets = snippets;
+
+        // -- Local split, on STRUCTURED sources only (2026-08-09) -----------
+        // OpenFoodFacts and USDA hand back an actual ingredient list, so the
+        // item boundaries can be decided in code instead of by the model. That
+        // is not a token optimisation — it removes a silent failure. Claude
+        // decides how many ingredients there are today, and this call has
+        // truncated under load before (identify.js: a 700-token cut-off); a
+        // shortened list yields a clean verdict with no gap to notice.
+        //
+        // Brave is deliberately excluded. Its snippets are arbitrary web text,
+        // so the splitter would produce confident nonsense out of marketing
+        // copy, and Claude's real job there is judging whether the text is
+        // about this product at all — a judgment a tidy numbered list hides.
+        const structured = !!upcUsed || offNameUsed;
+        let extractionInput = snippets;
+        if (structured) {
+          const split = splitIngredientText(snippets);
+          const verification = verifySplitPreservesTags(snippets, split.ingredients);
+          const reason = rawLabelReason(split, verification);
+          if (split.usable) {
+            extractionInput = buildExtractionInput(snippets, split, reason);
+            // Logged with the reason, not as a bare boolean: this line is how
+            // you learn whether the splitter needs work or a label format
+            // nobody has seen has started arriving.
+            console.log(`[split] items=${split.ingredients.length} gate=${reason || 'clean'} source=${upcUsed ? 'upc' : 'off_name'}`);
+          } else {
+            // Unreadable (empty, or a non-Latin panel). Fall through with the
+            // raw text — the same path Brave takes — rather than handing the
+            // verdict engine an empty ingredient list, which reads as a clean ✅.
+            console.log(`[split] unusable warnings=${split.warnings.join(',')}`);
+          }
+        }
+
         console.log(`[perf] extract_start=${Date.now() - t0}ms`);
         const extracted = await extractIngredientsFromLookup({
-          productName, snippets, system, env, ctx,
+          productName, snippets: extractionInput, system, env, ctx,
         });
         console.log(`[perf] extract_done=${Date.now() - t0}ms`);
 

@@ -429,3 +429,55 @@ describe('englishIngredientsText — language gate', () => {
     expect(englishIngredientsText({})).toBeNull();
   });
 });
+
+// ============================================
+// PACK_FORMAT_TOKENS — found by instrumentation, 2026-08-09, not by review.
+// The first five instrumented scans all resolved through Brave; one of them
+// was Skittles, which OpenFoodFacts definitely has. The gate was rejecting a
+// record whose brand matched exactly and every one of whose package words
+// appeared in the listing, purely because OFF's title carries pack-format
+// words no package front prints.
+// ============================================
+describe('productNamesExactlyMatch — pack-format noise in OFF titles', () => {
+  it('accepts the LIVE Skittles record that was falling through to Brave', () => {
+    // OFF 0040000227021, fetched 2026-08-09.
+    expect(productNamesExactlyMatch(
+      'Skittles Original Fruity Candy',
+      'Original fruity candy ounce party size',
+      'Skittles'
+    )).toBe(true);
+  });
+
+  it('strips the pack-format family, not just the one word that broke', () => {
+    for (const pack of ['family pack', 'value pack', 'sharing bag', 'twin pack', 'resealable pouch']) {
+      expect(productNamesExactlyMatch('Brandy Fruity Candy', `Fruity candy ${pack}`, 'Brandy'), pack).toBe(true);
+    }
+  });
+
+  it('STILL rejects 88 Acres — the bug the strict gate was built for', () => {
+    // The subset shortcut ({seed} ⊆ {seed, oat}) would have accepted this.
+    // Set-equality has to survive the pack-token change or the gate is gone.
+    expect(productNamesExactlyMatch('88 Acres Seed Bar', 'Seed + Oat Bar', '88 Acres')).toBe(false);
+  });
+
+  it('does not treat a variety pack as packaging — different ingredients', () => {
+    expect(productNamesExactlyMatch('Pringles Variety Pack', 'Pringles Original', 'Pringles')).toBe(false);
+  });
+
+  it('does not treat size words that name a product line as packaging', () => {
+    // Mini Oreos are not Oreos, and jumbo is a grade for nuts, not a box size.
+    expect(productNamesExactlyMatch('Oreo Mini', 'Oreo', 'Oreo')).toBe(false);
+    expect(productNamesExactlyMatch('Planters Jumbo Cashews', 'Planters Cashews', 'Planters')).toBe(false);
+  });
+
+  it('keeps rejecting a genuine flavour mismatch', () => {
+    expect(productNamesExactlyMatch('Oreo Cookies & Cream', 'Golden Oreo party size', 'Oreo')).toBe(false);
+  });
+
+  it('leaves category nouns significant — potato chips are not corn chips', () => {
+    // A deliberate accepted miss: this costs a Brave call. Stripping 'potato'
+    // would let a corn product's label render as a potato product's, which on
+    // a corn allergy is the failure this gate exists to prevent.
+    expect(productNamesExactlyMatch('Lays Classic', 'Classic Potato Chips Party Size', 'Lays')).toBe(false);
+  });
+});

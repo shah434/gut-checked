@@ -107,6 +107,37 @@ const GENERIC_NAME_TOKENS = new Set([
 // Deliberately does NOT include words that double as flavours. "Cookies" stays
 // significant: it distinguishes Cookies & Cream from every other variant, and
 // dropping it would weaken the gate this function exists to enforce.
+// Packaging and pack-format words — how much of it is in the box, not which
+// product it is. Stripped from BOTH sides, same as PRODUCT_TYPE_TOKENS.
+//
+// Found by instrumentation, 2026-08-09. Skittles was resolving through Brave
+// instead of OpenFoodFacts because OFF titles the record "Original fruity
+// candy ounce party size" while the package front says "Skittles Original
+// Fruity Candy". Brand matched, every package word appeared in the listing,
+// and the gate still rejected it: `size` was already generic, `ounce` and
+// `party` were not, so set-equality failed on words no package front ever
+// prints. That is a whole CLASS of OFF titles ("family pack", "value pack",
+// "sharing", "12 ounce"), and every one of them costs a Brave call, loses
+// the structured label, and skips the splitter entirely.
+//
+// The tempting fix — accept when our words are a SUBSET of OFF's — is the
+// 88 Acres bug rebuilt: {seed} is a subset of {seed, oat}, so Seed Bar would
+// match Seed + Oat Bar. The comparison has to stay symmetric; only true noise
+// may be removed from it.
+//
+// Deliberately EXCLUDED, though they look like they belong:
+//   variety, assorted — a variety pack is genuinely a different product with
+//     different ingredients, which is the exact thing this gate protects.
+//   mini, king, jumbo, fun — size words that double as product lines (Mini
+//     Oreos are not Oreos; jumbo is a grade for nuts, not a box size).
+const PACK_FORMAT_TOKENS = new Set([
+  'ounce', 'ounces', 'pounds', 'pound', 'lbs', 'kilogram', 'litre', 'liter',
+  'party', 'family', 'value', 'sharing', 'share', 'bulk', 'multipack',
+  'twin', 'single', 'serve', 'servings', 'serving', 'resealable', 'refill',
+  'bag', 'bags', 'pouch', 'carton', 'canister', 'tub', 'jar', 'bottle',
+  'case', 'tray', 'packs', 'packet', 'packets', 'wrapped', 'individually',
+]);
+
 const PRODUCT_TYPE_TOKENS = new Set([
   'biscuit', 'biscuits', 'cracker', 'crackers', 'wafer', 'wafers',
   'chip', 'chips', 'crisps', 'cereal', 'noodles', 'pasta',
@@ -132,6 +163,7 @@ function significantTokens(name, brandTokens) {
         t.length > 2 &&
         !GENERIC_NAME_TOKENS.has(t) &&
         !PRODUCT_TYPE_TOKENS.has(t) &&
+        !PACK_FORMAT_TOKENS.has(t) &&
         !brandTokens.has(t)
     )
   );

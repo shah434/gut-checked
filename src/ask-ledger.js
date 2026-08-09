@@ -7,7 +7,6 @@
 //   declined_asks        — only written on an explicit "None" tap
 //   diet_ask_sent_at     — one-shot timestamp
 //   allergy_hint_shown_at— one-shot timestamp
-//   kitchen_report_offered_at — one-shot timestamp
 //
 // The gap that mattered (recommendation-engine review, 2026-07-27): silence
 // wrote NOTHING. `flag_hits` only grows, so a user who scanned peanut snacks
@@ -126,7 +125,7 @@ function isRetired(entry) {
 // `appearances` — how many times the SUBJECT of this ask has turned up in
 // the user's scans to date (flag_hits[tag], or the summed discriminator hits
 // for a category). Callers that have no meaningful appearance count for an
-// ask (the one-shot offers: diet pick, kitchen report) pass 0 and get
+// ask (the one-shot offers, e.g. the diet pick) pass 0 and get
 // once-ever behaviour for free, since the shown>=1 branch can then never be
 // satisfied.
 //

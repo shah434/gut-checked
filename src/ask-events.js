@@ -5,7 +5,7 @@
 // writes), so the ask-funnel metrics in the PRD's own success criteria
 // (soft-ask accept rate, picklist accept rate) can be measured directly.
 //
-// Scoped to diet_pick, category_pick, and kitchen_report_offer for the
+// Scoped to diet_pick and category_pick for the
 // shown/accepted/declined funnel — the asks the PRD's cited metrics are
 // actually about. strictness is deliberately left out: it spans 3 files
 // (worker.js's two chain sites, rebuild-food.js's legacy path,

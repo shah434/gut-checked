@@ -13,7 +13,6 @@ import { sendMessage, sendButtons, sendList } from './whatsapp.js';
 import { clearReminders, activeReminders, cancelSummary, listRemindersText } from './reminders.js';
 import { getCapabilitiesMenu, getWelcomeMessage, DIET_PICKLIST, DIET_REPICK_BODY, DIET_PICK_MAP } from './onboarding.js';
 import { getProfileViewText, buildRemovableRulesPicker, PROFILE_EDIT_BUTTONS } from './profile-view.js';
-import { buildKitchenReportText } from './kitchen-report.js';
 import { buildRecentScansText } from './scan-list.js';
 import { shouldTryProfileEdit } from './edit-parser.js';
 import { hasSelfDeclaredDiet, parseDietAndAllergiesLocally } from './diet-allergy-parser.js';
@@ -87,7 +86,7 @@ function currentDietLabel(user) {
 }
 
 // Pending-reply resolution for delete_confirm/reset_confirm/remove_confirm/
-// rule_remove_pick/kitchen_report_offer now lives in pending-registry.js
+// rule_remove_pick now lives in pending-registry.js
 // (architecture review — was hand-written inline here, duplicating the same
 // need-checking pattern worker.js used for its own set of needs, with no
 // single place documenting "what happens when this pending gets a reply").
@@ -174,18 +173,9 @@ export const RE_ALLERGY_ADD_BARE = new RegExp(
 );
 
 export async function handleCommand(phone, text, messageType, user, env, track, ctx) {
-  // -- "kitchen report" keyword — reachable anytime after the first offer -
-  const RE_KITCHEN_REPORT = /^(?:my )?kitchen report[?.!]*$/i;
-  if (messageType === 'text' && RE_KITCHEN_REPORT.test(text.trim())) {
-    track('kitchen_report_command');
-    await sendMessage(phone, await buildKitchenReportText(phone, env), env);
-    return true;
-  }
-
   // -- "my scans" keyword (item 4, UX review #6) — a mid-session view,
-  // reachable any time, not tied to a mission or a milestone the way
-  // Pantry Check/Kitchen Report are. Same anchored-phrase discipline as
-  // RE_PROFILE_VIEW below so it can't swallow an unrelated sentence.
+  // reachable any time. Same anchored-phrase discipline as RE_PROFILE_VIEW
+  // below so it can't swallow an unrelated sentence.
   const RE_RECENT_SCANS = /^(?:my scans|recent scans|scan history|what have i (?:scanned|checked)|show my scans)[?.!]*$/i;
   if (messageType === 'text' && RE_RECENT_SCANS.test(text.trim())) {
     track('recent_scans_command');

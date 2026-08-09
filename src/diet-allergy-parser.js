@@ -49,7 +49,6 @@ const DIET_WORD_TO_PICK_KEY = {
   eggetarian: '2',
   vegan: '3',
   jain: '4',
-  halal: '5',
   swaminarayan: '6', baps: '6',
   'non-vegetarian': '7', 'non vegetarian': '7', nonveg: '7', 'non-veg': '7', nonvegetarian: '7',
 };

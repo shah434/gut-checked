@@ -8,6 +8,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import {
   validateUpcChecksum, productNamesRoughlyMatch,
   productNamesExactlyMatch, lookupIngredientsByName, buildSearchQueries,
+  englishIngredientsText,
 } from '../src/off-lookup.js';
 
 describe('validateUpcChecksum', () => {
@@ -385,5 +386,46 @@ describe('buildSearchQueries — OFF starves on long names', () => {
   it('returns nothing for an empty name rather than querying blindly', () => {
     expect(buildSearchQueries('')).toEqual([]);
     expect(buildSearchQueries(null)).toEqual([]);
+  });
+});
+
+// ── englishIngredientsText (2026-08-09) ─────────────────────────────────────
+// Guards a live false negative: OFF's `ingredients_text` is whatever language
+// the contributor typed, and the watchlist is an English alias list. A French
+// string parses fine, matches nothing, and evaluateVerdict — which only ever
+// inspects ing.tag — returns a confident SAFE.
+describe('englishIngredientsText — language gate', () => {
+  // Verbatim from OpenFoodFacts product 3017620422003 (Nutella), 2026-08-09.
+  const NUTELLA_FR = 'Sucre, huile de palme, NOISETTES 13%, cacao maigre 7,4%, LAIT écrémé en poudre 6,6%, LACTOSERUM en poudre, émulsifiants: lécithines [SOJA), vanilline. Sans gluten.';
+  const NUTELLA_EN = 'Sugar, palm oil, HAZELNUTS 13%, skimmed MILK powder 8.7%, low-fat cocoa 7.4%, emulsifiers: lecithin [SOYA]; vanillin. Gluten free';
+
+  it('prefers ingredients_text_en over a non-English ingredients_text', () => {
+    expect(englishIngredientsText({
+      lang: 'fr', ingredients_text: NUTELLA_FR, ingredients_text_en: NUTELLA_EN,
+    })).toBe(NUTELLA_EN);
+  });
+
+  it('returns NULL for a French record with no English field — the live bug', () => {
+    // Before this gate, the French string was handed to the watchlist, LAIT
+    // never resolved to milk_solids, and a dairy-flagged user got a ✅.
+    expect(englishIngredientsText({ lang: 'fr', ingredients_text: NUTELLA_FR })).toBeNull();
+  });
+
+  it('accepts ingredients_text when the record is English', () => {
+    expect(englishIngredientsText({ lang: 'en', ingredients_text: 'Sugar, Salt' })).toBe('Sugar, Salt');
+  });
+
+  it('accepts ingredients_text when lang is absent (older records)', () => {
+    expect(englishIngredientsText({ ingredients_text: 'Sugar, Salt' })).toBe('Sugar, Salt');
+  });
+
+  it('treats an empty or whitespace-only English field as absent, not as clean', () => {
+    expect(englishIngredientsText({ lang: 'fr', ingredients_text: NUTELLA_FR, ingredients_text_en: '   ' })).toBeNull();
+    expect(englishIngredientsText({ lang: 'en', ingredients_text: '  ' })).toBeNull();
+  });
+
+  it('returns null for a missing product rather than throwing', () => {
+    expect(englishIngredientsText(null)).toBeNull();
+    expect(englishIngredientsText({})).toBeNull();
   });
 });

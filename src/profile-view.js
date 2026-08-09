@@ -32,7 +32,6 @@ const BASE_DIET_LABELS = {
 const OVERLAY_LABELS = {
   jain: 'Jain',
   nong: 'No onion-garlic',
-  halal: 'Halal',
   swaminarayan: 'Swaminarayan',
   satvik: 'Satvik',
 };

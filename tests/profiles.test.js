@@ -106,9 +106,19 @@ describe('effectiveRestrictions — disclosure vs verdict mode', () => {
 });
 
 describe('effectiveRestrictions — overlays', () => {
-  it('halal overlay adds the halal category', () => {
+  // The halal category was removed 2026-08-08. A legacy profile still
+  // carrying religious_overlay: 'halal' must now resolve to NO overlay
+  // category rather than a dangling one. It is not left unprotected: pork,
+  // animal_shortening and emulsifier_471_472 moved onto vegetarian, and
+  // every halal profile was created with base_diet: 'vegetarian'.
+  it('a legacy halal overlay resolves to no category, and does not throw', () => {
     const r = effectiveRestrictions({ religious_overlay: 'halal' });
-    expect(catOf(r, 'halal').violatingTags).toContain('pork');
+    expect(catOf(r, 'halal')).toBeUndefined();
+  });
+
+  it('pork still blocks for a vegetarian, which is what a legacy halal user has', () => {
+    const r = effectiveRestrictions({ confirmed_profiles: ['vegetarian'] });
+    expect(catOf(r, 'vegetarian').violatingTags).toContain('pork');
   });
 
   // 'nong' is a legacy overlay value only (no picker/ask can produce it
@@ -274,10 +284,11 @@ describe('overlayCategoryFor', () => {
     expect(overlayCategoryFor({ religious_overlay: 'swaminarayan' })).toBe('baps');
   });
 
-  it('resolves legacy nong/satvik to baps, halal to halal', () => {
+  it('resolves legacy nong/satvik to baps; halal no longer maps anywhere', () => {
     expect(overlayCategoryFor({ religious_overlay: 'nong' })).toBe('baps');
     expect(overlayCategoryFor({ religious_overlay: 'satvik' })).toBe('baps');
-    expect(overlayCategoryFor({ religious_overlay: 'halal' })).toBe('halal');
+    // Dropped from OVERLAY_CATEGORY 2026-08-08 with the category itself.
+    expect(overlayCategoryFor({ religious_overlay: 'halal' })).toBeNull();
   });
 
   it('returns null for no overlay / no user, never throws', () => {

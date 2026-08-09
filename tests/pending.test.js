@@ -192,12 +192,6 @@ describe('pending — round trip', () => {
     expect(back.need).toBe('rule_remove_more');
   });
 
-  it('kitchen_report_offer round-trips (P1-56)', () => {
-    const stored = serializePending({ need: 'kitchen_report_offer', intent: intent('food') });
-    expect(stored).not.toBeNull();
-    const back = readPending(stored);
-    expect(back.need).toBe('kitchen_report_offer');
-  });
 
   it('preserves intent params through the round trip', () => {
     const stored = serializePending({

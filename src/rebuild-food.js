@@ -20,23 +20,17 @@ import { dietGapLine } from './diet-counterfactual.js';
 // JSON block appended to prose. Left exported in prompts.js for now; the
 // parse path (parseIngredientsJson) still runs as a defensive no-op.
 import { identifyImage, extractIngredientsFromLookup } from './identify.js';
-import { parseIngredientsJson, parseProductNameLine, retagAgainstWatchlist } from './ingredient-tagging.js';
+import { parseIngredientsJson, parseProductNameLine, retagAgainstWatchlist,
+         verifySplitPreservesTags, rawLabelReason, buildExtractionInput } from './ingredient-tagging.js';
+import { splitIngredientText } from './ingredient-split.js';
 import { findTagByExactAlias } from './watchlist.js';
 import { evaluateVerdict } from './verdict-eval.js';
 import { renderVerdict, renderPreparedFoodVerdict } from './verdict.js';
 import { logScanHistory } from './scan-history.js';
-import { getLifetimeScanCount } from './kitchen-report.js';
-import { nextPantryHint, buildPantryCompletionText, PANTRY_CHECK_ENABLED } from './pantry-check.js';
-import { nextFooterHint } from './footer-hints.js';
 import { logAsk } from './ask-events.js';
 import { buildCacheKey, getCachedVerdict, setCachedVerdict } from './verdict-cache.js';
 import { writeWhySnapshot } from './why-snapshot.js';
 
-// Temporarily disabled (2026-07-26, explicit request), same "for now" flip
-// as PANTRY_CHECK_ENABLED (pantry-check.js) — gates only the proactive
-// 5th-scan offer below; the typed "kitchen report" command (commands.js)
-// is untouched.
-const KITCHEN_REPORT_OFFER_ENABLED = false;
 
 const TITHI_CLAIM_PATTERNS = [
   /\btoday\s+is\s+(a\s+)?(?:beej|bij|chaturdashi|chaumasi|paryushan(?:a)?|ekadashi|atthai|attham|chhath|punam|ashtami|nom|amavasya|purnima|fast day|tithi)\b/i,
@@ -486,9 +480,42 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         // and asking for it cost a truncated 700-token response taking 5.0s
         // (staging, 2026-07-26). Only the ingredient list is actually needed.
         searchSnippets = snippets;
+
+        // -- Local split, on STRUCTURED sources only (2026-08-09) -----------
+        // OpenFoodFacts and USDA hand back an actual ingredient list, so the
+        // item boundaries can be decided in code instead of by the model. That
+        // is not a token optimisation — it removes a silent failure. Claude
+        // decides how many ingredients there are today, and this call has
+        // truncated under load before (identify.js: a 700-token cut-off); a
+        // shortened list yields a clean verdict with no gap to notice.
+        //
+        // Brave is deliberately excluded. Its snippets are arbitrary web text,
+        // so the splitter would produce confident nonsense out of marketing
+        // copy, and Claude's real job there is judging whether the text is
+        // about this product at all — a judgment a tidy numbered list hides.
+        const structured = !!upcUsed || offNameUsed;
+        let extractionInput = snippets;
+        if (structured) {
+          const split = splitIngredientText(snippets);
+          const verification = verifySplitPreservesTags(snippets, split.ingredients);
+          const reason = rawLabelReason(split, verification);
+          if (split.usable) {
+            extractionInput = buildExtractionInput(snippets, split, reason);
+            // Logged with the reason, not as a bare boolean: this line is how
+            // you learn whether the splitter needs work or a label format
+            // nobody has seen has started arriving.
+            console.log(`[split] items=${split.ingredients.length} gate=${reason || 'clean'} source=${upcUsed ? 'upc' : 'off_name'}`);
+          } else {
+            // Unreadable (empty, or a non-Latin panel). Fall through with the
+            // raw text — the same path Brave takes — rather than handing the
+            // verdict engine an empty ingredient list, which reads as a clean ✅.
+            console.log(`[split] unusable warnings=${split.warnings.join(',')}`);
+          }
+        }
+
         console.log(`[perf] extract_start=${Date.now() - t0}ms`);
         const extracted = await extractIngredientsFromLookup({
-          productName, snippets, system, env, ctx,
+          productName, snippets: extractionInput, system, env, ctx,
         });
         console.log(`[perf] extract_done=${Date.now() - t0}ms`);
 
@@ -650,17 +677,6 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       }
       await setCachedVerdict(env, cacheKey, evald);
     }
-    // -- Pantry Check progress (P1-55, F5) ---------------------------------
-    // Only NEW evidence counts (a cache hit is a re-scan of a product
-    // already seen, same discipline as the category-ask flag_hits counter
-    // below) — a re-scan can't advance the 3-item mission. While the
-    // mission is active, its footer hint REPLACES the standard "why" hint
-    // for this one scan (P1-21: at most one contextual hint) — a short,
-    // deliberate override, not a permanent loss of the "why" reminder.
-    const priorPantryCount = user.pantry_check_count || 0;
-    const pantryActive = PANTRY_CHECK_ENABLED && !!user.pantry_check_started_at && priorPantryCount < 3 && !cacheHit;
-    const pantryHint = pantryActive ? nextPantryHint(priorPantryCount + 1) : null;
-
     // -- One-time "got allergies?" hint (profiling audit, 2026-07-24) ------
     // The lazy category-ask only catches an allergy the moment it actually
     // shows up in a scan — anyone who never happens to scan that exact
@@ -683,11 +699,12 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       ctx.waitUntil(updateUser(phone, { allergy_hint_shown_at: new Date().toISOString() }, env));
     }
 
-    // -- Rotating footer hint (P1-53, F5) ----------------------------------
-    // Pantry-check progress wins when active (already the more specific,
-    // time-boxed message); the one-time allergy hint is next; otherwise
-    // rotate through the general hint pool instead of always showing the
-    // same "why" reminder.
+    // -- Footer hint -------------------------------------------------------
+    // Only the one-time allergy hint remains. The rotating pool
+    // (footer-hints.js) and the pantry-check progress hint were both deleted
+    // 2026-08-09: the rotation existed to surface "menu"/"my profile", which
+    // had already been removed from it, and pantry-check had been flag-off
+    // since 2026-07-26. P1-21 still holds — at most one hint per verdict.
     // A fresh number whose very first message is a photo skips the full
     // capabilities menu (worker.js) — their scan IS the intro. A one-line
     // identity prefix on this first verdict replaces it, so "who is Samta"
@@ -776,7 +793,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       // the question, so the message read as three unrelated endings
       // stacked up. One message, one call to action — and the ask is
       // always the more useful of the two.
-      hint: ask ? null : (pantryHint || allergyHint || nextFooterHint(user.message_count)),
+      hint: ask ? null : allergyHint,
       // Derived from the ask itself now, rather than a parallel re-statement
       // of the same gate: the footer's "change my diet" CTA stands down
       // exactly when the real picklist is riding this message, and there is
@@ -835,10 +852,8 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     }));
 
     // Merges whichever ask won onto this same send (2026-07-27) — one
-    // notification, not two. MUST stay here, before the pantry-completion
-    // messages below: moving it after them would let a pantry-completion
-    // message jump ahead of the verdict itself (P1-28: the verdict is always
-    // the first thing sent this turn).
+    // notification, not two. Still the first send of the turn (P1-28: the
+    // verdict is always the first thing sent this turn).
     //
     // The pending is written BEFORE the send so a fast tap can't land on a
     // user with no armed pending. Only the ask's own fields ride this write;
@@ -859,34 +874,6 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     }
     console.log(`[perf] sent=${Date.now() - t0}ms TOTAL engine=new verdict=${evald.verdict || evald.vegCall?.verdict} cache=${cacheHit ? 'hit' : 'miss'}`);
 
-    // Pantry Check count + completion report — a real, separate follow-up
-    // message at count 3 (not just a footer line), same as the kitchen-
-    // report offer. Silent-failing by construction: if pantryActive is
-    // false (never invited, already completed, or this was a cache hit),
-    // nothing below runs and nothing chases the user.
-    if (pantryActive) {
-      const newPantryCount = priorPantryCount + 1;
-      const flaggedThisScan = evald.verdict === 'not_safe' || evald.verdict === 'uncertain' ? 1 : 0;
-      const newPantryFlagged = (user.pantry_check_flagged_count || 0) + flaggedThisScan;
-      await updateUser(phone, {
-        pantry_check_count: newPantryCount,
-        pantry_check_flagged_count: newPantryFlagged,
-      }, env);
-      if (newPantryCount >= 3) {
-        await sendMessage(phone, buildPantryCompletionText(newPantryFlagged), env);
-        // Item 5, discovery/menu surfacing (UX review): footer-hints.js
-        // rotates capability mentions, but a user could go many scans
-        // without ever landing on "menu" by chance. Pantry Check
-        // completing is a natural, ONE-TIME graduation moment — they've
-        // just proven out the core loop, this is the deliberate point to
-        // lay out the full capability map once, rather than relying purely
-        // on rotation. Fires exactly once per user (pantry_check_count only
-        // crosses 3 a single time), same "earn its send" discipline as
-        // every other one-time message in this file.
-        const menu = getCapabilitiesMenu();
-        await sendList(phone, menu.body, menu.buttonLabel, menu.rows, env, getWelcomeMessage());
-      }
-    }
 
     // scan_history (P1-26) — one row per scan. Deferred, never blocks the reply.
     logScanHistory(env, ctx, phone, {
@@ -925,36 +912,6 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     if (incremented) ctx.waitUntil(updateUser(phone, { flag_hits: updatedFlagHits }, env));
     ctx.waitUntil(saveLedger(updateUser, phone, ledger, env));
 
-    // -- Kitchen report offer at 5th lifetime scan (P1-56, F5) -------------
-    // Lowest-priority proactive addition — only offered when nothing else
-    // asked this turn (same "never two asks in one turn" precedence as
-    // above), and only ever once (kitchen_report_offered_at, same pattern
-    // as diet_ask_sent_at). Scoped to this path only (not the prepared-food/
-    // health-deflection/legacy-Jain branches, which don't share this ask
-    // precedence machinery) — if the literal 5th scan lands on one of those,
-    // the offer still fires on the next scan through here, still exactly
-    // once, just not necessarily at scan #5 in that edge case.
-    if (KITCHEN_REPORT_OFFER_ENABLED && !askFiredThisTurn && !user.kitchen_report_offered_at) {
-      // Cost review: skip the count query for users who plainly can't be at
-      // scan 5 yet. Every scan is also a message (message_count increments
-      // on every turn, scans included), so message_count is a strict upper
-      // bound on scan count — if the user has sent fewer than 4 messages
-      // EVER, they cannot have 4+ prior scans, so this scan can't be #5.
-      // Saves a Supabase round-trip on every scan for the first few weeks
-      // of a user's life, which is most of the user base at any given time.
-      const priorScans = (user.message_count || 0) < 4 ? 0 : await getLifetimeScanCount(phone, env);
-      if (priorScans + 1 >= 5) {
-        const rec = serializePending({ need: 'kitchen_report_offer', intent });
-        if (rec) {
-          await updateUser(phone, { pending_action: rec, kitchen_report_offered_at: new Date().toISOString() }, env);
-          await sendButtons(phone, `You've checked ${priorScans + 1} products — want your kitchen report?`, [
-            { id: 'kitchen_yes', title: 'Show me' },
-            { id: 'kitchen_no', title: 'No thanks' },
-          ], env);
-          logAsk(env, ctx, phone, 'kitchen_report_offer', 'shown');
-        }
-      }
-    }
 
     return true;
   }

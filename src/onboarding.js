@@ -154,11 +154,13 @@ export const DIET_PICK_MAP = {
   2: { base_diet: 'eggetarian', label: 'Eggetarian' },
   3: { base_diet: 'vegan', label: 'Vegan' },
   4: { base_diet: 'vegetarian', religious_overlay: 'jain', label: 'Jain' },
-  // 5 and 7 are no longer OFFERED (see DIET_PICKLIST above) but stay
-  // resolvable: a user who types "I'm halal" or "non-veg" still gets an
-  // honest answer rather than being told we don't understand them, and any
-  // existing profile carrying one keeps working unchanged.
-  5: { base_diet: 'vegetarian', religious_overlay: 'halal', label: 'Halal' },
+  // 7 is no longer OFFERED (see DIET_PICKLIST above) but stays resolvable:
+  // someone who types "non-veg" gets an honest answer rather than being told
+  // we don't understand them, and an existing profile keeps working.
+  // 5 (Halal) was REMOVED 2026-08-08 with the halal category. "I'm halal"
+  // now falls through UNRESOLVED on purpose: mapping it to plain vegetarian
+  // would assert something false (halal permits meat), and we no longer have
+  // halal-specific rules to apply. Better to ask than to guess wrong.
   6: { base_diet: 'vegetarian', religious_overlay: 'swaminarayan', label: 'Swaminarayan' },
   7: { base_diet: 'non_vegetarian', label: 'Non-vegetarian' },
 };

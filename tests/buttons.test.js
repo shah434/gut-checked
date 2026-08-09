@@ -103,7 +103,8 @@ describe('DIET_PICKLIST — shape + every non-skip id maps to a real pick (P1-39
   // already has one stored, must still be handled honestly. Not offering it
   // and not understanding it are different things.
   it('keeps the un-offered picks resolvable for typed input and existing profiles', () => {
-    expect(DIET_PICK_MAP[5]).toEqual({ base_diet: 'vegetarian', religious_overlay: 'halal', label: 'Halal' });
+    // 5 (Halal) removed 2026-08-08 with the halal category.
+    expect(DIET_PICK_MAP[5]).toBeUndefined();
     expect(DIET_PICK_MAP[7].base_diet).toBe('non_vegetarian');
   });
 

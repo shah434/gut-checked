@@ -22,7 +22,7 @@
 // SCOPE: the 9 needs whose resolution was genuinely fragmented across the
 // two files (diet_pick/category_pick/variance_pick/jain_customize_pick
 // were inline in worker.js; delete_confirm/reset_confirm/remove_confirm/
-// rule_remove_pick/kitchen_report_offer were inline in commands.js).
+// rule_remove_pick was inline in commands.js).
 //
 // NOT migrated here, deliberately: city/city_pick (already have a clean
 // shared core in rebuild-city-journey.js) and fast_pick/upvas_pick/
@@ -40,7 +40,7 @@
 // diet_pick pending exactly as it could before; this refactor changes HOW
 // each need's logic is organized, not WHEN in the request it runs):
 //   1. Early, before other keyword commands (delete_confirm, reset_confirm,
-//      rule_remove_pick, kitchen_report_offer, rule_remove_more).
+//      rule_remove_pick, rule_remove_more).
 //   2. After journey-claim checks, where the profile-building asks resolved
 //      before (diet_pick, category_pick, variance_pick, jain_customize_pick).
 // ============================================
@@ -54,7 +54,6 @@ import { resolveCategoryPick, buildCategoryAsk, buildCategoryReask } from './cat
 import { buildOverlayCustomizePicker, buildVarianceAsk, buildVarianceReask, varianceLabel, matchVarianceReply } from './variance-ask.js';
 import { interpretPendingReply } from './pending-interpreter.js';
 import { classifyYesNo } from './yes-no.js';
-import { buildKitchenReportText } from './kitchen-report.js';
 import {
   removableRules, allergyRules, buildRemovableRulesPicker,
   ruleTitle, rulePickerFallbackText, CLEAR_ALLERGIES_ROW_ID, DONE_ROW_ID,
@@ -77,7 +76,6 @@ import {
   ADD_ASK_KEY, ADD_DONE_ROW_ID, ADD_PICK_TOKEN, ADD_NOT_NOW_TOKEN,
 } from './rule-add.js';
 import { logProfileEdit } from './edit-events.js';
-import { PANTRY_CHECK_INVITE, PANTRY_CHECK_ENABLED } from './pantry-check.js';
 import { deleteScanHistory } from './scan-history.js';
 
 // base_diet values that represent a DIET IDENTITY pick when written into
@@ -532,13 +530,9 @@ async function resolveResetConfirm({ phone, text, messageType, user, env, track 
       ...planResetRules(user).fields,
       declined_asks: [],
       // Back to TRUE disclosure mode — a reset user re-earns the P1-39
-      // diet ask and starts the P1-55 pantry-check mission fresh, same
-      // as a brand-new user, rather than silently carrying over
-      // "already asked"/"already invited" markers from before the reset.
+      // diet ask, same as a brand-new user, rather than silently carrying
+      // an "already asked" marker across the reset.
       diet_ask_sent_at: null,
-      pantry_check_started_at: null,
-      pantry_check_count: 0,
-      pantry_check_flagged_count: 0,
     }, env);
     // The ask ledger is part of the same clean slate, written separately so
     // it can never fail the reset itself (see saveLedger). Leaving it would
@@ -759,34 +753,6 @@ async function resolveRuleRemoveMore({ phone, text, messageType, user, env, trac
   return true;
 }
 
-// Same swallow-the-next-message bug class as rule_remove_more/
-// diet_switch_confirm (2026-07-27): this offer fires UNPROMPTED after a
-// scan — the user didn't ask a question, so their next message could be
-// anything. Treating any non-"kitchen_yes" text as a decline discarded it
-// silently. Only the button taps or a clear typed yes/no claim the reply;
-// anything else falls through, offer left armed (currently dormant —
-// KITCHEN_REPORT_OFFER_ENABLED is off in rebuild-food.js — but the same
-// fix belongs here for whenever it's re-enabled).
-async function resolveKitchenReportOffer({ phone, text, messageType, user, env, ctx: waitCtx, track, pending }) {
-  if (messageType !== 'text') return false;
-  const trimmed = text.trim();
-  const isYesTap = trimmed === 'kitchen_yes';
-  const isNoTap = trimmed === 'kitchen_no';
-  const answer = isYesTap ? 'yes' : isNoTap ? 'no' : classifyYesNo(trimmed);
-  if (!answer) return false;
-  track('kitchen_report_offer');
-  await updateUser(phone, { pending_action: null }, env);
-  user.pending_action = null;
-  if (answer === 'yes') {
-    await sendMessage(phone, await buildKitchenReportText(phone, env), env);
-    logAsk(env, waitCtx, phone, 'kitchen_report_offer', 'accepted');
-  } else {
-    await sendMessage(phone, `No worries — just say "kitchen report" whenever you want to see it. 🙏🏾`, env);
-    logAsk(env, waitCtx, phone, 'kitchen_report_offer', 'declined');
-  }
-  return true;
-}
-
 // The typed reply to the merged verdict message's diet ask (onboarding
 // redesign item 2+3, 2026-07-24) — "vegetarian, allergic to peanuts and
 // sesame" in one message, no picker tap required. Dictionary-first via
@@ -906,20 +872,12 @@ export async function resolveDietPickFreeText({ phone, trimmed, user, env, waitC
   // allergy-only replies ("allergic to peanuts") and unresolvable ones, and
   // 'accepted' is terminal — recording it for either would retire the diet
   // ask for a user who never told us a diet, reintroducing the exact
-  // permanent-silence bug this key was created to fix. Same `diet` gate the
-  // Pantry Check invite below already uses for the same reason.
+  // permanent-silence bug this key was created to fix.
   if (diet) {
     await saveLedger(updateUser, phone, recordOutcome(loadLedger(user), DIET_ASK_KEY, 'accepted'), env);
   }
   logAsk(env, waitCtx, phone, 'diet_pick', 'accepted');
 
-  // Pantry Check invite — gated on an actual diet being set, matching the
-  // bare-digit path's own semantics: this is the reward for completing the
-  // diet ask specifically, not for an allergy-only reply.
-  if (PANTRY_CHECK_ENABLED && diet && !user.pantry_check_started_at) {
-    await updateUser(phone, { pantry_check_started_at: new Date().toISOString(), pantry_check_count: 0 }, env);
-    await sendMessage(phone, PANTRY_CHECK_INVITE, env);
-  }
   return true;
 }
 
@@ -1009,15 +967,6 @@ async function resolveDietPick({ phone, trimmed, messageType, user, env, ctx: wa
   await saveLedger(updateUser, phone, recordOutcome(loadLedger(user), DIET_ASK_KEY, 'accepted'), env);
   logAsk(env, waitCtx, phone, 'diet_pick', 'accepted');
 
-  // Pantry Check invite (P1-55, F5) — fired once right after the diet pick.
-  // Guarded on the marker, not just on reaching this line: this handler is
-  // reachable a SECOND time via the profile view's "Change my diet" button,
-  // and an unguarded write would silently reset a returning user's pantry
-  // progress and re-invite them to a mission they already finished.
-  if (PANTRY_CHECK_ENABLED && !user.pantry_check_started_at) {
-    await updateUser(phone, { pantry_check_started_at: new Date().toISOString(), pantry_check_count: 0 }, env);
-    await sendMessage(phone, PANTRY_CHECK_INVITE, env);
-  }
   return true;
 }
 
@@ -1651,7 +1600,6 @@ const HANDLERS = {
   delete_confirm: resolveDeleteConfirm,
   reset_confirm: resolveResetConfirm,
   rule_remove_pick: resolveRuleRemovePick,
-  kitchen_report_offer: resolveKitchenReportOffer,
   diet_pick: resolveDietPick,
   category_pick: resolveCategoryPickReply,
   variance_pick: resolveVariancePick,
@@ -1677,7 +1625,7 @@ export const REGISTERED_NEEDS = Object.keys(HANDLERS);
 // diet_pick pending exactly as it could before, because diet_pick is only
 // even LOOKED UP after those journey claims run. Collapsing both groups
 // into a single early call would silently change that precedence.
-export const EARLY_NEEDS = ['delete_confirm', 'reset_confirm', 'rule_remove_pick', 'kitchen_report_offer', 'diet_switch_confirm', 'rule_remove_more', 'rule_clear_confirm'];
+export const EARLY_NEEDS = ['delete_confirm', 'reset_confirm', 'rule_remove_pick', 'diet_switch_confirm', 'rule_remove_more', 'rule_clear_confirm'];
 // rule_add_offer/rule_add_pick join the PROFILE_ASK group, not EARLY_NEEDS.
 // EARLY_NEEDS resolve BEFORE journey-claim checks, which is right for a
 // confirmation the user is mid-way through; a profiling ask must not outrank

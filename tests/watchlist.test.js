@@ -23,9 +23,17 @@ describe('watchlist — tag shape', () => {
       // automatically — it becomes a rule only when a user adds it. Such a
       // tag must declare `optIn`, or it would be detectable, unflaggable and
       // invisible to everyone, which is just dead weight.
+      // A FOOTNOTE tag is the SECOND legal reason for an empty category
+      // (2026-08-08). optIn tags are empty-category because they're offered
+      // on request; footnote tags are empty-category because they must never
+      // be flaggable at all — dyes, seed oils, palm oil, alcohol. They are
+      // not dead weight because renderVerdict surfaces them by tier. The
+      // invariant this branch protects is unchanged: an empty category must
+      // be a deliberate choice with a stated surfacing route, never an
+      // oversight that makes a tag invisible.
       if (tag.category.length === 0) {
-        expect(Array.isArray(tag.optIn), `${tag.id} has no category and no optIn`).toBe(true);
-        expect(tag.optIn.length).toBeGreaterThan(0);
+        const justified = Array.isArray(tag.optIn) ? tag.optIn.length > 0 : tag.tier === TIERS.FOOTNOTE;
+        expect(justified, `${tag.id} has no category, and neither optIn nor FOOTNOTE tier to justify it`).toBe(true);
       }
       expect(Object.values(TIERS)).toContain(tag.tier);
       expect(Object.values(VEG_STATUS)).toContain(tag.vegStatus);
@@ -195,8 +203,10 @@ describe('watchlist — content spot checks', () => {
     expect(TAGS.shellfish.category).toContain('vegan');
   });
 
-  it('gelatin triggers vegetarian, vegan, and halal (cross-cutting tag)', () => {
-    expect(TAGS.gelatin.category.sort()).toEqual(['halal', 'vegan', 'vegetarian']);
+  it('gelatin triggers vegetarian and vegan (cross-cutting tag)', () => {
+    // 'halal' dropped 2026-08-08 with the halal category. Gelatin is still
+    // animal-derived and still breaks both remaining diets.
+    expect(TAGS.gelatin.category.sort()).toEqual(['vegan', 'vegetarian']);
   });
 
   // Egg and dairy reclassified to ALLERGY tier (profiling audit,

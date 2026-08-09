@@ -587,40 +587,6 @@ describe('resolvePending — category_pick fuzzy replies (context-aware fallback
   });
 });
 
-describe('resolvePending — kitchen_report_offer (EARLY_NEEDS group)', () => {
-  it('accepts and clears pending_action', async () => {
-    mockFetch();
-    const pending = { need: 'kitchen_report_offer', intent: intent() };
-    const params = baseParams({ pending, text: 'kitchen_yes' });
-    expect(await resolvePending(params)).toBe(true);
-    expect(params.user.pending_action).toBeNull();
-  });
-
-  it('declines gracefully on the "No thanks" button tap', async () => {
-    mockFetch();
-    const pending = { need: 'kitchen_report_offer', intent: intent() };
-    const params = baseParams({ pending, text: 'kitchen_no' });
-    expect(await resolvePending(params)).toBe(true);
-  });
-
-  it('a typed "yes"/"no" also resolves it, not just the button ids', async () => {
-    mockFetch();
-    const pending = { need: 'kitchen_report_offer', intent: intent() };
-    expect(await resolvePending(baseParams({ pending, text: 'no thanks' }))).toBe(true);
-  });
-
-  // Same swallow-the-next-message bug class as rule_remove_more/
-  // diet_switch_confirm (2026-07-27, currently dormant since
-  // KITCHEN_REPORT_OFFER_ENABLED is off, but fixed for whenever it's back).
-  it('an unrelated message falls through unclaimed — does not swallow it as a decline', async () => {
-    const calls = mockFetch();
-    const pending = { need: 'kitchen_report_offer', intent: intent() };
-    const params = baseParams({ pending, text: 'add potato as restriction' });
-    expect(await resolvePending(params)).toBe(false);
-    const waMessages = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
-    expect(waMessages.some((b) => b.includes('No worries'))).toBe(false);
-  });
-});
 
 // Live feedback (twice): picking a rule from the list, then STILL being
 // asked "you want me to stop flagging X?" was a redundant double-

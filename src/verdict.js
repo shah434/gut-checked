@@ -138,6 +138,59 @@ function shortNotableName(name) {
     .trim();
 }
 
+// ── Footnotes (2026-08-09) ───────────────────────────────────────────────────
+// One line, last in the body, on EVERY scan that hits a FOOTNOTE-tier tag —
+// identical for every profile, because footnote tags carry no category and so
+// no profile has anything to say about them (see collectFootnotes).
+//
+// It is deliberately the plainest line in the message: no verdict symbol, no
+// adjective, no implied advice. "🧾 Worth knowing: Red 40 (artificial colors)"
+// states a fact and stops. The moment it says "contains artificial dyes ⚠️" it
+// is making a health claim this product does not make and cannot support, and
+// it starts competing with ❌ for the reader's attention — which is the one
+// thing the tier exists to prevent.
+//
+// 🧾 rather than reusing 🔍, which was the first cut: disclosure mode already
+// prints "🔍 Also found: Peanuts." two lines up, and "🔍 Also in here: Red 40"
+// under it read as the same line written twice — nothing told the reader why
+// peanuts and Red 40 were separated. The marker AND the wording both had to
+// diverge. 🧾 is the label itself: this line is a transcription, not a
+// finding. Still functional, not decorative, so P1-21 holds.
+//
+// Named groups collapse a run of related hits into one phrase; an ungrouped
+// tag renders as its bare name (watchlist.js explains when to add a group).
+const FOOTNOTE_GROUP_LABEL = {
+  color: { one: 'artificial color', many: 'artificial colors' },
+  seed_oil: { one: 'seed oil', many: 'seed oils' },
+};
+
+// Bounded so a heavily-additive label can't turn the last line of the message
+// into its longest one. Six is roughly two phrases' worth; past that the line
+// has stopped being a footnote and the "why" breakdown is the right surface.
+const FOOTNOTE_MAX = 6;
+
+export function renderFootnotes(footnotes) {
+  const list = (footnotes || []).slice(0, FOOTNOTE_MAX);
+  if (!list.length) return null;
+  const order = [];
+  const byGroup = new Map();
+  for (const f of list) {
+    // Ungrouped entries each get their own bucket so they never merge with
+    // one another under a shared label they don't have.
+    const key = f.group || `__solo:${f.tag}`;
+    if (!byGroup.has(key)) { byGroup.set(key, []); order.push(key); }
+    byGroup.get(key).push(shortNotableName(f.name));
+  }
+  const phrases = order.map((key) => {
+    const names = byGroup.get(key).join(', ');
+    const label = FOOTNOTE_GROUP_LABEL[key];
+    if (!label) return names;
+    return `${names} (${byGroup.get(key).length > 1 ? label.many : label.one})`;
+  });
+  const more = (footnotes || []).length > FOOTNOTE_MAX ? ' and more' : '';
+  return `🧾 Worth knowing: ${phrases.join(' · ')}${more}`;
+}
+
 // Order a caller's notable-ingredient list into the P1-22 disclosure sequence.
 // Each item: { category, name }. Stable; unknown categories keep input order
 // after the known ones.
@@ -344,13 +397,29 @@ export function renderVerdict(v) {
 
     const sym = v.vegCall ? SYMBOL[v.vegCall.verdict] : '';
     body.push(`${sym} ${v.productName || 'This'}`.trim());
+    // Three states, matching evaluateDisclosure's veg call. '_Vegetarian_' is
+    // an affirmative CLAIM, not "nothing was found" — which is exactly why an
+    // ingredient whose source the label never states cannot land here. See the
+    // ❓ branch in evaluateDisclosure for the live bug that established this.
     if (v.vegCall) {
-      body.push('', v.vegCall.verdict === 'not_safe' ? '_Not vegetarian_' : '_Vegetarian_');
+      const VEG_LINE = {
+        not_safe: '_Not vegetarian_',
+        uncertain: '_Might not be vegetarian_',
+        safe: '_Vegetarian_',
+      };
+      body.push('', VEG_LINE[v.vegCall.verdict] || VEG_LINE.safe);
     }
 
     const named = (d) => (d.detail ? `${d.name} (${d.detail})` : d.name);
     if (v.vegCall?.verdict === 'not_safe' && v.vegCall.deciding) {
       body.push('', `🚫 Contains: ${named(v.vegCall.deciding)}.`);
+    } else if (v.vegCall?.verdict === 'uncertain' && v.vegCall.deciding) {
+      // Says WHY it can't answer, in the label's own terms. Verdict mode's
+      // equivalent line names the restriction it couldn't clear ("...for
+      // Vegetarian"); here there is no restriction to name, so the reason has
+      // to be self-contained — otherwise ❓ reads as the app malfunctioning
+      // rather than the label being silent.
+      body.push('', `❓ Why: ${v.vegCall.deciding.name} — could come from plants or animals, and the label doesn't say.`);
     }
 
     // Stands down entirely when an ask is riding this message (2026-07-28).
@@ -375,6 +444,12 @@ export function renderVerdict(v) {
     // allergy line so the escalation stays the last thing read in the body.
     const checkedAsDisclosure = renderCheckedAs(v);
     if (checkedAsDisclosure) body.push('', checkedAsDisclosure);
+
+    // Before the promoted allergy line, never after: a footnote is the least
+    // urgent thing in the message and an allergy escalation is the most, so
+    // the escalation keeps the last word.
+    const footnoteDisclosure = renderFootnotes(v.footnotes);
+    if (footnoteDisclosure) body.push('', footnoteDisclosure);
 
     // Promoted allergy line sits WITH the body — this is the "we might be
     // wrong and it matters" case.
@@ -503,6 +578,11 @@ export function renderVerdict(v) {
     }
   }
 
+  // Last in the body, below even the flag CTA: everything above it is either
+  // the answer or something to act on, and this is neither.
+  const footnoteLine = renderFootnotes(v.footnotes);
+  if (footnoteLine) body.push('', footnoteLine);
+
   return finishVerdict(v, body);
 }
 
@@ -546,9 +626,16 @@ function finishVerdict(v, body) {
 //   productName
 function reasoningLine(evald) {
   if (evald.mode === 'disclosure') {
-    return evald.vegCall.verdict === 'not_safe'
-      ? `${evald.vegCall.deciding.name} is animal-derived, so this isn't vegetarian.`
-      : `Nothing here breaks vegetarian.`;
+    if (evald.vegCall.verdict === 'not_safe') {
+      return `${evald.vegCall.deciding.name} is animal-derived, so this isn't vegetarian.`;
+    }
+    // Without this branch an uncertain veg call explained itself as "Nothing
+    // here breaks vegetarian" — the ❓ in the message and the ✅ reasoning
+    // under "why", from the same evaluation.
+    if (evald.vegCall.verdict === 'uncertain') {
+      return `${evald.vegCall.deciding.name} can be plant- or animal-derived, and the label doesn't say which.`;
+    }
+    return `Nothing here breaks vegetarian.`;
   }
   if (evald.verdict === 'not_safe') {
     const violates = evald.deciding.violates;

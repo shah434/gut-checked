@@ -28,7 +28,6 @@ const ROW_ACTIONS = {
   'Vegan': { confirmed_profiles: ['vegetarian', 'eggless', 'vegan'], base_diet: 'vegan' },
   'Jain': { religious_overlay: 'jain' },
   'Swaminarayan': { religious_overlay: 'swaminarayan' },
-  'Halal': { religious_overlay: 'halal' },
   'Dairy-free': { confirmed_profiles: ['dairy_free'] },
   // "Certified dairy OK" means only the filler ingredient (lactose) is
   // restricted, not the whole dairy_free category — a single-tag
@@ -140,7 +139,7 @@ export function incrementFlagHits(user, taggedIngredients) {
 // any onion-containing product would get asked "are you also BAPS
 // Swaminarayan?" on every such scan, since jain's own minConfirmed(2)
 // threshold and baps's minConfirmed(1) threshold are independent checks.
-const RELIGIOUS_OVERLAY_CATS = ['jain', 'baps', 'halal'];
+const RELIGIOUS_OVERLAY_CATS = ['jain', 'baps'];
 
 // `ledger` (ask-ledger.js, 2026-07-27) replaces the declined_asks lookup that
 // used to be the only suppression here. The difference that matters: an

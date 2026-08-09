@@ -33,7 +33,7 @@
 // opted into, which is cheap — see canAsk's `opening` flag.
 // ============================================
 
-import { TAGS, CATEGORIES } from './watchlist.js';
+import { TAGS, CATEGORIES, TIERS } from './watchlist.js';
 import { isRestricted, promoteToCategoryRule, ruleLabel } from './profile-edit.js';
 import { ruleTitle } from './profile-view.js';
 import { overlayCategoryFor } from './profiles.js';
@@ -84,6 +84,14 @@ export function flaggableFromScan(user, taggedIngredients) {
     // keeps them out of everyone ELSE's offer, where they'd be pure noise —
     // spinach and coriander are in a huge share of products.
     if (Array.isArray(def.optIn) && !def.optIn.includes(overlayCategoryFor(user))) continue;
+    // FOOTNOTE tags (dyes, seed oils, palm oil, alcohol — 2026-08-08) are
+    // reported at the bottom of a verdict and never decide one. They are
+    // excluded from the OFFER for the same reason optIn tags are: they appear
+    // in a huge share of packaged food, so offering "flag canola oil" on every
+    // other scan is pure noise. This is not a ban — a typed "flag red 40" goes
+    // through parseProfileEdit/planAddRules, a different path, and still works
+    // for anyone who genuinely wants it as a personal rule.
+    if (def.tier === TIERS.FOOTNOTE) continue;
     if (isRestricted(user, tag)) continue;
     seen.add(tag);
     out.push(tag);

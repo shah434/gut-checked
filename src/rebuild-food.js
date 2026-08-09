@@ -303,6 +303,32 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // Shared by every scan_history write below — 'barcode' when the UPC
   // fast-path resolved this scan, else the existing branch-based kind.
   const inputKind = () => (upcUsed ? 'barcode' : (scanBranch === 'B' ? 'product_front' : 'label_photo'));
+
+  // ── Miss-rate instrumentation (2026-08-09, migration 022) ────────────────
+  // The three numbers that decide what gets built next, and they cannot be
+  // derived from what scan_history already stores:
+  //
+  //   barcode_present — a barcode was DETECTED on the photo, before the
+  //     checksum ran. The existing `upc` column only holds barcodes that
+  //     PASSED, so a barcode we saw and couldn't read is currently invisible
+  //     — and "users do aim at barcodes, we just can't decode them" and
+  //     "users don't photograph barcodes" are the same row today while
+  //     pointing at opposite decisions (ship a real decoder, or don't).
+  //
+  //   lookup_source — which rank actually answered. input_kind collapses
+  //     off_name and brave into 'product_front', so today there is no way to
+  //     ask how often the free structured source beats the paid web one.
+  //
+  //   split_gate — 'clean' means the cheap path held. Anything else is the
+  //     splitter asking for help, and the distribution of reasons says
+  //     whether that is one bad label format or a design that doesn't hold.
+  //
+  // All three are nullable and written on the SAME row as the verdict, so
+  // they can be sliced by outcome — a miss rate that is invisible on ✅ and
+  // concentrated on ❌ is a different problem from one spread evenly.
+  let barcodePresent = false;
+  let lookupSource = null;
+  let splitGate = null;
   let response; // set here for image branch A; set after the block for B and text
 
   // Built once and reused across all paths. Branch B reassigns after search
@@ -398,6 +424,11 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         // key, so record it for scan_history. Kept separate from upcUsed so
         // inputKind() still reports this as a label photo, not a barcode scan.
         if (scan.barcode && validateUpcChecksum(scan.barcode)) scannedUpc = scan.barcode;
+        // Detected, not decoded-and-verified: scannedUpc above requires a
+        // passing checksum, and the whole point of this field is to count the
+        // ones that fail.
+        barcodePresent = !!scan.barcode;
+        lookupSource = 'label';
         console.log(`[image] branch=A ingredients=${scan.ingredients.length} upc=${scannedUpc || 'none'} latency=${Date.now() - t0}ms`);
       } else {
         // Branch B: no readable ingredient list. Resolve them from an external
@@ -413,6 +444,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         // also yielded a product name. That nesting is what made a legible
         // barcode invisible when name extraction failed (2026-07-26).
         const barcode = scan.barcode;
+        barcodePresent = !!barcode;
         if (barcode && validateUpcChecksum(barcode)) {
           const offResult = await lookupByUpc(barcode, env);
           // The name cross-check only applies when we HAVE a name to check
@@ -425,6 +457,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             console.log(`[upc] hit upc=${barcode} product="${offResult.productName}"`);
             snippets = offResult.ingredientsText;
             upcUsed = barcode;
+            lookupSource = 'upc';
             productName = productName || offResult.productName;
           } else {
             console.log(`[upc] miss upc=${barcode} reason=${offResult ? 'name_mismatch' : 'off_miss'}`);
@@ -443,6 +476,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           if (byName) {
             snippets = byName.ingredientsText;
             offNameUsed = true;
+            lookupSource = 'off_name';
             console.log(`[off] name_sourced product="${byName.productName}" code=${byName.code || 'n/a'}`);
           }
         }
@@ -450,6 +484,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         // -- Rank 5: Brave web snippets ------------------------------------
         if (!snippets) {
           snippets = productName ? await searchProductIngredients(productName, env) : null;
+          if (snippets) lookupSource = 'brave';
         }
 
         // -- Nothing resolved: degrade, don't dead-end ---------------------
@@ -504,11 +539,13 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             // Logged with the reason, not as a bare boolean: this line is how
             // you learn whether the splitter needs work or a label format
             // nobody has seen has started arriving.
-            console.log(`[split] items=${split.ingredients.length} gate=${reason || 'clean'} source=${upcUsed ? 'upc' : 'off_name'}`);
+            splitGate = reason || 'clean';
+            console.log(`[split] items=${split.ingredients.length} gate=${splitGate} source=${upcUsed ? 'upc' : 'off_name'}`);
           } else {
             // Unreadable (empty, or a non-Latin panel). Fall through with the
             // raw text — the same path Brave takes — rather than handing the
             // verdict engine an empty ingredient list, which reads as a clean ✅.
+            splitGate = 'unusable';
             console.log(`[split] unusable warnings=${split.warnings.join(',')}`);
           }
         }
@@ -619,6 +656,9 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
 
     logScanHistory(env, ctx, phone, {
       input_kind: inputKind(),
+      barcode_present: barcodePresent,
+      lookup_source: lookupSource,
+      split_gate: splitGate,
       upc: upcUsed || scannedUpc,
       product_name: productName,
       flagged_tags: [...new Set((taggedIngredients || []).map((t) => t.tag).filter(Boolean))],
@@ -878,6 +918,9 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // scan_history (P1-26) — one row per scan. Deferred, never blocks the reply.
     logScanHistory(env, ctx, phone, {
       input_kind: inputKind(),
+      barcode_present: barcodePresent,
+      lookup_source: lookupSource,
+      split_gate: splitGate,
       upc: upcUsed || scannedUpc,
       product_name: productName,
       flagged_tags: [...new Set(taggedIngredients.map((t) => t.tag).filter(Boolean))],
@@ -1037,6 +1080,9 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       : 'uncertain';
     logScanHistory(env, ctx, phone, {
       input_kind: inputKind(),
+      barcode_present: barcodePresent,
+      lookup_source: lookupSource,
+      split_gate: splitGate,
       upc: upcUsed || scannedUpc,
       product_name: productName,
       flagged_tags: [...new Set((taggedIngredients || []).map((t) => t.tag).filter(Boolean))],

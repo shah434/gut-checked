@@ -82,7 +82,6 @@ export function hasConfirmedDiet(user) {
 // (no DB migration for this), so both remap to 'baps' here.
 const OVERLAY_CATEGORY = {
   jain: 'jain',
-  halal: 'halal',
   swaminarayan: 'baps',
   nong: 'baps',
   satvik: 'baps',

@@ -14,25 +14,33 @@
 // membership can never drift from what CATEGORIES thinks it has.
 // ============================================
 
-export const TIERS = { ALLERGY: 'allergy', RELIGIOUS: 'religious', LIFESTYLE: 'lifestyle' };
+// FOOTNOTE (2026-08-08) is the "mention it, never decide on it" tier. A
+// footnote tag carries `category: []`, which is what actually makes it
+// harmless: evaluateWithProfile only ever tests membership in a restriction's
+// violatingTags, and those are derived from `category`, so an empty category
+// cannot appear in any restriction and cannot produce a ❌ or ❓. The tier is
+// how renderVerdict FINDS them; the empty category is what keeps them inert.
+// Both halves are required — a footnote tag that gains a category becomes
+// verdict-bearing silently.
+export const TIERS = { ALLERGY: 'allergy', RELIGIOUS: 'religious', LIFESTYLE: 'lifestyle', FOOTNOTE: 'footnote' };
 export const VEG_STATUS = { ANIMAL: 'animal', POSSIBLY_ANIMAL: 'possibly_animal', PLANT: 'plant' };
 
 export const TAG_LIST = [
   // ── Vegetarian-base (animal-derived, hidden on labels) ─────────────────
   { id: 'gelatin', aliases: ['gelatine', 'hydrolyzed collagen', 'kosher gelatin', 'bovine gelatin', 'fish gelatin'],
-    category: ['vegetarian', 'vegan', 'halal'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'rennet_animal', aliases: ['rennet', 'enzymes (cheese)', 'traditional rennet'],
-    category: ['vegetarian', 'vegan', 'halal'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'carmine', aliases: ['cochineal', 'e120', 'natural red 4', 'crimson lake'],
-    category: ['vegetarian', 'vegan', 'halal'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'shellac', aliases: ['e904', "confectioner's glaze", 'resinous glaze'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'l_cysteine', aliases: ['e920'],
-    category: ['vegetarian', 'vegan', 'halal'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
   { id: 'isinglass', aliases: ['fish-derived fining agent'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'lard_tallow', aliases: ['lard', 'tallow', 'animal fat', 'shortening (unspecified)', 'dripping'],
-    category: ['vegetarian', 'vegan', 'halal'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   // tier: ALLERGY and a bare 'fish' alias (2026-07-27). Fish is a recognized
   // major allergen — same reasoning as the egg/dairy reclassification above —
   // but every alias here was a COMPOUND ("fish sauce", "anchovy"), so the
@@ -46,7 +54,7 @@ export const TAG_LIST = [
   { id: 'fish_derivatives', aliases: ['fish', 'fish sauce', 'fish oil', 'anchovy', 'worcestershire sauce', 'bonito'],
     category: ['vegetarian', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'meat_stock', aliases: ['chicken stock', 'beef stock', 'broth powder', 'meat extract'],
-    category: ['vegetarian', 'vegan', 'halal'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'pepsin_lipase', aliases: ['pepsin', 'lipase (animal)'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'vitamin_d3_lanolin', aliases: ['vitamin d3', 'cholecalciferol'],
@@ -175,15 +183,31 @@ export const TAG_LIST = [
   { id: 'allium_family', aliases: ['chives', 'leeks', 'shallots', 'scallions'],
     category: ['jain', 'baps'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
 
-  // ── Halal ────────────────────────────────────────────────────────────
+  // ── Ex-halal tags, recategorised (2026-08-08) ────────────────────────
+  // The halal CATEGORY is gone (product decision: this is a vegetarian-first
+  // product, and halal had already been withdrawn from every picker on
+  // 2026-07-27 — see ask-queue.js). These four tags were its only members,
+  // and deleting them with it would have thrown away real ingredient
+  // knowledge, so each was rehomed on its own merits rather than dropped:
+  //
+  //   pork / animal_shortening — plainly animal, so they belong to
+  //     vegetarian+vegan on the same footing as lard_tallow.
+  //   emulsifier_471_472 — the important one. Mono- and diglycerides are
+  //     among the most common ambiguous ingredients in US packaged food and
+  //     the label never says plant or animal. POSSIBLY_ANIMAL + vegetarian
+  //     means a vegetarian now gets ❓ ("can't say for sure") rather than a
+  //     silent ✅. Expect a visible rise in ❓ — that is the point, but it is
+  //     also the one change here worth watching after deploy.
+  //   alcohol — no vegetarian bearing at all, so it became a FOOTNOTE tag:
+  //     mentioned, never deciding. Empty category is what guarantees that.
   { id: 'pork', aliases: ['bacon', 'bacon bits', 'pork gelatin', 'ham'],
-    category: ['halal'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
-  { id: 'alcohol', aliases: ['ethanol', 'vanilla extract', 'wine vinegar', 'mirin', 'rum flavoring', 'beer batter'],
-    category: ['halal'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
-  { id: 'emulsifier_471_472', aliases: ['e471', 'e472', 'mono- and diglycerides'],
-    category: ['halal'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+  { id: 'emulsifier_471_472', aliases: ['e471', 'e472', 'mono- and diglycerides', 'mono and diglycerides', 'monoglycerides', 'diglycerides'],
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
   { id: 'animal_shortening', aliases: ['shortening (animal)'],
-    category: ['halal'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+  { id: 'alcohol', aliases: ['ethanol', 'vanilla extract', 'wine vinegar', 'mirin', 'rum flavoring', 'beer batter'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
 
   // ── Dairy-free / Lactose-free ──────────────────────────────────────
   // tier: ALLERGY (profiling audit, 2026-07-24 — was LIFESTYLE). Milk is a
@@ -237,6 +261,57 @@ export const TAG_LIST = [
   // shrimp/crab in an ingredient list did not even fail the vegetarian call.
   { id: 'shellfish', aliases: ['shrimp', 'prawn', 'crab', 'lobster', 'crawfish', 'krill', 'oyster', 'mussel', 'clam', 'scallop', 'squid', 'calamari', 'shellfish extract'],
     category: ['shellfish', 'vegetarian', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
+
+  // ── Footnotes: mentioned, never deciding (2026-08-08) ───────────────
+  // Every entry here MUST keep `category: []`. That empty array is the whole
+  // safety guarantee: a restriction's violatingTags are derived from
+  // `category`, so a tag with none can never be forbidden by any profile and
+  // can never produce ❌ or ❓. tier FOOTNOTE is only how renderVerdict finds
+  // them. Give one of these a category and it silently becomes verdict-
+  // bearing — which, on dyes and seed oils, would fire ⚠️ on a large share of
+  // US packaged food and destroy the meaning of the symbol.
+  //
+  // Deliberately NOT here: carmine (E120) and shellac (E904) are dyes/glazes
+  // but they are ANIMAL-derived, so they stay real vegetarian violations
+  // above. "Is it a dye" does not decide placement; "does it break a diet"
+  // does.
+  //
+  // Seed oils are recorded as fact, with no health claim attached. The
+  // evidence on them is contested, and this product does not take a side —
+  // it reports what is in the packet and lets the reader decide.
+  { id: 'dye_red_40', aliases: ['red 40', 'red no. 40', 'allura red', 'e129', 'fd&c red no. 40'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  { id: 'dye_red_3', aliases: ['red 3', 'red no. 3', 'erythrosine', 'e127', 'fd&c red no. 3'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  { id: 'dye_yellow_5', aliases: ['yellow 5', 'yellow no. 5', 'tartrazine', 'e102', 'fd&c yellow no. 5'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  { id: 'dye_yellow_6', aliases: ['yellow 6', 'yellow no. 6', 'sunset yellow', 'e110', 'fd&c yellow no. 6'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  { id: 'dye_blue_1', aliases: ['blue 1', 'blue no. 1', 'brilliant blue', 'e133', 'fd&c blue no. 1'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  { id: 'dye_blue_2', aliases: ['blue 2', 'blue no. 2', 'indigotine', 'e132'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  { id: 'dye_green_3', aliases: ['green 3', 'green no. 3', 'fast green', 'e143'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  { id: 'titanium_dioxide', aliases: ['titanium dioxide', 'e171'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  { id: 'seed_oil_canola', aliases: ['canola oil', 'rapeseed oil'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  // NO seed_oil_soybean tag. findTagByAlias does containment matching, so
+  // "soybean oil" already resolves to the `soy` ALLERGY tag — and it must
+  // keep doing so. A soy-allergic user seeing "soybean oil" filed under a
+  // seed-oil footnote instead of their allergy is a false negative on the
+  // zero-false-negative tier. The footnote loses; the allergen wins.
+  { id: 'seed_oil_sunflower', aliases: ['sunflower oil', 'high oleic sunflower oil'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  { id: 'seed_oil_corn', aliases: ['corn oil'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  { id: 'seed_oil_cottonseed', aliases: ['cottonseed oil'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  { id: 'seed_oil_safflower', aliases: ['safflower oil'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  { id: 'palm_oil', aliases: ['palm oil', 'palm kernel oil', 'palm olein', 'palmolein'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
 
   // ── Cross-contamination (P1-13) ─────────────────────────────────────
   // Distinct tags, not a property of the allergen tag itself — always
@@ -330,13 +405,6 @@ export const CATEGORIES = {
     minConfirmed: 1,
     pickerRows: ['Swaminarayan', 'None — just those ingredients'],
     variancePoints: ['onion', 'garlic'],
-  },
-  halal: {
-    label: 'Halal',
-    discriminators: ['pork', 'alcohol'],
-    minConfirmed: 1,
-    pickerRows: ['Halal', 'None — just those ingredients'],
-    variancePoints: [],
   },
   dairy_free: {
     label: 'Dairy-free',

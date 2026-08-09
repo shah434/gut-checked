@@ -185,7 +185,7 @@ describe('buildCategoryAsk', () => {
   // this would catch a future category whose main label is too long for
   // the button cap, not just the ones fitting today.
   it('every 2-row category currently defined produces button titles within the 20-char cap', () => {
-    for (const catId of ['jain', 'baps', 'halal', 'gluten_free', 'peanut', 'tree_nut', 'sesame', 'soy', 'shellfish']) {
+    for (const catId of ['jain', 'baps', 'gluten_free', 'peanut', 'tree_nut', 'sesame', 'soy', 'shellfish']) {
       const ask = buildCategoryAsk(catId);
       expect(ask.buttons, `${catId} should have produced buttons`).not.toBeNull();
       for (const b of ask.buttons) {

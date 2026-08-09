@@ -110,8 +110,18 @@ describe('parseDietAndAllergiesLocally — diet and allergies together', () => {
   });
 
   it('handles diet + allergy in either order', () => {
+    const out = parseDietAndAllergiesLocally('jain, allergic to shellfish');
+    expect(out.diet.religious_overlay).toBe('jain');
+    expect(out.resolvedAllergyTags).toEqual(['shellfish']);
+  });
+
+  // 'halal' was removed from DIET_WORD_TO_PICK_KEY on 2026-08-08 along with
+  // the category. It must fall through UNRESOLVED rather than resolve to
+  // plain vegetarian: halal permits meat, so that mapping would assert
+  // something false about the user. Same stance as the ambiguous phrasings.
+  it('halal no longer resolves to a diet, and does not swallow the allergy', () => {
     const out = parseDietAndAllergiesLocally('halal, allergic to shellfish');
-    expect(out.diet.religious_overlay).toBe('halal');
+    expect(out.diet).toBeNull();
     expect(out.resolvedAllergyTags).toEqual(['shellfish']);
   });
 });

@@ -694,3 +694,32 @@ export function findTagByAlias(text) {
   }
   return null;
 }
+
+// EVERY tag present in `text`, not just the first (2026-08-09).
+//
+// findTagByAlias answers "what is this ingredient?" and stops at the first
+// match, which is right when the input is one ingredient. This answers a
+// different question: "what concerning things does this whole label mention?"
+// — and the whole point is completeness, so it cannot stop early.
+//
+// It exists for the split-verification check in ingredient-tagging.js: run it
+// over the RAW label and over the split items, and anything present in the
+// first but missing from the second was destroyed by the splitter. That is an
+// outcome check rather than a rules check, which is what makes it useful — it
+// catches split bugs nobody anticipated, including ones in rules not yet
+// written.
+//
+// Deliberately reuses aliasPresent, so the same word guards apply: "coconut
+// milk" and "milk-free" don't count as milk here either. A checker with looser
+// matching than the tagger would report phantom drops on every scan and train
+// everyone to ignore it.
+export function findAllTagsByAlias(text) {
+  const norm = (text || '').trim().toLowerCase();
+  if (!norm) return [];
+  const found = [];
+  for (const t of TAG_LIST) {
+    const candidates = [t.id, ...t.aliases];
+    if (candidates.some((c) => aliasPresent(c.toLowerCase(), norm))) found.push(t.id);
+  }
+  return found;
+}

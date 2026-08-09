@@ -51,8 +51,11 @@ const INLINE_HEADER = /,?\s*contains\s+2%\s+or\s+less\s+of\s*:\s*/gi;
 // "Salt. May contain traces of nuts".
 const ADVISORY_SPLIT = /(?:^|[.;])\s*((?:contains|may\s+contain|produced\s+in\s+a\s+facility|manufactured\s+(?:in|on)|made\s+(?:in|on)\s+shared)\b[\s\S]*)$/i;
 
-// Footnote legends: "Sugar*, Cocoa**" with "*organic **fair trade" trailing.
-const FOOTNOTE_LEGEND = /(?:^|\s)[*†‡]+\s*[a-z][^.]*$/i;
+// Footnote legends ("*organic") are NOT stripped (2026-08-09). An earlier
+// draft removed them as noise, which also removed "*may contain milk" — a real
+// allergen statement in footnote form. Anything the tagger might need has to
+// survive to the tagger; deciding it is noise is the tagger's call, not the
+// splitter's. A stray "*organic" item costs one line and matches nothing.
 
 // MEASURED, not guessed. The enriched-flour group in the live Oreo record
 // (044000032029) is 133 characters, and it is entirely legitimate — a first
@@ -180,7 +183,7 @@ export function splitIngredientText(raw) {
     return { ingredients: [], advisory: [], usable: false, warnings: [`non_latin_script:${ratio.toFixed(2)}`] };
   }
 
-  s = s.replace(FOOTNOTE_LEGEND, '').replace(LEADING_LABEL, '').replace(INLINE_HEADER, ', ');
+  s = s.replace(LEADING_LABEL, '').replace(INLINE_HEADER, ', ');
 
   const advisory = [];
   const m = s.match(ADVISORY_SPLIT);
@@ -199,8 +202,11 @@ export function splitIngredientText(raw) {
     items = scanSplit(s, { trackDepth: false }).items;
   }
 
+  // No dedupe (2026-08-09). Removing a repeated name saves nothing and can
+  // discard a real second listing (the same ingredient qualified two ways).
+  // Duplicates are harmless downstream — retagAgainstWatchlist tags each
+  // independently and evaluateVerdict already dedupes violations by ingredient.
   const out = [];
-  const seen = new Set();
   for (const rawItem of items) {
     let name = cleanItem(rawItem);
     if (!name) continue;
@@ -214,17 +220,11 @@ export function splitIngredientText(raw) {
         // tag set — the precise bug this guard is supposed to prevent.
         for (const piece of scanSplit(name, { trackDepth: false }).items) {
           const p = cleanItem(piece);
-          if (p && /\p{L}/u.test(p) && !seen.has(p.toLowerCase())) {
-            seen.add(p.toLowerCase());
-            out.push({ name: p });
-          }
+          if (p && /\p{L}/u.test(p)) out.push({ name: p });
         }
         continue;
       }
     }
-    const key = name.toLowerCase();
-    if (seen.has(key)) continue;                  // OCR repeats a line
-    seen.add(key);
     out.push({ name });
   }
 

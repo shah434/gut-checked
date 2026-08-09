@@ -134,8 +134,13 @@ describe('splitIngredientText — headers and advisory clauses', () => {
     expect(out.advisory[0]).toMatch(/wheat, soy/i);
   });
 
-  it('strips a trailing footnote legend', () => {
-    expect(names('Sugar*, Cocoa** *organic **fair trade')).toEqual(['Sugar*', 'Cocoa**']);
+  // Footnote legends are KEPT (2026-08-09). Stripping them also removed
+  // "*may contain milk", a real allergen statement in footnote form. Deciding
+  // what is noise belongs to the tagger, which sees the watchlist; the
+  // splitter's job is to lose nothing.
+  it('keeps a trailing footnote legend rather than deciding it is noise', () => {
+    expect(names('Sugar*, Cocoa** *organic **fair trade')).toContain('Sugar*');
+    expect(names('Sugar, Salt. *may contain milk').join(' ')).toMatch(/may contain milk/i);
   });
 });
 
@@ -152,8 +157,12 @@ describe('splitIngredientText — normalisation', () => {
     expect(names('Su­gar, Sa​lt')).toEqual(['Sugar', 'Salt']);
   });
 
-  it('dedupes an OCR-repeated line', () => {
-    expect(names('Sugar, Salt, sugar')).toEqual(['Sugar', 'Salt']);
+  // No dedupe (2026-08-09). A repeated name can be a real second listing, and
+  // silently dropping it is exactly the kind of quiet loss verifySplitPreservesTags
+  // exists to catch. Duplicates are harmless: evaluateVerdict already dedupes
+  // violations by ingredient.
+  it('keeps a repeated name rather than silently dropping it', () => {
+    expect(names('Sugar, Salt, sugar')).toEqual(['Sugar', 'Salt', 'sugar']);
   });
 });
 

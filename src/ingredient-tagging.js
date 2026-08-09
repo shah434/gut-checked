@@ -11,7 +11,7 @@
 // or crashed reply (P1-20 acceptance criterion).
 // ============================================
 
-import { findTagByAlias, TAGS } from './watchlist.js';
+import { findTagByAlias, findAllTagsByAlias, TAGS } from './watchlist.js';
 
 // The marker Claude appends LAST, after its prose. Matched case-insensitively.
 // Captures everything from the marker to end-of-string, so a malformed or
@@ -105,4 +105,62 @@ export function retagAgainstWatchlist(ingredients) {
     }
     return { name: ing.name, tag: null, confidence: ing.confidence, source: null, conflict: false };
   });
+}
+
+// ── Split verification (2026-08-09) ─────────────────────────────────────────
+// The safety net that makes it acceptable to send Claude the SPLIT items
+// instead of the raw label.
+//
+// The risk with sending only the split list is that a bad split is
+// unrecoverable: Claude never sees the label, so it cannot notice that
+// "Mono-, Di- and Triglycerides" arrived as two fragments that match nothing.
+// Rather than pay to send the label on every scan, check the split in code and
+// send the label only when the check fails.
+//
+// The check is deliberately an OUTCOME test, not a rules test: every watchlist
+// tag findable in the raw label must still be findable in at least one split
+// item. It therefore catches split bugs that no rule anticipated — including
+// ones in rules not yet written — which a per-rule assertion never would.
+//
+// It cannot see an ingredient that is concerning but absent from the watchlist;
+// there is no alias to look for. That gap is covered by the other half of the
+// design, where Claude tags names the dictionary doesn't recognise.
+export function verifySplitPreservesTags(rawText, items) {
+  const inRaw = findAllTagsByAlias(rawText);
+  if (!inRaw.length) return { ok: true, dropped: [] };
+  const inItems = new Set();
+  for (const it of items || []) {
+    for (const id of findAllTagsByAlias(it?.name || '')) inItems.add(id);
+  }
+  const dropped = inRaw.filter((id) => !inItems.has(id));
+  return { ok: dropped.length === 0, dropped };
+}
+
+// Should this scan send Claude the raw label alongside the split items?
+//
+// TRUE is the safe answer and the expensive one (roughly +120 input tokens, so
+// ~8% on the extraction call). FALSE is the common case: an ordinary comma list
+// that split cleanly and preserved every tag.
+//
+// Returns a REASON rather than a bare boolean so the logs say which trigger
+// fired — that is how you learn whether the splitter needs work, or whether a
+// label format is showing up that nobody has seen.
+export function rawLabelReason(splitResult, verification) {
+  if (!splitResult || !splitResult.usable) return 'unusable';
+  if (verification && !verification.ok) return `dropped_tags:${verification.dropped.join('+')}`;
+  const w = splitResult.warnings || [];
+  if (w.length) return `warn:${w[0].split(':')[0]}`;
+  const items = splitResult.ingredients || [];
+  // One item off a label long enough to be a list means the split almost
+  // certainly did not happen — no separator matched, or the whole thing is
+  // inside one bracket pair.
+  if (items.length === 1 && (items[0].name || '').length > 60) return 'single_long_item';
+  // A trailing hyphen is the signature of a fragment: "Mono-" on its own is
+  // what a missed hyphen-comma rule leaves behind.
+  if (items.some((i) => /-\s*$/.test(i.name || ''))) return 'fragment_hyphen';
+  // A source string cut off mid-word leaves a final item with no closing
+  // bracket for an opener it contains.
+  const last = items.at(-1)?.name || '';
+  if ((last.match(/\(/g) || []).length > (last.match(/\)/g) || []).length) return 'truncated_tail';
+  return null;
 }

@@ -155,7 +155,7 @@ export function subjectTag(tagId) {
 // ── Disclosure mode (P1-22): no diet set ─────────────────────────────────────
 // Line 1 is the veg call (the one verdict allowed without a profile), then the
 // notable watchlist hits. No ✅/❌ beyond the veg call.
-function evaluateDisclosure(taggedIngredients) {
+function evaluateDisclosure(taggedIngredients, opts = {}) {
   const cautions = collectCautions(taggedIngredients);
   const hasAllergyTag = taggedIngredients.some((i) => isAllergyTag(i.tag)) || cautions.length > 0;
 
@@ -195,6 +195,12 @@ function evaluateDisclosure(taggedIngredients) {
     vegCall = { verdict: 'not_safe', deciding: { name: vegViolator.name, detail: tagDetail(vegViolator.tag) } };
   } else if (vegUncertain) {
     vegCall = { verdict: 'uncertain', deciding: { name: vegUncertain.name, detail: tagDetail(vegUncertain.tag) } };
+  } else if (opts.weakSource) {
+    // Same asymmetry as verdict mode: web copy can prove presence, never
+    // absence, so a clean read off a non-label source cannot claim
+    // "_Vegetarian_". No deciding ingredient — the doubt is about the SOURCE,
+    // not about any one thing on the list, and the renderer says so.
+    vegCall = { verdict: 'uncertain', deciding: null, weakSource: true };
   } else {
     vegCall = { verdict: 'safe' };
   }
@@ -336,6 +342,36 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
     };
   }
 
+  // WEAK SOURCE (2026-08-10): the ingredients did not come from a label. A
+  // Brave web result is marketing copy, so it can still prove PRESENCE — if it
+  // names gelatin, gelatin is really there — but it can never prove ABSENCE.
+  // "Nothing concerning found" in marketing text is not evidence that nothing
+  // concerning is in the product.
+  //
+  // That asymmetry is the whole rule, and it is why only the ✅ degrades:
+  // hardHits and uncertainHit above return before this point untouched, so a
+  // weak-sourced ❌ stays ❌ (fail closed), while a weak-sourced ✅ becomes ❓.
+  //
+  // Live case: Mountain Dew rendered "✅ Vegetarian" with no ingredients
+  // surfaced at all — the name gate rejected every structured source, Brave
+  // answered with web copy, and the missing Yellow 5 was invisible. A confident
+  // ✅ off no label data is the failure this prevents.
+  //
+  // No `tag`/`category`/`source` on the uncertain object: the OFF auto-lookup
+  // caller keys off source === 'dictionary', so it correctly declines to try
+  // corroborating a verdict that has no specific ingredient in question.
+  if (opts.weakSource) {
+    return {
+      mode: 'verdict', verdict: 'uncertain', profileLabel: profile.profileLabel, profileParts: profile.profileParts,
+      uncertain: {
+        reason: "I read this from the web, not the ingredients label",
+        nextAction: "Snap the barcode and I'll check the real one 🙏🏾",
+        weakSource: true,
+      },
+      cautions, hasAllergyTag, allergens, footnotes,
+    };
+  }
+
   return {
     mode: 'verdict', verdict: 'safe', profileLabel: profile.profileLabel, profileParts: profile.profileParts,
     deciding: null, cautions, hasAllergyTag, allergens, footnotes,
@@ -343,9 +379,9 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
 }
 
 // Entry point: dispatch on whether the user has a confirmed profile.
-export function evaluateVerdict(taggedIngredients, profile, opts) {
+export function evaluateVerdict(taggedIngredients, profile, opts = {}) {
   const list = taggedIngredients || [];
-  if (!profile || !profile.hasProfile) return evaluateDisclosure(list);
+  if (!profile || !profile.hasProfile) return evaluateDisclosure(list, opts);
   return evaluateWithProfile(list, profile, opts);
 }
 

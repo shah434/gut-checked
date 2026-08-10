@@ -427,12 +427,21 @@ export function renderVerdict(v) {
         uncertain: '_Might not be vegetarian_',
         safe: '_Vegetarian_',
       };
-      body.push('', VEG_LINE[v.vegCall.verdict] || VEG_LINE.safe);
+      // A weak-source ❓ is doubt about the SOURCE, not about an ingredient, so
+      // "might not be vegetarian" would point the finger at the wrong thing —
+      // it implies we saw something suspicious. We didn't; we never saw the
+      // label at all, and the line has to say that.
+      const line = v.vegCall.weakSource
+        ? "_Couldn't read the actual label_"
+        : (VEG_LINE[v.vegCall.verdict] || VEG_LINE.safe);
+      body.push('', line);
     }
 
     const named = (d) => (d.detail ? `${d.name} (${d.detail})` : d.name);
     if (v.vegCall?.verdict === 'not_safe' && v.vegCall.deciding) {
       body.push('', `🚫 Contains: ${named(v.vegCall.deciding)}.`);
+    } else if (v.vegCall?.weakSource) {
+      body.push('', "❓ Why: I read this from the web, not the ingredients label.", "Snap the barcode and I'll check the real one 🙏🏾");
     } else if (v.vegCall?.verdict === 'uncertain' && v.vegCall.deciding) {
       // Says WHY it can't answer, in the label's own terms. Verdict mode's
       // equivalent line names the restriction it couldn't clear ("...for

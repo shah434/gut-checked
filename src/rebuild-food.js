@@ -780,10 +780,17 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // the user already saw. Cache hit → reuse the stored decision verbatim;
     // miss → compute fresh and store it for the next re-scan.
     const cacheKey = await buildCacheKey(productName, taggedIngredients, profile);
+    // Brave is the only source that is not a label. Its verdicts are capped at
+    // ❓ (see evaluateVerdict's weakSource) and are NOT cached: caching one
+    // would pin a weak answer onto a product that a later barcode scan could
+    // answer properly. A cache HIT from a strong source is still honoured on a
+    // Brave scan, which is the right asymmetry — real label data already read
+    // beats web copy read now.
+    const weakSource = lookupSource === 'brave';
     let evald = await getCachedVerdict(env, cacheKey);
     const cacheHit = !!evald;
     if (!evald) {
-      evald = evaluateVerdict(taggedIngredients, profile);
+      evald = evaluateVerdict(taggedIngredients, profile, { weakSource });
       // Item 2, uncertainty auto-lookup: try OFF corroboration BEFORE asking
       // the user, but only when it's the deciding factor (verdict already
       // fell all the way to uncertain — a hard hit elsewhere means this
@@ -801,10 +808,10 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           productName, upc: upcUsed, category: u.category, env,
         });
         if (resolved === 'safe') {
-          evald = evaluateVerdict(taggedIngredients, profile, { resolvedSafe: new Set([u.tag]) });
+          evald = evaluateVerdict(taggedIngredients, profile, { resolvedSafe: new Set([u.tag]), weakSource });
         }
       }
-      await setCachedVerdict(env, cacheKey, evald);
+      if (!weakSource) await setCachedVerdict(env, cacheKey, evald);
     }
 
     // Claims-vs-reality (use case #2): product-level and profile-independent,

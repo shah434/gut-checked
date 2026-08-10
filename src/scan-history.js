@@ -60,3 +60,30 @@ export async function deleteScanHistory(env, phone) {
     return false;
   }
 }
+
+// This user's flagged_tags, most recent scan first — feeds
+// ingredient-tips.js's "did you know" pick, so a per-scan array (NOT
+// flattened/deduped) so "most recent" stays meaningful. Best-effort: any
+// failure returns [], which just means that cron pass skips this user.
+export async function fetchRecentFlaggedTags(phone, env, limit = 5) {
+  try {
+    const res = await fetch(
+      `${env.SUPABASE_URL}/rest/v1/scan_history?phone=eq.${encodeURIComponent(phone)}&select=flagged_tags&order=scanned_at.desc&limit=${limit}`,
+      {
+        headers: {
+          apikey: env.SUPABASE_KEY,
+          Authorization: `Bearer ${env.SUPABASE_KEY}`,
+        },
+      }
+    );
+    if (!res.ok) {
+      console.log(`[scan_history] fetch_tags_http_error status=${res.status}`);
+      return [];
+    }
+    const rows = await res.json();
+    return (Array.isArray(rows) ? rows : []).map((r) => (Array.isArray(r.flagged_tags) ? r.flagged_tags : []));
+  } catch (err) {
+    console.log(`[scan_history] fetch_tags_error err=${err.message}`);
+    return [];
+  }
+}

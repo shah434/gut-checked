@@ -225,6 +225,31 @@ export async function fetchUsersWithDueReminders(env) {
   }
 }
 
+// Users whose WhatsApp session is still open, for the ingredient-tip cron
+// (ingredient-tips.js). `sinceIso` is the caller's SESSION_WINDOW_MS cutoff —
+// computed there, not here, so this file stays a thin I/O layer and the
+// timing policy lives in one place. Mirrors fetchUsersWithDueReminders's
+// shape/reasoning: filter further in JS, fine at today's scale.
+export async function fetchTipCandidates(env, sinceIso) {
+  try {
+    const url = `${env.SUPABASE_URL}/rest/v1/users?last_message_at=gte.${encodeURIComponent(sinceIso)}&select=phone_number,last_message_at,last_ingredient_tip_at`;
+    const res = await fetch(url, {
+      headers: {
+        apikey: env.SUPABASE_KEY,
+        Authorization: `Bearer ${env.SUPABASE_KEY}`,
+      },
+    });
+    if (!res.ok) {
+      console.log(`[db] fetchTipCandidates http_error status=${res.status}`);
+      return [];
+    }
+    return await res.json();
+  } catch (err) {
+    console.log(`[db] fetchTipCandidates error=${err.message}`);
+    return [];
+  }
+}
+
 // Read a user's reminder queue FRESH from Supabase (source of truth), bypassing
 // KV. Used by cancel + commit so a stale cross-PoP KV copy can't make us miss
 // or clobber a just-set reminder. Returns [] on any miss/error.
@@ -327,7 +352,7 @@ export async function updateUser(phone, fields, env) {
     'history_1_q', 'history_1_a', 'history_2_q', 'history_2_a', 'history_3_q', 'history_3_a',
     'message_count', 'last_message_at',
     'flag_hits', 'scheduled_reminders', 'declined_asks', 'ask_state',
-    'diet_ask_sent_at',
+    'diet_ask_sent_at', 'last_ingredient_tip_at',
   ]);
   const keys = Object.keys(fields);
   const touchesMergeOnly = keys.length > 0 && keys.every(k => MERGE_ONLY_FIELDS.has(k));

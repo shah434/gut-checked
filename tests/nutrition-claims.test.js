@@ -126,6 +126,39 @@ describe('evaluateClaims — HIGH only, order fixed, garbage-proof', () => {
 import { renderClaims, renderVerdict } from '../src/verdict.js';
 import { evaluateVerdict } from '../src/verdict-eval.js';
 
+describe('evaluateClaims — DRINK thresholds (per 100ml, half the solid cutoff)', () => {
+  it('flags a full-sugar soda that PASSED the solid cutoff — the Mountain Dew miss', () => {
+    // 13 g sugar/100ml: under the 21 g SOLID cutoff (wrongly clean), over the
+    // 10.5 g DRINK cutoff (correctly flagged).
+    const md = normalizeUsda([{ nutrientName: 'Total Sugars', value: 13, unitName: 'G' }]);
+    expect(claims(md)).toEqual([]);                       // as a solid — the bug
+    expect(evaluateClaims(md, { isLiquid: true }).map((c) => c.nutrient)).toEqual(['sugars']);
+  });
+
+  it('keeps a diet soda silent', () => {
+    const diet = normalizeUsda([{ nutrientName: 'Total Sugars', value: 0, unitName: 'G' }]);
+    expect(evaluateClaims(diet, { isLiquid: true })).toEqual([]);
+  });
+
+  it('says per 100ml, not per 100g, for a drink', () => {
+    const [c] = evaluateClaims(normalizeOff({ sugars_100g: 13 }), { isLiquid: true });
+    expect(c.text).toContain('per 100ml');
+    expect(c.text).not.toContain('per 100g');
+  });
+
+  it('defaults to the SOLID set when liquidity is unknown (flags less, the safe default)', () => {
+    // 13 g would be flagged as a drink but not a solid; unknown → treat as solid.
+    expect(claims(normalizeOff({ sugars_100g: 13 }))).toEqual([]);
+  });
+
+  it('holds the drink cutoffs — 10.5g sugar, 0.225g sodium, 2.5g satfat', () => {
+    const L = { isLiquid: true };
+    expect(evaluateClaims(normalizeOff({ sugars_100g: 10.4 }), L)).toEqual([]);
+    expect(evaluateClaims(normalizeOff({ sugars_100g: 10.6 }), L).map((c) => c.nutrient)).toEqual(['sugars']);
+    expect(evaluateClaims(normalizeOff({ sodium_100g: 0.3 }), L).map((c) => c.nutrient)).toEqual(['sodium']); // FSA drink 0.3 would be borderline; ours 0.225 flags it
+  });
+});
+
 describe('renderClaims', () => {
   it('returns null when there is nothing to say', () => {
     expect(renderClaims([])).toBeNull();

@@ -80,6 +80,12 @@ function brandOf(food) {
   return food?.brandName || food?.brandOwner || '';
 }
 
+// A drink, so claims-vs-reality uses the per-100ml DRINK thresholds. USDA
+// gives a serving unit; ml (or the ISO "MLT") means a liquid.
+function isLiquidUsda(food) {
+  return /^(ml|mlt)$/i.test(food?.servingSizeUnit || '');
+}
+
 // UPC path: the exact one, and the reason USDA is worth having before a
 // barcode decoder exists to feed it broadly. No name gate — a UPC IS the
 // identity, same reasoning as OFF's lookupByUpc on a barcode-only photo.
@@ -104,7 +110,7 @@ export async function lookupUsdaByUpc(upc, env) {
     console.log(`[usda] upc_miss upc=${upc} candidates=${foods.length}`);
     return null;
   }
-  const result = { productName: match.description || null, ingredientsText: ingredientsOf(match), code: match.gtinUpc || upc, nutriments: match.foodNutrients || null };
+  const result = { productName: match.description || null, ingredientsText: ingredientsOf(match), code: match.gtinUpc || upc, nutriments: match.foodNutrients || null, isLiquid: isLiquidUsda(match) };
   try { await env.KV.put(cacheKey, JSON.stringify(result), { expirationTtl: USDA_CACHE_TTL }); } catch {}
   console.log(`[usda] upc_hit upc=${upc} desc="${match.description}"`);
   return result;
@@ -137,7 +143,7 @@ export async function lookupUsdaByName(productName, env, variant = null) {
     console.log(`[usda] name_miss name="${productName}"`);
     return null;
   }
-  const result = { productName: match.description || null, ingredientsText: ingredientsOf(match), code: match.gtinUpc || null, nutriments: match.foodNutrients || null };
+  const result = { productName: match.description || null, ingredientsText: ingredientsOf(match), code: match.gtinUpc || null, nutriments: match.foodNutrients || null, isLiquid: isLiquidUsda(match) };
   try { await env.KV.put(cacheKey, JSON.stringify(result), { expirationTtl: USDA_CACHE_TTL }); } catch {}
   console.log(`[usda] name_hit name="${productName}" matched="${match.description}"`);
   return result;

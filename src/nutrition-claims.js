@@ -49,10 +49,23 @@
 // high-carb whole food like oats is not a concern, and flagging it would be the
 // "become a calorie app" line the pivot ruled out. Refined carbs are an
 // ingredient-and-fibre question, handled separately.
-const HIGH = {
+const HIGH_SOLID = {
   sugars: 21,     // FSSAI INR (stricter than FSA 22.5)
   sodium: 0.45,   // FSSAI INR 450 mg (stricter than FSA 600 mg)
   satfat: 5.0,    // FSA and FSSAI agree
+};
+
+// Drinks are judged on HALF the solid cutoff, per FSA methodology — a serving
+// of drink is far larger than 100 g of a solid, so the same absolute figure is
+// a bigger dietary load. Applied to the COMBINED solid base above, so the
+// South-Asian lean carries through: our drink sugar cutoff (10.5) is stricter
+// than FSA's own drink figure (11.25). Without this a full-sugar soda at
+// ~13 g/100 ml passed the 21 g SOLID cutoff clean — the single worst miss this
+// feature can make, since a soda is the textbook "high sugar behind marketing".
+const HIGH_LIQUID = {
+  sugars: 10.5,   // half of 21
+  sodium: 0.225,  // half of 0.45; stricter than FSA drink 0.3
+  satfat: 2.5,    // half of 5 (= FSA drink)
 };
 
 // A per-100g figure outside this range is a data error, not a real product, so
@@ -67,10 +80,14 @@ const PLAUSIBLE = {
 
 // How each high claim reads. Kept factual and specific — the number is the
 // point, and naming it is what makes the line trustworthy rather than preachy.
+// The unit tracks the threshold basis: per 100ml for a drink, per 100g for a
+// solid. Saying "per 100g" on a soda would be a small wrongness that a reader
+// who checks the label would catch, and this line's whole value is being
+// checkable.
 const LABEL = {
-  sugars: (v) => `high in sugar (${round(v)}g per 100g)`,
-  sodium: (v) => `high in sodium (${round(saltFromSodium(v))}g salt per 100g)`,
-  satfat: (v) => `high in saturated fat (${round(v)}g per 100g)`,
+  sugars: (v, u) => `high in sugar (${round(v)}g per ${u})`,
+  sodium: (v, u) => `high in sodium (${round(saltFromSodium(v))}g salt per ${u})`,
+  satfat: (v, u) => `high in saturated fat (${round(v)}g per ${u})`,
 };
 
 function round(n) {
@@ -132,14 +149,21 @@ export function normalizeUsda(foodNutrients) {
 // Returns [{ nutrient, value, threshold, text }]. Empty when nothing is high
 // OR the data could not support a claim; the caller cannot tell those apart,
 // and must not — "no claim" is the honest output for both.
-export function evaluateClaims(nutriments) {
+//
+// opts.isLiquid selects the DRINK threshold set. The caller supplies it from
+// the lookup (a serving unit of ml, an OFF nutrition basis of 100ml). When it
+// is unknown the solid set is used — the conservative default, since it flags
+// LESS, and a missed claim is safer than a wrong one on data we're unsure of.
+export function evaluateClaims(nutriments, opts = {}) {
   const n = nutriments || {};
+  const HIGH = opts.isLiquid ? HIGH_LIQUID : HIGH_SOLID;
+  const unit = opts.isLiquid ? '100ml' : '100g';
   const out = [];
   for (const nutrient of ['sugars', 'sodium', 'satfat']) {
     const v = n[nutrient];
     if (v == null) continue;
     if (v > HIGH[nutrient]) {
-      out.push({ nutrient, value: v, threshold: HIGH[nutrient], text: LABEL[nutrient](v) });
+      out.push({ nutrient, value: v, threshold: HIGH[nutrient], text: LABEL[nutrient](v, unit) });
     }
   }
   return out;

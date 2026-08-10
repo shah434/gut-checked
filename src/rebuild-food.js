@@ -335,6 +335,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // carry no nutriments — claims-vs-reality is a "we have the product" feature,
   // same population as the splitter.
   let productNutriments = null;
+  let productIsLiquid = false;
   let barcodePresent = false;
   let lookupSource = null;
   let splitGate = null;
@@ -466,6 +467,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             console.log(`[upc] hit upc=${barcode} product="${offResult.productName}"`);
             snippets = offResult.ingredientsText;
             productNutriments = offResult.nutriments || null;
+            productIsLiquid = !!offResult.isLiquid;
             upcUsed = barcode;
             lookupSource = 'upc';
             productName = productName || offResult.productName;
@@ -489,6 +491,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           if (u) {
             snippets = u.ingredientsText;
             productNutriments = u.nutriments || null;
+            productIsLiquid = !!u.isLiquid;
             usdaUsed = true;
             upcUsed = upcUsed || barcode; // durable product key, same as OFF's
             lookupSource = 'usda_upc';
@@ -506,6 +509,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           if (byName) {
             snippets = byName.ingredientsText;
             productNutriments = byName.nutriments || null;
+            productIsLiquid = !!byName.isLiquid;
             offNameUsed = true;
             lookupSource = 'off_name';
             console.log(`[off] name_sourced product="${byName.productName}" code=${byName.code || 'n/a'}`);
@@ -524,6 +528,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           if (u) {
             snippets = u.ingredientsText;
             productNutriments = u.nutriments || null;
+            productIsLiquid = !!u.isLiquid;
             usdaUsed = true;
             lookupSource = 'usda_name';
           }
@@ -775,7 +780,8 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       ? evaluateClaims(
           String(lookupSource).startsWith('usda')
             ? normalizeUsda(productNutriments)
-            : normalizeOff(productNutriments)
+            : normalizeOff(productNutriments),
+          { isLiquid: productIsLiquid }
         )
       : [];
     if (productClaims.length) {

@@ -299,6 +299,14 @@ const OFF_UA = 'AskSamtaIngredientBot/1.0 (+https://www.isitjain.us)'; // OFF's
 // and 6,6% milk powder where the English lists 8.7% and no whey at all — so a
 // translation would be a guess about what is in food someone is about to eat.
 // A miss re-asks the user; a guess does not.
+// A drink → claims-vs-reality uses the per-100ml DRINK thresholds. OFF states
+// its nutrition basis directly (nutrition_data_per), and falls back to a
+// serving size expressed in ml.
+function isLiquidOff(product) {
+  if ((product?.nutrition_data_per || '').toLowerCase() === '100ml') return true;
+  return /\bml\b|\bl\b/i.test(product?.serving_size || '');
+}
+
 export function englishIngredientsText(product) {
   const en = product?.ingredients_text_en;
   if (typeof en === 'string' && en.trim()) return en.trim();
@@ -329,7 +337,7 @@ export async function lookupByUpc(upc, env) {
   try {
     console.log('[off] lookupByUpc: querying', upc);
     const res = await fetch(
-      `${OFF_API}/${upc}.json?fields=product_name,ingredients_text,ingredients_text_en,lang,ingredients_analysis_tags,nutriments`,
+      `${OFF_API}/${upc}.json?fields=product_name,ingredients_text,ingredients_text_en,lang,ingredients_analysis_tags,nutriments,nutrition_data_per,serving_size`,
       { headers: { 'User-Agent': OFF_UA } }
     );
     if (!res.ok) {
@@ -343,7 +351,7 @@ export async function lookupByUpc(upc, env) {
       console.log(`[off] miss upc=${upc} status=${data?.status} lang=${data?.product?.lang || 'n/a'} had_text=${!!data?.product?.ingredients_text}`);
       return null;
     }
-    const result = { productName, ingredientsText, nutriments: data?.product?.nutriments || null, ...analysisStatus(data?.product?.ingredients_analysis_tags) };
+    const result = { productName, ingredientsText, nutriments: data?.product?.nutriments || null, isLiquid: isLiquidOff(data?.product), ...analysisStatus(data?.product?.ingredients_analysis_tags) };
     try {
       await env.KV.put(cacheKey, JSON.stringify(result), { expirationTtl: CACHE_TTL });
     } catch {}
@@ -476,7 +484,7 @@ export async function lookupIngredientsByName(productName, env, variant = null) 
 
     const searchUrl = (q) =>
       `${OFF_SEARCH_API}?search_terms=${encodeURIComponent(q)}&json=1&page_size=5` +
-      `&fields=product_name,brands,code,ingredients_text,ingredients_text_en,lang,ingredients_analysis_tags,nutriments`;
+      `&fields=product_name,brands,code,ingredients_text,ingredients_text_en,lang,ingredients_analysis_tags,nutriments,nutrition_data_per,serving_size`;
 
     // Primary query first, with the full retry budget — unchanged behaviour,
     // and it is the query most likely to be right.
@@ -529,6 +537,7 @@ export async function lookupIngredientsByName(productName, env, variant = null) 
       productName: match.product_name,
       ingredientsText: englishIngredientsText(match),
       nutriments: match.nutriments || null,
+      isLiquid: isLiquidOff(match),
       code: match.code || null,
       ...analysisStatus(match.ingredients_analysis_tags),
     };

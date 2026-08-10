@@ -252,3 +252,90 @@ describe('natural additives do not get called "artificial"', () => {
     expect(line).not.toContain('artificial');
   });
 });
+
+// ============================================
+// tagsFromClassLabeledAdditives — the bare-number gap, closed (2026-08-10).
+//
+// Found by testing the whole E-number effort against five real products:
+// ZERO of them printed "INS 621" or "E621". Every one used the Codex/FSSAI
+// DECLARATION format itself — a class name ("Acidity Regulator", "Colour",
+// "Sweetener") immediately followed by bare numbers in parens. That is not a
+// shortcut any one manufacturer took; it is how the standard says to print
+// it. The class word IS the safety guard: a bare number is matched ONLY when
+// one of these words appears immediately before it, so a stray weight,
+// percentage, or UPC digit elsewhere in the text is never touched.
+// ============================================
+import { tagsFromClassLabeledAdditives } from '../src/ingredient-tagging.js';
+
+const classTags = (t) => tagsFromClassLabeledAdditives(t).map((x) => x.tag);
+
+describe('tagsFromClassLabeledAdditives — real product text', () => {
+  it('Kurkure: "Acidity Regulators (330, 296, 334), Colour(160c)" — no space before the paren', () => {
+    const text = 'Cereal Products (66%) (Rice Meal (43.5%), Corn Meal (23%)), Edible Vegetable Oil (Palmolein),*Seasoning (~Spices and Condiments, lodised Salt, Sugar, Flavour (Natural and Nature Identical Flavouring Substances), Black Salt, Tomato Powder, Acidity Regulators (330, 296, 334), Colour(160c), Maltodextrin) , Gram Meal (0.5%).';
+    // 330/296/334 (citric/malic/tartaric acid) are deliberately untracked —
+    // near-universal, low-signal, same rule as everywhere else in this file.
+    expect(classTags(text)).toEqual(['paprika_extract']);
+  });
+
+  it('Thums Up: catches phosphoric acid, stevia, AND caramel color from text alone', () => {
+    const text = 'CARBONATED WATER, SUGAR, ACIDITY REGULATOR (338), CAFFEINE (8.1 mg/100 g), SWEETENER (960) COLOUR (150 d), FLAVOURS (NATURAL, NATURE-IDENTICAL & ARTIFICIAL (COLA) FLAVORING SUBSTANCES).';
+    // This is the fix for the gap found earlier: OFF's own structured
+    // additives_tags for this exact live record omits E960 entirely. Text
+    // is the ONLY path that catches it.
+    expect(classTags(text)).toEqual(expect.arrayContaining(['phosphoric_acid', 'stevia', 'caramel_color']));
+  });
+
+  it('does not bleed across clauses — CAFFEINE\'s numbers must not attach to ACIDITY REGULATOR', () => {
+    // "ACIDITY REGULATOR (338), CAFFEINE (8.1 mg/100 g)" — if the window ran
+    // past the closing paren, "8" or "100" could get swept in as fake codes.
+    const text = 'ACIDITY REGULATOR (338), CAFFEINE (8.1 mg/100 g)';
+    expect(classTags(text)).toEqual(['phosphoric_acid']);
+  });
+
+  it('handles the colon form with no closing paren at all', () => {
+    expect(classTags('Preservative (INS 211), Emulsifier: 471, 472'))
+      .toEqual(expect.arrayContaining(['sodium_benzoate', 'emulsifier_471_472']));
+  });
+
+  it('handles a mixed INS-prefixed and bare list in the same parens', () => {
+    expect(classTags('Stabiliser (INS 415, 412) Salt')).toEqual([]); // neither 415 nor 412 is tracked — correct silence
+    expect(classTags('Colour (E102, E110)')).toEqual(expect.arrayContaining(['dye_yellow_5', 'dye_yellow_6']));
+  });
+});
+
+describe('tagsFromClassLabeledAdditives — adversarial safety cases', () => {
+  it('never fires without a class word nearby', () => {
+    expect(classTags('Net Wt 330 g')).toEqual([]);
+    expect(classTags('Contains 7.4% cocoa')).toEqual([]);
+    expect(classTags('Best before 12/2026')).toEqual([]);
+    expect(classTags('may contain traces of 330')).toEqual([]);
+  });
+
+  it('the real false positive this caught: a percentage right after a class word', () => {
+    // "0.15%" looked like a 2-digit code before the 3-digit minimum was added.
+    expect(classTags('Preservative (0.15%)')).toEqual([]);
+    expect(classTags('Colour (natural, 0.02%)')).toEqual([]);
+    expect(classTags('Emulsifier (less than 2%)')).toEqual([]);
+  });
+
+  it('a bare class word with no number list produces nothing', () => {
+    expect(classTags('Thickener (Guar Gum)')).toEqual([]);
+    expect(classTags('Antioxidant')).toEqual([]);
+    expect(classTags('Natural Colour')).toEqual([]);
+  });
+
+  it('two class words sharing one number list both resolve', () => {
+    expect(classTags('Stabiliser and Emulsifier (471, 472)')).toEqual(['emulsifier_471_472']);
+  });
+
+  it('invents nothing for a class-labeled number this file does not track', () => {
+    // e296 (malic), e330 (citric), e334 (tartaric) — deliberately untracked.
+    expect(classTags('Acidity Regulators (296, 330, 334)')).toEqual([]);
+  });
+
+  it('is empty and safe on missing or empty input', () => {
+    expect(tagsFromClassLabeledAdditives(null)).toEqual([]);
+    expect(tagsFromClassLabeledAdditives('')).toEqual([]);
+    expect(tagsFromClassLabeledAdditives(undefined)).toEqual([]);
+  });
+});

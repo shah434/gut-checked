@@ -22,7 +22,8 @@ import { dietGapLine } from './diet-counterfactual.js';
 // parse path (parseIngredientsJson) still runs as a defensive no-op.
 import { identifyImage, extractIngredientsFromLookup } from './identify.js';
 import { parseIngredientsJson, parseProductNameLine, retagAgainstWatchlist,
-         verifySplitPreservesTags, rawLabelReason, buildExtractionInput, tagsFromOffAdditives } from './ingredient-tagging.js';
+         verifySplitPreservesTags, rawLabelReason, buildExtractionInput, tagsFromOffAdditives,
+         tagsFromClassLabeledAdditives } from './ingredient-tagging.js';
 import { splitIngredientText } from './ingredient-split.js';
 import { findTagByExactAlias } from './watchlist.js';
 import { evaluateVerdict } from './verdict-eval.js';
@@ -341,6 +342,15 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // carries no equivalent field. Converted and merged into taggedIngredients
   // below, after retagAgainstWatchlist runs.
   let productAdditives = null;
+  // The raw ingredient text itself, kept ONLY for structured (OFF/USDA)
+  // sources — same scope as productAdditives and the splitter. Feeds
+  // tagsFromClassLabeledAdditives, which catches a class-labeled bare number
+  // ("Acidity Regulator (330)") that neither ingredient-text alias matching
+  // nor OFF's own structured additives_tags reliably catches (found by
+  // testing against real Kurkure/Thums Up records, 2026-08-10). Excluded for
+  // Brave, same reasoning as the splitter: arbitrary web text, and a
+  // Brave-sourced verdict is already capped to weakSource/❓ regardless.
+  let productRawIngredientsText = null;
   let barcodePresent = false;
   let lookupSource = null;
   let splitGate = null;
@@ -625,6 +635,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         // copy, and Claude's real job there is judging whether the text is
         // about this product at all — a judgment a tidy numbered list hides.
         const structured = !!upcUsed || offNameUsed || usdaUsed;
+        if (structured) productRawIngredientsText = snippets;
         let extractionInput = snippets;
         if (structured) {
           const split = splitIngredientText(snippets);
@@ -737,6 +748,20 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     if (fromAdditives.length) {
       taggedIngredients.push(...fromAdditives);
       console.log(`[additives] off_structured added=${fromAdditives.map((a) => a.tag).join(',')}`);
+    }
+  }
+  // Class-labeled bare numbers ("Acidity Regulator (330)") from the RAW
+  // text — catches what neither text-alias matching nor OFF's own
+  // additives_tags reliably caught. Real find: a live Thums Up record's
+  // additives_tags omitted E960 entirely even though its own ingredient text
+  // said "SWEETENER (960)" — this is what closes that gap. Runs after both
+  // prior passes and only adds a tag neither already found.
+  if (taggedIngredients && productRawIngredientsText) {
+    const already = new Set(taggedIngredients.map((t) => t.tag).filter(Boolean));
+    const fromClassLabels = tagsFromClassLabeledAdditives(productRawIngredientsText).filter((a) => !already.has(a.tag));
+    if (fromClassLabels.length) {
+      taggedIngredients.push(...fromClassLabels);
+      console.log(`[additives] class_labeled added=${fromClassLabels.map((a) => a.tag).join(',')}`);
     }
   }
   if (taggedIngredients?.length) {

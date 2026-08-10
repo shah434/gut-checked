@@ -199,6 +199,92 @@ export function tagsFromOffAdditives(additivesTags) {
   return out;
 }
 
+// ── Class-labeled additive codes (2026-08-10) ───────────────────────────────
+// Found by testing the E-number work against five REAL products: zero of them
+// printed "INS 621" the way the FSSAI/ins-prefix aliases assumed. Real labels
+// read "Acidity Regulators (330, 296, 334)", "COLOUR (150 d)", "SWEETENER
+// (960)" — bare numbers, no E or INS prefix at all. That is the Codex/FSSAI
+// DECLARATION convention itself (class name + numeric identification), not a
+// shortcut any one manufacturer took, so it needed its own extractor rather
+// than a bigger alias list.
+//
+// SAFETY: a bare 3-4 digit number is never matched in isolation anywhere else
+// in this codebase, on purpose — a stray weight, percentage, or UPC fragment
+// would false-positive. What makes it safe HERE is the anchor: a number only
+// counts when a recognised additive CLASS WORD (Acidity Regulator, Colour,
+// Preservative, Emulsifier, Sweetener, Stabiliser, Thickener, ...) appears
+// immediately before it, in the same clause. "Acidity Regulator (330)" is
+// unambiguous; a bare "330" anywhere else in the text is never touched.
+//
+// Tested adversarially before being trusted: "Net Wt 330 g", "Contains 7.4%
+// cocoa", "Best before 12/2026", and "may contain traces of 330" all
+// correctly produce nothing — none carry a class word. "Preservative
+// (0.15%)" was a REAL false positive found during that testing (the "15" in
+// "0.15%" looked like a 2-digit code) — fixed by requiring 3-4 digits (real
+// E/INS numbers start at 100) and rejecting a match immediately after a
+// decimal point. Residual, accepted risk: a percentage with exactly 3 digits
+// after the decimal ("0.338%") sitting right after a class word with no real
+// code present would still slip through. Rare in practice — ingredient
+// declarations almost always use 1-2 significant decimal digits — and
+// unsolved rather than silently assumed impossible.
+//
+// The vocabulary is the Codex Alimentarius / FSSAI functional class list
+// (CXG 36-1989, cross-checked against Wikipedia's INS article and FSSAI's own
+// labelling guidance), not typed from memory.
+const ADDITIVE_CLASS_WORDS = [
+  'acidity regulator', 'anti-?caking agent', 'anti-?foaming agent', 'antioxidant',
+  'bulking agent', "colou?r stabili[sz]er", 'colou?r', 'emulsifying salt', 'emulsifier',
+  'firming agent', 'flavou?r enhancer', 'flour treatment agent', 'foaming agent',
+  'gelling agent', 'glazing agent', 'humectant', 'preservative', 'propellant',
+  'raising agent', 'sequestrant', 'stabili[sz]er', 'sweetener', 'thickener', 'packaging gas',
+];
+const CLASS_WORD_RE = new RegExp(`\\b(?:${ADDITIVE_CLASS_WORDS.join('|')})s?`, 'gi');
+// 3-4 digits, optional single-letter sub-code (with or without a space before
+// it), optional 'ins '/'e' prefix already present. The negative lookbehind
+// rejects a match starting right after a decimal point (a percentage's
+// fractional digits) — see the false positive this caught, above.
+const CLASS_TOKEN_RE = /(?<!\.)\b(?:ins\s+|e)?(\d{3,4})\s*([a-d])?\b/gi;
+
+export function tagsFromClassLabeledAdditives(text) {
+  const s = String(text || '');
+  const codes = [];
+  let m;
+  CLASS_WORD_RE.lastIndex = 0;
+  while ((m = CLASS_WORD_RE.exec(s)) !== null) {
+    const after = s.slice(m.index + m[0].length);
+    const isParen = /^\s*\(/.test(after);
+    const rest = after.replace(/^\s*[:(]?\s*/, '');
+    let segment;
+    if (isParen) {
+      const closeIdx = rest.indexOf(')');
+      segment = closeIdx === -1 ? rest.slice(0, 40) : rest.slice(0, closeIdx);
+    } else {
+      // No paren — colon or bare form. Stop at the next strong boundary
+      // (period, semicolon, stray close-paren) or the start of a new
+      // Capitalized clause, whichever comes first.
+      const boundary = rest.search(/[.;)\n]|\s[A-Z][a-z]/);
+      segment = boundary === -1 ? rest.slice(0, 40) : rest.slice(0, boundary);
+    }
+    CLASS_TOKEN_RE.lastIndex = 0;
+    let tm;
+    while ((tm = CLASS_TOKEN_RE.exec(segment)) !== null) {
+      codes.push(`e${tm[1]}${(tm[2] || '').toLowerCase()}`);
+    }
+  }
+  // Same dictionary, same discipline as tagsFromOffAdditives: only a code
+  // that resolves to a real watchlist tag is ever emitted. Nothing invented
+  // for a class-labeled number this file doesn't recognise.
+  const seen = new Set();
+  const out = [];
+  for (const code of codes) {
+    const tag = findTagByAlias(code);
+    if (!tag || seen.has(tag.id)) continue;
+    seen.add(tag.id);
+    out.push({ name: code.toUpperCase(), tag: tag.id, confidence: 1, source: 'dictionary' });
+  }
+  return out;
+}
+
 // What Claude actually receives on a STRUCTURED-source scan (OpenFoodFacts or
 // USDA), given a split and the gate's verdict.
 //

@@ -86,36 +86,36 @@ Also flagged in `docs/CODE_ANALYSIS_2026-07-26.md` §5.1: `APP_SECRET` unset.
 
 ## 4. Current state
 
-**`main` is deployed to PRODUCTION** (2026-08-09, worker `asksamta-ingredient`,
-version `d58e72ab`). Staging is `3eea885b`. **Migration 022 has been run in
-BOTH Supabase projects.**
+**`main` is deployed to PRODUCTION** (2026-08-10, worker `asksamta-ingredient`,
+version `75e200d2`). Staging tracks the same commit. **Migration 022 has been
+run in BOTH Supabase projects.**
 
-Three PRs shipped that day, in this order, and the order is the point:
+**Read §7i before touching the scan path, claims, or the watchlist's numeric
+aliases.** The short version: this was the session where "fixture-tested" and
+"actually works on a real product" turned out to be two different claims,
+repeatedly. PRs #95–#98, in order:
 
-- **#91 — scan path lean.** Local ingredient splitting with a code-side
-  verification gate, the footnote tier rendered, halal category dismantled,
-  ~750 lines of dead journeys deleted. Also a LIVE production bug: OFF's
-  `ingredients_text` is contributor-language, so a French Nutella record
-  matched zero English aliases and returned a clean ✅ to a dairy-flagged
-  user. `englishIngredientsText()` closes it. No translation — the two
-  fields disagree on substance on the same record.
-- **#92 — instrumentation.** `barcode_present`, `lookup_source`, `split_gate`
-  on `scan_history`. Queries live in `migrations/022_scan_lookup_metrics.sql`
-  so they cannot drift from the columns.
-- **#93 — pack-format tokens.** Found BY #92, within five rows.
+- **#95 — USDA FoodData Central** as a lookup source, ranked below OFF, reusing
+  OFF's strict name gate unchanged.
+- **#96 — `cross_contamination:nuts_unspecified`** — an advisory naming no
+  specific nut now warns BOTH the peanut and tree-nut allergy groups. Was
+  approved and unbuilt for a while; now shipped. (§8's old item 4 — done.)
+- **#97 — Claims vs reality** (the pivot's use case #2) plus the E-number
+  decoding pass. The big one — see §7i.
+- **#98 — Two follow-up fixes** found by testing #97 against real products:
+  suppressed the claim on a single-ingredient product ("Sugar" → "high in
+  sugar" is true and useless), and added an "as sold" qualifier for
+  concentrates (Rooh Afza) rather than a computed dilution guess.
 
-**Read §7h before touching the scan path.** The short version: fixture-based
-testing said the splitter was fine; instrumentation showed it had never run
-once in production. Both are still true.
+Also live, from the tail end of the previous session (2026-08-09): the
+disclosure-mode veg call has a third state. It previously answered
+"✅ Vegetarian" for mono- and diglycerides while verdict mode answered ❓ for
+the identical tag — same evaluator, two answers, decided by whether the user
+had set a diet. §7h covers that session in full.
 
-Also live from 2026-08-09: the disclosure-mode veg call now has a third state.
-It previously answered "✅ Vegetarian" for mono- and diglycerides while verdict
-mode answered ❓ for the identical tag — same evaluator, two answers, decided
-by whether the user had set a diet. Found on staging, not by review.
-
-The previous prod version was `9ba1bd8d` (2026-07-28), carrying the
-diet-question work, PRs #89 and #90 — see §7g, and read it before touching
-anything diet- or ask-shaped. The ask-layer rebuild is §7e.
+Before that, `9ba1bd8d` (2026-07-28) carried the diet-question work, PRs #89
+and #90 — see §7g, and read it before touching anything diet- or ask-shaped.
+The ask-layer rebuild is §7e.
 
 CAUTION carried forward from that deploy: ~3,300 lines across 38 files shipped
 after roughly twenty minutes of live testing, during which THREE real bugs
@@ -915,6 +915,197 @@ the wrong tool anyway — the decisive check was one SQL query against
 
 ---
 
+## 7i. Claims vs reality, weak-source capping, and E-numbers made robust (2026-08-10)
+
+**The pivot, briefly, for context.** The product is three use cases: (1) hidden
+non-veg / label literacy — the existing verdict engine, already built; (2)
+claims vs reality — sugar/refined-carbs/sodium/marketing buzzwords, the
+retention hook, built THIS session; (3) uncertainty resolution — photo
+fallback + write-back cache, half built (the barcode-ask half; the write-back
+product-store half is still §8 item 2, blocked on traffic data). Plus swaps as
+the action, diet as a lens never the pitch, four verdict tiers, no 0–100
+score. The message-layout redesign stays parked — Parth's call, do not
+re-propose it (§8 still says so).
+
+**The session's actual lesson, again, harder than §7h's version:** every
+single fix below was found by testing against something REAL — a real
+product, a real regex input, a real API response — not by reasoning about the
+code. Fixture tests all passed the whole time. Three separate regex/logic
+bugs shipped clean through 1500+ passing tests and were only caught by
+deliberately going and looking at real data.
+
+### Claims vs reality — the feature itself
+
+`nutrition-claims.js`, new module. After the safety verdict: `📊 By the
+numbers: high in sugar (41.2g per 100g)`. Not a nutrition tracker — no
+logging, no daily totals, no score. States one per-100g/100ml fact and stops.
+
+**Thresholds combine UK FSA and Indian FSSAI, taking the STRICTER per
+nutrient** — sugar 21g (FSSAI, not FSA's 22.5), sodium 0.45g/450mg (FSSAI, not
+FSA's 0.6), sat fat 5g (both agree). Parth's correction, not my first draft —
+I shipped FSA-only first and he caught that the audience reaches metabolic
+risk at LOWER thresholds than the FSA numbers were calibrated for. The
+combination is documented with the exact source values in the file, not just
+asserted.
+
+**HIGH claims only, NEVER "healthy/low."** This is the single most important
+safety property in the file. A real Oreo record has correct sugar (41g) and
+GARBAGE sodium (0.0004g, when the true figure is close to 1g) — same record,
+one field right, one field wrong. If "low sodium" were ever emitted, that
+garbage zero would render as a false reassurance pointing the exact wrong
+direction. Silence means "couldn't say," never "certified fine." A
+plausibility guard drops absurd values too — but see the sodium-ceiling bug
+below, this guard was ALSO wrong for a day.
+
+**Drinks get their own, stricter threshold** (half the solid cutoff). Found
+because Mountain Dew (13g sugar/100ml via USDA) passed the 21g SOLID cutoff
+clean — a full-sugar soda reading as fine is the single worst miss this
+feature could make. `isLiquid` is detected from OFF's `nutrition_data_per` /
+`serving_size`, or USDA's `servingSizeUnit`.
+
+**Single-ingredient products are suppressed** (#98). "Sugar" → "high in
+sugar" is true and tells the reader nothing their eyes didn't. Guarded on
+`labelIngredientCount === 1` EXACTLY — snapshotted BEFORE the additive merges
+below push synthetic entries onto the same array, or a genuinely
+single-ingredient product would miscount as multi-ingredient. `0` (no
+ingredient data at all, e.g. Maggi — nutriments but no `ingredients_text`)
+still fires the claim; that's real signal, not the same case.
+
+**Concentrates say "as sold"** (#98), not a computed diluted figure — there is
+no dilution ratio anywhere in OFF's data, and inventing one would be exactly
+the unverified-number problem this whole file exists to avoid. Gated on OFF's
+OWN `nutrition_data_prepared_per` field's mere presence, confirmed live on a
+real Rooh Afza record (barcode `8901453000024`), which carries BOTH an
+as-sold and an as-prepared nutrition set. OFF-only; USDA has nothing
+equivalent.
+
+**Two bugs found testing against real products, both fixed same-session:**
+
+- The sodium plausibility ceiling was 10 g/100g with a comment asserting that
+  was "well past any food." Wrong — pure salt is ~39g/100g, and the guard was
+  silently DROPPING real high-sodium staples (bouillon ~20g, chaat masala
+  ~15g) as if they were bad data. Fixed to 40, set by the physics.
+- `isLiquidOff`'s regex `/\bml\b/i` does not match `"200ml"` — `\b` needs a
+  word/non-word transition, and digits and letters are both word characters,
+  so there is no boundary between `0` and `m`. Confirmed with a direct regex
+  test before believing it. A real Thums Up record (`serving_size: "200ml"`,
+  no space) would have been silently judged on the wrong threshold. Fixed by
+  anchoring on a digit before the unit instead of a bare `\b`.
+
+### Weak-source capping — a confident ✅ needs a label behind it
+
+Found live, not by review: a Mountain Dew scan rendered "✅ Vegetarian" with
+NO ingredients surfaced at all. Cause: the strict name gate rejected the OFF
+record (see mono-brand below), Brave answered with marketing copy, and the
+missing Yellow 5 was invisible.
+
+**The rule is an asymmetry.** A weak (Brave) source can prove PRESENCE — web
+text naming gelatin means gelatin is really there — but never ABSENCE.
+"Nothing concerning found" in marketing copy is not evidence nothing
+concerning is present. So only the ✅ degrades to ❓; a weak-sourced ❌ stays
+❌, fails closed. `weakSource = (lookupSource === 'brave')`, both disclosure
+and verdict mode handle it, an ingredient-specific ❓ (e.g. E471) keeps its
+own more specific reason rather than being overwritten by the generic one.
+
+**Weak verdicts are NOT cached** — caching one would pin a wrong-strength
+answer onto a product a later barcode scan could answer properly. A cache HIT
+from a STRONG source is still honoured on a later Brave scan of the same
+product (real label data already read beats web copy read now).
+
+**Cache schema bumped v5→v6 the same day**, because the FIRST bad-answer
+lesson didn't stick the first time: the weakSource fix deployed, and a
+re-scan STILL came back wrong, because the original bad verdict had already
+been cached before the fix existed, and a cache HIT bypasses `evaluateVerdict`
+entirely — the new logic never got a chance to run. Same pattern this file
+already used for v3→v4→v5; the fix is always "bump the version," never
+"trust that nothing old survived."
+
+### Mono-brand OFF matching — fixed by rerouting, not by loosening
+
+`productNamesExactlyMatch` needs the significant tokens of both names to be
+an equal SET. A product that IS its brand ("Mountain Dew", "Sprite",
+"Parle-G") has no tokens left, so every candidate is rejected. **Relaxing the
+gate was the obvious fix and the WRONG one** — an existing test already
+encoded why (`productNamesExactlyMatch('Lays','Lays','Lays')` must be
+`false`): a bare-brand record could be ANY variant, and two Lay's flavours
+differ by MILK. An allowlist doesn't save it either — Mountain Dew has Code
+Red, Oreo has Golden, Nutella has Biscuits; the set of genuinely
+single-product brands is close to empty.
+
+The actual fix: the unresolved-scan recovery message asks for the BARCODE,
+not the label — `lookupByUpc` never consults this gate at all, so a
+mono-brand product resolves perfectly from one. Split on whether a barcode
+was already tried (`barcodePresent`), so the advice never loops.
+
+### E-numbers, made robust (real testing, not more guessing)
+
+Started from 16 hand-typed codes. **Verified every new mapping against
+OpenFoodFacts' own additive taxonomy before writing it down** — caught a real
+trap: several halal-checking sites claim E441 is gelatin. It ISN'T. Wikipedia
+and OFF's taxonomy independently agree the real code is E428. Pinned as a
+test so it can't regress to the popular wrong answer.
+
+**Genuine new safety finding, not decoration:** the Indian-snack "flavour
+enhancer" trio (621/627/631/635, printed together) is not one thing. OFF's
+own data marks E627/E631/E635 `vegetarian:maybe` — traditionally fish- or
+meat-extract derived, source never stated on the label. New `ribonucleotides`
+tag, POSSIBLY_ANIMAL, same shape as `emulsifier_471_472` — produces ❓, not a
+silent ✅. Plain MSG (E621/E622) carries no such ambiguity, stays a neutral
+footnote.
+
+**Sulfites got the real ALLERGY tier** (FDA-required declaration above
+10ppm) — deliberately scoped narrow: works for anyone who already knows to
+ask, but NOT wired into `category-ask.js`'s proactive picker (bigger, separate
+work, on purpose).
+
+**Then tested against FIVE REAL products** (Kurkure, Maggi, Parle-G, Thums Up,
+Haldiram's — live OFF barcodes), not just verified fixtures. That's what found
+the gap that mattered most:
+
+**ZERO of five real products used the `INS 621` format** the FSSAI regulation
+recommends and that the `ins NNN` aliases were built for. Every one used bare
+numbers next to a class word instead — `"Acidity Regulators (330, 296, 334)"`,
+`"SWEETENER (960) COLOUR (150 d)"`. That is the Codex/FSSAI DECLARATION
+convention itself, not a shortcut any one manufacturer took. Built
+`tagsFromClassLabeledAdditives()`: a bare 3-4 digit number is matched ONLY
+when a recognised additive class word (the Codex CXG 36-1989 vocabulary)
+appears immediately before it in the same clause — that anchor IS the safety
+mechanism. Iteratively tested adversarially before trusting it; caught and
+fixed a real false positive along the way (`"Preservative (0.15%)"` matched a
+fake `e15` from the percentage's own digits — fixed with a 3-digit minimum
+and a decimal-point guard).
+
+Also found testing the real Thums Up record specifically: **OFF's own
+`additives_tags` can be genuinely incomplete** — that record's structured
+additives list omits E960 (stevia) entirely, even though the ingredient text
+says `"SWEETENER (960)"` right there. Neither the text-alias path nor the
+structured-additive path caught it alone; the class-labeled extractor is
+what closes it. Confirms structured data and text matching are
+COMPLEMENTARY, not redundant — don't trust either alone again.
+
+`caramel_color` needed a bare `e150`/`ins 150` alias too — the same Thums Up
+record's `additives_tags` returns `["en:e150"]` with no sub-letter, breaking
+the assumption (drawn from the Oreo record) that OFF always pairs a parent
+code with its sub-variant. It doesn't, universally.
+
+`paprika_extract` (E160c) and `phosphoric_acid` (E338) were both found on
+real labels and resolved to nothing before being added. `stevia` (E960) is
+deliberately its OWN tag, not folded into `artificial_sweetener` — steviol
+glycosides are plant-derived, and calling it "artificial" would be the exact
+class of mistake the E441 check exists to catch. Both the `color` and
+`sweetener` footnote-group labels were renamed from "artificial X" to neutral
+"X additive"/"X" once a natural entry joined each group.
+
+**Verified working, not just claimed:** the free-text allergy parser
+(`diet-allergy-parser.js`) builds its recognised-tag vocabulary dynamically
+FROM `TAG_LIST`, filtered on `tier === ALLERGY`. Checked directly rather than
+assumed — `sulfites` is automatically in it, no separate wiring needed.
+USDA's raw API response was also checked directly (not assumed): confirmed no
+additive-code field exists anywhere in it, so `tagsFromOffAdditives` and
+`tagsFromClassLabeledAdditives` are correctly OFF-only.
+
+---
+
 ## 8. Next, in order
 
 **Open from the ask-layer rebuild (§7e), highest value first:**
@@ -952,12 +1143,27 @@ Run the query before building any of these:**
    present means users do not photograph barcodes and it is wasted work.
    Verify bundle size against the Workers script limit first. Does nothing for
    front-of-pack.
-4. **`cross_contamination:nuts_unspecified`.** APPROVED and never built.
-   Widened advisory aliases — "may contain traces of X", "manufactured in a
-   facility that also processes X", "made on shared equipment with X". Last
-   known safety-tier gap.
+4. ~~`cross_contamination:nuts_unspecified`~~ — SHIPPED 2026-08-10, PR #96.
 5. Verdict-call streaming, so the verdict line can send before the full
    response completes.
+
+**New from this session (2026-08-10), highest value first:**
+
+6. **Watch the real numbers for a few days before building anything else.**
+   Claims-vs-reality and the E-number work are both live now, generating real
+   `lookup_source` / `split_gate` / `barcode_present` / `[claims]` log lines
+   for the first time. Items 1–3 above all have gates that this traffic now
+   feeds — check them before guessing again.
+7. **Front-of-pack marketing-claims reading.** The other half of "unmasking
+   marketing deception" (the pivot's use case list) — "no added sugar" vs
+   what's actually in the ingredients. `identify.js`'s vision schema
+   (`SCAN_TOOL`) does not currently capture front-of-pack text claims at all,
+   only ingredients/name/barcode. Needs a new field on that schema before
+   anything can be built on top of it.
+8. **Audit `off-lookup.js`'s other regexes for the same word-boundary class of
+   bug** the `isLiquidOff` fix caught. That one shipped clean through 1500+
+   tests for however long it existed before someone tested it against a real
+   `"200ml"` string. There is no reason to believe it was the only one.
 
 Deliberately deprioritised: parallelising the old calls 2 and 3 (deleted),
 reordering the OFF lookup ahead of the barcode call (obsolete),

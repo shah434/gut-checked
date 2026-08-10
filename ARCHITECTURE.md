@@ -110,20 +110,59 @@ Image → identifyImage()  (identify.js — one vision call, structured output:
               strongest identity first:
                  1. OpenFoodFacts by barcode   (checksum-gated)
                  2. OpenFoodFacts by name      (strict brand+token gate)
-                 3. Brave web search           (last resort)
-              Nothing resolved → ask for a better photo. Never guess.
+                 3. USDA FoodData Central      (barcode, then name — the SAME
+                                                strict gate, reused unchanged)
+                 4. Brave web search           (last resort — marketing copy)
+              Nothing resolved AND a barcode was never tried → ask for the
+              BARCODE, not the label. Cheaper for the user, and it sidesteps
+              the mono-brand gate problem below (a barcode never consults
+              productNamesExactlyMatch at all). A barcode WAS already tried
+              and still missed → ask for the label instead, so the advice
+              never loops.
 
-Then, for OFF-sourced text only (`structured`):
-  → splitIngredientText()        split the label locally
-  → verifySplitPreservesTags()   every watchlist tag in the raw label must
-                                 survive into some item
-  → rawLabelReason()             clean → send the numbered list (cheap);
-                                 anything else → send the raw label too
+Then, for a STRUCTURED source only (OFF or USDA — never Brave):
+  → splitIngredientText()            split the label locally
+  → verifySplitPreservesTags()       every watchlist tag in the raw label
+                                      must survive into some item
+  → rawLabelReason()                 clean → send the numbered list
+                                      (cheap); anything else → raw label too
   → extractIngredientsFromLookup()   Claude labels each item
+  → tagsFromOffAdditives()           OFF's OWN structured additive list
+                                      (additives_tags), merged in — catches
+                                      what ingredient-text matching misses
+                                      entirely (OFF-only; USDA has nothing
+                                      equivalent)
+  → tagsFromClassLabeledAdditives()  bare numbers sitting next to a
+                                      recognised additive CLASS WORD
+                                      ("Acidity Regulator (330)") — the
+                                      format real Indian labels actually use.
+                                      The class word is the whole safety
+                                      guard; a bare number is never matched
+                                      without one immediately before it.
 
 Then, every path:
   → retagAgainstWatchlist()  dictionary wins; Claude's tag only fills misses
-  → evaluateVerdict()        the verdict brain (verdict-eval.js)
+  → evaluateVerdict()        the verdict brain (verdict-eval.js). A
+                              Brave-sourced ("weak") read is capped at ❓ —
+                              it can prove an ingredient IS present (web copy
+                              naming gelatin is still real), never that
+                              nothing concerning is absent, so only a ✅
+                              degrades, never a ❌.
+  → evaluateClaims()         claims-vs-reality (nutrition-claims.js): high
+                              sugar / sodium / saturated fat, from OFF/USDA
+                              nutriments — STRUCTURED sources only, same as
+                              the additive merges above. HIGH claims only,
+                              NEVER a "healthy/low" claim: real nutriment
+                              data has field-level quality gaps (a real Oreo
+                              record has correct sugar and garbage sodium),
+                              and a bad-data zero read as "low sodium" would
+                              be a false reassurance pointing the wrong way.
+                              Suppressed on a single-ingredient product
+                              ("Sugar" → "high in sugar" is true and useless)
+                              and on a concentrate reports "as sold" rather
+                              than a computed dilution — OFF has no dilution
+                              ratio, and inventing one would be exactly the
+                              kind of unverified number this module avoids.
   → renderVerdict()          the message (verdict.js)
   → nextAsk()                at most one profiling ask rides the message
   → sendMessage
@@ -138,6 +177,17 @@ at all, so the two engines cannot disagree.
 Prepared-food photos (a plate, not a packet) are uncertain BY CONSTRUCTION:
 that path never calls `evaluateVerdict`, so no confidence score can promote
 one to a hard ✅/❌.
+
+**The mono-brand gate problem, and why it's a routing fix, not a matching
+fix.** `productNamesExactlyMatch` requires the significant tokens of both
+names to be an equal SET. For a product that IS its brand ("Mountain Dew",
+"Sprite") there are no tokens left to compare, so every candidate is
+rejected — but relaxing the gate to allow a brand-only match reopens the
+"Lay's" problem the gate exists for: a bare-brand OFF record could be ANY
+variant, and two flavours of the same product can differ by a real allergen.
+The fix is not a looser gate; it's routing the unresolved-scan recovery
+message at the barcode instead, since `lookupByUpc` identifies by UPC and
+never consults this gate at all.
 
 ### Profile update (rebuild-profile-update.js)
 
@@ -256,6 +306,8 @@ src/
   -- the scan pipeline (see Stage 4) --
   identify.js                  Vision call. Structured output, not prose.
   off-lookup.js                OpenFoodFacts by barcode and by name. Strict gates.
+  usda-lookup.js               USDA FoodData Central. Reuses OFF's strict gate.
+  nutrition-claims.js          Claims-vs-reality: high sugar/sodium/satfat.
   search.js                    Brave web search — last resort for ingredients.
   ingredient-split.js          Raw label string -> items. Pure, no model.
   ingredient-tagging.js        Parse/retag + the split-verification gate.
@@ -325,6 +377,8 @@ src/
 | Why does the message read like that? | `verdict.js` |
 | Why was this ingredient flagged (or not)? | `watchlist.js` |
 | Why did we not find the product? | `off-lookup.js` (the strict gates) |
+| Why did a ✅ turn into a ❓? | `verdict-eval.js` — `weakSource`, or check `lookup_source='brave'` |
+| Why does the sugar/sodium line say what it says? | `nutrition-claims.js` |
 | Why was the user asked that? | `next-ask.js` -> `ask-queue.js` |
 | What can a user change about their profile? | `profiles.js` (`canUnflag`) |
 | What is actually being measured? | `migrations/022_scan_lookup_metrics.sql` |

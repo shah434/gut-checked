@@ -29,6 +29,7 @@ import { findTagByExactAlias } from './watchlist.js';
 import { evaluateVerdict } from './verdict-eval.js';
 import { renderVerdict, renderPreparedFoodVerdict } from './verdict.js';
 import { normalizeOff, normalizeUsda, evaluateClaims } from './nutrition-claims.js';
+import { evaluateMarketingClaims } from './marketing-claims.js';
 import { logScanHistory } from './scan-history.js';
 import { logAsk } from './ask-events.js';
 import { buildCacheKey, getCachedVerdict, setCachedVerdict } from './verdict-cache.js';
@@ -298,6 +299,14 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   let searchSnippets = null;
   let scanBranch = null;
   let productName = null;
+  // Front-of-pack claim badges ("No Added Sugar", "All Natural"), straight
+  // from the vision call — available on ANY branch, unlike productNutriments/
+  // productClaims below, which need a structured (OFF/USDA) lookup. Fed into
+  // evaluateMarketingClaims alongside whatever footnotes/nutrition claims
+  // this scan did manage to establish; the module itself stays silent on
+  // anything it can't check against real data (e.g. a sugar claim on a
+  // Brave-sourced or label-only scan with no nutriments at all).
+  let scanMarketingClaims = [];
   let upcUsed = null; // set to the barcode digits when the OFF fast-path resolved (P1-29f)
   // A barcode observed on the package but NOT used to resolve ingredients —
   // branch A reads the label directly, which outranks any lookup. Recorded for
@@ -395,6 +404,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       }
 
       productName = scan.productName;
+      scanMarketingClaims = scan.marketingClaims || [];
 
       if (scan.kind === 'prepared_food' && !scan.ingredientsLegible) {
         // Branch C (P1-29a): prepared/cooked food, not a packaged label. Render
@@ -899,6 +909,19 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     if (productClaims.length) {
       console.log(`[claims] ${productClaims.map((c) => c.nutrient).join(',')} source=${lookupSource}`);
     }
+
+    // "Deception" half of use case #2: a front-of-pack claim checked against
+    // what this scan actually found. Runs on EVERY branch (marketing claims
+    // come straight from the vision call, no lookup needed) — the module
+    // itself stays silent on anything it can't verify, so a Brave-sourced or
+    // label-only scan with no nutriments simply produces fewer matches, not a
+    // wrong one.
+    const marketingFindings = scanMarketingClaims.length
+      ? evaluateMarketingClaims(scanMarketingClaims, { nutritionClaims: productClaims, footnotes: evald.footnotes })
+      : [];
+    if (marketingFindings.length) {
+      console.log(`[marketing] contradicts=${marketingFindings.map((m) => m.contradicts).join(',')}`);
+    }
     // -- One-time "got allergies?" hint (profiling audit, 2026-07-24) ------
     // The lazy category-ask only catches an allergy the moment it actually
     // shows up in a scan — anyone who never happens to scan that exact
@@ -1031,7 +1054,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     const dietNudge = offerDietButton ? dietGapLine(taggedIngredients, profile) : null;
 
     const verdictMsg = imageIntro + renderVerdict({
-      ...evald, productName, claims: productClaims,
+      ...evald, productName, claims: productClaims, marketingClaims: marketingFindings,
       // No footer hint when an ask is riding this same message
       // (2026-07-27, live): the hint landed BETWEEN the verdict body and
       // the question, so the message read as three unrelated endings

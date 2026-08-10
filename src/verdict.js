@@ -222,6 +222,26 @@ export function renderClaims(claims) {
   return `📊 By the numbers: ${list.map((c) => c.text).join(' · ')}`;
 }
 
+// ── Marketing claims vs reality (2026-08-10, use case #2's other half) ──────
+// The label says something; this scan found something else. Deliberately the
+// most FACTUAL line in the whole message — no "misleading", no "lying", no
+// "beware": it states what the front of pack says and what the data says,
+// side by side, and lets the reader draw the conclusion. Preachy wording here
+// would be the fastest way to make the whole feature feel like a lecture
+// instead of information, which is the one thing this pivot has been careful
+// to avoid everywhere else (seed oils, dyes — "report, don't judge").
+//
+// ⚖️ (scales) — a fourth non-verdict glyph, distinct from 📊 (a number
+// found), 🧾 (an ingredient found), and the five reserved verdict symbols.
+// This line is neither of the first two: it is a COMPARISON between what was
+// printed and what was found, and the glyph should say that at a glance.
+export function renderMarketingClaims(items) {
+  const list = items || [];
+  if (!list.length) return null;
+  const phrases = list.map((i) => `"${i.claim}" — ${i.reason}`);
+  return `⚖️ Claims vs reality: ${phrases.join(' · ')}`;
+}
+
 // Order a caller's notable-ingredient list into the P1-22 disclosure sequence.
 // Each item: { category, name }. Stable; unknown categories keep input order
 // after the known ones.
@@ -485,8 +505,13 @@ export function renderVerdict(v) {
     const checkedAsDisclosure = renderCheckedAs(v);
     if (checkedAsDisclosure) body.push('', checkedAsDisclosure);
 
-    // Claims-vs-reality above the footnote (a nutrition fact outranks a dye
-    // note) but still below the allergy escalation, which keeps the last word.
+    // Marketing-claims contradiction FIRST, then the number that proves it —
+    // "high in sugar despite the label" reads as a claim, and the very next
+    // line is its evidence. Both above the footnote (a nutrition fact
+    // outranks a dye note) but still below the allergy escalation, which
+    // keeps the last word.
+    const marketingDisclosure = renderMarketingClaims(v.marketingClaims);
+    if (marketingDisclosure) body.push('', marketingDisclosure);
     const claimsDisclosure = renderClaims(v.claims);
     if (claimsDisclosure) body.push('', claimsDisclosure);
     const footnoteDisclosure = renderFootnotes(v.footnotes);
@@ -619,9 +644,10 @@ export function renderVerdict(v) {
     }
   }
 
-  // Claims-vs-reality, then the footnote — both below everything actionable,
-  // claims first because a "high in sugar" is more use to the reader than a
-  // dye note.
+  // Marketing-claims contradiction, then the number, then the footnote — all
+  // below everything actionable, in the order that reads as claim → evidence.
+  const marketingLine = renderMarketingClaims(v.marketingClaims);
+  if (marketingLine) body.push('', marketingLine);
   const claimsLine = renderClaims(v.claims);
   if (claimsLine) body.push('', claimsLine);
   const footnoteLine = renderFootnotes(v.footnotes);

@@ -241,3 +241,31 @@ describe('identifyImage — prepared food', () => {
     expect(out.typicalConcerns).toEqual(['peanuts', 'egg', 'fish sauce']);
   });
 });
+
+describe('identifyImage — marketing claims (2026-08-10)', () => {
+  it('carries front-of-pack claim badges through', async () => {
+    global.fetch.mockResolvedValue(toolReply({
+      kind: 'product_front',
+      ingredients_legible: false,
+      product_name: 'Diet Cola',
+      marketing_claims: ['No Added Sugar', 'All Natural'],
+    }));
+    const out = await identifyImage(args);
+    expect(out.marketingClaims).toEqual(['No Added Sugar', 'All Natural']);
+  });
+
+  it('defaults to an empty array when the model reports none', async () => {
+    global.fetch.mockResolvedValue(toolReply({ kind: 'product_front', ingredients_legible: false }));
+    const out = await identifyImage(args);
+    expect(out.marketingClaims).toEqual([]);
+  });
+
+  it('filters out non-string or blank entries rather than throwing', async () => {
+    global.fetch.mockResolvedValue(toolReply({
+      kind: 'product_front', ingredients_legible: false,
+      marketing_claims: ['Heart Healthy', '', 42, null, '   '],
+    }));
+    const out = await identifyImage(args);
+    expect(out.marketingClaims).toEqual(['Heart Healthy']);
+  });
+});

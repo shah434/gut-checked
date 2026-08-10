@@ -114,6 +114,22 @@ export const SCAN_TOOL = {
           'The barcode digits, ONLY if clearly legible. Digits only, no spaces. Never guess or ' +
           'reconstruct — a wrong barcode fetches a different product\'s ingredients.',
       },
+      // "Deception" half of use case #2 (2026-08-10) — marketing-claims.js
+      // checks these against the ingredients/nutrition this same scan
+      // already extracts. Deliberately front-of-pack BADGES only, not the
+      // whole package: the ingredients list and nutrition panel are already
+      // captured by other fields, and re-reporting them here would double
+      // the token cost for no new information.
+      marketing_claims: {
+        type: 'array',
+        items: { type: 'string' },
+        description:
+          'Front-of-pack CLAIM BADGES or callouts, verbatim as printed, SEPARATE from the ' +
+          'product name — "No Added Sugar", "All Natural", "Heart Healthy", "No MSG", ' +
+          '"Made with Real Fruit". Only claims the manufacturer chose to print prominently on ' +
+          'the front. Omit entirely when the front of pack carries no such claim — most ' +
+          'products have none, and inventing one is worse than missing one.',
+      },
       dish_name: {
         type: 'string',
         description: 'For kind=prepared_food only: the dish or drink name.',
@@ -302,6 +318,9 @@ function normalise(raw, decodedBarcode) {
     typicalConcerns: Array.isArray(raw.typical_concerns)
       ? raw.typical_concerns.filter((c) => typeof c === 'string' && c.trim()).map((c) => c.trim())
       : [],
+    marketingClaims: Array.isArray(raw.marketing_claims)
+      ? raw.marketing_claims.filter((c) => typeof c === 'string' && c.trim()).map((c) => c.trim())
+      : [],
     notes: str(raw.notes),
     // True when nothing usable was established at all — the caller uses this
     // to pick a specific degraded ask instead of a generic apology.
@@ -344,7 +363,7 @@ export async function identifyImage({ base64, mimeType, caption, system, env, ct
       return {
         kind: 'barcode', ingredientsLegible: false, ingredients: [],
         productName: null, variant: null, brand: null, barcode: decoded,
-        dishName: null, typicalConcerns: [], notes: 'vision call failed', empty: false,
+        dishName: null, typicalConcerns: [], marketingClaims: [], notes: 'vision call failed', empty: false,
       };
     }
     return null;

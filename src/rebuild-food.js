@@ -27,6 +27,7 @@ import { splitIngredientText } from './ingredient-split.js';
 import { findTagByExactAlias } from './watchlist.js';
 import { evaluateVerdict } from './verdict-eval.js';
 import { renderVerdict, renderPreparedFoodVerdict } from './verdict.js';
+import { normalizeOff, normalizeUsda, evaluateClaims } from './nutrition-claims.js';
 import { logScanHistory } from './scan-history.js';
 import { logAsk } from './ask-events.js';
 import { buildCacheKey, getCachedVerdict, setCachedVerdict } from './verdict-cache.js';
@@ -327,6 +328,13 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // All three are nullable and written on the SAME row as the verdict, so
   // they can be sliced by outcome — a miss rate that is invisible on ✅ and
   // concentrated on ❌ is a different problem from one spread evenly.
+  // Raw per-100g nutriment data from whichever structured source resolved —
+  // the OFF `nutriments` object or the USDA `foodNutrients` array. Which
+  // normalizer to use is derived from lookupSource at claim time, so only the
+  // raw payload needs carrying here. Null for label photos and Brave, which
+  // carry no nutriments — claims-vs-reality is a "we have the product" feature,
+  // same population as the splitter.
+  let productNutriments = null;
   let barcodePresent = false;
   let lookupSource = null;
   let splitGate = null;
@@ -457,6 +465,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           if (offResult && nameOk) {
             console.log(`[upc] hit upc=${barcode} product="${offResult.productName}"`);
             snippets = offResult.ingredientsText;
+            productNutriments = offResult.nutriments || null;
             upcUsed = barcode;
             lookupSource = 'upc';
             productName = productName || offResult.productName;
@@ -479,6 +488,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           const u = await lookupUsdaByUpc(barcode, env);
           if (u) {
             snippets = u.ingredientsText;
+            productNutriments = u.nutriments || null;
             usdaUsed = true;
             upcUsed = upcUsed || barcode; // durable product key, same as OFF's
             lookupSource = 'usda_upc';
@@ -495,6 +505,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           const byName = await lookupIngredientsByName(productName, env, scan.variant);
           if (byName) {
             snippets = byName.ingredientsText;
+            productNutriments = byName.nutriments || null;
             offNameUsed = true;
             lookupSource = 'off_name';
             console.log(`[off] name_sourced product="${byName.productName}" code=${byName.code || 'n/a'}`);
@@ -512,6 +523,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           const u = await lookupUsdaByName(productName, env, scan.variant);
           if (u) {
             snippets = u.ingredientsText;
+            productNutriments = u.nutriments || null;
             usdaUsed = true;
             lookupSource = 'usda_name';
           }
@@ -753,6 +765,22 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       }
       await setCachedVerdict(env, cacheKey, evald);
     }
+
+    // Claims-vs-reality (use case #2): product-level and profile-independent,
+    // so computed OUTSIDE the profile-fingerprinted verdict cache — the same
+    // product yields the same claims for every user. The normalizer is chosen
+    // by which source resolved: USDA sends a foodNutrients array, OFF sends a
+    // nutriments object. Empty for label photos and Brave (no nutriments).
+    const productClaims = productNutriments
+      ? evaluateClaims(
+          String(lookupSource).startsWith('usda')
+            ? normalizeUsda(productNutriments)
+            : normalizeOff(productNutriments)
+        )
+      : [];
+    if (productClaims.length) {
+      console.log(`[claims] ${productClaims.map((c) => c.nutrient).join(',')} source=${lookupSource}`);
+    }
     // -- One-time "got allergies?" hint (profiling audit, 2026-07-24) ------
     // The lazy category-ask only catches an allergy the moment it actually
     // shows up in a scan — anyone who never happens to scan that exact
@@ -863,7 +891,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     const dietNudge = offerDietButton ? dietGapLine(taggedIngredients, profile) : null;
 
     const verdictMsg = imageIntro + renderVerdict({
-      ...evald, productName,
+      ...evald, productName, claims: productClaims,
       // No footer hint when an ask is riding this same message
       // (2026-07-27, live): the hint landed BETWEEN the verdict body and
       // the question, so the message read as three unrelated endings

@@ -1,0 +1,150 @@
+// ============================================
+// nutrition-claims.test.js — use case #2, claims vs reality.
+//
+// The two design constraints are what these tests defend, because both were
+// learned from real data and both are easy to regress:
+//   1. HIGH claims only — a "low/healthy" claim off bad data is a false
+//      reassurance, the exact wrong direction for this feature.
+//   2. per-100g only, with a plausibility guard, so unit-confusion garbage
+//      (mg entered into a grams field, negatives) never becomes a claim.
+// Fixtures are the real OFF/USDA records probed 2026-08-10.
+// ============================================
+import { describe, it, expect } from 'vitest';
+import { normalizeOff, normalizeUsda, evaluateClaims } from '../src/nutrition-claims.js';
+
+const claims = (n) => evaluateClaims(n).map((c) => c.nutrient);
+
+describe('normalizeOff', () => {
+  it('reads the live Oreo record — good sugar, garbage sodium', () => {
+    const n = normalizeOff({ sugars_100g: 41.18, sodium_100g: 0.000397, salt_100g: 0.0009925, 'saturated-fat_100g': 5.88, fiber_100g: 2.9 });
+    expect(n.sugars).toBe(41.18);
+    expect(n.satfat).toBe(5.88);
+    expect(n.sodium).toBe(0.000397); // kept as-is; it is in range, just genuinely tiny in this bad record
+  });
+
+  it('falls back to salt/2.5 when only salt is present', () => {
+    const n = normalizeOff({ salt_100g: 1.5 });
+    expect(n.sodium).toBeCloseTo(0.6, 5);
+  });
+
+  it('drops implausible values rather than reporting them', () => {
+    const n = normalizeOff({ sugars_100g: -5, sodium_100g: 400 });
+    expect(n.sugars).toBeNull();
+    expect(n.sodium).toBeNull();
+  });
+});
+
+describe('normalizeUsda', () => {
+  it('reads the live Skittles record and converts sodium mg → g', () => {
+    const n = normalizeUsda([
+      { nutrientName: 'Total Sugars', value: 70, unitName: 'G' },
+      { nutrientName: 'Sodium, Na', value: 250, unitName: 'MG' },
+      { nutrientName: 'Carbohydrate, by difference', value: 90, unitName: 'G' },
+    ]);
+    expect(n.sugars).toBe(70);
+    expect(n.sodium).toBeCloseTo(0.25, 5);
+  });
+
+  it('matches USDA\'s alternate sugar and satfat nutrient names', () => {
+    const n = normalizeUsda([
+      { nutrientName: 'Sugars, total including NLEA', value: 30, unitName: 'G' },
+      { nutrientName: 'Fatty acids, total saturated', value: 6, unitName: 'G' },
+    ]);
+    expect(n.sugars).toBe(30);
+    expect(n.satfat).toBe(6);
+  });
+
+  it('is null-safe on missing nutrients and bad input', () => {
+    expect(normalizeUsda([]).sugars).toBeNull();
+    expect(normalizeUsda(null).sodium).toBeNull();
+  });
+});
+
+describe('evaluateClaims — HIGH only, order fixed, garbage-proof', () => {
+  it('flags Oreo high sugar and sat fat, NEVER the garbage-zero sodium', () => {
+    const n = normalizeOff({ sugars_100g: 41.18, sodium_100g: 0.000397, 'saturated-fat_100g': 5.88 });
+    expect(claims(n)).toEqual(['sugars', 'satfat']);
+  });
+
+  it('flags Skittles high sugar only', () => {
+    const n = normalizeUsda([{ nutrientName: 'Total Sugars', value: 70, unitName: 'G' }, { nutrientName: 'Sodium, Na', value: 0, unitName: 'MG' }]);
+    expect(claims(n)).toEqual(['sugars']);
+  });
+
+  it('flags a genuinely high-sodium savoury', () => {
+    expect(claims(normalizeOff({ sodium_100g: 0.8 }))).toContain('sodium');
+  });
+
+  it('says NOTHING about a high-carb whole food — carbs are not a claim', () => {
+    // Plain oats: high carbohydrate, high fibre, nothing the FSA calls high.
+    // This is the "not a nutrition app" line in the sand.
+    expect(claims(normalizeOff({ sugars_100g: 1, sodium_100g: 0.002, 'saturated-fat_100g': 1.3, fiber_100g: 10 }))).toEqual([]);
+  });
+
+  it('never emits a low/healthy claim, even on a genuinely low product', () => {
+    // Only high claims exist. A low-sugar low-sodium product produces silence,
+    // not reassurance — silence means "no concern surfaced", not "certified fine".
+    const out = evaluateClaims(normalizeOff({ sugars_100g: 1, sodium_100g: 0.05, 'saturated-fat_100g': 0.5 }));
+    expect(out).toEqual([]);
+  });
+
+  it('holds sugar-first ordering when several are high', () => {
+    const n = normalizeOff({ sugars_100g: 30, sodium_100g: 1.0, 'saturated-fat_100g': 10 });
+    expect(claims(n)).toEqual(['sugars', 'sodium', 'satfat']);
+  });
+
+  it('reports salt (not sodium) in the sugar/sodium copy, so it compares to package wording', () => {
+    const [c] = evaluateClaims(normalizeOff({ sodium_100g: 0.8 }));
+    expect(c.text).toContain('salt');
+    expect(c.text).toContain('2g'); // 0.8 sodium × 2.5 = 2.0 g salt
+  });
+
+  it('is empty and safe on missing data', () => {
+    expect(evaluateClaims(normalizeOff({}))).toEqual([]);
+    expect(evaluateClaims(null)).toEqual([]);
+  });
+});
+
+// ── The rendered line and its placement in a real message ────────────────────
+import { renderClaims, renderVerdict } from '../src/verdict.js';
+import { evaluateVerdict } from '../src/verdict-eval.js';
+
+describe('renderClaims', () => {
+  it('returns null when there is nothing to say', () => {
+    expect(renderClaims([])).toBeNull();
+    expect(renderClaims(null)).toBeNull();
+  });
+
+  it('joins claims with the same separator as the footnote line', () => {
+    const claims = evaluateClaims(normalizeOff({ sugars_100g: 41.18, 'saturated-fat_100g': 5.88 }));
+    expect(renderClaims(claims)).toBe('📊 By the numbers: high in sugar (41.2g per 100g) · high in saturated fat (5.9g per 100g)');
+  });
+
+  it('uses a NON-verdict glyph — never a safety symbol', () => {
+    const line = renderClaims(evaluateClaims(normalizeOff({ sugars_100g: 30 })));
+    for (const sym of ['✅', '❌', '⚠️', '❓', '🚫']) expect(line).not.toContain(sym);
+  });
+});
+
+describe('the claims line inside a real message', () => {
+  const ing = (name) => ({ name, tag: null, confidence: null });
+
+  it('sits above the footnote and below the checked-as line', () => {
+    const evald = evaluateVerdict([ing('sugar')], null);
+    const claims = evaluateClaims(normalizeOff({ sugars_100g: 41.18 }));
+    const msg = renderVerdict({ ...evald, productName: 'Oreo', claims, footnotes: [{ name: 'palm oil', tag: 'palm_oil', group: null }] });
+    expect(msg.indexOf('📊 By the numbers:')).toBeGreaterThan(msg.indexOf('Checked as:'));
+    expect(msg.indexOf('📊 By the numbers:')).toBeLessThan(msg.indexOf('🧾 Worth knowing:'));
+  });
+
+  it('is absent when the product had no high claims', () => {
+    const evald = evaluateVerdict([ing('oats')], null);
+    const msg = renderVerdict({ ...evald, productName: 'Oats', claims: [] });
+    expect(msg).not.toContain('By the numbers');
+  });
+
+  it('renders fine for a caller that passes no claims field (stale cache path)', () => {
+    const msg = renderVerdict({ mode: 'verdict', verdict: 'safe', productName: 'X', profileLabel: 'Vegetarian' });
+    expect(msg).not.toContain('By the numbers');
+  });
+});

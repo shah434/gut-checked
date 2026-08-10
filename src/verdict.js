@@ -191,6 +191,26 @@ export function renderFootnotes(footnotes) {
   return `🧾 Worth knowing: ${phrases.join(' · ')}${more}`;
 }
 
+// ── Claims vs reality (2026-08-10, use case #2) ──────────────────────────────
+// The retention line: after the safety verdict, one line naming what the front
+// of the pack won't. Fed by nutrition-claims.js, which emits only HIGH claims
+// off structured OFF/USDA nutriment data — never a "low/healthy" claim, so this
+// line can only ever ADD a concern, never reassure.
+//
+// 📊 is a new, non-verdict glyph on purpose. The five verdict symbols
+// (✅❌⚠️❓🚫) are reserved for the safety call; reusing one here would make a
+// nutrition fact read as a safety verdict, which it is not. 🧾 belongs to the
+// ingredient footnote. This is the third and last non-verdict marker.
+//
+// FIRST-PASS COPY. The lead word and glyph are deliberately tunable — this is
+// new user-facing content, not the parked layout redesign, but the exact
+// wording deserves a look on a real screen before it settles.
+export function renderClaims(claims) {
+  const list = claims || [];
+  if (!list.length) return null;
+  return `📊 By the numbers: ${list.map((c) => c.text).join(' · ')}`;
+}
+
 // Order a caller's notable-ingredient list into the P1-22 disclosure sequence.
 // Each item: { category, name }. Stable; unknown categories keep input order
 // after the known ones.
@@ -445,9 +465,10 @@ export function renderVerdict(v) {
     const checkedAsDisclosure = renderCheckedAs(v);
     if (checkedAsDisclosure) body.push('', checkedAsDisclosure);
 
-    // Before the promoted allergy line, never after: a footnote is the least
-    // urgent thing in the message and an allergy escalation is the most, so
-    // the escalation keeps the last word.
+    // Claims-vs-reality above the footnote (a nutrition fact outranks a dye
+    // note) but still below the allergy escalation, which keeps the last word.
+    const claimsDisclosure = renderClaims(v.claims);
+    if (claimsDisclosure) body.push('', claimsDisclosure);
     const footnoteDisclosure = renderFootnotes(v.footnotes);
     if (footnoteDisclosure) body.push('', footnoteDisclosure);
 
@@ -578,8 +599,11 @@ export function renderVerdict(v) {
     }
   }
 
-  // Last in the body, below even the flag CTA: everything above it is either
-  // the answer or something to act on, and this is neither.
+  // Claims-vs-reality, then the footnote — both below everything actionable,
+  // claims first because a "high in sugar" is more use to the reader than a
+  // dye note.
+  const claimsLine = renderClaims(v.claims);
+  if (claimsLine) body.push('', claimsLine);
   const footnoteLine = renderFootnotes(v.footnotes);
   if (footnoteLine) body.push('', footnoteLine);
 

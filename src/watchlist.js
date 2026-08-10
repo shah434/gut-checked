@@ -331,23 +331,77 @@ export const TAG_LIST = [
 
   // ── Cross-contamination (P1-13) ─────────────────────────────────────
   // Distinct tags, not a property of the allergen tag itself — always
-  // surface as ⚠️, never suppressed by any profile or override.
-  { id: 'cross_contamination:peanut', aliases: ['may contain peanuts', 'processed in a facility with peanuts'],
+  // surface as ⚠️, never suppressed by any profile or override. For a user
+  // whose allergy is stored as a CATEGORY (peanut/tree_nut/sesame/soy/
+  // shellfish are, via promoteToCategoryRule), the tag is also in that
+  // category's allTriggersForCategory, so "may contain X" becomes a hard ❌ —
+  // which is the intended fail-closed behaviour for a real allergy.
+  //
+  // ALIAS WIDENING (2026-08-10). Real US labels state a shared-facility risk
+  // in many forms, and the earlier lists caught only one or two. A miss here
+  // is silent on the zero-false-negative tier, so the phrasings are
+  // deliberately exhaustive. Why EXACT phrasings and not a bare "nuts": these
+  // are exact aliases, and findTagByAlias resolves an exact match (step 1)
+  // BEFORE containment (step 2). That ordering is load-bearing — without the
+  // full phrase, "made on shared equipment with tree nuts" matched the DIRECT
+  // `tree_nut` tag by containment and rendered as "contains tree nuts" (a ❌ on
+  // presence), not the ⚠️ shared-facility caution it actually is.
+  //
+  // Known limit, not solved here: a COMBINED clause ("may contain milk, soy
+  // and tree nuts") is one advisory item and exact-matches nothing, so it
+  // falls to containment and tags only the first allergen found. Splitting an
+  // advisory per-allergen is a splitter change, deferred.
+  { id: 'cross_contamination:peanut',
+    aliases: ['may contain peanuts', 'may contain traces of peanuts', 'may contain traces of peanut',
+              'processed in a facility with peanuts', 'made on shared equipment with peanuts',
+              'made in a facility that also processes peanuts', 'manufactured in a facility that also processes peanuts',
+              'produced in a facility that also processes peanuts'],
     category: ['peanut'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT, alwaysWarn: true },
-  { id: 'cross_contamination:tree_nut', aliases: ['may contain tree nuts', 'processed in a facility with nuts'],
+  { id: 'cross_contamination:tree_nut',
+    aliases: ['may contain tree nuts', 'may contain traces of tree nuts',
+              'processed in a facility with tree nuts', 'made on shared equipment with tree nuts',
+              'made in a facility that also processes tree nuts', 'manufactured in a facility that also processes tree nuts',
+              'produced in a facility that also processes tree nuts'],
     category: ['tree_nut'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT, alwaysWarn: true },
-  { id: 'cross_contamination:sesame', aliases: ['may contain sesame'],
+  // Unspecified "nuts" — the label names no specific nut, so it must warn BOTH
+  // the peanut and the tree-nut groups. Two categories is the whole point: a
+  // peanut-allergic AND a tree-nut-allergic user each get it, via
+  // triggersForCategory picking this tag up under both. "processed in a
+  // facility with nuts" was MOVED here off cross_contamination:tree_nut, where
+  // it silently missed peanut-allergic users entirely.
+  { id: 'cross_contamination:nuts_unspecified',
+    aliases: ['may contain nuts', 'may contain traces of nuts', 'may contain tree nuts and peanuts',
+              'processed in a facility with nuts', 'made on shared equipment with nuts',
+              'made in a facility that also processes nuts', 'manufactured in a facility that also processes nuts',
+              'produced in a facility that also processes nuts'],
+    category: ['peanut', 'tree_nut'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT, alwaysWarn: true },
+  { id: 'cross_contamination:sesame',
+    aliases: ['may contain sesame', 'may contain traces of sesame', 'processed in a facility with sesame',
+              'made on shared equipment with sesame', 'made in a facility that also processes sesame',
+              'manufactured in a facility that also processes sesame'],
     category: ['sesame'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT, alwaysWarn: true },
-  { id: 'cross_contamination:soy', aliases: ['may contain soy'],
+  { id: 'cross_contamination:soy',
+    aliases: ['may contain soy', 'may contain traces of soy', 'processed in a facility with soy',
+              'made on shared equipment with soy', 'made in a facility that also processes soy',
+              'manufactured in a facility that also processes soy'],
     category: ['soy'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT, alwaysWarn: true },
-  { id: 'cross_contamination:shellfish', aliases: ['may contain shellfish', 'processed in a facility with shellfish'],
+  { id: 'cross_contamination:shellfish',
+    aliases: ['may contain shellfish', 'may contain traces of shellfish', 'processed in a facility with shellfish',
+              'made on shared equipment with shellfish', 'made in a facility that also processes shellfish',
+              'manufactured in a facility that also processes shellfish'],
     category: ['shellfish'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL, alwaysWarn: true },
   // Added alongside the egg/dairy ALLERGY tier reclassification above —
   // "may contain egg"/"may contain milk" is routine on real packaging, same
   // treatment every other allergy already gets.
-  { id: 'cross_contamination:egg', aliases: ['may contain egg', 'processed in a facility with egg'],
+  { id: 'cross_contamination:egg',
+    aliases: ['may contain egg', 'may contain eggs', 'may contain traces of egg',
+              'processed in a facility with egg', 'made on shared equipment with egg',
+              'made in a facility that also processes egg', 'manufactured in a facility that also processes egg'],
     category: ['eggless'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL, alwaysWarn: true },
-  { id: 'cross_contamination:dairy', aliases: ['may contain milk', 'may contain dairy', 'processed in a facility with milk'],
+  { id: 'cross_contamination:dairy',
+    aliases: ['may contain milk', 'may contain dairy', 'may contain traces of milk',
+              'processed in a facility with milk', 'made on shared equipment with milk',
+              'made in a facility that also processes milk', 'manufactured in a facility that also processes milk'],
     category: ['dairy_free'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL, alwaysWarn: true },
 ];
 

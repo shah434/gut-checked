@@ -180,10 +180,11 @@ describe('watchlist — content spot checks', () => {
 
   it('allergy cross-contamination tags always warn and are never a plain trigger', () => {
     const ccTags = TAG_LIST.filter(t => t.id.startsWith('cross_contamination:'));
-    expect(ccTags.length).toBe(7);
+    expect(ccTags.length).toBe(8); // + nuts_unspecified (2026-08-10)
     for (const tag of ccTags) {
       expect(tag.alwaysWarn).toBe(true);
       expect(tag.tier).toBe(TIERS.ALLERGY);
+      expect(tag.category.length).toBeGreaterThan(0); // must map to at least one allergen category
     }
   });
 

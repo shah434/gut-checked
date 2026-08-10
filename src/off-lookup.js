@@ -302,9 +302,22 @@ const OFF_UA = 'AskSamtaIngredientBot/1.0 (+https://www.isitjain.us)'; // OFF's
 // A drink → claims-vs-reality uses the per-100ml DRINK thresholds. OFF states
 // its nutrition basis directly (nutrition_data_per), and falls back to a
 // serving size expressed in ml.
-function isLiquidOff(product) {
+// Found by testing against a REAL product, 2026-08-10: a live Thums Up record
+// has no nutrition_data_per and serving_size="200ml" — no space. \b requires
+// a transition between a word char and a non-word char, and digits/letters
+// are BOTH word chars, so /\bml\b/ does not match inside "200ml" at all (it
+// DOES match "200 ml", with a space — confirmed the split, not assumed it).
+// Result: a real Coca-Cola bottling soda was silently judged on the SOLID
+// sugar threshold instead of the stricter drink one — the same class of miss
+// as the Mountain Dew liquid-threshold bug, in the OFF path specifically.
+// Anchored on a digit immediately before the unit (with optional space)
+// instead of a bare word boundary, so it catches "200ml"/"200 ml"/"1L" alike
+// without matching a stray "l" in unrelated text.
+const LIQUID_UNIT_RE = /\d\s*m?l\b/i;
+
+export function isLiquidOff(product) {
   if ((product?.nutrition_data_per || '').toLowerCase() === '100ml') return true;
-  return /\bml\b|\bl\b/i.test(product?.serving_size || '');
+  return LIQUID_UNIT_RE.test(product?.serving_size || '');
 }
 
 export function englishIngredientsText(product) {

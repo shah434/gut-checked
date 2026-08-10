@@ -32,6 +32,17 @@ describe('normalizeOff', () => {
     expect(n.sugars).toBeNull();
     expect(n.sodium).toBeNull();
   });
+
+  it('KEEPS genuinely extreme sodium — the guard must not eat real staples', () => {
+    // The ceiling was 10 g/100g for a day, which silently dropped a bouillon
+    // cube (~20) and a spice blend (~15) as if they were bad data. Those are
+    // exactly the high-sodium products this audience scans. Physical ceiling is
+    // pure salt at ~39 g sodium/100g.
+    expect(normalizeOff({ sodium_100g: 20 }).sodium).toBe(20);   // bouillon
+    expect(normalizeOff({ sodium_100g: 15 }).sodium).toBe(15);   // chaat masala
+    expect(normalizeOff({ sodium_100g: 39 }).sodium).toBe(39);   // table salt
+    expect(normalizeOff({ sodium_100g: 400 }).sodium).toBeNull(); // mg in a g slot
+  });
 });
 
 describe('normalizeUsda', () => {

@@ -74,7 +74,14 @@ const HIGH_LIQUID = {
 // because someone entered mg into a grams field, a negative, a wild outlier).
 const PLAUSIBLE = {
   sugars: [0, 100],
-  sodium: [0, 10],   // pure salt is 40% sodium → ~40 g/100g is the true ceiling; 10 is well past any food
+  // Pure salt is ~39 g sodium per 100 g, so 40 is the true physical ceiling.
+  // This was 10 for a day, with a comment asserting 10 was "well past any
+  // food" — wrong, and it silently DROPPED real products rather than bad data:
+  // a bouillon cube (~20 g), a chaat masala or other spice blend (~15 g). Those
+  // are exactly the high-sodium staples this audience scans, so the guard was
+  // manufacturing false negatives on the claim that mattered most. A ceiling
+  // has to be set by the physics, not by what looks unusual.
+  sodium: [0, 40],
   satfat: [0, 100],
 };
 

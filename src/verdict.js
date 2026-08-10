@@ -159,12 +159,19 @@ function shortNotableName(name) {
 //
 // Named groups collapse a run of related hits into one phrase; an ungrouped
 // tag renders as its bare name (watchlist.js explains when to add a group).
+// 'color' and 'sweetener' were "artificial color(s)"/"artificial
+// sweetener(s)" until 2026-08-10, when real product testing put a natural
+// entry in each group — paprika extract (color) and stevia (sweetener),
+// both found on live Indian-market records. Calling either "artificial"
+// would misstate a real ingredient the same way the E441/gelatin claim
+// misstated a real one; the label was renamed neutral rather than accepting
+// that.
 const FOOTNOTE_GROUP_LABEL = {
-  color: { one: 'artificial color', many: 'artificial colors' },
+  color: { one: 'color additive', many: 'color additives' },
   seed_oil: { one: 'seed oil', many: 'seed oils' },
   preservative: { one: 'preservative', many: 'preservatives' },
   antioxidant: { one: 'antioxidant', many: 'antioxidants' },
-  sweetener: { one: 'artificial sweetener', many: 'artificial sweeteners' },
+  sweetener: { one: 'sweetener', many: 'sweeteners' },
   flavor_enhancer: { one: 'flavor enhancer', many: 'flavor enhancers' },
 };
 

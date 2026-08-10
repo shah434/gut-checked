@@ -347,8 +347,32 @@ export const TAG_LIST = [
   // dye, and it earns the group the same way they did (verified against
   // OpenFoodFacts' additive taxonomy, 2026-08-10: both variants are
   // vegan/vegetarian:yes, no religious bearing, purely a color fact).
-  { id: 'caramel_color', aliases: ['caramel color', 'caramel colour', 'e150a', 'e150b', 'e150c', 'e150d', 'ins 150a', 'ins 150b', 'ins 150c', 'ins 150d'],
+  // 'e150'/'ins 150' (bare, no sub-letter) added 2026-08-10 after testing
+  // against a REAL product: a live Thums Up record's additives_tags returned
+  // only ["en:e150", ...] — no a/b/c/d — even though its own ingredient text
+  // said "COLOUR (150 d)". OFF does not always pair a sub-variant with its
+  // parent the way it does for e322/e322i; sometimes only the bare parent is
+  // recorded. "Caramel" unqualified is still caramel color, so it gets the
+  // same tag.
+  { id: 'caramel_color', aliases: ['caramel color', 'caramel colour', 'e150', 'e150a', 'e150b', 'e150c', 'e150d', 'ins 150', 'ins 150a', 'ins 150b', 'ins 150c', 'ins 150d'],
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
+  // Paprika extract (2026-08-10) — found on a real Kurkure Masala Munch
+  // record: additives_tags included "en:e160c", which was resolving to
+  // nothing. Joins the SAME group as the synthetic dyes and caramel color —
+  // see the renamed group label below for why "artificial color" stopped
+  // being an accurate name for that group the moment a natural extract
+  // joined it.
+  { id: 'paprika_extract', aliases: ['paprika extract', 'e160c', 'ins 160c'],
+    category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
+  // Phosphoric acid (2026-08-10) — found on a real Thums Up record
+  // ("ACIDITY REGULATOR (338)"). Ungrouped, like palm_oil: ordinary acidity
+  // regulators (citric, malic, tartaric) are deliberately NOT tracked here as
+  // too mundane to be worth a line, but phosphoric acid carries its own
+  // distinct public conversation (cola beverages, bone/dental health) the way
+  // BHA/BHT do — the same bar that earned BHA/BHT their own group rather than
+  // being folded into generic "preservative".
+  { id: 'phosphoric_acid', aliases: ['phosphoric acid', 'e338', 'ins 338'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
   { id: 'seed_oil_canola', aliases: ['canola oil', 'rapeseed oil'],
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'seed_oil', vegStatus: VEG_STATUS.PLANT },
   // NO seed_oil_soybean tag. findTagByAlias does containment matching, so
@@ -419,6 +443,15 @@ export const TAG_LIST = [
   // reality": a "no added sugar" product that's still very sweet usually owes
   // it to one of these.
   { id: 'artificial_sweetener', aliases: ['aspartame', 'e951', 'acesulfame potassium', 'acesulfame k', 'e950', 'sucralose', 'e955', 'saccharin', 'e954', 'ins 951', 'ins 950', 'ins 955', 'ins 954'],
+    category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'sweetener', vegStatus: VEG_STATUS.PLANT },
+  // Stevia (2026-08-10) — found on a real Thums Up record: "SWEETENER (960)"
+  // in the ingredient text, additives_tags "en:e960", resolving to nothing.
+  // Deliberately its OWN tag id (not folded into artificial_sweetener):
+  // steviol glycosides are plant-derived, and calling stevia "artificial"
+  // would be exactly the kind of inaccuracy this file has been careful to
+  // avoid all day. It joins the SAME render group as aspartame/sucralose —
+  // see the renamed group label below.
+  { id: 'stevia', aliases: ['stevia', 'steviol glycosides', 'e960', 'ins 960'],
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'sweetener', vegStatus: VEG_STATUS.PLANT },
 
   // Plain MSG only — E621/E622 carry NO vegetarian ambiguity in OpenFoodFacts'

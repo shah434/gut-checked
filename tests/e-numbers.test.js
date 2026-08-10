@@ -13,6 +13,7 @@ import { describe, it, expect } from 'vitest';
 import { findTagByAlias, TAG_LIST, TIERS, CATEGORIES, VEG_STATUS } from '../src/watchlist.js';
 import { tagsFromOffAdditives } from '../src/ingredient-tagging.js';
 import { evaluateVerdict } from '../src/verdict-eval.js';
+import { renderFootnotes } from '../src/verdict.js';
 import { effectiveRestrictions } from '../src/profiles.js';
 
 describe('E441 vs E428 — the halal-site trap', () => {
@@ -171,5 +172,83 @@ describe('tagsFromOffAdditives — the structured OFF merge', () => {
     expect(tagsFromOffAdditives(null)).toEqual([]);
     expect(tagsFromOffAdditives([])).toEqual([]);
     expect(tagsFromOffAdditives(['', 'en:', 'en:zzz999'])).toEqual([]);
+  });
+});
+
+describe('found by testing against REAL products (Kurkure, Parle-G, Thums Up), 2026-08-10', () => {
+  // Live barcodes: Kurkure Masala Munch 8901491100519, Parle-G 8901719101090,
+  // Thums Up 8901764042911. Ingredient text and additives_tags below are
+  // verbatim from those records.
+
+  it('Parle-G: E471 catches on BOTH paths, and the hyphenated form matches', () => {
+    // "Emulsifier (diacetyl tartaric acid esters of mono - and diglycerides)"
+    // — the hyphen-space before "and" was a real worry (does the existing
+    // alias survive it?). It does.
+    const text = 'Emulsifier (diacetyl tartaric acid esters of mono - and diglycerides)';
+    expect(findTagByAlias(text)?.id).toBe('emulsifier_471_472');
+    expect(tagsFromOffAdditives(['en:e471']).map((a) => a.tag)).toEqual(['emulsifier_471_472']);
+  });
+
+  it('Kurkure: paprika extract (E160c) resolves via the structured merge', () => {
+    // Text says "Colour(160c)" — bare, no E/INS prefix, does NOT match (the
+    // documented gap). The structured additives_tags DOES carry it.
+    expect(findTagByAlias('Colour(160c)')).toBeNull();
+    expect(tagsFromOffAdditives(['en:e160c']).map((a) => a.tag)).toEqual(['paprika_extract']);
+  });
+
+  it('Thums Up: caramel color and phosphoric acid resolve via the structured merge', () => {
+    // additives_tags on the live record: ["en:e100","en:e150","en:e338"].
+    // Text alone ("COLOUR (150 d)", "ACIDITY REGULATOR (338)") matches
+    // NEITHER — same bare-number gap.
+    const out = tagsFromOffAdditives(['en:e100', 'en:e150', 'en:e338']).map((a) => a.tag);
+    expect(out).toContain('caramel_color'); // bare "e150", no sub-letter — the real gap this fixed
+    expect(out).toContain('phosphoric_acid');
+    expect(out).not.toContain('paprika_extract'); // e100 is curcumin, a DIFFERENT color, correctly not conflated
+  });
+
+  it('Thums Up: stevia is GENUINELY missed on this real record — documented, not silently claimed fixed', () => {
+    // The ingredient text says "SWEETENER (960)" but the live additives_tags
+    // array does not include e960 at all — OFF's own structured parser
+    // missed it. Neither path catches this on THIS record. Real, honest
+    // limitation: structured data is not a complete substitute for text.
+    expect(findTagByAlias('SWEETENER (960)')).toBeNull();
+    expect(tagsFromOffAdditives(['en:e100', 'en:e150', 'en:e338']).map((a) => a.tag)).not.toContain('stevia');
+    // But e960 DOES resolve correctly whenever it IS present in structured data:
+    expect(tagsFromOffAdditives(['en:e960']).map((a) => a.tag)).toEqual(['stevia']);
+  });
+
+  it('bare "e150"/"ins 150" (no sub-letter) resolves — OFF does not always pair parent+variant', () => {
+    expect(findTagByAlias('e150')?.id).toBe('caramel_color');
+    expect(findTagByAlias('ins 150')?.id).toBe('caramel_color');
+  });
+
+  it('bare "Caramel" does NOT resolve on its own — too ambiguous to be safe as an alias', () => {
+    // OFF's own taxonomy names E150 "Caramel", but that is OFF's reference
+    // name for the substance, not evidence that "Caramel" in random
+    // ingredient text means the color additive. "Caramel Corn", "Caramel
+    // Chews", "caramel flavor" are all real products with nothing to do with
+    // E150 — a bare alias here would be a false-positive risk this tier does
+    // not accept. "caramel color"/"caramel colour" (the full phrase) and the
+    // E/INS codes are the safe forms, and are what's aliased.
+    expect(findTagByAlias('Caramel')).toBeNull();
+    expect(findTagByAlias('caramel color')?.id).toBe('caramel_color');
+  });
+});
+
+describe('natural additives do not get called "artificial"', () => {
+  it('stevia and paprika extract share a group with synthetic entries, worded neutrally', () => {
+    const line = renderFootnotes([
+      { name: 'Stevia', tag: 'stevia', group: 'sweetener' },
+    ]);
+    expect(line).toContain('sweetener');
+    expect(line).not.toContain('artificial');
+  });
+
+  it('color additives group is neutral, not "artificial", now that paprika extract is in it', () => {
+    const line = renderFootnotes([
+      { name: 'Paprika Extract', tag: 'paprika_extract', group: 'color' },
+    ]);
+    expect(line).toContain('color additive');
+    expect(line).not.toContain('artificial');
   });
 });

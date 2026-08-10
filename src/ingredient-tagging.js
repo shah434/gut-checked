@@ -165,6 +165,40 @@ export function rawLabelReason(splitResult, verification) {
   return null;
 }
 
+// ── OFF structured additives (2026-08-10) ───────────────────────────────────
+// OpenFoodFacts parses additives into a STRUCTURED field (`additives_tags`)
+// independent of whatever ingredient text a photo or search snippet produced
+// — so it catches a code the model never transcribed, or transcribed with no
+// name a human would recognise. Values arrive like "en:e322" or "en:e322i".
+//
+// Deliberately NO suffix-stripping. A live OFF record for Oreo returned
+// ["en:e322","en:e322i","en:e500","en:e500ii"] — the PARENT code is already
+// present alongside its roman-numeral sub-variant, so nothing is lost by
+// leaving "e322i" unmatched on its own. Stripping the suffix would actively
+// break a different case: e150a/b/c/d are four genuinely DIFFERENT caramel-
+// color substances, not sub-variants of one "e150" — trimming to "e150" would
+// match nothing (no such tag exists) where the untrimmed code matches exactly
+// right.
+//
+// Only emits an entry for a code that resolves to a real watchlist tag —
+// nothing is invented for an additive we don't recognise. `name` is the bare
+// code itself (e.g. "E621"): this field carries no human-readable ingredient
+// text, so that is genuinely all that's confirmed. Caller de-dupes against
+// text-derived tags, so a nicer name found by the label always wins.
+export function tagsFromOffAdditives(additivesTags) {
+  const seen = new Set();
+  const out = [];
+  for (const raw of additivesTags || []) {
+    const code = String(raw || '').replace(/^en:/i, '').trim().toLowerCase();
+    if (!code) continue;
+    const tag = findTagByAlias(code);
+    if (!tag || seen.has(tag.id)) continue;
+    seen.add(tag.id);
+    out.push({ name: code.toUpperCase(), tag: tag.id, confidence: 1, source: 'dictionary' });
+  }
+  return out;
+}
+
 // What Claude actually receives on a STRUCTURED-source scan (OpenFoodFacts or
 // USDA), given a split and the gate's verdict.
 //

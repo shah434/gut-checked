@@ -337,7 +337,7 @@ export async function lookupByUpc(upc, env) {
   try {
     console.log('[off] lookupByUpc: querying', upc);
     const res = await fetch(
-      `${OFF_API}/${upc}.json?fields=product_name,ingredients_text,ingredients_text_en,lang,ingredients_analysis_tags,nutriments,nutrition_data_per,serving_size`,
+      `${OFF_API}/${upc}.json?fields=product_name,ingredients_text,ingredients_text_en,lang,ingredients_analysis_tags,nutriments,nutrition_data_per,serving_size,additives_tags`,
       { headers: { 'User-Agent': OFF_UA } }
     );
     if (!res.ok) {
@@ -351,7 +351,7 @@ export async function lookupByUpc(upc, env) {
       console.log(`[off] miss upc=${upc} status=${data?.status} lang=${data?.product?.lang || 'n/a'} had_text=${!!data?.product?.ingredients_text}`);
       return null;
     }
-    const result = { productName, ingredientsText, nutriments: data?.product?.nutriments || null, isLiquid: isLiquidOff(data?.product), ...analysisStatus(data?.product?.ingredients_analysis_tags) };
+    const result = { productName, ingredientsText, nutriments: data?.product?.nutriments || null, isLiquid: isLiquidOff(data?.product), additivesTags: data?.product?.additives_tags || null, ...analysisStatus(data?.product?.ingredients_analysis_tags) };
     try {
       await env.KV.put(cacheKey, JSON.stringify(result), { expirationTtl: CACHE_TTL });
     } catch {}
@@ -484,7 +484,7 @@ export async function lookupIngredientsByName(productName, env, variant = null) 
 
     const searchUrl = (q) =>
       `${OFF_SEARCH_API}?search_terms=${encodeURIComponent(q)}&json=1&page_size=5` +
-      `&fields=product_name,brands,code,ingredients_text,ingredients_text_en,lang,ingredients_analysis_tags,nutriments,nutrition_data_per,serving_size`;
+      `&fields=product_name,brands,code,ingredients_text,ingredients_text_en,lang,ingredients_analysis_tags,nutriments,nutrition_data_per,serving_size,additives_tags`;
 
     // Primary query first, with the full retry budget — unchanged behaviour,
     // and it is the query most likely to be right.
@@ -538,6 +538,7 @@ export async function lookupIngredientsByName(productName, env, variant = null) 
       ingredientsText: englishIngredientsText(match),
       nutriments: match.nutriments || null,
       isLiquid: isLiquidOff(match),
+      additivesTags: match.additives_tags || null,
       code: match.code || null,
       ...analysisStatus(match.ingredients_analysis_tags),
     };

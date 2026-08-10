@@ -22,7 +22,7 @@ import { dietGapLine } from './diet-counterfactual.js';
 // parse path (parseIngredientsJson) still runs as a defensive no-op.
 import { identifyImage, extractIngredientsFromLookup } from './identify.js';
 import { parseIngredientsJson, parseProductNameLine, retagAgainstWatchlist,
-         verifySplitPreservesTags, rawLabelReason, buildExtractionInput } from './ingredient-tagging.js';
+         verifySplitPreservesTags, rawLabelReason, buildExtractionInput, tagsFromOffAdditives } from './ingredient-tagging.js';
 import { splitIngredientText } from './ingredient-split.js';
 import { findTagByExactAlias } from './watchlist.js';
 import { evaluateVerdict } from './verdict-eval.js';
@@ -336,6 +336,11 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // same population as the splitter.
   let productNutriments = null;
   let productIsLiquid = false;
+  // OFF-only: a structured additives list (raw "en:e322" strings), independent
+  // of whatever ingredient text the label or a search snippet produced. USDA
+  // carries no equivalent field. Converted and merged into taggedIngredients
+  // below, after retagAgainstWatchlist runs.
+  let productAdditives = null;
   let barcodePresent = false;
   let lookupSource = null;
   let splitGate = null;
@@ -468,6 +473,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             snippets = offResult.ingredientsText;
             productNutriments = offResult.nutriments || null;
             productIsLiquid = !!offResult.isLiquid;
+            productAdditives = offResult.additivesTags || null;
             upcUsed = barcode;
             lookupSource = 'upc';
             productName = productName || offResult.productName;
@@ -510,6 +516,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             snippets = byName.ingredientsText;
             productNutriments = byName.nutriments || null;
             productIsLiquid = !!byName.isLiquid;
+            productAdditives = byName.additivesTags || null;
             offNameUsed = true;
             lookupSource = 'off_name';
             console.log(`[off] name_sourced product="${byName.productName}" code=${byName.code || 'n/a'}`);
@@ -718,6 +725,20 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // the watchlist remains the tagging authority either way.
   const taggedIngredients = retagAgainstWatchlist(preExtractedIngredients || parsedIngredients);
   response = strippedResponse;
+  // OFF's structured additives merge in AFTER text-based tagging, and only
+  // for a tag NOT already found — a soy_lecithin already caught with a real
+  // ingredient name keeps that name; a bare "E621" only appears when nothing
+  // in the label text matched msg on its own. Guarded on taggedIngredients
+  // being non-null: retagAgainstWatchlist returns null on no input, and this
+  // merge has nothing to add to a scan with no ingredients at all.
+  if (taggedIngredients && productAdditives) {
+    const already = new Set(taggedIngredients.map((t) => t.tag).filter(Boolean));
+    const fromAdditives = tagsFromOffAdditives(productAdditives).filter((a) => !already.has(a.tag));
+    if (fromAdditives.length) {
+      taggedIngredients.push(...fromAdditives);
+      console.log(`[additives] off_structured added=${fromAdditives.map((a) => a.tag).join(',')}`);
+    }
+  }
   if (taggedIngredients?.length) {
     const tagged = taggedIngredients.filter(t => t.tag).length;
     const conflicts = taggedIngredients.filter(t => t.conflict).length;

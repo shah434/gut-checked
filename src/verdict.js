@@ -162,6 +162,10 @@ function shortNotableName(name) {
 const FOOTNOTE_GROUP_LABEL = {
   color: { one: 'artificial color', many: 'artificial colors' },
   seed_oil: { one: 'seed oil', many: 'seed oils' },
+  preservative: { one: 'preservative', many: 'preservatives' },
+  antioxidant: { one: 'antioxidant', many: 'antioxidants' },
+  sweetener: { one: 'artificial sweetener', many: 'artificial sweeteners' },
+  flavor_enhancer: { one: 'flavor enhancer', many: 'flavor enhancers' },
 };
 
 // Bounded so a heavily-additive label can't turn the last line of the message

@@ -92,10 +92,30 @@ const PLAUSIBLE = {
 // who checks the label would catch, and this line's whole value is being
 // checkable.
 const LABEL = {
-  sugars: (v, u) => `high in sugar (${round(v)}g per ${u})`,
-  sodium: (v, u) => `high in sodium (${round(saltFromSodium(v))}g salt per ${u})`,
-  satfat: (v, u) => `high in saturated fat (${round(v)}g per ${u})`,
+  sugars: (v, u, q) => `high in sugar (${round(v)}g per ${u}${q})`,
+  sodium: (v, u, q) => `high in sodium (${round(saltFromSodium(v))}g salt per ${u}${q})`,
+  satfat: (v, u, q) => `high in saturated fat (${round(v)}g per ${u}${q})`,
 };
+
+// "as sold, before diluting" (2026-08-10) — found testing against a real
+// Rooh Afza record. A concentrate's nutrition figure is measured on the
+// syrup/powder itself, not on the diluted drink someone actually consumes,
+// and stating the number with no qualifier reads as if it WERE drinking
+// strength. There is no reliable way to compute the diluted figure — OFF
+// carries no dilution ratio, and guessing one would be exactly the kind of
+// invented number this file has avoided all night. So the fix is honesty
+// about the basis, not a fabricated conversion: the number is real and
+// verified, it just needs to say what it's measuring.
+//
+// The signal is OpenFoodFacts' OWN `nutrition_data_prepared_per` field —
+// confirmed live on Rooh Afza (750ml pet, barcode 8901453000024): OFF
+// records nutrition BOTH "as sold" (nutrition_data_per: "100ml") AND "as
+// prepared" (nutrition_data_prepared_per: "100g") for exactly this class of
+// product. Its mere presence is the structured, verified signal — not a
+// guess from the product name ("syrup", "concentrate", "squash" all vary by
+// brand and language, and would be exactly the kind of unverified keyword
+// list this session has been correcting all along).
+const CONCENTRATE_QUALIFIER = ', as sold — diluted strength is lower';
 
 function round(n) {
   return Math.round(n * 10) / 10;
@@ -165,12 +185,13 @@ export function evaluateClaims(nutriments, opts = {}) {
   const n = nutriments || {};
   const HIGH = opts.isLiquid ? HIGH_LIQUID : HIGH_SOLID;
   const unit = opts.isLiquid ? '100ml' : '100g';
+  const qualifier = opts.isConcentrate ? CONCENTRATE_QUALIFIER : '';
   const out = [];
   for (const nutrient of ['sugars', 'sodium', 'satfat']) {
     const v = n[nutrient];
     if (v == null) continue;
     if (v > HIGH[nutrient]) {
-      out.push({ nutrient, value: v, threshold: HIGH[nutrient], text: LABEL[nutrient](v, unit) });
+      out.push({ nutrient, value: v, threshold: HIGH[nutrient], text: LABEL[nutrient](v, unit, qualifier) });
     }
   }
   return out;

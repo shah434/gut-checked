@@ -209,3 +209,44 @@ describe('the claims line inside a real message', () => {
     expect(msg).not.toContain('By the numbers');
   });
 });
+
+// ============================================
+// isConcentrate — the "as sold" qualifier (2026-08-10).
+//
+// Found testing against a real Rooh Afza record: OFF measures a concentrate's
+// nutrition on the syrup itself, not the diluted drink someone actually
+// drinks. Stating the number with no qualifier reads as if it WERE drinking
+// strength. There is no dilution ratio anywhere in OFF's data, so the fix is
+// not a computed conversion (which would be exactly the kind of invented
+// number this file has avoided everywhere else) — it's honesty about what
+// the number measures. The signal is nutrition_data_prepared_per's mere
+// PRESENCE, confirmed live on Rooh Afza (750ml pet, 8901453000024), which OFF
+// records with both an as-sold and an as-prepared nutrition set.
+// ============================================
+describe('evaluateClaims — concentrate qualifier', () => {
+  it('adds the qualifier when isConcentrate is true', () => {
+    const [c] = evaluateClaims(normalizeOff({ sugars_100g: 90 }), { isConcentrate: true });
+    expect(c.text).toBe('high in sugar (90g per 100g, as sold — diluted strength is lower)');
+  });
+
+  it('omits it entirely for an ordinary (non-concentrate) product', () => {
+    const [c] = evaluateClaims(normalizeOff({ sugars_100g: 90 }), { isConcentrate: false });
+    expect(c.text).toBe('high in sugar (90g per 100g)');
+    expect(c.text).not.toContain('diluted');
+  });
+
+  it('defaults to no qualifier when the option is simply absent', () => {
+    const [c] = evaluateClaims(normalizeOff({ sugars_100g: 90 }));
+    expect(c.text).not.toContain('diluted');
+  });
+
+  it('composes correctly with isLiquid — a concentrate drink still says per 100ml', () => {
+    const [c] = evaluateClaims(normalizeOff({ sugars_100g: 15 }), { isLiquid: true, isConcentrate: true });
+    expect(c.text).toBe('high in sugar (15g per 100ml, as sold — diluted strength is lower)');
+  });
+
+  it('applies to every claim on the product, not just sugar', () => {
+    const out = evaluateClaims(normalizeOff({ sugars_100g: 90, sodium_100g: 1 }), { isConcentrate: true });
+    for (const c of out) expect(c.text).toContain('diluted strength is lower');
+  });
+});

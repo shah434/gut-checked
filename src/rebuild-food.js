@@ -8,6 +8,7 @@ import { updateUser } from './database.js';
 import { buildSystemPrompt, buildHistoryMessages, buildHistoryUpdate, stripTags } from './utils.js';
 import { searchProductIngredients } from './search.js';
 import { validateUpcChecksum, productNamesRoughlyMatch, lookupByUpc, lookupIngredientsByName, resolveUncertainVeganStatus } from './off-lookup.js';
+import { lookupUsdaByUpc, lookupUsdaByName } from './usda-lookup.js';
 import { serializePending } from './pending.js';
 import { DIET_PICKLIST, getCapabilitiesMenu, getWelcomeMessage } from './onboarding.js';
 import { incrementFlagHits } from './category-ask.js';
@@ -466,6 +467,25 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           console.log(`[upc] miss upc=${barcode} reason=checksum_failed`);
         }
 
+        // -- Rank 3: USDA by barcode ---------------------------------------
+        // Below OFF-by-barcode, above everything by name: USDA is FDA label
+        // data for US products, so on a UPC it is a strong, exact source — but
+        // it lacks OFF's English/contributor-language split and its analysis
+        // tags, so OFF still leads. Same relaxed identity as the OFF barcode
+        // path: a UPC IS the product, so no name gate. USDA sources are
+        // treated as `structured` below, so the local splitter runs on them.
+        let usdaUsed = false;
+        if (!snippets && barcode && validateUpcChecksum(barcode)) {
+          const u = await lookupUsdaByUpc(barcode, env);
+          if (u) {
+            snippets = u.ingredientsText;
+            usdaUsed = true;
+            upcUsed = upcUsed || barcode; // durable product key, same as OFF's
+            lookupSource = 'usda_upc';
+            productName = productName || u.productName;
+          }
+        }
+
         // -- Rank 4: OFF by name, strict gate ------------------------------
         // Gated on the STRICT brand+token matcher, not the loose one the
         // barcode path uses — here the name is the only identity signal, so a
@@ -478,6 +498,22 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             offNameUsed = true;
             lookupSource = 'off_name';
             console.log(`[off] name_sourced product="${byName.productName}" code=${byName.code || 'n/a'}`);
+          }
+        }
+
+        // -- Rank 4b: USDA by name, SAME strict gate -----------------------
+        // Uses productNamesExactlyMatch unchanged (inside usda-lookup.js), not
+        // a looser USDA-specific rule — a deliberate safety call, since USDA's
+        // top "Skittles" hit is a Skittles ENERGY DRINK. The cost is that
+        // USDA's terse descriptions often fail to share a token SET with a
+        // package front, so this declines more than it fires; the by-UPC path
+        // is where USDA earns its place. See usda-lookup.js header.
+        if (!snippets && productName) {
+          const u = await lookupUsdaByName(productName, env, scan.variant);
+          if (u) {
+            snippets = u.ingredientsText;
+            usdaUsed = true;
+            lookupSource = 'usda_name';
           }
         }
 
@@ -528,7 +564,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         // so the splitter would produce confident nonsense out of marketing
         // copy, and Claude's real job there is judging whether the text is
         // about this product at all — a judgment a tidy numbered list hides.
-        const structured = !!upcUsed || offNameUsed;
+        const structured = !!upcUsed || offNameUsed || usdaUsed;
         let extractionInput = snippets;
         if (structured) {
           const split = splitIngredientText(snippets);
@@ -540,7 +576,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             // you learn whether the splitter needs work or a label format
             // nobody has seen has started arriving.
             splitGate = reason || 'clean';
-            console.log(`[split] items=${split.ingredients.length} gate=${splitGate} source=${upcUsed ? 'upc' : 'off_name'}`);
+            console.log(`[split] items=${split.ingredients.length} gate=${splitGate} source=${lookupSource}`);
           } else {
             // Unreadable (empty, or a non-Latin panel). Fall through with the
             // raw text — the same path Brave takes — rather than handing the

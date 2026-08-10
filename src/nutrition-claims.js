@@ -23,18 +23,36 @@
 //     "it's fine." A plausibility guard drops absurd values so a garbage HIGH
 //     can't sneak through either.
 //
-// Thresholds are the UK FSA front-of-pack "traffic light" HIGH cutoffs, per
-// 100g for solids — a published public standard, not numbers we invented, so
-// they can be cited and defended. Sodium is derived from the FSA salt cutoff
-// (salt / 2.5). Saturated fat included; total carbohydrate deliberately is
-// NOT a standalone claim (a high-carb whole food like oats is not a concern —
-// refined carbs are an ingredient-and-fibre question handled elsewhere).
-
-// FSA HIGH thresholds, grams per 100g. Sodium = 1.5 g salt / 2.5.
+// Thresholds combine TWO published standards, taking the STRICTER per nutrient
+// — because the audience is the South Asian diaspora, who develop type-2
+// diabetes and cardiovascular disease at lower thresholds than the general
+// population the UK numbers were drawn for. Using the more protective cutoff is
+// the defensible default for that risk profile, not an arbitrary tightening.
+//
+//   Nutrient (per 100g)   UK FSA        FSSAI (India, INR ref)   used
+//   sugars                22.5 g        21 g                     21    (FSSAI)
+//   saturated fat         5 g           5 g                      5     (tie)
+//   sodium                0.6 g         0.45 g (450 mg)          0.45  (FSSAI)
+//
+// Both are published: the FSA front-of-pack "traffic light" HIGH cutoffs, and
+// the FSSAI Indian Nutrition Rating baseline reference values (per 100g solids:
+// sugar 21 g, saturated fat 5 g, sodium 450 mg). Every figure is citable.
+//
+// NOT used, and why: FSSAI's and WHO SEARO's other definitions are RATIO-based
+// (sodium > 1 mg/kcal; sugar/sat-fat energy > 10% of total) or CATEGORY-based,
+// which need per-product energy and a food-category classification the lookup
+// does not reliably carry. The FSSAI INR per-100g reference is the one Indian
+// figure directly comparable to the FSA cutoff, so it is the combination point.
+//
+// Sodium is stored as sodium (not salt); the FSA/FSSAI salt figures are
+// converted (salt / 2.5). Total carbohydrate is deliberately NOT a claim: a
+// high-carb whole food like oats is not a concern, and flagging it would be the
+// "become a calorie app" line the pivot ruled out. Refined carbs are an
+// ingredient-and-fibre question, handled separately.
 const HIGH = {
-  sugars: 22.5,
-  sodium: 0.6,
-  satfat: 5.0,
+  sugars: 21,     // FSSAI INR (stricter than FSA 22.5)
+  sodium: 0.45,   // FSSAI INR 450 mg (stricter than FSA 600 mg)
+  satfat: 5.0,    // FSA and FSSAI agree
 };
 
 // A per-100g figure outside this range is a data error, not a real product, so

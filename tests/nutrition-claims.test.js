@@ -99,6 +99,23 @@ describe('evaluateClaims — HIGH only, order fixed, garbage-proof', () => {
     expect(c.text).toContain('2g'); // 0.8 sodium × 2.5 = 2.0 g salt
   });
 
+  it('flags the SOUTH-ASIAN margin FSA alone would miss (combined = stricter)', () => {
+    // sodium 0.5 g/100g (1.25 g salt): above FSSAI 0.45, below FSA 0.6.
+    expect(claims(normalizeOff({ sodium_100g: 0.5 }))).toContain('sodium');
+    // sugar 21.5 g/100g: above FSSAI 21, below FSA 22.5.
+    expect(claims(normalizeOff({ sugars_100g: 21.5 }))).toContain('sugars');
+  });
+
+  it('holds the exact combined cutoffs — 21g sugar, 0.45g sodium, 5g satfat', () => {
+    // Just under each stricter cutoff → no claim; just over → claim.
+    expect(claims(normalizeOff({ sugars_100g: 20.9 }))).toEqual([]);
+    expect(claims(normalizeOff({ sugars_100g: 21.1 }))).toEqual(['sugars']);
+    expect(claims(normalizeOff({ sodium_100g: 0.44 }))).toEqual([]);
+    expect(claims(normalizeOff({ sodium_100g: 0.46 }))).toEqual(['sodium']);
+    expect(claims(normalizeOff({ 'saturated-fat_100g': 4.9 }))).toEqual([]);
+    expect(claims(normalizeOff({ 'saturated-fat_100g': 5.1 }))).toEqual(['satfat']);
+  });
+
   it('is empty and safe on missing data', () => {
     expect(evaluateClaims(normalizeOff({}))).toEqual([]);
     expect(evaluateClaims(null)).toEqual([]);

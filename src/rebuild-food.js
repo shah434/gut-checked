@@ -337,6 +337,12 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // same population as the splitter.
   let productNutriments = null;
   let productIsLiquid = false;
+  // OFF-only, from nutrition_data_prepared_per's mere presence — confirmed
+  // live on a real Rooh Afza record, which carries BOTH an as-sold and an
+  // as-prepared nutrition set. USDA has no equivalent field, so this stays
+  // false (the safe default: no qualifier shown without positive evidence)
+  // for any USDA-sourced scan.
+  let productIsConcentrate = false;
   // OFF-only: a structured additives list (raw "en:e322" strings), independent
   // of whatever ingredient text the label or a search snippet produced. USDA
   // carries no equivalent field. Converted and merged into taggedIngredients
@@ -483,6 +489,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             snippets = offResult.ingredientsText;
             productNutriments = offResult.nutriments || null;
             productIsLiquid = !!offResult.isLiquid;
+            productIsConcentrate = !!offResult.isConcentrate;
             productAdditives = offResult.additivesTags || null;
             upcUsed = barcode;
             lookupSource = 'upc';
@@ -526,6 +533,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             snippets = byName.ingredientsText;
             productNutriments = byName.nutriments || null;
             productIsLiquid = !!byName.isLiquid;
+            productIsConcentrate = !!byName.isConcentrate;
             productAdditives = byName.additivesTags || null;
             offNameUsed = true;
             lookupSource = 'off_name';
@@ -736,6 +744,11 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // the watchlist remains the tagging authority either way.
   const taggedIngredients = retagAgainstWatchlist(preExtractedIngredients || parsedIngredients);
   response = strippedResponse;
+  // Snapshot BEFORE the two merges below push synthetic additive entries onto
+  // this same array — a single-ingredient product ("Sugar", "Ghee") must not
+  // start reading as multi-ingredient just because an additive code was also
+  // found in it. Used by the claims-vs-reality single-ingredient guard below.
+  const labelIngredientCount = taggedIngredients ? taggedIngredients.length : 0;
   // OFF's structured additives merge in AFTER text-based tagging, and only
   // for a tag NOT already found — a soy_lecithin already caught with a real
   // ingredient name keeps that name; a bare "E621" only appears when nothing
@@ -865,12 +878,22 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // product yields the same claims for every user. The normalizer is chosen
     // by which source resolved: USDA sends a foodNutrients array, OFF sends a
     // nutriments object. Empty for label photos and Brave (no nutriments).
-    const productClaims = productNutriments
+    //
+    // Suppressed for a genuinely SINGLE-ingredient product (labelIngredientCount
+    // === 1, exactly — 0 means no ingredient data at all, e.g. a Maggi-style
+    // record with nutriments but no ingredients_text, and that claim SHOULD
+    // still fire). "Sugar -> high in sugar" and "Ghee -> high in saturated
+    // fat" are true and useless: the product name already says it, and
+    // stating the obvious back is exactly the triviality this feature's
+    // retention thesis depends on avoiding. A product with several
+    // ingredients where sugar happens to dominate is a genuine finding; a
+    // product that IS sugar is not.
+    const productClaims = (productNutriments && labelIngredientCount !== 1)
       ? evaluateClaims(
           String(lookupSource).startsWith('usda')
             ? normalizeUsda(productNutriments)
             : normalizeOff(productNutriments),
-          { isLiquid: productIsLiquid }
+          { isLiquid: productIsLiquid, isConcentrate: productIsConcentrate }
         )
       : [];
     if (productClaims.length) {

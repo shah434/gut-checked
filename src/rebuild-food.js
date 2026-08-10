@@ -405,6 +405,11 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
 
       productName = scan.productName;
       scanMarketingClaims = scan.marketingClaims || [];
+      // Logged unconditionally (unlike the [marketing] line below, which only
+      // fires on a FINDING) — without this there was no way to tell "vision
+      // found no front-of-pack claim" apart from "it found one but nothing
+      // contradicted it," which made a silent scan impossible to debug.
+      console.log(`[marketing] extracted=${JSON.stringify(scanMarketingClaims)}`);
 
       if (scan.kind === 'prepared_food' && !scan.ingredientsLegible) {
         // Branch C (P1-29a): prepared/cooked food, not a packaged label. Render

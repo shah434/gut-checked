@@ -16,6 +16,7 @@ import { routeFallback } from './src/route-fallback.js';
 import { sendMessage, sendButtons, sendList, sendReaction, sendTypingIndicator, getImageAsBase64 } from './src/whatsapp.js';
 import { handleRebuildFood } from './src/rebuild-food.js';
 import { commitReminder, confirmText, dispatchDueReminders } from './src/reminders.js';
+import { dispatchIngredientTips } from './src/ingredient-tips.js';
 import { getWelcomeMessage, getCapabilitiesMenu } from './src/onboarding.js';
 import { getCalendarCached, getTodayAndUpcomingEvents } from './src/calendar.js';
 import { hashPhone, extractInteractiveText } from './src/utils.js';
@@ -83,6 +84,23 @@ export default {
       console.log('[reminder] dispatch error:', err.message);
     } finally {
       try { await env.KV.delete('reminder:lock'); } catch {}
+    }
+
+    // Own lock, separate from reminders' — a slow/stuck tip pass must never
+    // block reminder sends (or vice versa), even though both ride the same
+    // 15-min tick.
+    const tipLock = await env.KV.get('ingredient_tip:lock');
+    if (tipLock) {
+      console.log('[tip] dispatch skipped — lock held');
+      return;
+    }
+    await env.KV.put('ingredient_tip:lock', '1', { expirationTtl: 300 });
+    try {
+      await dispatchIngredientTips(env);
+    } catch (err) {
+      console.log('[tip] dispatch error:', err.message);
+    } finally {
+      try { await env.KV.delete('ingredient_tip:lock'); } catch {}
     }
   },
 

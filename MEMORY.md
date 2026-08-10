@@ -1104,6 +1104,43 @@ USDA's raw API response was also checked directly (not assumed): confirmed no
 additive-code field exists anywhere in it, so `tagsFromOffAdditives` and
 `tagsFromClassLabeledAdditives` are correctly OFF-only.
 
+## 7j. Proactive "did you know" ingredient tips (2026-08-10)
+
+Branch `feature/ingredient-tips`, based on `main` (independent of the
+claims-vs-reality/swap-suggestions branches — no shared code). New file
+`ingredient-tips.js` + migration 024 (`users.last_ingredient_tip_at`).
+
+**No opt-in.** A deliberate change from the earlier "ask permission, then
+remind" design discussed for Recall Triage/Reformulation Alerts. WhatsApp's
+24-hour customer-service window lets a business send ANY free-form message
+once the user has messaged first — the marketing/utility template
+distinction only applies OUTSIDE that window. So the gate is purely a
+timing check (`last_message_at` within 23h — 1h safety margin under the
+real 24h cutoff), reusing the exact `sessionOpen` math `reminders.js`
+already had for its opt-in sunset/tithi reminders.
+
+**Real risk, not just annoyance:** repeated unwanted messages get a
+WhatsApp number blocked/reported, which degrades the Business number's
+quality rating and throttles how many people it can message at all —
+`COOLDOWN_MS` caps this at once per user per week for that reason, not
+just politeness.
+
+Tips are sourced from the user's OWN `scan_history.flagged_tags` — never a
+random fact. `TIP_TEXT` ships with 7 entries (palm_oil, gelatin, msg,
+bha_bht, sodium_benzoate, artificial_sweetener, sulfites, phosphoric_acid),
+each checked against a live web search before writing (same discipline as
+the E-number work) — BHA/BHT and phosphoric_acid entries hedge explicitly
+because the underlying science is genuinely mixed, not settled.
+
+Rides the existing 15-min cron (`worker.js`), own KV lock
+(`ingredient_tip:lock`) separate from the reminder dispatch lock so neither
+can block the other.
+
+**Not yet done:** no opt-out flow beyond existing account-level controls
+(delete account / reset profile). Worth adding if this turns out to
+generate complaints — deliberately deferred for v1 given the conservative
+weekly cooldown.
+
 ---
 
 ## 8. Next, in order

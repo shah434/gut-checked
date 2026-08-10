@@ -548,7 +548,28 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         // Never state what the photo shows from an assumption; use scan.kind.
         if (!snippets) {
           let ask;
-          if (productName) {
+          if (productName && !barcodePresent) {
+            // Ask for the BARCODE, not the ingredients panel (2026-08-10).
+            //
+            // This is the mono-brand dead end: the name gate needs a
+            // distinguishing word, and for a product that IS its brand
+            // ("Mountain Dew", "Sprite", "Parle-G") there isn't one, so every
+            // candidate is rejected and we land here knowing the product but
+            // holding nothing. Relaxing the gate was the obvious fix and the
+            // wrong one — a bare-brand record can be any variant, and two
+            // Lay's flavours differ by MILK.
+            //
+            // The barcode sidesteps the whole problem: lookupByUpc identifies
+            // by UPC and never consults this gate, so a mono-brand product
+            // resolves perfectly from one. It is also the CHEAPER ask —
+            // "point at the barcode" versus "photograph this dense small text
+            // legibly" — and the instrumented scans show barcodes decode
+            // reliably when the user actually aims at one.
+            ask = `I found *${productName}* but couldn't get its ingredient list 🙏🏾\n\nSnap the *barcode* — that's the quickest way for me to find it. A photo of the ingredients list works too.`;
+          } else if (productName) {
+            // A barcode WAS on the photo and still didn't resolve, so asking
+            // for it again would send the user in a circle. The label is the
+            // only remaining route.
             ask = `I found *${productName}* but couldn't get its ingredient list 🙏🏾\n\nSend a photo of the back label and I'll read it directly.`;
           } else if (scan.kind === 'ingredient_panel') {
             ask = `That's the ingredient panel, but it's too blurry for me to read 🙏🏾\n\nTry a closer shot of just the ingredients — or type the product name and I'll look it up.`;
@@ -558,6 +579,21 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             ask = `I couldn't make out the product 🙏🏾\n\nTry a closer, steadier photo of the ingredients list — or just type the product name and I'll look it up.`;
           }
           console.log(`[image] unresolved kind=${scan.kind} name="${productName || ''}" barcode=${scan.barcode || 'none'} latency=${Date.now() - t0}ms`);
+          // A dead-ended scan is still a scan, and until now it wrote no row —
+          // so the one number that says how often we fail the user outright was
+          // invisible, and any change to this recovery copy was unmeasurable.
+          // verdict='unresolved' keeps it distinct from every real outcome.
+          logScanHistory(env, ctx, phone, {
+            input_kind: inputKind(),
+            barcode_present: barcodePresent,
+            lookup_source: lookupSource,
+            split_gate: splitGate,
+            upc: upcUsed || scannedUpc,
+            product_name: productName,
+            flagged_tags: [],
+            verdict: 'unresolved',
+            profile_snapshot: profile.profileLabel ? [profile.profileLabel] : [],
+          });
           await sendMessage(phone, ask, env);
           return true;
         }

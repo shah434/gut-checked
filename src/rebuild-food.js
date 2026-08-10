@@ -845,6 +845,28 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       ctx.waitUntil(updateUser(phone, { allergy_hint_shown_at: new Date().toISOString() }, env));
     }
 
+    // Brave-sourced scans say so, and ask for the barcode (2026-08-10).
+    //
+    // The recovery branch above only fires when NOTHING resolved — but Brave
+    // almost always returns something, so a mono-brand product (the name gate
+    // rejects every structured candidate) doesn't dead-end. It quietly
+    // succeeds on marketing copy instead, and the user gets a confident-looking
+    // verdict built from web text rather than a label: a live Mountain Dew scan
+    // rendered ✅ with no ingredients surfaced at all, missing the Yellow 5 it
+    // actually contains. Brave rescuing the scan is what HIDES the failure.
+    //
+    // So the nudge belongs on the verdict, not on a dead end that never
+    // happens. The copy names the source, because "where did this answer come
+    // from" is exactly what the user cannot otherwise tell — and on a safety
+    // product a weaker source should look weaker.
+    //
+    // NOT a fix for the underlying problem, which is that a Brave-sourced
+    // verdict can render a confident ✅ off no real ingredient data at all.
+    // That wants verdict confidence tiering, and it is its own decision.
+    const braveHint = (lookupSource === 'brave' && productName)
+      ? 'Heads up: I read this from the web, not the label. Snap the barcode and I\'ll check the real one'
+      : null;
+
     // -- Footer hint -------------------------------------------------------
     // Only the one-time allergy hint remains. The rotating pool
     // (footer-hints.js) and the pantry-check progress hint were both deleted
@@ -939,7 +961,10 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       // the question, so the message read as three unrelated endings
       // stacked up. One message, one call to action — and the ask is
       // always the more useful of the two.
-      hint: ask ? null : allergyHint,
+      // allergyHint first when both apply: it is a one-time onboarding moment,
+      // where the barcode nudge recurs on every Brave scan and loses nothing
+      // by waiting a turn.
+      hint: ask ? null : (allergyHint || braveHint),
       // Derived from the ask itself now, rather than a parallel re-statement
       // of the same gate: the footer's "change my diet" CTA stands down
       // exactly when the real picklist is riding this message, and there is

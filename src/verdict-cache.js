@@ -79,7 +79,14 @@ function profileFingerprint(profile) {
 //
 // Same reasoning as v3 → v4: don't let a stale entry serve pre-fix behaviour
 // until it ages out.
-const CACHE_SCHEMA_VERSION = 'v5';
+//
+// v5 → v6 (2026-08-10): weak-source capping. Before this, a Brave-sourced scan
+// could be cached as a confident ✅ (the live Mountain Dew case — "Vegetarian"
+// with no ingredients actually read). That cached entry is wrong under the new
+// rule and would otherwise keep answering the SAME wrong way for up to 90 days,
+// defeating the entire fix on exactly the products it exists to protect. Every
+// entry gets recomputed once; cheap, and correct beats fast here.
+const CACHE_SCHEMA_VERSION = 'v6';
 
 export async function buildCacheKey(productName, taggedIngredients, profile) {
   const identity = await sha256Hex(productIdentity(productName, taggedIngredients));

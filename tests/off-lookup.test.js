@@ -8,7 +8,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import {
   validateUpcChecksum, productNamesRoughlyMatch,
   productNamesExactlyMatch, lookupIngredientsByName, buildSearchQueries,
-  englishIngredientsText,
+  englishIngredientsText, isLiquidOff,
 } from '../src/off-lookup.js';
 
 describe('validateUpcChecksum', () => {
@@ -479,5 +479,55 @@ describe('productNamesExactlyMatch — pack-format noise in OFF titles', () => {
     // would let a corn product's label render as a potato product's, which on
     // a corn allergy is the failure this gate exists to prevent.
     expect(productNamesExactlyMatch('Lays Classic', 'Classic Potato Chips Party Size', 'Lays')).toBe(false);
+  });
+});
+
+// ============================================
+// isLiquidOff — found by testing against a REAL product, 2026-08-10.
+//
+// A live Thums Up record has no nutrition_data_per and serving_size="200ml"
+// (no space). \b requires a word/non-word transition, and digits and letters
+// are BOTH word characters — /\bml\b/ does not match anywhere inside "200ml"
+// at all (confirmed the split with a direct regex test, not assumed). Result:
+// a real soda was silently judged on the SOLID sugar threshold (21g) instead
+// of the stricter drink one (10.5g) — same class of miss as the Mountain Dew
+// liquid-threshold bug from earlier the same day, in the OFF path
+// specifically.
+// ============================================
+describe('isLiquidOff — drink detection for claims-vs-reality', () => {
+  it('detects the LIVE Thums Up format: "200ml", no space — the bug this fixes', () => {
+    expect(isLiquidOff({ serving_size: '200ml' })).toBe(true);
+  });
+
+  it('also detects the spaced form, and a bare litre unit', () => {
+    expect(isLiquidOff({ serving_size: '200 ml' })).toBe(true);
+    expect(isLiquidOff({ serving_size: '1L' })).toBe(true);
+    expect(isLiquidOff({ serving_size: '1 l' })).toBe(true);
+  });
+
+  it('detects a multipack notation', () => {
+    expect(isLiquidOff({ serving_size: '6x330ml' })).toBe(true);
+  });
+
+  it('prefers nutrition_data_per when present', () => {
+    expect(isLiquidOff({ nutrition_data_per: '100ml' })).toBe(true);
+    expect(isLiquidOff({ nutrition_data_per: '100ML' })).toBe(true);
+  });
+
+  it('does NOT flag a solid serving size as liquid', () => {
+    expect(isLiquidOff({ serving_size: '250g' })).toBe(false);
+    expect(isLiquidOff({ nutrition_data_per: '100g' })).toBe(false);
+  });
+
+  it('is false-safe on missing or empty data', () => {
+    expect(isLiquidOff({})).toBe(false);
+    expect(isLiquidOff(null)).toBe(false);
+    expect(isLiquidOff({ serving_size: '' })).toBe(false);
+  });
+
+  it('known gap, not solved here: US "fl oz" servings are not detected', () => {
+    // Out of scope for this fix — this audience's OFF records are
+    // predominantly metric. Documented so it isn't silently assumed covered.
+    expect(isLiquidOff({ serving_size: '12 fl oz' })).toBe(false);
   });
 });

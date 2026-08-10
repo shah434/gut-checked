@@ -490,7 +490,7 @@ describe('rule_added_at', () => {
 describe('flaggableRestrictions', () => {
   it('names every removable category once, by its short food word', () => {
     expect(flaggableRestrictions()).toEqual([
-      'peanut', 'tree nut', 'sesame', 'soy', 'shellfish', 'egg', 'gluten', 'dairy', 'fish',
+      'peanut', 'tree nut', 'sesame', 'soy', 'shellfish', 'egg', 'gluten', 'dairy', 'fish', 'sulfites',
     ]);
   });
 

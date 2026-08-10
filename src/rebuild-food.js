@@ -22,11 +22,13 @@ import { dietGapLine } from './diet-counterfactual.js';
 // parse path (parseIngredientsJson) still runs as a defensive no-op.
 import { identifyImage, extractIngredientsFromLookup } from './identify.js';
 import { parseIngredientsJson, parseProductNameLine, retagAgainstWatchlist,
-         verifySplitPreservesTags, rawLabelReason, buildExtractionInput } from './ingredient-tagging.js';
+         verifySplitPreservesTags, rawLabelReason, buildExtractionInput, tagsFromOffAdditives,
+         tagsFromClassLabeledAdditives } from './ingredient-tagging.js';
 import { splitIngredientText } from './ingredient-split.js';
 import { findTagByExactAlias } from './watchlist.js';
 import { evaluateVerdict } from './verdict-eval.js';
 import { renderVerdict, renderPreparedFoodVerdict } from './verdict.js';
+import { normalizeOff, normalizeUsda, evaluateClaims } from './nutrition-claims.js';
 import { logScanHistory } from './scan-history.js';
 import { logAsk } from './ask-events.js';
 import { buildCacheKey, getCachedVerdict, setCachedVerdict } from './verdict-cache.js';
@@ -327,6 +329,28 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // All three are nullable and written on the SAME row as the verdict, so
   // they can be sliced by outcome — a miss rate that is invisible on ✅ and
   // concentrated on ❌ is a different problem from one spread evenly.
+  // Raw per-100g nutriment data from whichever structured source resolved —
+  // the OFF `nutriments` object or the USDA `foodNutrients` array. Which
+  // normalizer to use is derived from lookupSource at claim time, so only the
+  // raw payload needs carrying here. Null for label photos and Brave, which
+  // carry no nutriments — claims-vs-reality is a "we have the product" feature,
+  // same population as the splitter.
+  let productNutriments = null;
+  let productIsLiquid = false;
+  // OFF-only: a structured additives list (raw "en:e322" strings), independent
+  // of whatever ingredient text the label or a search snippet produced. USDA
+  // carries no equivalent field. Converted and merged into taggedIngredients
+  // below, after retagAgainstWatchlist runs.
+  let productAdditives = null;
+  // The raw ingredient text itself, kept ONLY for structured (OFF/USDA)
+  // sources — same scope as productAdditives and the splitter. Feeds
+  // tagsFromClassLabeledAdditives, which catches a class-labeled bare number
+  // ("Acidity Regulator (330)") that neither ingredient-text alias matching
+  // nor OFF's own structured additives_tags reliably catches (found by
+  // testing against real Kurkure/Thums Up records, 2026-08-10). Excluded for
+  // Brave, same reasoning as the splitter: arbitrary web text, and a
+  // Brave-sourced verdict is already capped to weakSource/❓ regardless.
+  let productRawIngredientsText = null;
   let barcodePresent = false;
   let lookupSource = null;
   let splitGate = null;
@@ -457,6 +481,9 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           if (offResult && nameOk) {
             console.log(`[upc] hit upc=${barcode} product="${offResult.productName}"`);
             snippets = offResult.ingredientsText;
+            productNutriments = offResult.nutriments || null;
+            productIsLiquid = !!offResult.isLiquid;
+            productAdditives = offResult.additivesTags || null;
             upcUsed = barcode;
             lookupSource = 'upc';
             productName = productName || offResult.productName;
@@ -479,6 +506,8 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           const u = await lookupUsdaByUpc(barcode, env);
           if (u) {
             snippets = u.ingredientsText;
+            productNutriments = u.nutriments || null;
+            productIsLiquid = !!u.isLiquid;
             usdaUsed = true;
             upcUsed = upcUsed || barcode; // durable product key, same as OFF's
             lookupSource = 'usda_upc';
@@ -495,6 +524,9 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           const byName = await lookupIngredientsByName(productName, env, scan.variant);
           if (byName) {
             snippets = byName.ingredientsText;
+            productNutriments = byName.nutriments || null;
+            productIsLiquid = !!byName.isLiquid;
+            productAdditives = byName.additivesTags || null;
             offNameUsed = true;
             lookupSource = 'off_name';
             console.log(`[off] name_sourced product="${byName.productName}" code=${byName.code || 'n/a'}`);
@@ -512,6 +544,8 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           const u = await lookupUsdaByName(productName, env, scan.variant);
           if (u) {
             snippets = u.ingredientsText;
+            productNutriments = u.nutriments || null;
+            productIsLiquid = !!u.isLiquid;
             usdaUsed = true;
             lookupSource = 'usda_name';
           }
@@ -531,7 +565,28 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         // Never state what the photo shows from an assumption; use scan.kind.
         if (!snippets) {
           let ask;
-          if (productName) {
+          if (productName && !barcodePresent) {
+            // Ask for the BARCODE, not the ingredients panel (2026-08-10).
+            //
+            // This is the mono-brand dead end: the name gate needs a
+            // distinguishing word, and for a product that IS its brand
+            // ("Mountain Dew", "Sprite", "Parle-G") there isn't one, so every
+            // candidate is rejected and we land here knowing the product but
+            // holding nothing. Relaxing the gate was the obvious fix and the
+            // wrong one — a bare-brand record can be any variant, and two
+            // Lay's flavours differ by MILK.
+            //
+            // The barcode sidesteps the whole problem: lookupByUpc identifies
+            // by UPC and never consults this gate, so a mono-brand product
+            // resolves perfectly from one. It is also the CHEAPER ask —
+            // "point at the barcode" versus "photograph this dense small text
+            // legibly" — and the instrumented scans show barcodes decode
+            // reliably when the user actually aims at one.
+            ask = `I found *${productName}* but couldn't get its ingredient list 🙏🏾\n\nSnap the *barcode* — that's the quickest way for me to find it. A photo of the ingredients list works too.`;
+          } else if (productName) {
+            // A barcode WAS on the photo and still didn't resolve, so asking
+            // for it again would send the user in a circle. The label is the
+            // only remaining route.
             ask = `I found *${productName}* but couldn't get its ingredient list 🙏🏾\n\nSend a photo of the back label and I'll read it directly.`;
           } else if (scan.kind === 'ingredient_panel') {
             ask = `That's the ingredient panel, but it's too blurry for me to read 🙏🏾\n\nTry a closer shot of just the ingredients — or type the product name and I'll look it up.`;
@@ -541,6 +596,21 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             ask = `I couldn't make out the product 🙏🏾\n\nTry a closer, steadier photo of the ingredients list — or just type the product name and I'll look it up.`;
           }
           console.log(`[image] unresolved kind=${scan.kind} name="${productName || ''}" barcode=${scan.barcode || 'none'} latency=${Date.now() - t0}ms`);
+          // A dead-ended scan is still a scan, and until now it wrote no row —
+          // so the one number that says how often we fail the user outright was
+          // invisible, and any change to this recovery copy was unmeasurable.
+          // verdict='unresolved' keeps it distinct from every real outcome.
+          logScanHistory(env, ctx, phone, {
+            input_kind: inputKind(),
+            barcode_present: barcodePresent,
+            lookup_source: lookupSource,
+            split_gate: splitGate,
+            upc: upcUsed || scannedUpc,
+            product_name: productName,
+            flagged_tags: [],
+            verdict: 'unresolved',
+            profile_snapshot: profile.profileLabel ? [profile.profileLabel] : [],
+          });
           await sendMessage(phone, ask, env);
           return true;
         }
@@ -565,6 +635,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         // copy, and Claude's real job there is judging whether the text is
         // about this product at all — a judgment a tidy numbered list hides.
         const structured = !!upcUsed || offNameUsed || usdaUsed;
+        if (structured) productRawIngredientsText = snippets;
         let extractionInput = snippets;
         if (structured) {
           const split = splitIngredientText(snippets);
@@ -665,6 +736,34 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // the watchlist remains the tagging authority either way.
   const taggedIngredients = retagAgainstWatchlist(preExtractedIngredients || parsedIngredients);
   response = strippedResponse;
+  // OFF's structured additives merge in AFTER text-based tagging, and only
+  // for a tag NOT already found — a soy_lecithin already caught with a real
+  // ingredient name keeps that name; a bare "E621" only appears when nothing
+  // in the label text matched msg on its own. Guarded on taggedIngredients
+  // being non-null: retagAgainstWatchlist returns null on no input, and this
+  // merge has nothing to add to a scan with no ingredients at all.
+  if (taggedIngredients && productAdditives) {
+    const already = new Set(taggedIngredients.map((t) => t.tag).filter(Boolean));
+    const fromAdditives = tagsFromOffAdditives(productAdditives).filter((a) => !already.has(a.tag));
+    if (fromAdditives.length) {
+      taggedIngredients.push(...fromAdditives);
+      console.log(`[additives] off_structured added=${fromAdditives.map((a) => a.tag).join(',')}`);
+    }
+  }
+  // Class-labeled bare numbers ("Acidity Regulator (330)") from the RAW
+  // text — catches what neither text-alias matching nor OFF's own
+  // additives_tags reliably caught. Real find: a live Thums Up record's
+  // additives_tags omitted E960 entirely even though its own ingredient text
+  // said "SWEETENER (960)" — this is what closes that gap. Runs after both
+  // prior passes and only adds a tag neither already found.
+  if (taggedIngredients && productRawIngredientsText) {
+    const already = new Set(taggedIngredients.map((t) => t.tag).filter(Boolean));
+    const fromClassLabels = tagsFromClassLabeledAdditives(productRawIngredientsText).filter((a) => !already.has(a.tag));
+    if (fromClassLabels.length) {
+      taggedIngredients.push(...fromClassLabels);
+      console.log(`[additives] class_labeled added=${fromClassLabels.map((a) => a.tag).join(',')}`);
+    }
+  }
   if (taggedIngredients?.length) {
     const tagged = taggedIngredients.filter(t => t.tag).length;
     const conflicts = taggedIngredients.filter(t => t.conflict).length;
@@ -727,10 +826,17 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // the user already saw. Cache hit → reuse the stored decision verbatim;
     // miss → compute fresh and store it for the next re-scan.
     const cacheKey = await buildCacheKey(productName, taggedIngredients, profile);
+    // Brave is the only source that is not a label. Its verdicts are capped at
+    // ❓ (see evaluateVerdict's weakSource) and are NOT cached: caching one
+    // would pin a weak answer onto a product that a later barcode scan could
+    // answer properly. A cache HIT from a strong source is still honoured on a
+    // Brave scan, which is the right asymmetry — real label data already read
+    // beats web copy read now.
+    const weakSource = lookupSource === 'brave';
     let evald = await getCachedVerdict(env, cacheKey);
     const cacheHit = !!evald;
     if (!evald) {
-      evald = evaluateVerdict(taggedIngredients, profile);
+      evald = evaluateVerdict(taggedIngredients, profile, { weakSource });
       // Item 2, uncertainty auto-lookup: try OFF corroboration BEFORE asking
       // the user, but only when it's the deciding factor (verdict already
       // fell all the way to uncertain — a hard hit elsewhere means this
@@ -748,10 +854,27 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           productName, upc: upcUsed, category: u.category, env,
         });
         if (resolved === 'safe') {
-          evald = evaluateVerdict(taggedIngredients, profile, { resolvedSafe: new Set([u.tag]) });
+          evald = evaluateVerdict(taggedIngredients, profile, { resolvedSafe: new Set([u.tag]), weakSource });
         }
       }
-      await setCachedVerdict(env, cacheKey, evald);
+      if (!weakSource) await setCachedVerdict(env, cacheKey, evald);
+    }
+
+    // Claims-vs-reality (use case #2): product-level and profile-independent,
+    // so computed OUTSIDE the profile-fingerprinted verdict cache — the same
+    // product yields the same claims for every user. The normalizer is chosen
+    // by which source resolved: USDA sends a foodNutrients array, OFF sends a
+    // nutriments object. Empty for label photos and Brave (no nutriments).
+    const productClaims = productNutriments
+      ? evaluateClaims(
+          String(lookupSource).startsWith('usda')
+            ? normalizeUsda(productNutriments)
+            : normalizeOff(productNutriments),
+          { isLiquid: productIsLiquid }
+        )
+      : [];
+    if (productClaims.length) {
+      console.log(`[claims] ${productClaims.map((c) => c.nutrient).join(',')} source=${lookupSource}`);
     }
     // -- One-time "got allergies?" hint (profiling audit, 2026-07-24) ------
     // The lazy category-ask only catches an allergy the moment it actually
@@ -774,6 +897,28 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     if (allergyHintActive) {
       ctx.waitUntil(updateUser(phone, { allergy_hint_shown_at: new Date().toISOString() }, env));
     }
+
+    // Brave-sourced scans say so, and ask for the barcode (2026-08-10).
+    //
+    // The recovery branch above only fires when NOTHING resolved — but Brave
+    // almost always returns something, so a mono-brand product (the name gate
+    // rejects every structured candidate) doesn't dead-end. It quietly
+    // succeeds on marketing copy instead, and the user gets a confident-looking
+    // verdict built from web text rather than a label: a live Mountain Dew scan
+    // rendered ✅ with no ingredients surfaced at all, missing the Yellow 5 it
+    // actually contains. Brave rescuing the scan is what HIDES the failure.
+    //
+    // So the nudge belongs on the verdict, not on a dead end that never
+    // happens. The copy names the source, because "where did this answer come
+    // from" is exactly what the user cannot otherwise tell — and on a safety
+    // product a weaker source should look weaker.
+    //
+    // NOT a fix for the underlying problem, which is that a Brave-sourced
+    // verdict can render a confident ✅ off no real ingredient data at all.
+    // That wants verdict confidence tiering, and it is its own decision.
+    const braveHint = (lookupSource === 'brave' && productName)
+      ? 'Heads up: I read this from the web, not the label. Snap the barcode and I\'ll check the real one'
+      : null;
 
     // -- Footer hint -------------------------------------------------------
     // Only the one-time allergy hint remains. The rotating pool
@@ -863,13 +1008,16 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     const dietNudge = offerDietButton ? dietGapLine(taggedIngredients, profile) : null;
 
     const verdictMsg = imageIntro + renderVerdict({
-      ...evald, productName,
+      ...evald, productName, claims: productClaims,
       // No footer hint when an ask is riding this same message
       // (2026-07-27, live): the hint landed BETWEEN the verdict body and
       // the question, so the message read as three unrelated endings
       // stacked up. One message, one call to action — and the ask is
       // always the more useful of the two.
-      hint: ask ? null : allergyHint,
+      // allergyHint first when both apply: it is a one-time onboarding moment,
+      // where the barcode nudge recurs on every Brave scan and loses nothing
+      // by waiting a turn.
+      hint: ask ? null : (allergyHint || braveHint),
       // Derived from the ask itself now, rather than a parallel re-statement
       // of the same gate: the footer's "change my diet" CTA stands down
       // exactly when the real picklist is riding this message, and there is

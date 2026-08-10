@@ -159,9 +159,20 @@ function shortNotableName(name) {
 //
 // Named groups collapse a run of related hits into one phrase; an ungrouped
 // tag renders as its bare name (watchlist.js explains when to add a group).
+// 'color' and 'sweetener' were "artificial color(s)"/"artificial
+// sweetener(s)" until 2026-08-10, when real product testing put a natural
+// entry in each group — paprika extract (color) and stevia (sweetener),
+// both found on live Indian-market records. Calling either "artificial"
+// would misstate a real ingredient the same way the E441/gelatin claim
+// misstated a real one; the label was renamed neutral rather than accepting
+// that.
 const FOOTNOTE_GROUP_LABEL = {
-  color: { one: 'artificial color', many: 'artificial colors' },
+  color: { one: 'color additive', many: 'color additives' },
   seed_oil: { one: 'seed oil', many: 'seed oils' },
+  preservative: { one: 'preservative', many: 'preservatives' },
+  antioxidant: { one: 'antioxidant', many: 'antioxidants' },
+  sweetener: { one: 'sweetener', many: 'sweeteners' },
+  flavor_enhancer: { one: 'flavor enhancer', many: 'flavor enhancers' },
 };
 
 // Bounded so a heavily-additive label can't turn the last line of the message
@@ -189,6 +200,26 @@ export function renderFootnotes(footnotes) {
   });
   const more = (footnotes || []).length > FOOTNOTE_MAX ? ' and more' : '';
   return `🧾 Worth knowing: ${phrases.join(' · ')}${more}`;
+}
+
+// ── Claims vs reality (2026-08-10, use case #2) ──────────────────────────────
+// The retention line: after the safety verdict, one line naming what the front
+// of the pack won't. Fed by nutrition-claims.js, which emits only HIGH claims
+// off structured OFF/USDA nutriment data — never a "low/healthy" claim, so this
+// line can only ever ADD a concern, never reassure.
+//
+// 📊 is a new, non-verdict glyph on purpose. The five verdict symbols
+// (✅❌⚠️❓🚫) are reserved for the safety call; reusing one here would make a
+// nutrition fact read as a safety verdict, which it is not. 🧾 belongs to the
+// ingredient footnote. This is the third and last non-verdict marker.
+//
+// FIRST-PASS COPY. The lead word and glyph are deliberately tunable — this is
+// new user-facing content, not the parked layout redesign, but the exact
+// wording deserves a look on a real screen before it settles.
+export function renderClaims(claims) {
+  const list = claims || [];
+  if (!list.length) return null;
+  return `📊 By the numbers: ${list.map((c) => c.text).join(' · ')}`;
 }
 
 // Order a caller's notable-ingredient list into the P1-22 disclosure sequence.
@@ -407,12 +438,21 @@ export function renderVerdict(v) {
         uncertain: '_Might not be vegetarian_',
         safe: '_Vegetarian_',
       };
-      body.push('', VEG_LINE[v.vegCall.verdict] || VEG_LINE.safe);
+      // A weak-source ❓ is doubt about the SOURCE, not about an ingredient, so
+      // "might not be vegetarian" would point the finger at the wrong thing —
+      // it implies we saw something suspicious. We didn't; we never saw the
+      // label at all, and the line has to say that.
+      const line = v.vegCall.weakSource
+        ? "_Couldn't read the actual label_"
+        : (VEG_LINE[v.vegCall.verdict] || VEG_LINE.safe);
+      body.push('', line);
     }
 
     const named = (d) => (d.detail ? `${d.name} (${d.detail})` : d.name);
     if (v.vegCall?.verdict === 'not_safe' && v.vegCall.deciding) {
       body.push('', `🚫 Contains: ${named(v.vegCall.deciding)}.`);
+    } else if (v.vegCall?.weakSource) {
+      body.push('', "❓ Why: I read this from the web, not the ingredients label.", "Snap the barcode and I'll check the real one 🙏🏾");
     } else if (v.vegCall?.verdict === 'uncertain' && v.vegCall.deciding) {
       // Says WHY it can't answer, in the label's own terms. Verdict mode's
       // equivalent line names the restriction it couldn't clear ("...for
@@ -445,9 +485,10 @@ export function renderVerdict(v) {
     const checkedAsDisclosure = renderCheckedAs(v);
     if (checkedAsDisclosure) body.push('', checkedAsDisclosure);
 
-    // Before the promoted allergy line, never after: a footnote is the least
-    // urgent thing in the message and an allergy escalation is the most, so
-    // the escalation keeps the last word.
+    // Claims-vs-reality above the footnote (a nutrition fact outranks a dye
+    // note) but still below the allergy escalation, which keeps the last word.
+    const claimsDisclosure = renderClaims(v.claims);
+    if (claimsDisclosure) body.push('', claimsDisclosure);
     const footnoteDisclosure = renderFootnotes(v.footnotes);
     if (footnoteDisclosure) body.push('', footnoteDisclosure);
 
@@ -578,8 +619,11 @@ export function renderVerdict(v) {
     }
   }
 
-  // Last in the body, below even the flag CTA: everything above it is either
-  // the answer or something to act on, and this is neither.
+  // Claims-vs-reality, then the footnote — both below everything actionable,
+  // claims first because a "high in sugar" is more use to the reader than a
+  // dye note.
+  const claimsLine = renderClaims(v.claims);
+  if (claimsLine) body.push('', claimsLine);
   const footnoteLine = renderFootnotes(v.footnotes);
   if (footnoteLine) body.push('', footnoteLine);
 

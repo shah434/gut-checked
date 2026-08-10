@@ -126,7 +126,7 @@ describe('renderFootnotes', () => {
       { name: 'Red 40', tag: 'dye_red_40', group: 'color' },
       { name: 'Yellow 5', tag: 'dye_yellow_5', group: 'color' },
     ]);
-    expect(line).toBe('🧾 Worth knowing: Red 40, Yellow 5 (artificial colors)');
+    expect(line).toBe('🧾 Worth knowing: Red 40, Yellow 5 (color additives)');
   });
 
   it('uses the singular when a group has one member', () => {
@@ -175,7 +175,7 @@ describe('the footnote line inside a real message', () => {
     );
     const msg = renderVerdict({ ...evald, productName: 'Fruit Snacks' });
     expect(msg).toContain('✅ Fruit Snacks');
-    expect(msg).toContain('🧾 Worth knowing: Red 40 (artificial color)');
+    expect(msg).toContain('🧾 Worth knowing: Red 40 (color additive)');
     // Below the "Checked as:" receipt, which is the last thing that explains
     // the verdict itself.
     expect(msg.indexOf('🧾 Worth knowing:')).toBeGreaterThan(msg.indexOf('Checked as:'));
@@ -198,7 +198,7 @@ describe('the footnote line inside a real message', () => {
       null
     );
     const msg = renderVerdict({ ...evald, productName: 'Gummies' });
-    expect(msg).toContain('🧾 Worth knowing: Red 40 (artificial color)');
+    expect(msg).toContain('🧾 Worth knowing: Red 40 (color additive)');
     expect(msg.indexOf('🧾 Worth knowing:')).toBeLessThan(msg.indexOf('double-check the printed label'));
   });
 

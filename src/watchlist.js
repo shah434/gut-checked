@@ -27,7 +27,14 @@ export const VEG_STATUS = { ANIMAL: 'animal', POSSIBLY_ANIMAL: 'possibly_animal'
 
 export const TAG_LIST = [
   // ── Vegetarian-base (animal-derived, hidden on labels) ─────────────────
-  { id: 'gelatin', aliases: ['gelatine', 'hydrolyzed collagen', 'kosher gelatin', 'bovine gelatin', 'fish gelatin'],
+  // 'e428' added 2026-08-10, verified against Wikipedia's E-number list AND
+  // OpenFoodFacts' additive taxonomy independently before trusting it — several
+  // halal-checking sites claim E441 is gelatin, and that claim is wrong (E441
+  // is a rapeseed-oil derivative; both real sources agree the correct code is
+  // E428). Getting a numeric code backwards on this tier is worse than not
+  // having one, so it was worth the extra look rather than typing the popular
+  // answer.
+  { id: 'gelatin', aliases: ['gelatine', 'e428', 'hydrolyzed collagen', 'kosher gelatin', 'bovine gelatin', 'fish gelatin', 'ins 428'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'rennet_animal', aliases: ['rennet', 'enzymes (cheese)', 'traditional rennet'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
@@ -204,6 +211,18 @@ export const TAG_LIST = [
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'emulsifier_471_472', aliases: ['e471', 'e472', 'mono- and diglycerides', 'mono and diglycerides', 'monoglycerides', 'diglycerides'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
+  // The "flavor enhancer" numbers (2026-08-10) — often printed together as
+  // "621, 627, 631, 635" on Indian snack labels, one line covering all three.
+  // OpenFoodFacts' own taxonomy marks E627/E631/E635 vegetarian:maybe,
+  // vegan:maybe (verified live, not assumed): they are traditionally
+  // extracted from dried fish or meat stock, though commonly fermentation-
+  // derived today, and the label never states which. Same shape as
+  // emulsifier_471_472 above — genuinely ambiguous, source unstated, so ❓
+  // rather than a silent ✅. E621/E622 (plain MSG) are NOT here — OFF marks
+  // them vegan/vegetarian:yes with no ambiguity, so they are a neutral
+  // footnote fact below, not a vegetarian question.
+  { id: 'ribonucleotides', aliases: ['e627', 'disodium guanylate', 'e631', 'disodium inosinate', 'e635', "disodium 5'-ribonucleotide", 'ribonucleotides', 'ins 627', 'ins 631', 'ins 635'],
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
   { id: 'animal_shortening', aliases: ['shortening (animal)'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'alcohol', aliases: ['ethanol', 'vanilla extract', 'wine vinegar', 'mirin', 'rum flavoring', 'beer batter'],
@@ -261,6 +280,22 @@ export const TAG_LIST = [
   // shrimp/crab in an ingredient list did not even fail the vegetarian call.
   { id: 'shellfish', aliases: ['shrimp', 'prawn', 'crab', 'lobster', 'crawfish', 'krill', 'oyster', 'mussel', 'clam', 'scallop', 'squid', 'calamari', 'shellfish extract'],
     category: ['shellfish', 'vegetarian', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
+  // Sulfites (2026-08-10) — not one of the US "top 9" allergens, but real:
+  // FDA requires "Contains: Sulfites" on any label above 10 ppm, because
+  // sulfite-sensitive asthmatics can have a genuine reaction. Plant-derived,
+  // so no vegetarian/vegan bearing — this is purely about the reaction.
+  //
+  // DELIBERATELY SCOPED NARROW: this tag alone is enough for anyone who
+  // explicitly flags "allergic to sulfites" (resolves through the same
+  // personal-rule path as any tag-only restriction — profiles.js needs no
+  // CATEGORIES entry for that) and for the "⚠️ I also found" disclosure line
+  // any allergy-tier tag already gets. What this does NOT do: appear in
+  // category-ask.js's proactive picker (ALLERGY_CATEGORIES) or get its own
+  // CATEGORIES entry — that is real, separate, multi-file work (see the egg
+  // category's history above), and is intentionally left for later rather
+  // than bundled into this pass.
+  { id: 'sulfites', aliases: ['sulfites', 'sulfur dioxide', 'sulphur dioxide', 'e220', 'sodium sulfite', 'e221', 'sodium bisulfite', 'sodium hydrogen sulfite', 'e222', 'sodium metabisulfite', 'e223', 'potassium metabisulfite', 'e224', 'potassium bisulfite', 'e228', 'contains sulfites', 'ins 220', 'ins 221', 'ins 222', 'ins 223', 'ins 224', 'ins 228'],
+    category: ['sulfites'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
 
   // ── Footnotes: mentioned, never deciding (2026-08-08) ───────────────
   // Every entry here MUST keep `category: []`. That empty array is the whole
@@ -307,6 +342,37 @@ export const TAG_LIST = [
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
   { id: 'titanium_dioxide', aliases: ['titanium dioxide', 'e171'],
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
+  // Caramel color joins the SAME 'color' group as the synthetic dyes above —
+  // it is the literal ingredient name on far more US labels than any single
+  // dye, and it earns the group the same way they did (verified against
+  // OpenFoodFacts' additive taxonomy, 2026-08-10: both variants are
+  // vegan/vegetarian:yes, no religious bearing, purely a color fact).
+  // 'e150'/'ins 150' (bare, no sub-letter) added 2026-08-10 after testing
+  // against a REAL product: a live Thums Up record's additives_tags returned
+  // only ["en:e150", ...] — no a/b/c/d — even though its own ingredient text
+  // said "COLOUR (150 d)". OFF does not always pair a sub-variant with its
+  // parent the way it does for e322/e322i; sometimes only the bare parent is
+  // recorded. "Caramel" unqualified is still caramel color, so it gets the
+  // same tag.
+  { id: 'caramel_color', aliases: ['caramel color', 'caramel colour', 'e150', 'e150a', 'e150b', 'e150c', 'e150d', 'ins 150', 'ins 150a', 'ins 150b', 'ins 150c', 'ins 150d'],
+    category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
+  // Paprika extract (2026-08-10) — found on a real Kurkure Masala Munch
+  // record: additives_tags included "en:e160c", which was resolving to
+  // nothing. Joins the SAME group as the synthetic dyes and caramel color —
+  // see the renamed group label below for why "artificial color" stopped
+  // being an accurate name for that group the moment a natural extract
+  // joined it.
+  { id: 'paprika_extract', aliases: ['paprika extract', 'e160c', 'ins 160c'],
+    category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
+  // Phosphoric acid (2026-08-10) — found on a real Thums Up record
+  // ("ACIDITY REGULATOR (338)"). Ungrouped, like palm_oil: ordinary acidity
+  // regulators (citric, malic, tartaric) are deliberately NOT tracked here as
+  // too mundane to be worth a line, but phosphoric acid carries its own
+  // distinct public conversation (cola beverages, bone/dental health) the way
+  // BHA/BHT do — the same bar that earned BHA/BHT their own group rather than
+  // being folded into generic "preservative".
+  { id: 'phosphoric_acid', aliases: ['phosphoric acid', 'e338', 'ins 338'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
   { id: 'seed_oil_canola', aliases: ['canola oil', 'rapeseed oil'],
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'seed_oil', vegStatus: VEG_STATUS.PLANT },
   // NO seed_oil_soybean tag. findTagByAlias does containment matching, so
@@ -328,6 +394,73 @@ export const TAG_LIST = [
   // facts. Ungrouped, so it renders as its own name — which already says it.
   { id: 'palm_oil', aliases: ['palm oil', 'palm kernel oil', 'palm olein', 'palmolein'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+
+  // Additional footnote groups (2026-08-10), every entry verified against
+  // OpenFoodFacts' additive taxonomy before being added — see the module
+  // header for why that check matters (E441/gelatin was a real trap).
+  //
+  // Every numeric alias below also has an 'ins N' twin. FSSAI-regulated labels
+  // print "INS 621" as often as "E621" — confirmed against real Indian
+  // labelling guidance, not assumed.
+  //
+  // KNOWN GAP, not solved here: a real Indian label reads "Flavour Enhancer
+  // (INS 621, 627, 631)" — ONE prefixed number, then bare ones in the same
+  // list. 'ins 621' matches the first; '627' and '631' alone do not, and
+  // deliberately cannot: a bare 3-digit number as a whole-word alias would
+  // match stray digits anywhere in ingredient text (a weight, a percentage, a
+  // UPC fragment) — a false-positive risk this tier does not accept. Catching
+  // the rest of a comma list needs the SPLITTER to understand "these numbers
+  // share the preceding class word," which is a parsing change, not a
+  // dictionary one. Same shape as the combined cross-contamination clause gap
+  // elsewhere in this file.
+  //
+  // Deliberately NOT added, even though they are common: citric acid,
+  // ascorbic acid (vitamin C), and the common gums/thickeners (guar, xanthan,
+  // locust bean, carrageenan). All are near-universal and low-signal — adding
+  // them would turn "🧾 Worth knowing" into wallpaper on most scans, the exact
+  // failure mode ALLERGY_SELFCHECK_CALM was retired for (verdict.js).
+  //
+  // Preservatives — benzoates, sorbate, propionate, and the cured-meat pair
+  // (nitrite/nitrate). All confirmed vegan/vegetarian:yes; this is a
+  // disclosure, not a religious or allergy concern.
+  { id: 'sodium_benzoate', aliases: ['sodium benzoate', 'e211', 'benzoic acid', 'e210', 'potassium benzoate', 'e212', 'ins 211', 'ins 210', 'ins 212'],
+    category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'preservative', vegStatus: VEG_STATUS.PLANT },
+  { id: 'potassium_sorbate', aliases: ['potassium sorbate', 'e202', 'ins 202'],
+    category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'preservative', vegStatus: VEG_STATUS.PLANT },
+  { id: 'calcium_propionate', aliases: ['calcium propionate', 'e282', 'ins 282'],
+    category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'preservative', vegStatus: VEG_STATUS.PLANT },
+  { id: 'sodium_nitrite', aliases: ['sodium nitrite', 'e250', 'sodium nitrate', 'e251', 'ins 250', 'ins 251'],
+    category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'preservative', vegStatus: VEG_STATUS.PLANT },
+
+  // Antioxidants — kept as their OWN group rather than folded into
+  // 'preservative': BHA/BHT carry their own public-health conversation
+  // (California Prop 65 lists BHA) distinct from a benzoate or a nitrite, and
+  // a reader who recognises "BHA" wants to see it named as itself.
+  { id: 'bha_bht', aliases: ['bha', 'butylated hydroxyanisole', 'e320', 'bht', 'butylated hydroxytoluene', 'e321', 'ins 320', 'ins 321'],
+    category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'antioxidant', vegStatus: VEG_STATUS.PLANT },
+
+  // Artificial sweeteners — the group most likely to matter for "claims vs
+  // reality": a "no added sugar" product that's still very sweet usually owes
+  // it to one of these.
+  { id: 'artificial_sweetener', aliases: ['aspartame', 'e951', 'acesulfame potassium', 'acesulfame k', 'e950', 'sucralose', 'e955', 'saccharin', 'e954', 'ins 951', 'ins 950', 'ins 955', 'ins 954'],
+    category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'sweetener', vegStatus: VEG_STATUS.PLANT },
+  // Stevia (2026-08-10) — found on a real Thums Up record: "SWEETENER (960)"
+  // in the ingredient text, additives_tags "en:e960", resolving to nothing.
+  // Deliberately its OWN tag id (not folded into artificial_sweetener):
+  // steviol glycosides are plant-derived, and calling stevia "artificial"
+  // would be exactly the kind of inaccuracy this file has been careful to
+  // avoid all day. It joins the SAME render group as aspartame/sucralose —
+  // see the renamed group label below.
+  { id: 'stevia', aliases: ['stevia', 'steviol glycosides', 'e960', 'ins 960'],
+    category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'sweetener', vegStatus: VEG_STATUS.PLANT },
+
+  // Plain MSG only — E621/E622 carry NO vegetarian ambiguity in OpenFoodFacts'
+  // own data (vegan/vegetarian: yes, verified), unlike E627/E631/E635 above,
+  // which is why they are split into a separate tag rather than joining the
+  // ribonucleotides one. No health claim attached, same posture as seed oils:
+  // MSG's evidence base is contested and this product does not take a side.
+  { id: 'msg', aliases: ['msg', 'monosodium glutamate', 'e621', 'monopotassium glutamate', 'e622', 'ins 621', 'ins 622'],
+    category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'flavor_enhancer', vegStatus: VEG_STATUS.PLANT },
 
   // ── Cross-contamination (P1-13) ─────────────────────────────────────
   // Distinct tags, not a property of the allergen tag itself — always
@@ -523,6 +656,20 @@ export const CATEGORIES = {
     discriminators: ['shellfish'],
     minConfirmed: 1,
     pickerRows: ['Shellfish allergy', 'None — just this ingredient'],
+    variancePoints: [],
+  },
+  // Registered so the tag isn't orphaned (every findTagByAlias.category must
+  // resolve to a real CATEGORIES entry — a consistency check that caught this
+  // exact gap on first write). Deliberately NOT added to category-ask.js's
+  // ALLERGY_CATEGORIES: this makes "allergic to sulfites" resolve correctly
+  // and lets it be removed/managed like any other confirmed category, but the
+  // PROACTIVE "hey, want to flag this?" ask on an unconfirmed sulfite hit is
+  // separate, larger work, deferred on purpose (2026-08-10).
+  sulfites: {
+    label: 'Sulfite sensitivity',
+    discriminators: ['sulfites'],
+    minConfirmed: 1,
+    pickerRows: ['Sulfite sensitivity', 'None — just this ingredient'],
     variancePoints: [],
   },
   // A DECLARED egg allergy, as distinct from the `eggless` a diet drags in

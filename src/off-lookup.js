@@ -299,6 +299,27 @@ const OFF_UA = 'AskSamtaIngredientBot/1.0 (+https://www.isitjain.us)'; // OFF's
 // and 6,6% milk powder where the English lists 8.7% and no whey at all — so a
 // translation would be a guess about what is in food someone is about to eat.
 // A miss re-asks the user; a guess does not.
+// A drink → claims-vs-reality uses the per-100ml DRINK thresholds. OFF states
+// its nutrition basis directly (nutrition_data_per), and falls back to a
+// serving size expressed in ml.
+// Found by testing against a REAL product, 2026-08-10: a live Thums Up record
+// has no nutrition_data_per and serving_size="200ml" — no space. \b requires
+// a transition between a word char and a non-word char, and digits/letters
+// are BOTH word chars, so /\bml\b/ does not match inside "200ml" at all (it
+// DOES match "200 ml", with a space — confirmed the split, not assumed it).
+// Result: a real Coca-Cola bottling soda was silently judged on the SOLID
+// sugar threshold instead of the stricter drink one — the same class of miss
+// as the Mountain Dew liquid-threshold bug, in the OFF path specifically.
+// Anchored on a digit immediately before the unit (with optional space)
+// instead of a bare word boundary, so it catches "200ml"/"200 ml"/"1L" alike
+// without matching a stray "l" in unrelated text.
+const LIQUID_UNIT_RE = /\d\s*m?l\b/i;
+
+export function isLiquidOff(product) {
+  if ((product?.nutrition_data_per || '').toLowerCase() === '100ml') return true;
+  return LIQUID_UNIT_RE.test(product?.serving_size || '');
+}
+
 export function englishIngredientsText(product) {
   const en = product?.ingredients_text_en;
   if (typeof en === 'string' && en.trim()) return en.trim();
@@ -329,7 +350,7 @@ export async function lookupByUpc(upc, env) {
   try {
     console.log('[off] lookupByUpc: querying', upc);
     const res = await fetch(
-      `${OFF_API}/${upc}.json?fields=product_name,ingredients_text,ingredients_text_en,lang,ingredients_analysis_tags`,
+      `${OFF_API}/${upc}.json?fields=product_name,ingredients_text,ingredients_text_en,lang,ingredients_analysis_tags,nutriments,nutrition_data_per,serving_size,additives_tags`,
       { headers: { 'User-Agent': OFF_UA } }
     );
     if (!res.ok) {
@@ -343,7 +364,7 @@ export async function lookupByUpc(upc, env) {
       console.log(`[off] miss upc=${upc} status=${data?.status} lang=${data?.product?.lang || 'n/a'} had_text=${!!data?.product?.ingredients_text}`);
       return null;
     }
-    const result = { productName, ingredientsText, ...analysisStatus(data?.product?.ingredients_analysis_tags) };
+    const result = { productName, ingredientsText, nutriments: data?.product?.nutriments || null, isLiquid: isLiquidOff(data?.product), additivesTags: data?.product?.additives_tags || null, ...analysisStatus(data?.product?.ingredients_analysis_tags) };
     try {
       await env.KV.put(cacheKey, JSON.stringify(result), { expirationTtl: CACHE_TTL });
     } catch {}
@@ -476,7 +497,7 @@ export async function lookupIngredientsByName(productName, env, variant = null) 
 
     const searchUrl = (q) =>
       `${OFF_SEARCH_API}?search_terms=${encodeURIComponent(q)}&json=1&page_size=5` +
-      `&fields=product_name,brands,code,ingredients_text,ingredients_text_en,lang,ingredients_analysis_tags`;
+      `&fields=product_name,brands,code,ingredients_text,ingredients_text_en,lang,ingredients_analysis_tags,nutriments,nutrition_data_per,serving_size,additives_tags`;
 
     // Primary query first, with the full retry budget — unchanged behaviour,
     // and it is the query most likely to be right.
@@ -528,6 +549,9 @@ export async function lookupIngredientsByName(productName, env, variant = null) 
     const result = {
       productName: match.product_name,
       ingredientsText: englishIngredientsText(match),
+      nutriments: match.nutriments || null,
+      isLiquid: isLiquidOff(match),
+      additivesTags: match.additives_tags || null,
       code: match.code || null,
       ...analysisStatus(match.ingredients_analysis_tags),
     };

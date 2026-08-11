@@ -17,7 +17,10 @@ import { sendMessage, sendButtons, sendList, sendReaction, sendTypingIndicator, 
 import { handleRebuildFood } from './src/rebuild-food.js';
 import { commitReminder, confirmText, dispatchDueReminders } from './src/reminders.js';
 import { getWelcomeMessage, getCapabilitiesMenu } from './src/onboarding.js';
-import { getCalendarCached, getTodayAndUpcomingEvents } from './src/calendar.js';
+// getCalendarCached is no longer imported here — the calendar moved into
+// handleRebuildFood, gated on the Jain overlay. getTodayAndUpcomingEvents is
+// still used by the midnight cron below, which is what keeps that cache warm.
+import { getTodayAndUpcomingEvents } from './src/calendar.js';
 import { hashPhone, extractInteractiveText } from './src/utils.js';
 import { logEvent } from './src/events.js';
 import { handleCommand, isBareGreeting, isHelpRequest } from './src/commands.js';
@@ -300,10 +303,25 @@ export default {
       // 🙏🏾 — the label-scan Claude call is the slowest path in the app.
       ctx.waitUntil(sendReaction(phone, messageId, env, messageType === 'image' ? '🔍' : undefined));
 
-      let calendarEvents, freshPending, freshProfile;
-      [user, calendarEvents, freshPending, freshProfile] = await Promise.all([
+      // getCalendarCached was REMOVED from this Promise.all (2026-08-11). It
+      // ran on every message from every user and had exactly one consumer:
+      // handleRebuildFood, which discards it unless religious_overlay ===
+      // 'jain' (see needsCalendar there). So a non-Jain user was waiting on a
+      // fetch whose result was thrown away.
+      //
+      // On a KV miss that fetch is not free: getCalendarCached falls through
+      // to a live ICS fetch with a 5s budget (calendar.js:53), and because it
+      // sat in this Promise.all it gated EVERY message behind it. Caught live
+      // on staging — "Calendar fetch error: The operation was aborted" against
+      // phase1_parallel=5320ms, on a scan for a user with no overlay at all:
+      // 5.3s of a 9.0s scan spent fetching data that was then discarded.
+      //
+      // It now loads inside handleRebuildFood, only when a Jain user actually
+      // needs it. That is one serial KV read (~5ms, the daily cron keeps it
+      // warm) for Jain users, and nothing at all for everyone else.
+      let freshPending, freshProfile;
+      [user, freshPending, freshProfile] = await Promise.all([
         getUser(phone, env),
-        getCalendarCached(env),
         needsFreshPending
           ? fetchPendingAction(phone, env)
           : Promise.resolve(null),  // null = skipped; undefined = fetch error
@@ -779,7 +797,7 @@ export default {
 
       // -- Food / image catch-all --------------------------------------------
       await handleRebuildFood(phone, text, user, rbIntent, env, {
-        messageType, imagePromise, calendarEvents, t0, ctx, isNewUser,
+        messageType, imagePromise, t0, ctx, isNewUser,
       });
       return new Response('OK', { status: 200 });
 

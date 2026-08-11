@@ -294,7 +294,23 @@ export const TAG_LIST = [
   // CATEGORIES entry — that is real, separate, multi-file work (see the egg
   // category's history above), and is intentionally left for later rather
   // than bundled into this pass.
-  { id: 'sulfites', aliases: ['sulfites', 'sulfur dioxide', 'sulphur dioxide', 'e220', 'sodium sulfite', 'e221', 'sodium bisulfite', 'sodium hydrogen sulfite', 'e222', 'sodium metabisulfite', 'e223', 'potassium metabisulfite', 'e224', 'potassium bisulfite', 'e228', 'contains sulfites', 'ins 220', 'ins 221', 'ins 222', 'ins 223', 'ins 224', 'ins 228'],
+  // BRITISH/COMMONWEALTH SPELLINGS ADDED 2026-08-11, from a live miss. Every
+  // -sulf- alias below now has its -sulph- twin. Canadian and UK labels spell
+  // it "Sulphites" universally, and this list had only the American form of
+  // the WORD — while already carrying 'sulphur dioxide', so the ph/f split was
+  // known here and simply not carried through the rest of the entry.
+  //
+  // The miss: a Walmart Canada cranberry juice (UPC 0681131911122) whose panel
+  // reads "Contains: Sulphites" and lists "grape [sulphites]" tagged NOTHING —
+  // 0 of 5 ingredients. An FDA/CFIA "Contains:" declaration is the single most
+  // deliberate allergen signal a label carries, and we were spelling-blind to
+  // it across two countries.
+  //
+  // Ordering note: findTagByAlias is containment-based, so 'sulphites' also
+  // catches the plural inside "sodium metabisulphites"; the specific compound
+  // aliases are kept anyway because a label can name the compound without ever
+  // printing the bare word.
+  { id: 'sulfites', aliases: ['sulfites', 'sulphites', 'sulfur dioxide', 'sulphur dioxide', 'e220', 'sodium sulfite', 'sodium sulphite', 'e221', 'sodium bisulfite', 'sodium bisulphite', 'sodium hydrogen sulfite', 'sodium hydrogen sulphite', 'e222', 'sodium metabisulfite', 'sodium metabisulphite', 'e223', 'potassium metabisulfite', 'potassium metabisulphite', 'e224', 'potassium bisulfite', 'potassium bisulphite', 'e228', 'contains sulfites', 'contains sulphites', 'ins 220', 'ins 221', 'ins 222', 'ins 223', 'ins 224', 'ins 228'],
     category: ['sulfites'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
 
   // ── Footnotes: mentioned, never deciding (2026-08-08) ───────────────

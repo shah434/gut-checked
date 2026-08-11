@@ -144,7 +144,22 @@ export const SCAN_TOOL = {
           'Include the flavour, variety, edition and any qualifier ("Dark Chocolate Sea Salt", ' +
           '"No Onion No Garlic", "Unsweetened"). Do NOT shorten, summarise, or drop words to ' +
           'make it tidier — a missing flavour word causes the wrong product to be looked up. ' +
-          'Provide whenever any packaging is visible.',
+          'Provide ONLY when an actual product/brand name is printed and visible. ' +
+          // Hardened 2026-08-11 from a live miss: a Canadian juice bottle's
+          // ingredient PANEL was photographed with no name anywhere in frame,
+          // and "Provide whenever any packaging is visible" (the panel itself
+          // counts as packaging) pushed this field to report
+          // "Concentrated Fruit Juices (Grape, Pear, Apple, Cranberry)" —
+          // which is ingredient #2 off the list, not a name. A wrong name here
+          // does real damage downstream: it becomes the verdict header, and on
+          // branch B it is the ONLY signal the by-name lookup ranks key off —
+          // an invented name sends the lookup chain after a product that does
+          // not exist.
+          'An ingredients panel with NO name/brand printed on it is not packaging for this ' +
+          'purpose — omit the field rather than construct a name from the ingredient list or ' +
+          'the product category. Omitting is always correct when unsure; a wrong name here ' +
+          'both misleads the person reading the verdict and sends the lookup after the wrong ' +
+          'product entirely.',
       },
       variant: {
         type: 'string',

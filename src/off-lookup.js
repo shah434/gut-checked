@@ -321,6 +321,31 @@ async function offFetchWithRetry(url, label) {
 
 const OFF_API = 'https://world.openfoodfacts.org/api/v2/product';
 const OFF_SEARCH_API = 'https://world.openfoodfacts.org/cgi/search.pl';
+// ── Cached-record schema version ────────────────────────────────────────────
+// BUMP THIS whenever the SHAPE of a cached lookup result changes — a field
+// added to the `fields=` query string, a new derived property, a renamed key.
+// Same mechanism, and the same reasoning, as CACHE_SCHEMA_VERSION in
+// verdict-cache.js: bumping changes every key, so pre-change entries age out
+// unread instead of being silently misread under the new code.
+//
+// v1 -> v2 (2026-08-11): `brands` was added to lookupByUpc's `fields=` list on
+// 2026-08-10 (commit 13d247f, the Kettle brand-gate fix), but entries cached
+// BEFORE that carry no `brands` key at all — and CACHE_TTL is 30 days, so a
+// shipped fix stayed broken on every already-cached product for a month.
+//
+// Found live: barcode 0884912129512 is Cocoa Pebbles. OpenFoodFacts returns
+// brands="Cocoa Pebbles" and product_name="Sweetened Naturally & Artificially
+// Flavored Rice Cereal with Real Cocoa" — a 70-character legal description.
+// displayProductName exists precisely to render "Cocoa Pebbles" here (its own
+// header calls this "the Cocoa Pebbles case"), but it reads `brands`, the
+// cached record had none, so it fell through to the legal description and the
+// user was shown that as the product name.
+//
+// The bug was invisible in the code — off-lookup.js was already correct. Only
+// the data was old. That is exactly the failure mode a version in the key
+// prevents, and why this is a constant rather than a one-off cache purge.
+const OFF_CACHE_VERSION = 'v2';
+
 const CACHE_TTL = 60 * 60 * 24 * 30; // 30 days — community cache; long enough to
 // amortize repeat scans of the same product, short enough that a product a
 // community member later corrects on OFF eventually refreshes here too.
@@ -400,7 +425,7 @@ function analysisStatus(tags) {
 // failure (network, non-200, missing fields) returns null and logs, never
 // throws — a lookup miss just means the caller falls through to Brave.
 export async function lookupByUpc(upc, env) {
-  const cacheKey = `off:${upc}`;
+  const cacheKey = `off:${OFF_CACHE_VERSION}:${upc}`;
   try {
     const cached = await env.KV.get(cacheKey);
     if (cached) return JSON.parse(cached);
@@ -442,7 +467,7 @@ export async function lookupByUpc(upc, env) {
 // budget keeps a slow/unresponsive OFF search from delaying time-to-verdict.
 export async function lookupByName(productName, env) {
   if (!productName) return null;
-  const cacheKey = `off:name:${productName.toLowerCase().trim()}`;
+  const cacheKey = `off:${OFF_CACHE_VERSION}:name:${productName.toLowerCase().trim()}`;
   try {
     const cached = await env.KV.get(cacheKey);
     if (cached) return JSON.parse(cached);
@@ -538,7 +563,7 @@ export function buildSearchQueries(productName, variant = null) {
 // Best-effort: any failure returns null and the caller falls through to Brave.
 export async function lookupIngredientsByName(productName, env, variant = null) {
   if (!productName) return null;
-  const cacheKey = `off:ing:${productName.toLowerCase().trim()}`;
+  const cacheKey = `off:${OFF_CACHE_VERSION}:ing:${productName.toLowerCase().trim()}`;
   try {
     const cached = await env.KV.get(cacheKey);
     if (cached) return JSON.parse(cached);

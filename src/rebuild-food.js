@@ -1,7 +1,7 @@
 // Handles food questions (text) and label/product image scans.
 // This is the default journey — everything that isn't claimed by another handler.
 
-import { formatEventsForClaude } from './calendar.js';
+import { formatEventsForClaude, getCalendarCached } from './calendar.js';
 import { callClaude, CLAUDE_UNAVAILABLE } from './claude.js';
 import { sendMessage, sendList, sendButtons } from './whatsapp.js';
 import { updateUser } from './database.js';
@@ -218,7 +218,7 @@ async function sendAskBody(phone, body, ask, env) {
 }
 
 export async function handleRebuildFood(phone, text, user, intent, env, context) {
-  const { messageType, imagePromise, calendarEvents, t0, ctx, isNewUser } = context;
+  const { messageType, imagePromise, t0, ctx, isNewUser } = context;
 
   // -- Calendar data ---------------------------------------------------------
   // Only Jain users need it, and only when the query touches fasting/tithi/today.
@@ -226,9 +226,19 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // tokens in the dynamic prompt block (the only block that isn't prompt-cached).
   // Always include calendar for Jain users — even plain food questions need
   // today's tithi status so Claude doesn't hallucinate yesterday's fast from history.
+  //
+  // LOADED HERE as of 2026-08-11, not handed in from worker.js's Phase 1. It
+  // used to be fetched for every message from every user and then discarded by
+  // this exact `needsCalendar` gate — and on a KV miss the fetch costs up to 5s
+  // (calendar.js:53), which every non-Jain user was paying for nothing. See the
+  // note at worker.js's Promise.all for the live trace that found it.
+  //
+  // Awaited rather than raced with anything: it is a KV read the midnight cron
+  // keeps warm, so it is ~5ms in the normal case, and it must be present before
+  // buildSystemPrompt runs below.
   const needsCalendar = user.religious_overlay === 'jain';
   const calendarData = needsCalendar
-    ? formatEventsForClaude(calendarEvents, user.timezone, 3)
+    ? formatEventsForClaude(await getCalendarCached(env), user.timezone, 3)
     : '';
 
   const m = calendarData.match(/TODAY_IS_TITHI:\s*true[\s\S]*?TODAY_TITHI_NAME:\s*(.+)/i);

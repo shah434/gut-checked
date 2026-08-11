@@ -39,6 +39,15 @@ const USDA_BY_UPC = 'https://api.nal.usda.gov/fdc/v1/foods/search'; // same endp
 const USDA_TIMEOUT_MS = 2500;
 const USDA_CACHE_TTL = 60 * 60 * 24 * 30; // 30 days — FDA label data is stable
 
+// Same contract as OFF_CACHE_VERSION in off-lookup.js — bump when the SHAPE of
+// a cached result changes (a new field read off the USDA record, a renamed or
+// derived key), so pre-change entries age out unread rather than being misread
+// under new code. Added here preventively on 2026-08-11, the day the identical
+// un-versioned OFF cache was found serving records with no `brands` key for a
+// month after `brands` started being read — the code was correct and the data
+// was old, which is invisible without this.
+const USDA_CACHE_VERSION = 'v1';
+
 function usdaKey(env) {
   const k = env?.USDA_API_KEY;
   return typeof k === 'string' && k.trim() ? k.trim() : null;
@@ -92,7 +101,7 @@ function isLiquidUsda(food) {
 export async function lookupUsdaByUpc(upc, env) {
   const key = usdaKey(env);
   if (!key || !upc) return null;
-  const cacheKey = `usda:upc:${upc}`;
+  const cacheKey = `usda:${USDA_CACHE_VERSION}:upc:${upc}`;
   try {
     const cached = await env.KV.get(cacheKey);
     if (cached) return JSON.parse(cached);
@@ -122,7 +131,7 @@ export async function lookupUsdaByUpc(upc, env) {
 export async function lookupUsdaByName(productName, env, variant = null) {
   const key = usdaKey(env);
   if (!key || !productName) return null;
-  const cacheKey = `usda:name:${productName.toLowerCase().trim()}`;
+  const cacheKey = `usda:${USDA_CACHE_VERSION}:name:${productName.toLowerCase().trim()}`;
   try {
     const cached = await env.KV.get(cacheKey);
     if (cached) return JSON.parse(cached);

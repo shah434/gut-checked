@@ -29,6 +29,7 @@ import { findTagByExactAlias } from './watchlist.js';
 import { evaluateVerdict } from './verdict-eval.js';
 import { renderVerdict, renderPreparedFoodVerdict } from './verdict.js';
 import { normalizeOff, normalizeUsda, evaluateClaims } from './nutrition-claims.js';
+import { suggestSwap } from './swap-suggestions.js';
 import { logScanHistory } from './scan-history.js';
 import { logAsk } from './ask-events.js';
 import { buildCacheKey, getCachedVerdict, setCachedVerdict } from './verdict-cache.js';
@@ -950,6 +951,15 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     if (productClaims.length) {
       console.log(`[claims] ${productClaims.map((c) => c.nutrient).join(',')} source=${lookupSource}`);
     }
+
+    // One line of what-to-look-for, when the scan flagged something actionable.
+    // Pure and synchronous — no network, no await, nothing that can fail. See
+    // swap-suggestions.js for why this is category-level advice rather than a
+    // named product.
+    const swapSuggestion = suggestSwap({
+      productClaims, footnotes: evald.footnotes, upc: upcUsed,
+    });
+    if (swapSuggestion) console.log(`[swap] tier=${swapSuggestion.tier}`);
     // -- One-time "got allergies?" hint (profiling audit, 2026-07-24) ------
     // The lazy category-ask only catches an allergy the moment it actually
     // shows up in a scan — anyone who never happens to scan that exact
@@ -1082,7 +1092,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     const dietNudge = offerDietButton ? dietGapLine(taggedIngredients, profile) : null;
 
     const verdictMsg = imageIntro + renderVerdict({
-      ...evald, productName, claims: productClaims,
+      ...evald, productName, claims: productClaims, swap: swapSuggestion,
       // No footer hint when an ask is riding this same message
       // (2026-07-27, live): the hint landed BETWEEN the verdict body and
       // the question, so the message read as three unrelated endings

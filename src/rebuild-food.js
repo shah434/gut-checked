@@ -29,7 +29,8 @@ import { findTagByExactAlias } from './watchlist.js';
 import { evaluateVerdict } from './verdict-eval.js';
 import { renderVerdict, renderPreparedFoodVerdict } from './verdict.js';
 import { normalizeOff, normalizeUsda, evaluateClaims } from './nutrition-claims.js';
-import { suggestSwap } from './swap-suggestions.js';
+import { suggestSwap, verifiedSwap } from './swap-suggestions.js';
+import { pickSwapCategory, readCachedCandidates, warmCategoryCache, chooseSaferCandidate, candidateLabel } from './swap-discovery.js';
 import { logScanHistory } from './scan-history.js';
 import { logAsk } from './ask-events.js';
 import { buildCacheKey, getCachedVerdict, setCachedVerdict } from './verdict-cache.js';
@@ -349,6 +350,10 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // carries no equivalent field. Converted and merged into taggedIngredients
   // below, after retagAgainstWatchlist runs.
   let productAdditives = null;
+  // OFF-only: the category tree used to find swap candidates (swap-discovery.js).
+  let productCategories = null;
+  // OFF-only: the brand, used to keep a swap candidate to the same product line.
+  let productBrand = null;
   // The raw ingredient text itself, kept ONLY for structured (OFF/USDA)
   // sources — same scope as productAdditives and the splitter. Feeds
   // tagsFromClassLabeledAdditives, which catches a class-labeled bare number
@@ -510,6 +515,8 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             productIsLiquid = !!offResult.isLiquid;
             productIsConcentrate = !!offResult.isConcentrate;
             productAdditives = offResult.additivesTags || null;
+            productCategories = offResult.categoriesTags || null;
+            productBrand = offResult.brands || null;
             upcUsed = barcode;
             lookupSource = 'upc';
             // displayProductName, not the raw product_name: on a barcode-only photo
@@ -538,6 +545,10 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             productNutriments = u.nutriments || null;
             productIsLiquid = !!u.isLiquid;
             usdaUsed = true;
+            // USDA carries brandName too — without this a USDA-resolved scan
+            // could never produce a swap, since the same-brand filter would
+            // have nothing to match on.
+            productBrand = productBrand || u.brand || null;
             upcUsed = upcUsed || barcode; // durable product key, same as OFF's
             lookupSource = 'usda_upc';
             // Same split as OFF, same fix: USDA's `description` is FDA label
@@ -560,6 +571,8 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             productIsLiquid = !!byName.isLiquid;
             productIsConcentrate = !!byName.isConcentrate;
             productAdditives = byName.additivesTags || null;
+            productCategories = byName.categoriesTags || null;
+            productBrand = byName.brands || null;
             offNameUsed = true;
             lookupSource = 'off_name';
             console.log(`[off] name_sourced product="${byName.productName}" code=${byName.code || 'n/a'}`);
@@ -580,6 +593,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             productNutriments = u.nutriments || null;
             productIsLiquid = !!u.isLiquid;
             usdaUsed = true;
+            productBrand = productBrand || u.brand || null;
             lookupSource = 'usda_name';
           }
         }
@@ -952,12 +966,37 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       console.log(`[claims] ${productClaims.map((c) => c.nutrient).join(',')} source=${lookupSource}`);
     }
 
-    // One line of what-to-look-for, when the scan flagged something actionable.
-    // Pure and synchronous — no network, no await, nothing that can fail. See
-    // swap-suggestions.js for why this is category-level advice rather than a
-    // named product.
+    // -- Swap discovery (2026-08-11) ---------------------------------------
+    // A named alternative, but ONLY from cache and ONLY if the real verdict
+    // engine clears it for this user. A cache miss deliberately produces
+    // nothing and warms in the background instead of blocking: OpenFoodFacts'
+    // category search 503'd on four of five calls and took 6.2s on the one
+    // that worked, which cannot sit on a path someone is waiting on. The next
+    // scan in that category is the one that benefits.
+    let discoveredSwap = null;
+    const swapCategory = productClaims.length ? pickSwapCategory(productCategories) : null;
+    if (swapCategory) {
+      const cached = await readCachedCandidates(env, swapCategory);
+      if (!cached) {
+        warmCategoryCache(env, ctx, swapCategory);
+        console.log(`[swap] cache_miss category=${swapCategory} warming`);
+      } else {
+        const { nutrient, value } = productClaims[0];
+        const pick = chooseSaferCandidate({
+          candidates: cached, nutrient, scannedValue: value, scannedUpc: upcUsed, profile,
+          scannedIngredientCount: labelIngredientCount, scannedBrand: productBrand,
+        });
+        discoveredSwap = pick
+          ? verifiedSwap(candidateLabel(pick), nutrient, value, pick[nutrient], !!profile?.hasProfile)
+          : null;
+        console.log(`[swap] cache_hit category=${swapCategory} n=${cached.length} picked=${pick ? pick.code : 'none'}`);
+      }
+    }
+
+    // One line of what-to-look-for. Falls back to category advice, which is
+    // pure and always available — see swap-suggestions.js.
     const swapSuggestion = suggestSwap({
-      productClaims, footnotes: evald.footnotes, upc: upcUsed,
+      productClaims, footnotes: evald.footnotes, upc: upcUsed, discovered: discoveredSwap,
     });
     if (swapSuggestion) console.log(`[swap] tier=${swapSuggestion.tier}`);
     // -- One-time "got allergies?" hint (profiling audit, 2026-07-24) ------
@@ -1091,8 +1130,15 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // that line is the whole design and not a wording preference.
     const dietNudge = offerDietButton ? dietGapLine(taggedIngredients, profile) : null;
 
+    // The swap offer competes for the same one-CTA-per-message slot as `ask`
+    // and the diet button (2026-08-11): it went from a plain informational
+    // line to something that itself asks for a reply ("Reply *swap*"), so it
+    // has to stand down exactly when they do, for the same reason
+    // askingAboutTags/suppressDietCta already do.
+    const swapOfferActive = !!swapSuggestion && !ask && !offerDietButton;
+
     const verdictMsg = imageIntro + renderVerdict({
-      ...evald, productName, claims: productClaims, swap: swapSuggestion,
+      ...evald, productName, claims: productClaims, swap: swapOfferActive ? swapSuggestion : null,
       // No footer hint when an ask is riding this same message
       // (2026-07-27, live): the hint landed BETWEEN the verdict body and
       // the question, so the message read as three unrelated endings
@@ -1169,6 +1215,14 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // every path including the no-ask one.
     if (ask) {
       await updateUser(phone, { pending_action: ask.pending, ...ask.fields }, env);
+    } else if (swapOfferActive) {
+      // Same "write before send" discipline as the ask above — a fast "yes"
+      // must not land on a user with nothing armed. No conflict with `ask`'s
+      // write: swapOfferActive is only ever true when `ask` is falsy.
+      const swapPending = serializePending({
+        need: 'swap_offer', intent: { journey: 'food', params: {} }, swap: swapSuggestion,
+      });
+      if (swapPending) await updateUser(phone, { pending_action: swapPending }, env);
     }
     // The nudge sits with the button, under the verdict — one message, one
     // call to action, the reason immediately above the thing that acts on it.

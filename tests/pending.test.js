@@ -77,6 +77,21 @@ describe('pending — round trip', () => {
     expect(serializePending({ need: 'reminder_confirm', intent: intent('sunset'), reminder: { type: 'sunset', send_at: 'nope', sun_time: 'x', display: 'y', city: 'z' } })).toBeNull();
   });
 
+  it('swap_offer round-trips WITH the swap payload', () => {
+    const swap = { text: 'Coke Zero Sugar has no sugar at all.', tier: 'verified' };
+    const stored = serializePending({ need: 'swap_offer', intent: intent('food'), swap });
+    expect(stored).not.toBeNull();
+    const back = readPending(stored);
+    expect(back.need).toBe('swap_offer');
+    expect(back.swap).toEqual(swap);
+  });
+
+  it('refuses swap_offer without a valid swap', () => {
+    expect(serializePending({ need: 'swap_offer', intent: intent('food') })).toBeNull();
+    expect(serializePending({ need: 'swap_offer', intent: intent('food'), swap: { text: '' } })).toBeNull();
+    expect(serializePending({ need: 'swap_offer', intent: intent('food'), swap: { text: 'x', tier: 'bogus' } })).toBeNull();
+  });
+
   it('category_pick round-trips WITH categoryId and choices (P1-40/41)', () => {
     const stored = serializePending({
       need: 'category_pick', intent: intent('food'),

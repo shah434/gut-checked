@@ -15,6 +15,7 @@ import { getUser, createUser, updateUser, fetchPendingAction, fetchProfile } fro
 import { routeFallback } from './src/route-fallback.js';
 import { sendMessage, sendButtons, sendList, sendReaction, sendTypingIndicator, getImageAsBase64 } from './src/whatsapp.js';
 import { handleRebuildFood } from './src/rebuild-food.js';
+import { renderSwapSuggestion } from './src/verdict.js';
 import { commitReminder, confirmText, dispatchDueReminders } from './src/reminders.js';
 import { getWelcomeMessage, getCapabilitiesMenu } from './src/onboarding.js';
 import { getCalendarCached, getTodayAndUpcomingEvents } from './src/calendar.js';
@@ -594,6 +595,19 @@ export default {
           }
           await updateUser(phone, { pending_action: null }, env);
           user.pending_action = null;
+        }
+
+        // -- Swap offer: user replied after a scan offered a swap suggestion --
+        // "yes"/"swap" → send the exact swap the offer promised, as its OWN
+        // message. Anything else → drop the offer and let the message route
+        // normally (fall through) — same discipline as reminder_confirm above.
+        if (pending?.need === 'swap_offer') {
+          await updateUser(phone, { pending_action: null }, env);
+          user.pending_action = null;
+          if (isShortAffirmative(20) || /^swap$/i.test(trimmed)) {
+            await sendMessage(phone, renderSwapSuggestion(pending.swap), env);
+            return new Response('OK', { status: 200 });
+          }
         }
 
         // -- Tithi / calendar -------------------------------------------------

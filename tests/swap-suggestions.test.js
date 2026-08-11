@@ -4,8 +4,8 @@
 // was cut — see the module header for why).
 // ============================================
 import { describe, it, expect, beforeEach } from 'vitest';
-import { suggestSwap, pickReason, genericSwap, SWAP_SEED } from '../src/swap-suggestions.js';
-import { renderSwapSuggestion, renderVerdict } from '../src/verdict.js';
+import { suggestSwap, pickReason, genericSwap, verifiedSwap, SWAP_SEED } from '../src/swap-suggestions.js';
+import { renderSwapSuggestion, renderSwapOffer, renderVerdict } from '../src/verdict.js';
 import { evaluateVerdict } from '../src/verdict-eval.js';
 
 const sugarClaim = [{ nutrient: 'sugars', value: 40, threshold: 21, text: 'high in sugar (40g per 100g)' }];
@@ -70,6 +70,46 @@ describe('genericSwap — advice, never a claim about a specific product', () =>
   });
 });
 
+describe('verifiedSwap — the only tier that names a product', () => {
+  it('states the measured difference, and the diet clause only when there IS a diet', () => {
+    expect(verifiedSwap('Cape Cod Sea Salt', 'sodium', 0.8, 0.4, true)).toEqual({
+      text: 'Cape Cod Sea Salt has about 50% less sodium, and fits your diet too.',
+      tier: 'verified',
+    });
+  });
+
+  // "fits your diet too" is a CLAIM. For a user who never set a diet it
+  // states something we did not check and they did not ask for.
+  it('never claims a diet fit for a user with no diet set', () => {
+    const out = verifiedSwap('Cape Cod Sea Salt', 'sodium', 0.8, 0.4, false);
+    expect(out.text).toBe('Cape Cod Sea Salt has about 50% less sodium.');
+    expect(out.text).not.toMatch(/your diet/);
+  });
+
+  // Exactly true for Coke Zero, but "100% less sugar" reads like an artefact.
+  it('says "no sugar at all" rather than "100% less"', () => {
+    expect(verifiedSwap('Coke Zero Sugar', 'sugars', 10.99, 0, true).text)
+      .toBe('Coke Zero Sugar has no sugar at all, and fits your diet too.');
+  });
+
+  it('claims nothing about taste, price or availability — none of which we know', () => {
+    const { text } = verifiedSwap('X', 'sugars', 40, 10, true);
+    expect(text).not.toMatch(/taste|cheap|price|in stock|nearby|store|healthier|better for you/i);
+  });
+
+  it('names each nutrient in plain English', () => {
+    expect(verifiedSwap('X', 'sugars', 40, 10, true).text).toContain('less sugar');
+    expect(verifiedSwap('X', 'satfat', 10, 2, true).text).toContain('less saturated fat');
+  });
+
+  it('returns null rather than a meaningless line', () => {
+    expect(verifiedSwap(null, 'sodium', 1, 0.5)).toBeNull();
+    expect(verifiedSwap('X', 'fiber', 1, 0.5)).toBeNull();      // not a tracked nutrient
+    expect(verifiedSwap('X', 'sodium', 1, 1)).toBeNull();        // 0% is not an improvement
+    expect(verifiedSwap('X', 'sodium', 0, 0)).toBeNull();        // no division by zero
+  });
+});
+
 describe('suggestSwap', () => {
   it('returns null when nothing was flagged', () => {
     expect(suggestSwap({ productClaims: [], footnotes: [] })).toBeNull();
@@ -107,6 +147,14 @@ describe('suggestSwap', () => {
     expect(suggestSwap({ productClaims: sugarClaim, footnotes: [], upc: '111' }).tier).toBe('generic');
   });
 
+  it('a discovered, verdict-cleared product outranks both other tiers', () => {
+    SWAP_SEED.push({ forUpc: '111', reasonKind: 'nutrient', reasonValue: 'sugars', altUpc: '2', altName: 'Seed Pick', note: 'n' });
+    const discovered = verifiedSwap('Verified Pick', 'sugars', 40, 10, true);
+    const out = suggestSwap({ productClaims: sugarClaim, footnotes: [], upc: '111', discovered });
+    expect(out.tier).toBe('verified');
+    expect(out.text).toContain('Verified Pick');
+  });
+
   it('ships with an EMPTY seed table — an unverified pair is worse than none', async () => {
     const fresh = await import('../src/swap-suggestions.js?fresh');
     expect(fresh.SWAP_SEED).toEqual([]);
@@ -137,5 +185,28 @@ describe('the swap line inside a real message', () => {
   it('is absent when no swap field is passed at all (stale cache path)', () => {
     const msg = renderVerdict({ mode: 'verdict', verdict: 'safe', productName: 'X', profileLabel: 'Vegetarian' });
     expect(msg).not.toContain('🔄');
+  });
+});
+
+describe('renderSwapOffer — the verdict shows an offer, not the swap itself (2026-08-11)', () => {
+  it('asks rather than states — no product, brand, or measured fact leaks into the verdict', () => {
+    const verified = verifiedSwap('Coke Zero Sugar', 'sugars', 10.99, 0, true);
+    const line = renderSwapOffer(verified);
+    expect(line).toContain('🔄');
+    expect(line).toMatch(/reply/i);
+    expect(line).not.toContain('Coke Zero Sugar');
+    expect(line).not.toMatch(/sugar/i);
+  });
+
+  it('returns null on empty/missing input, same as renderSwapSuggestion', () => {
+    expect(renderSwapOffer(null)).toBeNull();
+    expect(renderSwapOffer({})).toBeNull();
+  });
+
+  it('the verdict carries the OFFER text, not the full swap line', () => {
+    const swap = genericSwap({ kind: 'nutrient', nutrient: 'sodium' });
+    const msg = renderVerdict({ mode: 'verdict', verdict: 'safe', productName: 'X', profileLabel: 'Vegetarian', swap });
+    expect(msg).toContain('Want a swap suggestion?');
+    expect(msg).not.toContain(swap.text);
   });
 });

@@ -98,10 +98,32 @@ function matchSeed(reason, upc) {
   return entry ? { text: `Try ${entry.altName} instead — ${entry.note}`, tier: 'seed' } : null;
 }
 
-// The one entry point. `upc` is the scanned product's own barcode, used only
-// by the seed table; a label-photo-only scan still gets the generic line.
-export function suggestSwap({ productClaims = [], footnotes = [], upc = null } = {}) {
+// A named product found by swap-discovery.js and already cleared by the real
+// verdict engine for THIS user. The copy states the one fact we actually
+// verified — the measured difference — and nothing about taste, price or
+// whether their store carries it, none of which we know.
+export function verifiedSwap(candidateName, nutrient, fromValue, toValue, hasDiet = false) {
+  if (!candidateName || typeof fromValue !== 'number' || typeof toValue !== 'number') return null;
+  const cut = Math.round((1 - toValue / fromValue) * 100);
+  if (!Number.isFinite(cut) || cut < 1) return null;
+  const what = { sugars: 'sugar', sodium: 'sodium', satfat: 'saturated fat' }[nutrient];
+  if (!what) return null;
+  // "no sugar at all" rather than "100% less sugar", which reads like a
+  // rounding artefact even when it is exactly true (Coke Zero really is 0g).
+  const amount = cut >= 99 ? `no ${what} at all` : `about ${cut}% less ${what}`;
+  // The diet clause is a CLAIM, and it is only true for a user who has one.
+  // Saying "fits your diet too" to someone who never set a diet states
+  // something we did not check and they did not ask for.
+  const tail = hasDiet ? ', and fits your diet too' : '';
+  return { text: `${candidateName} has ${amount}${tail}.`, tier: 'verified' };
+}
+
+// The one entry point. Tiers, best first: a verified named product, then a
+// hand-checked pair, then category advice. `discovered` is supplied by the
+// caller (rebuild-food.js) because finding it is async and cache-gated; this
+// function stays pure.
+export function suggestSwap({ productClaims = [], footnotes = [], upc = null, discovered = null } = {}) {
   const reason = pickReason(productClaims, footnotes);
   if (!reason) return null;
-  return matchSeed(reason, upc) || genericSwap(reason);
+  return discovered || matchSeed(reason, upc) || genericSwap(reason);
 }

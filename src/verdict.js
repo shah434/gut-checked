@@ -238,6 +238,17 @@ export function renderSwapSuggestion(swap) {
   return `🔄 ${swap.text}`;
 }
 
+// The offer that rides the verdict itself (2026-08-11). Previously the swap
+// text landed inline on every scan that had one — now it's held back behind
+// a yes/no, and sent as its OWN message (renderSwapSuggestion, above) once
+// the user actually asks for it. Same "worth knowing, not worth insisting
+// on" tone as the rest of this stack; no health claim, no product name here
+// even for the verified tier — that's what the follow-up message is for.
+export function renderSwapOffer(swap) {
+  if (!swap || !swap.text) return null;
+  return `🔄 Want a swap suggestion? Reply *swap*`;
+}
+
 // Order a caller's notable-ingredient list into the P1-22 disclosure sequence.
 // Each item: { category, name }. Stable; unknown categories keep input order
 // after the known ones.
@@ -507,7 +518,7 @@ export function renderVerdict(v) {
     if (claimsDisclosure) body.push('', claimsDisclosure);
     const footnoteDisclosure = renderFootnotes(v.footnotes);
     if (footnoteDisclosure) body.push('', footnoteDisclosure);
-    const swapDisclosure = renderSwapSuggestion(v.swap);
+    const swapDisclosure = renderSwapOffer(v.swap);
     if (swapDisclosure) body.push('', swapDisclosure);
 
     // Promoted allergy line sits WITH the body — this is the "we might be
@@ -644,7 +655,7 @@ export function renderVerdict(v) {
   if (claimsLine) body.push('', claimsLine);
   const footnoteLine = renderFootnotes(v.footnotes);
   if (footnoteLine) body.push('', footnoteLine);
-  const swapLine = renderSwapSuggestion(v.swap);
+  const swapLine = renderSwapOffer(v.swap);
   if (swapLine) body.push('', swapLine);
 
   return finishVerdict(v, body);

@@ -1104,6 +1104,75 @@ USDA's raw API response was also checked directly (not assumed): confirmed no
 additive-code field exists anywhere in it, so `tagsFromOffAdditives` and
 `tagsFromClassLabeledAdditives` are correctly OFF-only.
 
+## 7k. The barcode path, rebuilt on measurement (2026-08-10)
+
+Branch `feature/barcode-decoder`, off `main`. Prompted by six real staging
+scans of real packaging where the vision model's barcode transcription failed
+four distinct ways: a neighbouring code bled in (`SKU# 01489-02528`), an
+impossible length (10 digits, 14 digits), an outer digit dropped or migrated
+(`028400705769` → `284007057690`), and adjacent digits transposed.
+
+**The decoder (`barcode-decode.js`).** zxing-wasm reader, ~1MB, running inside
+the existing `Promise.all` with the vision call so it adds no wall time. The
+integration point already existed as a stub in `identify.js` with `normalise`
+already preferring a decoded barcode — landing it was one function.
+
+Measured, not assumed:
+- script size 461KB → 1566KB (free-plan limit 3MB)
+- `Worker Startup Time` unchanged at 2ms — the wasm does not compile at startup
+- cpuTime 25-133ms before → 95-204ms after, every request `outcome: ok`.
+  **The "10ms CPU on the free plan" figure quoted earlier in this session is
+  wrong or unenforced** — do not re-plan around it without re-measuring.
+
+**Reader options are all evidence-backed** (see the file). `tryHarder` was
+turned on the same night after a `decode_miss` at 41ms CPU. Format list is
+restricted to retail 1D specifically because the Frito-Lay bag carries a QR
+code beside the barcode — scanning all formats finds two symbols and trips the
+ambiguity guard.
+
+**`scripts/try-decode.mjs`** runs the decoder over local image files with five
+option variants. Built because debugging a miss through WhatsApp → staging →
+tail is a slow loop. It is how the limit below was found in minutes.
+
+**MEASURED LIMIT: ~200px absolute barcode width.** 130px and 180px miss under
+every option combination; 200px and 260px decode. 95 modules in an EAN-13
+means <2px per bar below that, and JPEG destroys it. A phone photo of a real
+package gives 800-1500px; a ~500px retailer catalog thumbnail does not. This
+is the one case where the model's transcription is the STRONGER signal (printed
+digits are larger features than bars), which is why both run and neither is
+authoritative.
+
+**Three bugs the decoder exposed downstream, all fixed here:**
+
+1. `validateUpcChecksum` rejected EAN-8 on length. A Trader Joe's jar decoded
+   correctly to `00014892`, is present in OFF, and was discarded. The loop was
+   already length-agnostic; only the regex needed widening.
+2. **`product_name` vs `brands` — the same split in BOTH sources.** OFF
+   `0884912129512` is `product_name` "Sweetened Naturally & Artificially
+   Flavored Rice Cereal with Real Cocoa" / `brands` "Cocoa Pebbles"; USDA
+   `0077948009068` is `description` "CORN TORTILLA CHIPS, CORN" / `brandName`
+   "CALIDAD". We only ever read the first field. `displayProductName`
+   (off-lookup.js) is now shared by both, and also softens USDA's ALL-CAPS.
+   The same missing field caused false `name_mismatch` rejections, so the
+   barcode cross-check now tests `brands` too — verified it still refuses the
+   real true-negative (an Amul photo whose decoded barcode is an OREO record,
+   because the decoder locked onto a different product in frame).
+3. **The cheap model could veto structured data.** `ingredients_found:false` is
+   the right question for Brave marketing copy and the wrong one for an OFF
+   `ingredients_text` field. Swanson Chicken Broth returned a clean 9-item
+   split from OFF and was answered "couldn't get a reliable ingredient list".
+   A `false` on a structured source with a usable split now falls back to the
+   split (`[extract] model_veto_overridden`). Scan went 13s → 4.7s.
+
+**Latent, deliberately NOT changed:** `lookupIngredientsByName` and
+`lookupByName` both fetch `brands`, use it for matching, then discard it for
+display. Neither can currently surface a bad name. They will bite if someone
+routes a display name through them.
+
+**Checked and ruled out:** `product_name_en` mirrors `product_name` even when
+that is German (`lang:"en"`, name "Orangensaft"), and
+`abbreviated_product_name` is a retailer code. Neither helps.
+
 ---
 
 ## 8. Next, in order

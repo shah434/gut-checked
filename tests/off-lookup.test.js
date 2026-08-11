@@ -8,7 +8,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import {
   validateUpcChecksum, productNamesRoughlyMatch,
   productNamesExactlyMatch, lookupIngredientsByName, buildSearchQueries,
-  englishIngredientsText, isLiquidOff,
+  englishIngredientsText, isLiquidOff, displayProductName,
 } from '../src/off-lookup.js';
 
 describe('validateUpcChecksum', () => {
@@ -33,6 +33,39 @@ describe('validateUpcChecksum', () => {
     expect(validateUpcChecksum('40063813339312')).toBe(false); // 14 digits
   });
 
+  // EAN-8 (2026-08-10). Short retail codes only started reaching this function
+  // when the wasm decoder landed; before that a vision transcription
+  // effectively never produced one, so 8 digits was rejected on length alone.
+  describe('EAN-8', () => {
+    it('accepts a real EAN-8 read off a real jar', () => {
+      // Trader Joe's peanut butter, decoded on staging and confirmed present
+      // in OpenFoodFacts — this exact code was being discarded before.
+      expect(validateUpcChecksum('00014892')).toBe(true);
+    });
+
+    it('accepts the textbook EAN-8', () => {
+      expect(validateUpcChecksum('96385074')).toBe(true);
+    });
+
+    it('still rejects an 8-digit code with a bad check digit', () => {
+      expect(validateUpcChecksum('00014891')).toBe(false);
+      expect(validateUpcChecksum('96385075')).toBe(false);
+    });
+
+    // The lengths a misread actually produced on real packaging tonight —
+    // widening to 8 must not accidentally admit these.
+    it('rejects the near-miss lengths a bad read produces', () => {
+      expect(validateUpcChecksum('0841149019')).toBe(false); // 10, truncated
+      expect(validateUpcChecksum('00510001211414')).toBe(false); // 14, padded
+      // 12 digits, so it clears the LENGTH gate — and the check digit still
+      // catches it. This is the layer that has to hold when a misread happens
+      // to land on a plausible length.
+      expect(validateUpcChecksum('005100012114')).toBe(false);
+      expect(validateUpcChecksum('0001489')).toBe(false); // 7
+      expect(validateUpcChecksum('000148921')).toBe(false); // 9
+    });
+  });
+
   it('rejects non-numeric input', () => {
     expect(validateUpcChecksum('400638133393x')).toBe(false);
     expect(validateUpcChecksum('')).toBe(false);
@@ -45,9 +78,115 @@ describe('validateUpcChecksum', () => {
   });
 });
 
+// Every case below is a REAL OpenFoodFacts record fetched while debugging a
+// live staging scan on 2026-08-10 — not invented shapes.
+describe('displayProductName — what to call a product on a barcode-only scan', () => {
+  it('uses the brand when product_name is a legal description (the bug that prompted this)', () => {
+    // 0884912129512. The box says COCOA PEBBLES; OFF's product_name is the
+    // FDA statement of identity.
+    expect(displayProductName({
+      productName: 'Sweetened Naturally & Artificially Flavored Rice Cereal with Real Cocoa',
+      brands: 'Cocoa Pebbles',
+    })).toBe('Cocoa Pebbles');
+  });
+
+  it('prefixes the brand onto a short descriptive name', () => {
+    // 0084114901941 — "Air Fried Sea salt and vinegar" alone names no product.
+    expect(displayProductName({
+      productName: 'Air Fried Sea salt and vinegar',
+      brands: 'Kettle',
+    })).toBe('Kettle Air Fried Sea salt and vinegar');
+  });
+
+  it('does not double a brand the product name already contains', () => {
+    // 7622201428501 — both fields are "Oreo".
+    expect(displayProductName({ productName: 'Oreo', brands: 'Oreo' })).toBe('Oreo');
+    expect(displayProductName({ productName: 'Kettle Sea Salt Chips', brands: 'Kettle' }))
+      .toBe('Kettle Sea Salt Chips');
+  });
+
+  it('takes only the first of OFF\'s comma-separated brands', () => {
+    expect(displayProductName({ productName: 'Corn Flakes', brands: 'Kellogg\'s, Kelloggs' }))
+      .toBe('Kellogg\'s Corn Flakes');
+  });
+
+  it('degrades to whichever field exists', () => {
+    expect(displayProductName({ productName: 'Parle-G', brands: null })).toBe('Parle-G');
+    expect(displayProductName({ productName: '', brands: 'Amul' })).toBe('Amul');
+  });
+
+  it('returns null when there is nothing to show, rather than an empty header', () => {
+    expect(displayProductName({ productName: '', brands: '' })).toBeNull();
+    expect(displayProductName({})).toBeNull();
+    expect(displayProductName(null)).toBeNull();
+  });
+
+  // USDA hands back FDA label text — same name/brand split as OFF, but the
+  // field is `brand` (singular) and the text is ALL CAPS.
+  describe('USDA records', () => {
+    it('uses USDA\'s brand and softens the shouting', () => {
+      // 0077948009068, the bag scanned on staging: description is the FDA
+      // statement of identity, brandName is what is printed on the front.
+      expect(displayProductName({
+        productName: 'CORN TORTILLA CHIPS, CORN',
+        brand: 'CALIDAD',
+      })).toBe('Calidad Corn Tortilla Chips, Corn');
+    });
+
+    // Deliberately NOT shortened to "Skittles" even though it is long: the
+    // name already carries the brand, so the length rule (which exists to
+    // replace a name that identifies nothing) must not fire and strip the
+    // variant. Dropping "Original Bite Size Candies" would throw away exactly
+    // the words productNamesExactlyMatch exists to protect — different
+    // Skittles varieties are different recipes.
+    it('keeps a long description that already names the brand, variant intact', () => {
+      expect(displayProductName({
+        productName: 'SKITTLES, ORIGINAL BITE SIZE CANDIES, ORIGINAL',
+        brand: 'SKITTLES',
+      })).toBe('Skittles, Original Bite Size Candies, Original');
+    });
+
+    it('leaves a name that already contains the brand alone', () => {
+      expect(displayProductName({
+        productName: 'ORGANIC CREAMY PEANUT BUTTER',
+        brand: 'TRADER JOE\'S',
+      })).toBe('Trader Joe\'s Organic Creamy Peanut Butter');
+    });
+
+    it('does not re-case a name that is already mixed case', () => {
+      // The OFF path must not be disturbed by a rule written for USDA.
+      expect(displayProductName({
+        productName: 'Air Fried Sea salt and vinegar',
+        brands: 'Kettle',
+      })).toBe('Kettle Air Fried Sea salt and vinegar');
+    });
+
+    it('leaves brand tokens with digits or ampersands as written', () => {
+      expect(displayProductName({ productName: 'MILK CHOCOLATE', brand: 'M&M\'S' }))
+        .toBe('M&M\'S Milk Chocolate');
+      expect(displayProductName({ productName: 'LEMON LIME SODA', brand: '7UP' }))
+        .toBe('7UP Lemon Lime Soda');
+    });
+  });
+});
+
 describe('productNamesRoughlyMatch', () => {
   it('matches the same product phrased differently', () => {
     expect(productNamesRoughlyMatch('Parle-G Gold', 'Parle-G Gold Biscuits')).toBe(true);
+  });
+
+  // The two live 2026-08-10 barcode scans that made rebuild-food.js check OFF's
+  // BRAND field as well as its product_name. Both directions matter: the first
+  // is the false rejection that change fixes, the second is the true rejection
+  // it must not break — a decoder that locked onto a different product's
+  // barcode in the same frame.
+  it('matches a package front against OFF\'s brand field (Kettle — was a false reject)', () => {
+    expect(productNamesRoughlyMatch('Air Fried Sea salt and vinegar', 'Kettle Brand')).toBe(false);
+    expect(productNamesRoughlyMatch('Kettle', 'Kettle Brand')).toBe(true);
+  });
+
+  it('still refuses a genuinely different product (Amul photo, Oreo barcode)', () => {
+    expect(productNamesRoughlyMatch('Oreo', 'Amul Butter')).toBe(false);
   });
 
   it('matches regardless of case and punctuation', () => {

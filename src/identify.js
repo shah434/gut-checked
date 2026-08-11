@@ -28,6 +28,7 @@
 // ============================================
 
 import { callClaudeStructured } from './claude.js';
+import { decodeBarcode } from './barcode-decode.js';
 
 // Mirrors INGREDIENTS_JSON_INSTRUCTION's contract (prompts.js) so the objects
 // this produces drop straight into retagAgainstWatchlist unchanged: the
@@ -108,11 +109,35 @@ export const SCAN_TOOL = {
           'This is used to reject a lookup that matches a different flavour of the same product.',
       },
       brand: { type: 'string', description: 'Brand name as printed.' },
+      // Description hardened 2026-08-10 against four failure modes observed on
+      // real packaging, all from live staging scans (see MEMORY.md §7k):
+      //   - a neighbouring code bled into the answer ("SKU# 01489-02528"
+      //     printed beside a Trader Joe's barcode; a "400064681 LAP" lot code
+      //     beside a Frito-Lay one),
+      //   - a length no real symbology has (10 digits on a Kettle bag,
+      //     14 on a Swanson can),
+      //   - the outer digit dropped or migrated to the other end
+      //     (028400705769 reported as 284007057690),
+      //   - two adjacent digits transposed (079480009068 -> 079480090068).
+      // The first two are stated as rules because they are checkable by the
+      // model itself; the last two are why the digit-by-digit instruction and
+      // the "omit rather than approximate" line are here. validateUpcChecksum
+      // downstream still rejects anything that slips through.
       barcode_digits: {
         type: 'string',
         description:
-          'The barcode digits, ONLY if clearly legible. Digits only, no spaces. Never guess or ' +
-          'reconstruct — a wrong barcode fetches a different product\'s ingredients.',
+          'The digits printed directly beneath the barcode BARS, ONLY if clearly legible. ' +
+          'Digits only, no spaces. Read them one at a time, left to right, including the ' +
+          'small digit outside each end of the bars — those outer digits are part of the ' +
+          'barcode. ' +
+          'IGNORE every other number printed nearby: SKU#, SAP#, lot/batch codes, ' +
+          '"best by" codes, recycling codes and prices are NOT the barcode, and mixing ' +
+          'their digits in produces a number that matches no product. ' +
+          'A real barcode is exactly 8, 12 or 13 digits. If what you can read is not one ' +
+          'of those lengths, omit this field entirely rather than reporting a partial or ' +
+          'padded number. ' +
+          'Never guess, approximate or reconstruct — a wrong barcode fetches a different ' +
+          'product\'s ingredients. Omitting the field is always safer than an uncertain read.',
       },
       dish_name: {
         type: 'string',
@@ -258,8 +283,11 @@ export async function extractIngredientsFromLookup({ productName, snippets, syst
 // the ingredient list three centimetres away. Two independent shots at the
 // strongest identity signal, for ~200ms of wall time that overlaps the vision
 // call anyway.
-async function decodeBarcodeFromImage(/* base64, mimeType */) {
-  return null;
+// Landed 2026-08-10 (see barcode-decode.js for the four real failure shapes
+// that justified it). mimeType is unused: the decoder reads the image bytes
+// directly and sniffs the format itself.
+async function decodeBarcodeFromImage(base64 /* , mimeType */) {
+  return decodeBarcode(base64);
 }
 
 // Normalises the tool's raw input into the shape the caller relies on. Every

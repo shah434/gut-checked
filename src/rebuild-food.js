@@ -362,9 +362,19 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   let splitGate = null;
   let response; // set here for image branch A; set after the block for B and text
 
-  // Built once and reused across all paths. Branch B reassigns after search
-  // results are available; text path uses this directly.
-  let system = buildSystemPrompt(user, calendarData, '', null);
+  // TEXT ONLY, as of 2026-08-11. This used to be built for every message and
+  // handed to identifyImage and extractIngredientsFromLookup as well — both of
+  // which forced a tool call and could not use a word of it (see the
+  // EXTRACTION_SYSTEM note in identify.js for why that was expensive rather
+  // than merely wasteful). The prose Claude call at the bottom of this
+  // function is now its only consumer, so an image scan no longer pays to
+  // assemble ~7,600 tokens of prompt it will never send.
+  //
+  // The old comment here claimed "branch B reassigns after search results are
+  // available" — it never did; nothing has ever reassigned this.
+  const system = messageType === 'image'
+    ? null
+    : buildSystemPrompt(user, calendarData, '', null);
 
   // Set by Stage 1 when the photo's ingredient list was legible — bypasses the
   // prose INGREDIENTS_JSON parse further down. See docs/LOOKUP_ARCHITECTURE.
@@ -381,7 +391,46 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       // unreachable, which is what made a legible barcode invisible whenever
       // name extraction happened to fail.
       console.log(`[perf] claude_start=${Date.now() - t0}ms`);
-      const scan = await identifyImage({ base64, mimeType, caption: text, system, env, ctx });
+
+      // -- Speculative barcode lookup (perf review 2026-08-11) --------------
+      // The local wasm decoder runs alongside the vision call and typically
+      // finishes ~200ms in, against ~4s for the model. Until now its result
+      // sat idle behind Promise.all, so the OpenFoodFacts lookup it enables
+      // could not begin until the vision call returned — a ~500-800ms serial
+      // hop that had no reason to be serial.
+      //
+      // Starting it here hides that hop entirely inside the vision call.
+      // Branch B awaits this promise instead of issuing its own request.
+      //
+      // Cost of speculating: on a branch-A scan (ingredient list legible) the
+      // lookup is never needed, so a photo carrying a decodable barcode spends
+      // ONE extra OpenFoodFacts request. That is the honest price of not
+      // knowing which branch we are on until the model answers. It keeps the
+      // per-scan OFF budget inside the bound MEMORY.md §5 set (3), and
+      // lookupByUpc is KV-cached, so a re-scan of the same packet pays nothing.
+      //
+      // No .catch here: lookupByUpc already returns null on any failure, and
+      // the promise is always consumed via await below.
+      let speculativeUpc = null;
+      let speculativeLookup = null;
+      const scan = await identifyImage({
+        base64, mimeType, caption: text, env, ctx,
+        onBarcode: (digits) => {
+          if (!validateUpcChecksum(digits)) return;
+          speculativeUpc = digits;
+          speculativeLookup = lookupByUpc(digits, env);
+          // Registered so it survives the paths that never consume it. On
+          // branch A (label legible) nothing awaits this promise, and without
+          // waitUntil the runtime is free to cancel it mid-flight when the
+          // reply is sent. Letting it finish costs nothing and warms
+          // lookupByUpc's own KV entry (`off:<upc>`), so if this same packet
+          // is photographed again later and the ingredient text is NOT legible
+          // that time, the lookup is already a cache hit. Awaiting a promise
+          // twice is harmless, so branch B still consumes this one directly.
+          ctx.waitUntil(speculativeLookup);
+          console.log(`[perf] speculative_upc_start=${Date.now() - t0}ms upc=${digits}`);
+        },
+      });
       console.log(`[perf] claude_done=${Date.now() - t0}ms`);
 
       // API failure. NOT a bare apology (UX review): the user is usually
@@ -470,14 +519,44 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
 
         let snippets = null;
 
-        // -- Rank 2: OFF by barcode ---------------------------------------
-        // Reachable now on ANY photo carrying a barcode, not only one that
-        // also yielded a product name. That nesting is what made a legible
-        // barcode invisible when name extraction failed (2026-07-26).
+        // -- Ranks 2 & 3: the two BARCODE lookups, fired together ----------
+        // Reachable on ANY photo carrying a barcode, not only one that also
+        // yielded a product name. That nesting is what made a legible barcode
+        // invisible when name extraction failed (2026-07-26).
+        //
+        // OFF and USDA are keyed on the SAME digits and neither informs the
+        // other, so running them in sequence bought nothing but a round trip
+        // (~500-800ms). They now go out together and the RANKING is applied to
+        // the results instead of to the requests: OFF still wins whenever it
+        // answers, exactly as before — USDA is only read when OFF misses or
+        // fails its name gate. Ordering behaviour is unchanged; only the
+        // waiting is.
+        //
+        // The price is one wasted USDA request whenever OFF answers. That is
+        // the deliberate trade: USDA's free tier is 1,000 requests/hour and a
+        // scan is one request, where the second-long serial hop was paid by a
+        // user standing in a shop aisle.
         const barcode = scan.barcode;
         barcodePresent = !!barcode;
+        // Hoisted above the barcode block so the USDA branch inside it can set
+        // this — `structured` further down reads it to decide whether the
+        // local splitter runs.
+        let usdaUsed = false;
         if (barcode && validateUpcChecksum(barcode)) {
-          const offResult = await lookupByUpc(barcode, env);
+          // Reuse the lookup already in flight since the local decode landed,
+          // ~4s ago, rather than issuing a second identical request. Falls
+          // back to a fresh call if the model's digits somehow won over the
+          // decoder's (normalise() prefers the decoder, so this is defensive).
+          const offPromise = (speculativeLookup && speculativeUpc === barcode)
+            ? speculativeLookup
+            : lookupByUpc(barcode, env);
+          if (!speculativeLookup || speculativeUpc !== barcode) {
+            console.log(`[perf] speculative_upc_unused=${speculativeUpc || 'none'} actual=${barcode}`);
+          }
+          const [offResult, usdaResult] = await Promise.all([
+            offPromise,
+            lookupUsdaByUpc(barcode, env),
+          ]);
           // The name cross-check only applies when we HAVE a name to check
           // against. On a barcode-only photo there's nothing to compare, and
           // the checksum plus OFF's own record is the identity — refusing it
@@ -517,42 +596,60 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             productName = productName || displayProductName(offResult);
           } else {
             console.log(`[upc] miss upc=${barcode} reason=${offResult ? 'name_mismatch' : 'off_miss'}`);
+            // -- Rank 3: USDA by barcode, only once OFF has declined --------
+            // Below OFF-by-barcode, above everything by name: USDA is FDA
+            // label data for US products, so on a UPC it is a strong, exact
+            // source — but it lacks OFF's English/contributor-language split
+            // and its analysis tags, so OFF still leads. Same relaxed identity
+            // as the OFF barcode path: a UPC IS the product, so no name gate.
+            // USDA sources are treated as `structured` below, so the local
+            // splitter runs on them.
+            //
+            // This reads a result that was already fetched in parallel above.
+            // The CONDITION for using it is unchanged — OFF missed — so a
+            // scan that OFF can answer still never sees USDA data.
+            if (usdaResult) {
+              snippets = usdaResult.ingredientsText;
+              productNutriments = usdaResult.nutriments || null;
+              productIsLiquid = !!usdaResult.isLiquid;
+              usdaUsed = true;
+              upcUsed = upcUsed || barcode; // durable product key, same as OFF's
+              lookupSource = 'usda_upc';
+              // Same split as OFF, same fix: USDA's `description` is FDA label
+              // text, so barcode 0077948009068 is "CORN TORTILLA CHIPS, CORN"
+              // while the bag says CALIDAD, which lives in brandName.
+              productName = productName || displayProductName(usdaResult);
+            }
           }
         } else if (barcode) {
           console.log(`[upc] miss upc=${barcode} reason=checksum_failed`);
         }
 
-        // -- Rank 3: USDA by barcode ---------------------------------------
-        // Below OFF-by-barcode, above everything by name: USDA is FDA label
-        // data for US products, so on a UPC it is a strong, exact source — but
-        // it lacks OFF's English/contributor-language split and its analysis
-        // tags, so OFF still leads. Same relaxed identity as the OFF barcode
-        // path: a UPC IS the product, so no name gate. USDA sources are
-        // treated as `structured` below, so the local splitter runs on them.
-        let usdaUsed = false;
-        if (!snippets && barcode && validateUpcChecksum(barcode)) {
-          const u = await lookupUsdaByUpc(barcode, env);
-          if (u) {
-            snippets = u.ingredientsText;
-            productNutriments = u.nutriments || null;
-            productIsLiquid = !!u.isLiquid;
-            usdaUsed = true;
-            upcUsed = upcUsed || barcode; // durable product key, same as OFF's
-            lookupSource = 'usda_upc';
-            // Same split as OFF, same fix: USDA's `description` is FDA label
-            // text, so barcode 0077948009068 is "CORN TORTILLA CHIPS, CORN"
-            // while the bag says CALIDAD, which lives in brandName.
-            productName = productName || displayProductName(u);
-          }
-        }
-
-        // -- Rank 4: OFF by name, strict gate ------------------------------
-        // Gated on the STRICT brand+token matcher, not the loose one the
-        // barcode path uses — here the name is the only identity signal, so a
-        // loose match would render another product's label as this one's.
+        // -- Ranks 4 & 4b: the two BY-NAME lookups, fired together ---------
+        // Same reasoning as the barcode pair above: one query string, two
+        // independent sources, no reason for the second to wait on the first.
+        // OFF still wins whenever it answers; USDA is only read when OFF
+        // declines. One wasted USDA request when OFF hits, in exchange for
+        // dropping a second serial round trip off the slowest branch.
+        //
+        // Rank 4 (OFF) is gated on the STRICT brand+token matcher, not the
+        // loose one the barcode path uses — here the name is the only identity
+        // signal, so a loose match would render another product's label as
+        // this one's.
+        //
+        // Rank 4b (USDA) uses productNamesExactlyMatch unchanged (inside
+        // usda-lookup.js), not a looser USDA-specific rule — a deliberate
+        // safety call, since USDA's top "Skittles" hit is a Skittles ENERGY
+        // DRINK. The cost is that USDA's terse descriptions often fail to
+        // share a token SET with a package front, so this declines more than
+        // it fires; the by-UPC path is where USDA earns its place. See
+        // usda-lookup.js header.
         let offNameUsed = false;
         if (!snippets && productName) {
-          const byName = await lookupIngredientsByName(productName, env, scan.variant);
+          const [byName, usdaByName] = await Promise.all([
+            lookupIngredientsByName(productName, env, scan.variant),
+            lookupUsdaByName(productName, env, scan.variant),
+          ]);
           if (byName) {
             snippets = byName.ingredientsText;
             productNutriments = byName.nutriments || null;
@@ -562,22 +659,10 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             offNameUsed = true;
             lookupSource = 'off_name';
             console.log(`[off] name_sourced product="${byName.productName}" code=${byName.code || 'n/a'}`);
-          }
-        }
-
-        // -- Rank 4b: USDA by name, SAME strict gate -----------------------
-        // Uses productNamesExactlyMatch unchanged (inside usda-lookup.js), not
-        // a looser USDA-specific rule — a deliberate safety call, since USDA's
-        // top "Skittles" hit is a Skittles ENERGY DRINK. The cost is that
-        // USDA's terse descriptions often fail to share a token SET with a
-        // package front, so this declines more than it fires; the by-UPC path
-        // is where USDA earns its place. See usda-lookup.js header.
-        if (!snippets && productName) {
-          const u = await lookupUsdaByName(productName, env, scan.variant);
-          if (u) {
-            snippets = u.ingredientsText;
-            productNutriments = u.nutriments || null;
-            productIsLiquid = !!u.isLiquid;
+          } else if (usdaByName) {
+            snippets = usdaByName.ingredientsText;
+            productNutriments = usdaByName.nutriments || null;
+            productIsLiquid = !!usdaByName.isLiquid;
             usdaUsed = true;
             lookupSource = 'usda_name';
           }
@@ -695,7 +780,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
 
         console.log(`[perf] extract_start=${Date.now() - t0}ms`);
         const extracted = await extractIngredientsFromLookup({
-          productName, snippets: extractionInput, system, env, ctx,
+          productName, snippets: extractionInput, env, ctx,
         });
         console.log(`[perf] extract_done=${Date.now() - t0}ms`);
 
@@ -1121,25 +1206,20 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       askingAboutTags,
     });
 
-    // Two KV writes deferred off the hot path (P1 perf): the re-scan log and
-    // the "why" snapshot both tolerate landing a few ms AFTER the reply — a
-    // user can't physically type "why" faster than waitUntil drains — so
-    // neither should block time-to-verdict.
-    const latencyMs = Date.now() - t0;
-    ctx.waitUntil((async () => {
-      // KV scan log — mirrors the legacy path's log so both engines are inspectable.
-      try {
-        await env.KV.put(
-          `log:image:${new Date().toISOString()}:${Math.random().toString(36).slice(2, 8)}`,
-          JSON.stringify({
-            productName, branch: scanBranch, engine: 'new', snippetsFound: !!searchSnippets,
-            taggedIngredients, verdict: evald.verdict || evald.vegCall?.verdict, cacheHit,
-            response: verdictMsg, latencyMs,
-          }),
-          { expirationTtl: 2592000 }
-        );
-      } catch {}
-    })());
+    // The KV `log:image:*` blob was DELETED here (perf review 2026-08-11). It
+    // wrote productName, branch, every tagged ingredient, the verdict and the
+    // full rendered message to KV for 30 days on EVERY scan — duplicating
+    // facts the logScanHistory call further down already writes to Supabase.
+    // The Supabase row is the one that migration 022's queries actually read;
+    // the KV copy was unindexed, unqueryable, and only ever inspected by hand.
+    // One fewer KV write per scan, and one fewer place a schema change has to
+    // be mirrored.
+    //
+    // The "why" snapshot below is NOT the same thing and stays: it is read
+    // back by the "why"/"details" command, so it is load-bearing rather than
+    // diagnostic. Still deferred — a user cannot physically type "why" faster
+    // than waitUntil drains, so it must not block time-to-verdict.
+    //
     // "why" snapshot (P1-25): the profile used for THIS verdict, so a later
     // "why"/"details" explains what was shown, not a fresh verdict against a
     // profile the user may have since changed. Guarded against out-of-order

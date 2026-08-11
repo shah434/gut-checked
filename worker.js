@@ -240,7 +240,14 @@ export default {
         await sendMessage(phone, `You've hit today's limit 🙏🏾 Back tomorrow.`, env);
         return new Response('OK', { status: 200 });
       }
-      await env.KV.put(`ratelimit:${phone}:${today}`, String(count + 1), { expirationTtl: 86400 });
+      // Deferred, NOT awaited (perf review 2026-08-11): a KV write is ~10-30ms
+      // on the critical path of every single message, and this counter is
+      // already non-atomic — two concurrent messages read the same `count` and
+      // both write count+1, so an undercount is baked into the design either
+      // way. Losing one increment on a 200/day soft cap changes nothing; the
+      // dedup put above stays awaited because that one closes a real
+      // double-process window.
+      ctx.waitUntil(env.KV.put(`ratelimit:${phone}:${today}`, String(count + 1), { expirationTtl: 86400 }));
 
       // -- Global daily spend ceiling (soft) ---------------------------------
       // KV has no atomic increment, so concurrent requests can undercount.

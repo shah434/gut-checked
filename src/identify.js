@@ -30,6 +30,39 @@
 import { callClaudeStructured } from './claude.js';
 import { decodeBarcode } from './barcode-decode.js';
 
+// ── Why these two calls carry their OWN tiny system prompt ──────────────────
+// Both calls used to be handed buildSystemPrompt()'s full output — ~7,600
+// tokens of CORE_IDENTITY, community rules and every USE_CASE block. Neither
+// can use any of it: `tool_choice` forces a single tool call, so no prose is
+// generated, and the verdict is computed in code by evaluateVerdict from the
+// tags these calls return. The rulebook was being shipped and ignored.
+//
+// The real cost was not the tokens, it was the CACHE. Anthropic's cache
+// prefix is tools -> system -> messages, so the `tools` array sits AHEAD of
+// the cached system block. Three different tools values meant three separate
+// cached copies of the same 7,600-token block:
+//
+//   callClaude          (no tools)      <- the text journeys
+//   callClaudeStructured + SCAN_TOOL    <- identifyImage
+//   callClaudeStructured + INGREDIENTS_TOOL <- extractIngredientsFromLookup
+//
+// Each copy is written at the 2x premium (~$0.0176) and expires on its own 1h
+// TTL, so a quiet hour meant the next scan paid to rebuild two of them —
+// roughly 5x the steady-state cost of a scan. Giving the structured calls a
+// ~120-token system of their own collapses this to ONE cached prefix (the
+// text path), and these two calls stop paying cache writes altogether.
+//
+// Nothing profile-specific belongs here on purpose: these calls only report
+// what is physically visible. Who the user is, and what that makes safe, is
+// decided later in code.
+const EXTRACTION_SYSTEM =
+  'You extract facts from food packaging. You never judge whether a food is '
+  + 'safe, suitable, healthy, or permitted for anyone — a separate system does '
+  + 'that from what you report. Report only what is actually present. Omit any '
+  + 'field you are unsure of: an omitted field is handled gracefully, a guessed '
+  + 'one becomes a confident wrong answer about food someone is about to eat. '
+  + 'Keep Indian ingredient names exactly as printed (maida, sooji, kaju, khoya, hing).';
+
 // Mirrors INGREDIENTS_JSON_INSTRUCTION's contract (prompts.js) so the objects
 // this produces drop straight into retagAgainstWatchlist unchanged: the
 // watchlist stays the tagging authority and a model tag is still capped at
@@ -64,7 +97,20 @@ export const SCAN_TOOL = {
         type: 'array',
         description:
           'Every ingredient you can read, in label order. Provide ONLY when ingredients_legible ' +
-          'is true. Omit entirely otherwise — never infer a typical recipe here.',
+          'is true. Omit entirely otherwise — never infer a typical recipe here. ' +
+          // Both rules below used to live in prompts.js (USE_CASE_LABEL_SCAN) and
+          // reached this call only as a side effect of it being sent the whole
+          // system prompt. They are stated HERE now, because they are extraction
+          // rules — what to report — not evaluation rules, and this call no
+          // longer receives that prompt. See EXTRACTION_SYSTEM above.
+          'Keep a compound ingredient WHOLE, with its parenthetical contents intact: report ' +
+          '"Vegetable Extracts (spinach, beet, shiitake mushroom)", never just "Vegetable Extracts". ' +
+          'A forbidden sub-component hidden inside the brackets is exactly what the downstream ' +
+          'check is looking for, and it cannot find what you did not transcribe. ' +
+          'ALSO report any allergy advisory sentence as its own entry, worded as printed — ' +
+          '"May contain peanuts", "Made in a facility that also processes tree nuts", ' +
+          '"May contain traces of sesame". These are not ingredients, but they are treated as ' +
+          'one here on purpose: for someone with a declared allergy they decide the answer.',
         items: {
           type: 'object',
           properties: {
@@ -205,7 +251,15 @@ export const INGREDIENTS_TOOL = {
       },
       ingredients: {
         type: 'array',
-        description: 'Every ingredient, in listed order. Provide only when ingredients_found.',
+        description:
+          'Every ingredient, in listed order. Provide only when ingredients_found. ' +
+          // Same two extraction rules as SCAN_TOOL, and for the same reason —
+          // both calls feed retagAgainstWatchlist, which can only tag text it
+          // is actually given.
+          'Keep a compound ingredient WHOLE, with its parenthetical contents intact ' +
+          '("Natural Flavors (chicken, celery)", never just "Natural Flavors"). ' +
+          'ALSO report any allergy advisory sentence as its own entry, worded as it appears ' +
+          '("May contain peanuts", "Made on shared equipment with tree nuts").',
         items: {
           type: 'object',
           properties: {
@@ -229,7 +283,7 @@ export const INGREDIENTS_TOOL = {
 // Returns { productName, ingredients } — ingredients is [] when nothing
 // reliable was found, which the caller must treat as "ask the user", never as
 // "no concerning ingredients". NULL on API failure.
-export async function extractIngredientsFromLookup({ productName, snippets, system, env, ctx }) {
+export async function extractIngredientsFromLookup({ productName, snippets, env, ctx }) {
   const raw = await callClaudeStructured(
     [{
       role: 'user',
@@ -238,7 +292,7 @@ export async function extractIngredientsFromLookup({ productName, snippets, syst
         `Report this product's ingredients using the report_ingredients tool. ` +
         `Use ONLY what appears above — do not add ingredients from your own knowledge of this product.`,
     }],
-    system,
+    EXTRACTION_SYSTEM,
     env,
     INGREDIENTS_TOOL,
     900,
@@ -340,13 +394,35 @@ function normalise(raw, decodedBarcode) {
 // One vision call + a concurrent local decode. Returns the normalised
 // extraction, or NULL on API failure (same contract as callClaude — the
 // caller must handle null and must not write history or pending on it).
-export async function identifyImage({ base64, mimeType, caption, system, env, ctx }) {
+// `onBarcode` (optional) is called the MOMENT the local decode succeeds,
+// which is typically ~200ms in — roughly four seconds before the vision call
+// it runs alongside comes back. Both were already concurrent, but Promise.all
+// meant the decoded barcode sat idle until the slower half finished, so the
+// database lookup it enables could not start until then either. Handing the
+// barcode out early lets the caller overlap that lookup with the vision call
+// instead of queueing behind it (see rebuild-food.js).
+//
+// It is a notification, not a control point: the returned `barcode` field is
+// still the authority, the callback's return value is ignored, and a throwing
+// callback cannot break the scan.
+export async function identifyImage({ base64, mimeType, caption, env, ctx, onBarcode = null }) {
   const userText = caption
     ? `The user asked: "${caption}"\n\nReport everything visible in this photo using the report_scan tool.`
     : 'Report everything visible in this photo using the report_scan tool.';
 
   // Concurrent, not sequential: the decoder does not depend on the model and
   // must not add to time-to-verdict.
+  const decodePromise = decodeBarcodeFromImage(base64, mimeType)
+    .catch(() => null)
+    .then((d) => {
+      if (d && onBarcode) {
+        try { onBarcode(d); } catch (err) {
+          console.log(`[identify] on_barcode_error err=${err.message}`);
+        }
+      }
+      return d;
+    });
+
   const [raw, decoded] = await Promise.all([
     callClaudeStructured(
       [{
@@ -356,13 +432,13 @@ export async function identifyImage({ base64, mimeType, caption, system, env, ct
           { type: 'text', text: userText },
         ],
       }],
-      system,
+      EXTRACTION_SYSTEM,
       env,
       SCAN_TOOL,
       1200,
       ctx
     ),
-    decodeBarcodeFromImage(base64, mimeType).catch(() => null),
+    decodePromise,
   ]);
 
   if (!raw) {

@@ -20,13 +20,25 @@
 
 import { fetchWithTimeout } from './utils.js';
 
-// Standard UPC-A (12 digit) / EAN-13 (13 digit) check-digit algorithm.
+// Standard EAN-8 (8) / UPC-A (12) / EAN-13 (13) check-digit algorithm.
 // Alternating odd/even position weights (3 and 1, from the RIGHT, excluding
 // the check digit itself) must sum to a multiple of 10. Rejects wrong-length
 // or non-numeric input outright — a misread barcode is far more likely to
 // fail this than to coincidentally produce a valid checksum.
+//
+// EAN-8 added 2026-08-10, when the wasm decoder (barcode-decode.js) started
+// reading symbols this gate had never been handed before. A Trader Joe's
+// peanut butter jar decoded cleanly to 00014892 — a VALID EAN-8, confirmed
+// present in OpenFoodFacts — and was thrown away here as `checksum_failed`
+// purely for being 8 digits long. The length list was written when the only
+// barcode source was a vision model transcribing digits, which effectively
+// never produced a short code.
+//
+// The loop below is already length-agnostic: it walks right-to-left from the
+// digit adjacent to the check digit, so the same code validates 7-, 11- and
+// 12-digit bodies without a special case. Only the length gate needed to change.
 export function validateUpcChecksum(digits) {
-  if (typeof digits !== 'string' || !/^\d{12,13}$/.test(digits)) return false;
+  if (typeof digits !== 'string' || !/^(\d{8}|\d{12,13})$/.test(digits)) return false;
   const nums = digits.split('').map(Number);
   const checkDigit = nums.pop();
   let sum = 0;
@@ -54,6 +66,53 @@ export function productNamesRoughlyMatch(a, b) {
   const bWords = words(b);
   if (aWords.size === 0 || bWords.length === 0) return false;
   return bWords.some((w) => aWords.has(w));
+}
+
+// What to CALL a product when the photo was a barcode alone, so the model read
+// no name off the package and a database is the only source (2026-08-10).
+// SHARED by OpenFoodFacts and USDA — both split the name the same way, and
+// both were showing the wrong half:
+//
+//   OFF  0884912129512  product_name "Sweetened Naturally & Artificially
+//                                     Flavored Rice Cereal with Real Cocoa"
+//                       brands       "Cocoa Pebbles"     <- what the box says
+//   USDA 0077948009068  description  "CORN TORTILLA CHIPS, CORN"
+//                       brandName    "CALIDAD"           <- what the bag says
+//
+// The rules, in order, each earned by a real record:
+//   - no brand                    -> name                (nothing better available)
+//   - name already says the brand -> name                (Oreo/"Oreo": no doubling)
+//   - name is a legal description -> brand alone         (the Cocoa Pebbles case)
+//     (long)
+//   - otherwise                   -> "Brand Name"        (Kettle + "Air Fried
+//                                                         Sea salt and vinegar")
+//
+// DISPLAY ONLY. The matching gates take the raw fields; a prettier label must
+// never widen what counts as the same product.
+const LEGAL_DESCRIPTION_LEN = 45;
+
+// USDA ships FDA label text, which is ALL CAPS ("SKITTLES, ORIGINAL BITE SIZE
+// CANDIES"). Applied only when a string has NO lowercase at all, so a normal
+// OFF name ("Air Fried Sea salt and vinegar") is passed through untouched
+// rather than being re-cased by a rule it never needed. Tokens carrying a
+// digit or an ampersand are left alone — "M&M'S" and "7UP" are how those
+// brands are actually written, not shouting.
+function softenAllCaps(s) {
+  if (!s || /[a-z]/.test(s)) return s;
+  return s.replace(/\S+/g, (word) =>
+    /[\d&]/.test(word) ? word : word.charAt(0) + word.slice(1).toLowerCase());
+}
+
+export function displayProductName(result) {
+  const name = softenAllCaps((result?.productName || '').trim());
+  // Both sources can hand back several brands comma-separated; the first is
+  // the one printed largest on the package.
+  const brand = softenAllCaps((result?.brands || result?.brand || '').split(',')[0].trim());
+  if (!brand) return name || null;
+  if (!name) return brand;
+  if (name.toLowerCase().includes(brand.toLowerCase())) return name;
+  if (name.length > LEGAL_DESCRIPTION_LEN) return brand;
+  return `${brand} ${name}`;
 }
 
 // STRICT name match — the gate for SOURCING ingredients from a name search
@@ -350,7 +409,7 @@ export async function lookupByUpc(upc, env) {
   try {
     console.log('[off] lookupByUpc: querying', upc);
     const res = await fetch(
-      `${OFF_API}/${upc}.json?fields=product_name,ingredients_text,ingredients_text_en,lang,ingredients_analysis_tags,nutriments,nutrition_data_per,nutrition_data_prepared_per,serving_size,additives_tags`,
+      `${OFF_API}/${upc}.json?fields=product_name,brands,ingredients_text,ingredients_text_en,lang,ingredients_analysis_tags,nutriments,nutrition_data_per,nutrition_data_prepared_per,serving_size,additives_tags`,
       { headers: { 'User-Agent': OFF_UA } }
     );
     if (!res.ok) {
@@ -364,7 +423,7 @@ export async function lookupByUpc(upc, env) {
       console.log(`[off] miss upc=${upc} status=${data?.status} lang=${data?.product?.lang || 'n/a'} had_text=${!!data?.product?.ingredients_text}`);
       return null;
     }
-    const result = { productName, ingredientsText, nutriments: data?.product?.nutriments || null, isLiquid: isLiquidOff(data?.product), isConcentrate: !!data?.product?.nutrition_data_prepared_per, additivesTags: data?.product?.additives_tags || null, ...analysisStatus(data?.product?.ingredients_analysis_tags) };
+    const result = { productName, brands: data?.product?.brands || null, ingredientsText, nutriments: data?.product?.nutriments || null, isLiquid: isLiquidOff(data?.product), isConcentrate: !!data?.product?.nutrition_data_prepared_per, additivesTags: data?.product?.additives_tags || null, ...analysisStatus(data?.product?.ingredients_analysis_tags) };
     try {
       await env.KV.put(cacheKey, JSON.stringify(result), { expirationTtl: CACHE_TTL });
     } catch {}

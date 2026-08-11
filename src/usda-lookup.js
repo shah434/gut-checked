@@ -110,7 +110,7 @@ export async function lookupUsdaByUpc(upc, env) {
     console.log(`[usda] upc_miss upc=${upc} candidates=${foods.length}`);
     return null;
   }
-  const result = { productName: match.description || null, ingredientsText: ingredientsOf(match), code: match.gtinUpc || upc, nutriments: match.foodNutrients || null, isLiquid: isLiquidUsda(match) };
+  const result = { productName: match.description || null, brand: brandOf(match) || null, ingredientsText: ingredientsOf(match), code: match.gtinUpc || upc, nutriments: match.foodNutrients || null, isLiquid: isLiquidUsda(match) };
   try { await env.KV.put(cacheKey, JSON.stringify(result), { expirationTtl: USDA_CACHE_TTL }); } catch {}
   console.log(`[usda] upc_hit upc=${upc} desc="${match.description}"`);
   return result;
@@ -143,7 +143,7 @@ export async function lookupUsdaByName(productName, env, variant = null) {
     console.log(`[usda] name_miss name="${productName}"`);
     return null;
   }
-  const result = { productName: match.description || null, ingredientsText: ingredientsOf(match), code: match.gtinUpc || null, nutriments: match.foodNutrients || null, isLiquid: isLiquidUsda(match) };
+  const result = { productName: match.description || null, brand: brandOf(match) || null, ingredientsText: ingredientsOf(match), code: match.gtinUpc || null, nutriments: match.foodNutrients || null, isLiquid: isLiquidUsda(match) };
   try { await env.KV.put(cacheKey, JSON.stringify(result), { expirationTtl: USDA_CACHE_TTL }); } catch {}
   console.log(`[usda] name_hit name="${productName}" matched="${match.description}"`);
   return result;

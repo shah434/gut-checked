@@ -7,7 +7,7 @@ import { sendMessage, sendList, sendButtons } from './whatsapp.js';
 import { updateUser } from './database.js';
 import { buildSystemPrompt, buildHistoryMessages, buildHistoryUpdate, stripTags } from './utils.js';
 import { searchProductIngredients } from './search.js';
-import { validateUpcChecksum, productNamesRoughlyMatch, lookupByUpc, lookupIngredientsByName, resolveUncertainVeganStatus } from './off-lookup.js';
+import { validateUpcChecksum, productNamesRoughlyMatch, displayProductName, lookupByUpc, lookupIngredientsByName, resolveUncertainVeganStatus } from './off-lookup.js';
 import { lookupUsdaByUpc, lookupUsdaByName } from './usda-lookup.js';
 import { serializePending } from './pending.js';
 import { DIET_PICKLIST, getCapabilitiesMenu, getWelcomeMessage } from './onboarding.js';
@@ -483,9 +483,27 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           // the checksum plus OFF's own record is the identity — refusing it
           // for lack of a second signal would reject the strongest input the
           // user can give us.
-          const nameOk = !productName || productNamesRoughlyMatch(offResult?.productName, productName);
+          //
+          // Checked against OFF's BRAND as well as its product_name (2026-08-10).
+          // OFF's product_name is often the FDA statement of identity, not the
+          // name on the front of the box, so a correct barcode was being
+          // rejected for a name the package never prints: a Kettle bag decoded
+          // cleanly to 0084114901941, whose OFF record is
+          // brands="Kettle" / product_name="Air Fried Sea salt and vinegar" —
+          // no word in common with the "Kettle Brand" read off the front, so a
+          // real match was thrown away.
+          //
+          // This widens the gate, so it is worth being explicit that the gate
+          // still bites where it must: the SAME night, an Amul Butter photo
+          // decoded to 7622201428501, which is an OREO record. Brand "Oreo"
+          // shares nothing with "Amul Butter", so that one is still refused —
+          // which is the whole point, because the decoder had locked onto a
+          // different product's barcode sitting in the frame.
+          const nameOk = !productName
+            || productNamesRoughlyMatch(offResult?.productName, productName)
+            || productNamesRoughlyMatch(offResult?.brands, productName);
           if (offResult && nameOk) {
-            console.log(`[upc] hit upc=${barcode} product="${offResult.productName}"`);
+            console.log(`[upc] hit upc=${barcode} product="${offResult.productName}" brand="${offResult.brands || ''}"`);
             snippets = offResult.ingredientsText;
             productNutriments = offResult.nutriments || null;
             productIsLiquid = !!offResult.isLiquid;
@@ -493,7 +511,10 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             productAdditives = offResult.additivesTags || null;
             upcUsed = barcode;
             lookupSource = 'upc';
-            productName = productName || offResult.productName;
+            // displayProductName, not the raw product_name: on a barcode-only photo
+            // this string IS the verdict header, and OFF's product_name can be
+            // a 70-character legal description (see off-lookup.js).
+            productName = productName || displayProductName(offResult);
           } else {
             console.log(`[upc] miss upc=${barcode} reason=${offResult ? 'name_mismatch' : 'off_miss'}`);
           }
@@ -518,7 +539,10 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             usdaUsed = true;
             upcUsed = upcUsed || barcode; // durable product key, same as OFF's
             lookupSource = 'usda_upc';
-            productName = productName || u.productName;
+            // Same split as OFF, same fix: USDA's `description` is FDA label
+            // text, so barcode 0077948009068 is "CORN TORTILLA CHIPS, CORN"
+            // while the bag says CALIDAD, which lives in brandName.
+            productName = productName || displayProductName(u);
           }
         }
 
@@ -645,8 +669,12 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         const structured = !!upcUsed || offNameUsed || usdaUsed;
         if (structured) productRawIngredientsText = snippets;
         let extractionInput = snippets;
+        // Hoisted out of the block below so the extraction call can fall back
+        // to it — see the structured-source rescue after the call.
+        let structuredSplit = null;
         if (structured) {
           const split = splitIngredientText(snippets);
+          structuredSplit = split.usable ? split : null;
           const verification = verifySplitPreservesTags(snippets, split.ingredients);
           const reason = rawLabelReason(split, verification);
           if (split.usable) {
@@ -681,6 +709,29 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         // ("plant-based", "allergy-friendly") rather than an ingredient panel.
         // Asking is the only honest option — rendering a verdict from SERP
         // prose is precisely the wrong-ruling risk this product cannot take.
+        // ...UNLESS the list came from a structured source and the local
+        // splitter already parsed it cleanly (2026-08-10). `ingredients_found`
+        // is a judgement about whether arbitrary WEB TEXT is an ingredient list
+        // at all — the right question for Brave, the wrong one for a database
+        // field that is an ingredient list by definition. lookupByUpc already
+        // refuses a record with no ingredients_text, and splitIngredientText
+        // already verified the parse preserves every tagged term, so a `false`
+        // here is the cheap model vetoing two stronger signals.
+        //
+        // Live: barcode 0051000121141 (Swanson Chicken Broth) returned a clean
+        // 9-item split from OpenFoodFacts and was answered with "couldn't get a
+        // reliable ingredient list" — the data was right there.
+        //
+        // The model's per-item tags are lost on this path, which costs little:
+        // retagAgainstWatchlist below is the tagging authority regardless, and
+        // an untagged name it recognises is tagged correctly anyway.
+        if (!extracted.ingredients.length && structuredSplit) {
+          extracted.ingredients = structuredSplit.ingredients.map((i) => ({
+            name: i.name, tag: null, confidence: null,
+          }));
+          console.log(`[extract] model_veto_overridden source=${lookupSource} items=${extracted.ingredients.length}`);
+        }
+
         if (!extracted.ingredients.length) {
           console.log(`[image] branch=B no_reliable_ingredients product="${productName}" latency=${Date.now() - t0}ms`);
           await sendMessage(phone,

@@ -109,12 +109,17 @@ describe('renderVerdict — the new anatomy (§3.1–3.3, 2026-08-12)', () => {
     // The line splits: the fact is safety information and is never withheld;
     // only the question waits for a scan where they might actually eat it.
     // We do not know they won't eat it — we know we told them not to.
+    //
+    // Named by the ALLERGEN CATEGORY, not by "pistachios" the ingredient
+    // (2026-08-12, live user report — see the shortens/caps/category tests
+    // below for the fuller story). "tree nuts" is what the reader can act
+    // on; "pistachios" is one carrier of it.
     const allergens = [{ name: 'pistachios', tag: 'tree_nut' }];
     const ok = renderVerdict({ ...base, verdict: 'safe', productName: 'X', allergens });
     const no = renderVerdict({ ...base, verdict: 'not_safe', productName: 'X', allergens,
       violations: [viol('egg', 'egg')] });
-    expect(ok).toContain('Heads up: has pistachios. Want me to remember that?');
-    expect(no).toContain('Heads up: also has pistachios.');
+    expect(ok).toContain('Heads up: has tree nuts. Want me to remember that?');
+    expect(no).toContain('Heads up: also has tree nuts.');
     expect(no).not.toContain('Want me to remember');
   });
 
@@ -138,37 +143,53 @@ describe('renderVerdict — the new anatomy (§3.1–3.3, 2026-08-12)', () => {
     expect(msg).not.toContain('Heads up:');
   });
 
-  // Live bug, 2026-08-12: a Betty Crocker cake mix's Heads up: line named
-  // "enriched flour bleached (wheat flour, niacin, iron, thiamin
+  // Live bug, first pass (2026-08-12): a Betty Crocker cake mix's Heads up:
+  // line named "enriched flour bleached (wheat flour, niacin, iron, thiamin
   // mononitrate, riboflavin, folic acid)" verbatim — the raw label string,
   // brackets and all. `a.name` is kept deliberately WHOLE by identify.js's
   // extraction schema (a forbidden sub-ingredient hides in exactly those
-  // brackets), which is correct for TAGGING and was never cleaned up before
-  // DISPLAY on this one surface, though every other surface in this file
-  // already runs it through shortNotableName.
-  it('shortens a raw compound-ingredient name instead of printing the label verbatim', () => {
+  // brackets), which is correct for TAGGING.
+  //
+  // Second pass, same bug report: shortening the name to "enriched flour
+  // bleached" was still wrong — the user's actual objection was "i dont know
+  // what chocolate chips means and why its bad for me". Naming the CARRIER at
+  // all was the mistake; the fix is naming the CONCERN (gluten, soy, dairy),
+  // via askCategoryFor — same grouping the ask itself already uses.
+  it('names the allergen CATEGORY, never the raw ingredient that carried it', () => {
     const msg = renderVerdict({ ...base, verdict: 'safe', productName: 'X',
       allergens: [{
         name: 'Enriched Flour Bleached (Wheat Flour, Niacin, Iron, Thiamin Mononitrate, Riboflavin, Folic Acid)',
         tag: 'wheat',
       }] });
-    expect(msg).toContain('Heads up: has enriched flour bleached.');
-    expect(msg).not.toContain('Niacin');
-    expect(msg).not.toContain('(');
+    expect(msg).toBe('X\n✅ You\'re good\n\nHeads up: has gluten. Want me to remember that?');
   });
 
-  it('caps at two named allergens, with a count for the rest — same shape as the ❌ tail', () => {
-    const allergens = ['wheat flour', 'chocolate chips', 'condensed milk', 'whey protein', 'butter']
-      .map((name, i) => ({ name, tag: `t${i}` }));
+  it('collapses milk, whey and ghee — three tags, one concern — into one "dairy"', () => {
+    const allergens = [
+      { name: 'Whey Protein Isolate', tag: 'whey_casein' },
+      { name: 'Butter', tag: 'ghee_butter_cream' },
+      { name: 'Sweetened Condensed Milk', tag: 'milk_solids' },
+    ];
     const msg = renderVerdict({ ...base, verdict: 'safe', productName: 'X', allergens });
-    expect(msg).toContain('Heads up: has wheat flour, chocolate chips, and 3 more.');
-    expect(msg).not.toContain('condensed milk');
+    expect(msg).toContain('Heads up: has dairy.');
+    expect(msg).not.toMatch(/dairy.*dairy/);
   });
 
-  it('drops the "Want me to remember" question once the list is capped with a count — still one clean sentence', () => {
-    const allergens = ['a', 'b', 'c'].map((name, i) => ({ name, tag: `t${i}` }));
+  it('falls back to the shortened ingredient name for an allergy-tier tag with no askable category', () => {
+    // Sulfite sensitivity is a real declared restriction (watchlist.js) but
+    // not one of the 8 ASKABLE_CATEGORIES — naming SOMETHING beats silence.
+    const msg = renderVerdict({ ...base, verdict: 'safe', productName: 'X',
+      allergens: [{ name: 'Sodium Metabisulphite (INS 223)', tag: 'sulfites' }] });
+    expect(msg).toContain('Heads up: has sodium metabisulphite (ins 223).');
+  });
+
+  it('caps at three named categories, with a count for the rest', () => {
+    // All 8 ASKABLE_CATEGORIES on one product — the genuine edge case the
+    // cap exists for, not the common one (which rarely exceeds 2-3).
+    const allergens = ['peanut', 'tree_nut', 'sesame', 'soy', 'shellfish', 'dairy_free', 'gluten_free', 'eggless']
+      .map((tag) => ({ name: tag, tag }));
     const msg = renderVerdict({ ...base, verdict: 'safe', productName: 'X', allergens });
-    expect(msg).toContain('Heads up: has a, b, and 1 more. Want me to remember that?');
+    expect(msg).toContain('Heads up: has peanut, tree nuts, sesame, and 5 more.');
   });
 
   it('caps the product name on a word boundary (§3.6)', () => {

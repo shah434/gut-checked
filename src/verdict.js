@@ -15,6 +15,7 @@
 import { findTagByAlias, TIERS, TAGS, CATEGORIES } from './watchlist.js';
 import { ADD_PICK_TOKEN } from './rule-add.js';
 import { ruleLabel, CATEGORY_RULE_PREFIX } from './profile-edit.js';
+import { askCategoryFor } from './allergen-relevance.js';
 
 // Five sanctioned symbols. No decorative emoji anywhere in a verdict (P1-21).
 //
@@ -202,6 +203,17 @@ const FOOTNOTE_ASIDE_ORDER = [
   'color', 'sweetener', 'flavor_enhancer', '__solo:palm_oil', 'seed_oil',
   'preservative', 'antioxidant',
 ];
+
+// ASKABLE_CATEGORIES (allergen-relevance.js), said as a plain noun for the
+// "Heads up: has X" line — not the picker's own label ("Peanut allergy",
+// "Gluten-free"), which doesn't compose with "has" ("has gluten-free" isn't
+// a sentence). This is the display-only counterpart to firstHitClause below,
+// which solves the identical "picker label doesn't compose with plain
+// prose" problem for a different sentence shape.
+const HEADS_UP_ALLERGEN_LABEL = {
+  peanut: 'peanut', tree_nut: 'tree nuts', sesame: 'sesame', soy: 'soy',
+  shellfish: 'shellfish', dairy_free: 'dairy', gluten_free: 'gluten', eggless: 'egg',
+};
 
 // At most two named, then a count. Three names in an aside is a list, and the
 // point of the line is that it can be read without stopping.
@@ -958,7 +970,7 @@ export function renderVerdict(v) {
   //
   // Two things with different costs, and splitting them is what let the FACT
   // survive on a ❌:
-  //   the fact     "has pistachios"              one short line, safety info
+  //   the fact     "has soy"                      one short line, safety info
   //   the question "Want me to remember that?"   an ask slot, an interruption
   //
   // The fact appears on EVERY state. No verdict, threshold or prediction can
@@ -967,6 +979,17 @@ export function renderVerdict(v) {
   // better answer on a scan where they might actually eat it.
   //
   // We do not know they won't eat it. We know we told them not to.
+  //
+  // Named by ALLERGEN, not by the ingredient that happened to carry it
+  // (2026-08-12, live user report — "why would i care about those things...
+  // i dont know what chocolate chips means and why its bad for me"). Two
+  // fixes stacked before this one, both real and both insufficient alone:
+  // shortening "enriched flour bleached (wheat flour, niacin, iron...)" down
+  // to "enriched flour bleached" fixed the wall of text but still names an
+  // INGREDIENT — nobody scanning a label for a soy allergy is asking "does
+  // this have chocolate chips", they're asking "does this have soy". The fix
+  // is the same reframing `askCategoryFor` already applies for the ASK this
+  // line offers: group by the CONCERN, not the carrier.
   if (v.allergens && v.allergens.length && !v.askEnumerates) {
     // A cross-contamination advisory IS a sentence already — its name is the
     // label's own words ("may contain peanuts"), so prefixing "has" produces
@@ -974,26 +997,33 @@ export function renderVerdict(v) {
     // ingredients get the verb.
     const advisory = [];
     const direct = [];
+    const seenCategory = new Set();
     for (const a of v.allergens) {
-      // shortNotableName (2026-08-12, live bug): `a.name` is the RAW label
-      // string, kept deliberately WHOLE with its parenthetical contents by
-      // identify.js's extraction schema — that is correct for TAGGING (a
-      // forbidden sub-ingredient hides in exactly those brackets) and wrong
-      // for DISPLAY. A Betty Crocker cake mix's Heads up: line named "enriched
-      // flour bleached (wheat flour, niacin, iron, thiamin mononitrate,
-      // riboflavin, folic acid)" verbatim — one clause of what was meant to be
-      // a one-line safety fact. Same helper the footnote aside already uses
-      // for the identical problem.
       const n = shortNotableName(a.name).toLowerCase();
-      (/^(may contain|made (on|in)|processed in|manufactured in)/.test(n) ? advisory : direct).push(n);
+      if (/^(may contain|made (on|in)|processed in|manufactured in)/.test(n)) {
+        advisory.push(n);
+        continue;
+      }
+      // The category IS the label whenever one exists — "soy", not "soy
+      // lecithin" or "chocolate chips". This also dedupes for free: milk
+      // solids, whey and ghee are three tags and one concern, so they now
+      // collapse to one "dairy" the same way the ask itself already does
+      // (allergen-relevance.js's whole point). Falls back to the shortened
+      // ingredient name only for the rare allergy-tier tag with no askable
+      // category (e.g. a declared sulfite sensitivity) — naming SOMETHING
+      // beats silence on a safety line, even if it can't be grouped.
+      const cat = askCategoryFor(a.tag);
+      const label = cat ? HEADS_UP_ALLERGEN_LABEL[cat] || cat.replace(/_/g, ' ') : n;
+      if (!seenCategory.has(label)) { seenCategory.add(label); direct.push(label); }
     }
     const joinList = (xs) => xs.length === 1 ? xs[0]
       : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
-    // Capped at 2 named, same shape as the ❌ reason's own violation tail
-    // (§3.4) — this line's whole claim to attention is being readable at a
-    // glance, and the allergenMap dedupe above (by TAG, not raw name) still
-    // leaves room for a dense label to name several DIFFERENT allergens.
-    const shownDirect = direct.slice(0, 2);
+    // Capped at 3, not the ingredient-list's 2 (§3.4) — a category word
+    // ("gluten", "soy", "dairy") is short and there are at most 8 that exist
+    // (ASKABLE_CATEGORIES), so three of them is still one readable clause,
+    // not a list. The cap exists for the genuine edge case (a product
+    // touching most of the allergen set at once), not the common one.
+    const shownDirect = direct.slice(0, 3);
     const moreDirect = direct.length - shownDirect.length;
     // A comma before the tail, same as the ❌ reason's own "and more." (§3.4)
     // — without it, two "and"s in one clause ("X and Y and 3 more") reads as

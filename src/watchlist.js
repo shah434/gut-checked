@@ -209,8 +209,48 @@ export const TAG_LIST = [
   //     mentioned, never deciding. Empty category is what guarantees that.
   { id: 'pork', aliases: ['bacon', 'bacon bits', 'pork gelatin', 'ham'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
-  { id: 'emulsifier_471_472', phrase: "mono- & diglycerides", aliases: ['e471', 'e472', 'mono- and diglycerides', 'mono and diglycerides', 'monoglycerides', 'diglycerides'],
+  // ── Four ingredients the app could not see at all (2026-08-12) ───────────
+  //
+  // §4 wrote glosses for these and §4.1 found they had no tags, so nothing
+  // ever matched them: a vegan scanning a product whose only issue was
+  // glycerin got a clean ✅. Writing an explanation for something the app
+  // cannot detect is decoration.
+  //
+  // All four are POSSIBLY_ANIMAL — genuinely either source, which is the whole
+  // reason they need a "⚠️ Your call" rather than a verdict. They are
+  // vegetarian/vegan questions, not allergy ones, so they carry no allergy
+  // tier and cannot escalate under §3.2.2.
+  //
+  // Deliberately NOT aliased to the specific forms that already resolve:
+  // "soy lecithin" and "e322" keep mapping to `soy` (a known source is not an
+  // ambiguity), and only a BARE "lecithin" — no source named — lands here.
+  { id: 'glycerin', phrase: 'glycerin', aliases: ['glycerin', 'glycerine', 'glycerol', 'e422', 'ins 422'],
+    gloss: "a sweet syrup, sometimes made from animal fat",
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
+  { id: 'stearic_acid', phrase: 'stearic acid', aliases: ['stearic acid', 'e570', 'ins 570', 'magnesium stearate', 'calcium stearate'],
+    gloss: "a waxy fat, sometimes made from animals",
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
+  // 'soy' is in the category list deliberately, and it is the difference
+  // between this being an improvement and a regression. Before this tag
+  // existed, 'e322' resolved to `soy` — asserting a source we don't have, but
+  // correctly flagging a soy-allergic user. Moving it here without the soy
+  // category would have QUIETLY STOPPED warning them, which is the one
+  // direction this app must never move.
+  //
+  // With it, both readings work: a vegetarian gets "⚠️ Your call" (the source
+  // is genuinely unknown), and a soy-allergic user gets a hard ❌, because
+  // §3.2.2 escalates an ambiguity that lands on a declared allergy. Unsure
+  // means skip.
+  { id: 'emulsifier_471_472', phrase: "mono- & diglycerides", aliases: ['e471', 'e472', 'ins 471', 'ins 472', 'mono- and diglycerides', 'mono and diglycerides', 'monoglycerides', 'diglycerides'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL, gloss: "a fat that's sometimes from animals" },
+  // AFTER emulsifier_471_472, same reason as lecithin above: TAG_LIST order is
+  // concern priority and the first containment match wins, so a bare
+  // "emulsifier" sitting higher stole "Emulsifiers (E471)" — discarding the
+  // E-number the label actually printed for a tag that says we don't know.
+  // Specific always beats unspecified.
+  { id: 'emulsifier_unspecified', phrase: 'an unnamed emulsifier', aliases: ['emulsifier', 'emulsifiers', 'emulsifying agent', 'stabiliser (unspecified)'],
+    gloss: "an oil-and-water blender the label never names",
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
   // The "flavor enhancer" numbers (2026-08-10) — often printed together as
   // "621, 627, 631, 635" on Indian snack labels, one line covering all three.
   // OpenFoodFacts' own taxonomy marks E627/E631/E635 vegetarian:maybe,
@@ -278,6 +318,18 @@ export const TAG_LIST = [
   // to shrimp" resolved to no tag and silently wrote nothing. It is also
   // animal-derived, so it carries 'vegetarian'/'vegan' too: before this,
   // shrimp/crab in an ingredient list did not even fail the vegetarian call.
+  // Placed AFTER `soy` on purpose. TAG_LIST order is concern priority and the
+  // first matching tag wins containment, so sitting above `soy` made
+  // "Soy Lecithin (E322)" resolve here — throwing away a source the label
+  // actually named, and with it the soy-allergy match.
+  // 'e322' deliberately NOT listed — it already belongs to `soy`, and an
+  // E-number that is in practice always soy or sunflower lecithin (both plant)
+  // is not the ambiguous case. Duplicating it here silently stole the alias
+  // and would have stopped warning soy-allergic users. Only a BARE "lecithin",
+  // with no source named, is genuinely unknown.
+  { id: 'lecithin_unspecified', phrase: 'lecithin', aliases: ['lecithin'],
+    gloss: "usually from soy, but sometimes from egg",
+    category: ['vegetarian', 'vegan', 'soy'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
   { id: 'shellfish', aliases: ['shrimp', 'prawn', 'crab', 'lobster', 'crawfish', 'krill', 'oyster', 'mussel', 'clam', 'scallop', 'squid', 'calamari', 'shellfish extract'],
     category: ['shellfish', 'vegetarian', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   // Sulfites (2026-08-10) — not one of the US "top 9" allergens, but real:

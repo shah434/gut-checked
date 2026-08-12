@@ -379,6 +379,11 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
         // can build resolvedSafe, source so it can exclude model-guessed
         // (as opposed to dictionary-confirmed-but-source-ambiguous) hits.
         tag: uncertainHit.ing.tag,
+        // `name` so the renderer can build "Has X — <gloss>." The `reason`
+        // above states the MECHANISM ("source isn't specified for Vegetarian");
+        // the gloss states the worry, and §4 is explicit that a reader cannot
+        // make the decision we are asking for without it.
+        name: uncertainHit.ing.name,
         category: uncertainHit.restriction.category,
         source: uncertainHit.ing.source,
       },

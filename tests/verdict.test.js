@@ -295,169 +295,51 @@ describe('renderVerdict — transcript ends on strength (P1-28)', () => {
   });
 });
 
-describe('the full ingredient list — a separate ask (§7.1.2)', () => {
-  // `why` and `details` were aliases. They are now two questions with two
-  // shapes: "why did you say that" gets the explanation, "what's in it" gets
-  // this. Splitting them is what lets Explain more stay short WITHOUT deleting
-  // the list — and it keeps ingredientLine's marker precedence on a real
-  // surface instead of orphaning it.
-  it('leads with the product name, then the list — no reasoning here', () => {
-    const evald = {
+describe('there is no ingredient list anywhere (2026-08-12)', () => {
+  // Cut entirely, not moved. Nobody needs every ingredient listed back at them
+  // when they are holding the packet — the reason it matters is the only part
+  // they cannot read for themselves, and that is what *Why* says.
+  //
+  // ingredientLine() and rankIngredient() went with it. They carried the
+  // marker-precedence fix (a declared allergy beating the shared-facility
+  // notice) and that information survives in the *Why* sentence, which is
+  // where a reader would look for it anyway — pinned below.
+  const why = (evald, explained = []) => renderWhyExplanation({
+    evald, explained, productName: 'Gummy Bears',
+    profileLabel: evald.profileLabel || null, profileParts: evald.profileParts || null,
+  });
+
+  it('explains, and does not enumerate', () => {
+    const msg = why({
       mode: 'verdict', verdict: 'not_safe',
-      deciding: { name: 'gelatin', detail: 'animal-derived', violates: 'Vegan' },
-    };
-    const explained = [
+      profileParts: [{ label: 'Vegan', kind: 'identity' }],
+      violations: [{ name: 'gelatin', tag: 'gelatin', violates: 'Vegan', source: 'dictionary' }],
+    }, [
       { name: 'gelatin', tag: 'gelatin', violates: 'Vegan', overridden: false, alwaysWarn: false, source: 'dictionary' },
       { name: 'sugar', tag: null, violates: null, overridden: false, alwaysWarn: false, source: 'dictionary' },
-    ];
-    const msg = renderIngredientList({ evald, explained, productName: 'Gummy Bears'});
-    const lines = msg.split('\n');
-    expect(lines[0]).toBe('Gummy Bears');
-    expect(msg).toContain('*Everything in it*');
-    expect(msg).toContain('❌ gelatin — Vegan');
-    expect(msg).toContain('· sugar');
-    // This ask is the list, nothing else — the explanation is `why`.
-    expect(msg).not.toContain('*Why*');
-    expect(lines[0]).not.toMatch(/^[❌✅⚠️❓·]/);
+    ]);
+    expect(msg).toContain('Has gelatin — made from animal bones and skin.');
+    expect(msg).not.toContain('sugar');
+    expect(msg).not.toContain('*Everything in it*');
+    expect(msg).not.toMatch(/^·/m);
   });
 
-  it('marks a model-sourced tag distinctly from a dictionary one', () => {
-    const evald = { mode: 'verdict', verdict: 'safe', deciding: null };
-    const explained = [
-      { name: 'mystery emulsifier', tag: 'gelatin', violates: 'Vegan', overridden: false, alwaysWarn: false, source: 'model' },
-    ];
-    const msg = renderIngredientList({ evald, explained, productName: null});
-    expect(msg).toContain("mystery emulsifier — Vegan (Claude's read)");
-  });
-
-  it('marks an overridden ingredient as user-cleared, not violating', () => {
-    const evald = { mode: 'verdict', verdict: 'safe', deciding: null };
-    const explained = [
-      { name: 'potato starch', tag: 'root_veg', violates: null, overridden: true, alwaysWarn: false, source: 'dictionary' },
-    ];
-    const msg = renderIngredientList({ evald, explained, productName: null});
-    expect(msg).toContain('✅ potato starch — you said this is fine');
-  });
-
-  it('cross-contamination always shows the shared-facility warning', () => {
-    const evald = { mode: 'verdict', verdict: 'safe', deciding: null };
-    const explained = [
-      { name: 'may contain peanuts', tag: 'cross_contamination:peanut', violates: null, overridden: false, alwaysWarn: true, source: 'dictionary' },
-    ];
-    const msg = renderIngredientList({ evald, explained, productName: null});
-    expect(msg).toContain('⚠️ may contain peanuts — shared-facility warning, always shown');
-  });
-
-  // ── Marker precedence (2026-08-12) ────────────────────────────────────────
-  // alwaysWarn used to be checked first, so the one case that matters most
-  // rendered as boilerplate: a DECLARED peanut allergy against "may contain
-  // peanuts" is a hard ❌ from the evaluator, but this list called it a
-  // "shared-facility warning, always shown" — routine, everybody gets this.
-  it('a declared allergy beats the shared-facility marker: ❌, but keeps the reason', () => {
-    const evald = {
+  it('still names a declared allergy on a shared-facility line', () => {
+    // What the deleted marker precedence protected, in a sentence.
+    const msg = why({
       mode: 'verdict', verdict: 'not_safe',
-      deciding: { name: 'may contain peanuts', detail: null, violates: 'Peanut allergy' },
-    };
-    const explained = [
-      { name: 'may contain peanuts', tag: 'cross_contamination:peanut', violates: 'Peanut allergy', overridden: false, alwaysWarn: true, source: 'dictionary' },
-    ];
-    const msg = renderIngredientList({ evald, explained, productName: null});
-    expect(msg).toContain('❌ may contain peanuts — Peanut allergy (shared facility)');
-    // The marker changes; the shared-facility fact must NOT be lost with it —
-    // "may contain" and "contains" are different risks.
-    expect(msg).toContain('shared facility');
-    expect(msg).not.toContain('always shown');
+      profileParts: [{ label: 'Peanut allergy', kind: 'avoid' }],
+      violations: [{ name: 'may contain peanuts', tag: 'cross_contamination:peanut', violates: 'Peanut allergy', source: 'dictionary' }],
+    });
+    expect(msg).toContain('may contain peanuts');
   });
 
-  it('the explanation cannot contradict the ❌ the message already gave', () => {
-    // The property this whole ordering exists to protect: if the verdict says
-    // not_safe because of an ingredient, the list must mark that same
-    // ingredient as the violation — not as a generic notice.
-    const evald = {
-      mode: 'verdict', verdict: 'not_safe',
-      deciding: { name: 'may contain nuts', detail: null, violates: 'Tree nut allergy' },
-    };
-    const explained = [
-      { name: 'may contain nuts', tag: 'cross_contamination:nuts_unspecified', violates: 'Tree nut allergy', overridden: false, alwaysWarn: true, source: 'dictionary' },
-      { name: 'sugar', tag: null, violates: null, overridden: false, alwaysWarn: false, source: 'dictionary' },
-    ];
-    const msg = renderIngredientList({ evald, explained, productName: null});
-    // Marker lines only — the reasoning line at the top also names the
-    // ingredient, and it deliberately carries no marker.
-    const listed = msg.split('\n')
-      .filter((l) => /^[❌✅⚠️·]/.test(l))
-      .find((l) => l.includes('may contain nuts'));
-    expect(listed.startsWith('❌')).toBe(true);
-  });
-
-  it('an explicit override still beats the caution — the user said this is fine', () => {
-    const evald = { mode: 'verdict', verdict: 'safe', deciding: null };
-    const explained = [
-      { name: 'may contain peanuts', tag: 'cross_contamination:peanut', violates: null, overridden: true, alwaysWarn: true, source: 'dictionary' },
-    ];
-    const msg = renderIngredientList({ evald, explained, productName: null});
-    expect(msg).toContain('✅ may contain peanuts — you said this is fine');
-  });
-
-  it('P1-13 regression: an UNDECLARED allergen still warns, unchanged', () => {
-    // Nothing is suppressed by the reorder. A user with no nut rule at all
-    // still sees the ⚠️ — that is the whole of P1-13 and it must not move.
-    const evald = { mode: 'verdict', verdict: 'safe', deciding: null };
-    const explained = [
-      { name: 'may contain peanuts', tag: 'cross_contamination:peanut', violates: null, overridden: false, alwaysWarn: true, source: 'dictionary' },
-    ];
-    const msg = renderIngredientList({ evald, explained, productName: null});
-    expect(msg).toContain('⚠️ may contain peanuts — shared-facility warning, always shown');
-  });
-
-  it('markers and sort order agree: the ❌ line is first', () => {
-    const evald = {
-      mode: 'verdict', verdict: 'not_safe',
-      deciding: { name: 'may contain peanuts', detail: null, violates: 'Peanut allergy' },
-    };
-    const explained = [
-      { name: 'wheat flour', tag: null, violates: null, overridden: false, alwaysWarn: false, source: 'dictionary' },
-      { name: 'may contain peanuts', tag: 'cross_contamination:peanut', violates: 'Peanut allergy', overridden: false, alwaysWarn: true, source: 'dictionary' },
-    ];
-    const msg = renderIngredientList({ evald, explained, productName: null});
-    const list = msg.split('\n').filter((l) => /^[❌✅⚠️·]/.test(l));
-    expect(list[0]).toContain('may contain peanuts');
-    expect(list[0].startsWith('❌')).toBe(true);
-  });
-
-  it('disclosure mode explains the veg call', () => {
-    const evald = { mode: 'disclosure', vegCall: { verdict: 'not_safe', deciding: { name: 'gelatin', detail: 'animal-derived' } } };
-    const msg = renderIngredientList({ evald, explained: [], productName: 'Mystery Snack'});
-    expect(msg.split('\n')[0]).toBe('Mystery Snack');
-    // Nothing to list — say so rather than printing an empty header.
-    expect(msg).toContain("I don't have an ingredient list for this one.");
-  });
-
-  // 2026-07-25 live-testing feedback: a long ingredient list buried the ❌
-  // violations deep in scan order. Violations now lead, in this priority:
-  // ❌ violates → ⚠️ alwaysWarn → ✅ overridden → · everything else — stable
-  // within each group.
-  it('reorders the full list so violations lead, then cautions, then overrides, then everything else — stable within each group', () => {
-    const evald = {
-        mode: 'verdict', verdict: 'not_safe',
-      deciding: { name: 'peanuts', detail: null, violates: 'Peanut allergy' },
-    };
-    const explained = [
-      { name: 'corn flour', tag: null, violates: null, overridden: false, alwaysWarn: false, source: 'dictionary' },
-      { name: 'onion powder', tag: 'onion', violates: null, overridden: false, alwaysWarn: false, source: 'dictionary' },
-      { name: 'may contain peanuts', tag: 'cross_contamination:peanut', violates: null, overridden: false, alwaysWarn: true, source: 'dictionary' },
-      { name: 'potato starch', tag: 'root_veg', violates: null, overridden: true, alwaysWarn: false, source: 'dictionary' },
-      { name: 'peanuts', tag: 'peanut', violates: 'Peanut allergy', overridden: false, alwaysWarn: false, source: 'dictionary' },
-      { name: 'sesame seeds', tag: 'sesame', violates: 'Sesame allergy', overridden: false, alwaysWarn: false, source: 'dictionary' },
-    ];
-    const msg = renderIngredientList({ evald, explained, productName: null });
-    // Order via relative position in the string — more robust than parsing
-    // names back out (⚠️'s variation selector makes leading-char stripping fiddly).
-    const posOf = (name) => msg.indexOf(name);
-    const order = ['peanuts', 'sesame seeds', 'may contain peanuts', 'potato starch', 'corn flour', 'onion powder'];
-    for (let i = 0; i < order.length - 1; i++) {
-      expect(posOf(order[i])).toBeLessThan(posOf(order[i + 1]));
-    }
+  it('disclosure mode explains the veg call rather than listing', () => {
+    const msg = why({
+      mode: 'disclosure',
+      vegCall: { verdict: 'not_safe', deciding: { name: 'gelatin', tag: 'gelatin', detail: 'animal-derived' } },
+    });
+    expect(msg).toContain('Not vegetarian. Has gelatin — made from animal bones and skin.');
   });
 });
 

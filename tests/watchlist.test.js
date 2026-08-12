@@ -426,7 +426,7 @@ describe('ambiguity glosses (§4)', () => {
   it('says what the thing IS, not only that it is uncertain', () => {
     // "could be animal or plant" is true and useless — it never says what the
     // thing is. Every ambiguous gloss must name a noun the reader knows.
-    const namesAThing = /\b(fat|shine|wax|colour|color|sugar|softener|booster|vitamin|stomach|bones?|skin|white|anything)\b/i;
+    const namesAThing = /\b(fat|shine|wax|colour|color|sugar|syrup|softener|booster|vitamin|stomach|bones?|skin|white|anything|soy|egg|milk|oil)\b/i;
     for (const t of glossed) {
       expect(namesAThing.test(t.gloss), `${t.id}: "${t.gloss}"`).toBe(true);
     }

@@ -590,6 +590,21 @@ export function verdictButtons(v) {
   return out;
 }
 
+// The ⚠️ reason, in the ambiguity's own words where we have them.
+//
+// §4: "`⚠️ Your call` is asking someone to make a decision, and they cannot
+// make it if they don't understand what the question is." The evaluator's own
+// reason — "Glycerin — source isn't specified for Vegetarian" — states the
+// mechanism, not the worry. The gloss states the worry, which is the whole
+// point of writing them.
+function uncertainReason(u) {
+  if (!u) return null;
+  const gloss = glossFor(u.tag);
+  if (gloss && u.name) return `Has ${u.name} — ${gloss}.`;
+  const r = u.reason;
+  return r ? `${r.charAt(0).toUpperCase()}${r.slice(1)}.` : null;
+}
+
 export function renderVerdict(v) {
   const body = [];
   if (v.mode === 'disclosure') {
@@ -716,7 +731,8 @@ export function renderVerdict(v) {
     body.push(nameLine, CALL.uncertain);
     // §4's glosses put the reason IN the message, which is what retired the
     // separate "Why?" button — so this line has to carry its weight.
-    if (v.uncertain?.reason) body.push('', `${v.uncertain.reason.charAt(0).toUpperCase()}${v.uncertain.reason.slice(1)}.`);
+    const reason = uncertainReason(v.uncertain);
+    if (reason) body.push('', reason);
   } else {
     // ✅ names no diet. "✅ Vegetarian" for a user who told us they are
     // vegetarian spends the most valuable line on the least surprising fact
@@ -877,91 +893,6 @@ function reasoningLine(evald) {
     : `Nothing here was flagged.`;
 }
 
-// Marker precedence: violation → override → caution → plain (2026-08-12).
-//
-// `alwaysWarn` used to be checked FIRST, which inverted the one case that
-// matters most. A user with a declared peanut allergy scanning "may contain
-// peanuts" gets a hard ❌ from the evaluator (promoteToCategoryRule puts the
-// cross-contamination tag in their restrictions), and the message says so —
-// but this list rendered it as:
-//
-//   ⚠️ May Contain Peanuts — shared-facility warning, always shown
-//
-// "always shown" reads as ROUTINE, everybody gets this. For the one reader it
-// could actually hurt, the most important line on the screen was dressed as
-// boilerplate, and it contradicted the ❌ they had just been given.
-//
-// rankIngredient below already sorted violations above cautions, so the render
-// was disagreeing with its own sort order.
-//
-// Nothing is suppressed by this change: an alwaysWarn tag the user has NO rule
-// for still renders ⚠️, exactly as before. P1-13 stands — "may contain X" warns
-// everyone, and only that user telling us they don't have that allergy removes
-// it. This only decides which marker wins when BOTH apply.
-function ingredientLine(ing) {
-  if (ing.violates) {
-    // A violation that is ALSO a shared-facility line keeps saying so. The
-    // marker changes (❌, because it broke their rule); the explanation does
-    // not, because "may contain peanuts" and "contains peanuts" are different
-    // risks and an allergic reader is exactly the person who needs to know
-    // which one this is. Dropping it would trade one kind of wrong marker for
-    // a missing fact.
-    const why = ing.alwaysWarn ? `${ing.violates} (shared facility)` : ing.violates;
-    return `❌ ${ing.name} — ${why}${ing.source === 'model' ? " (Claude's read)" : ''}`;
-  }
-  if (ing.overridden) return `✅ ${ing.name} — you said this is fine`;
-  if (ing.alwaysWarn) return `⚠️ ${ing.name} — shared-facility warning, always shown`;
-  return `· ${ing.name}`;
-}
-
-// Violations first (2026-07-25, live-testing feedback) — a long ingredient
-// list could bury the ❌ lines deep in scan order; leading with what
-// actually matters means the user doesn't have to scroll to find it.
-// Stable within each group (rank ties keep their original relative order):
-// violates → alwaysWarn → overridden → everything else.
-//
-// This is READING order, a different question from ingredientLine's marker
-// precedence above (which decides the symbol when an ingredient is both
-// overridden and alwaysWarn). A caution outranks an override for attention,
-// even though an explicit "this is fine" outranks it for labelling. Don't
-// collapse the two orderings — they answer different questions.
-function rankIngredient(ing) {
-  if (ing.violates) return 0;
-  if (ing.alwaysWarn) return 1;
-  if (ing.overridden) return 2;
-  return 3;
-}
-
-// ── The full ingredient list — a SEPARATE ask (§7.1.2) ──────────────────────
-//
-// §7.1.2 cuts the list from Explain more: "this message exists to EXPLAIN, and
-// a data dump is not an explanation. A user who wants the full list can ask
-// for it; that's a separate ask with a separate answer."
-//
-// This is that separate answer. `why` and `details` were aliases in
-// commands.js; they are now two questions with two shapes — "why did you say
-// that" and "what's actually in it". Splitting them is what lets Explain more
-// stay short WITHOUT deleting the list, and it keeps ingredientLine's marker
-// precedence (a declared allergy beats the shared-facility notice) on a real
-// surface instead of orphaning it.
-export function renderIngredientList({ evald, explained, productName }) {
-  const name = displayName(productName);
-  const out = name ? [name, ''] : [];
-  if (!explained || !explained.length) {
-    out.push("I don't have an ingredient list for this one.");
-    return assemble([out.join('\n')]);
-  }
-  const ordered = explained
-    .map((ing, idx) => ({ ing, idx }))
-    .sort((a, b) => rankIngredient(a.ing) - rankIngredient(b.ing) || a.idx - b.idx)
-    .map(({ ing }) => ing);
-  out.push('*Everything in it*');
-  for (const ing of ordered) out.push(ingredientLine(ing));
-  const foot = renderFootnotes(evald?.footnotes);
-  if (foot) { out.push(''); out.push(foot); }
-  return assemble([out.join('\n')]);
-}
-
 // ── Explain more (§7.1) ─────────────────────────────────────────────────────
 //
 //   Britannia Good Day — better skip this
@@ -1044,10 +975,7 @@ function whySection(evald) {
     return 'Nothing here breaks vegetarian.';
   }
 
-  if (evald?.verdict === 'uncertain') {
-    const r = evald.uncertain?.reason;
-    return r ? `${r.charAt(0).toUpperCase()}${r.slice(1)}.` : null;
-  }
+  if (evald?.verdict === 'uncertain') return uncertainReason(evald.uncertain);
 
   const violations = (evald?.violations?.length ? evald.violations : (evald?.deciding ? [evald.deciding] : []));
   if (!violations.length) return null;
@@ -1074,17 +1002,54 @@ function humanJoin(xs) {
 // scans.
 const NUTRIENT_HEADER = { sugars: '*The sugar*', sodium: '*The salt*', satfat: '*The fat*' };
 
+// A unit people can picture, and where this nutrient already comes from in a
+// South Asian kitchen.
+//
+// "62g per 100g" is checkable and unimaginable. Teaspoons are the unit sugar
+// is actually measured in at home. The context line is deliberately about the
+// FOOD LANDSCAPE, not the reader's body: "chai, mithai and biscuits already
+// add up" is a fact about what else is on the shelf, while "South Asians are
+// at higher risk of diabetes" is a medical claim about the person — which is
+// the wellness-app tone §9 exists to prevent and which this app is not
+// qualified to make. §7.2's rule holds: the sentence stays on the packet.
+const NUTRIENT_CONTEXT = {
+  sugars: 'Chai, mithai and biscuits already add up across a day — this one is concentrated.',
+  sodium: 'Pickles, papad and namkeen already carry a lot of salt; this adds to that.',
+  satfat: 'Most Indian snacks are fried in palm oil, which is where most of this comes from.',
+};
+
+const GRAMS_PER_TSP = { sugars: 4, sodium: 6 };   // 1 tsp sugar ≈ 4g; 1 tsp salt ≈ 6g
+
+function everydayUnit(nutrient, grams) {
+  if (nutrient === 'sugars') {
+    const tsp = Math.round(grams / GRAMS_PER_TSP.sugars);
+    return tsp >= 2 ? `about ${tsp} teaspoons in every 100g` : null;
+  }
+  if (nutrient === 'sodium') {
+    // Stored as sodium; salt is what a kitchen measures.
+    const tsp = Math.round((grams * 2.5) / GRAMS_PER_TSP.sodium * 2) / 2;
+    return tsp >= 0.5 ? `about ${tsp} teaspoon${tsp === 1 ? '' : 's'} of salt in every 100g` : null;
+  }
+  return null;
+}
+
 function nutrientSection(evald) {
   if (!evald?.btw) return null;
   const claim = (evald.claims || [])[0];
-  const header = NUTRIENT_HEADER[claim?.nutrient]
-    || (/sugar/i.test(evald.btw) ? '*The sugar*' : /salt/i.test(evald.btw) ? '*The salt*' : '*The fat*');
+  const nutrient = claim?.nutrient
+    || (/sugar/i.test(evald.btw) ? 'sugars' : /salt/i.test(evald.btw) ? 'sodium' : 'satfat');
+  const header = NUTRIENT_HEADER[nutrient] || '*The fat*';
+
   const body = [evald.btw.charAt(0).toUpperCase() + evald.btw.slice(1)];
-  // The figure and the bar in the same breath — that is what separates this
-  // from a wellness app with opinions, and why the threshold is inline rather
-  // than in a sources footer nobody reads.
+  const unit = claim ? everydayUnit(nutrient, claim.value) : null;
+  if (unit) body.push(`That's ${unit}.`);
+  // The figure and the bar in the same breath — what separates this from a
+  // wellness app with opinions, and why the threshold is inline rather than in
+  // a sources footer nobody reads.
   if (claim) body.push(`High starts at ${claim.threshold}g per 100g; this is ${Math.round(claim.value * 10) / 10}g.`);
-  return [header, body.join(' ')];
+
+  const context = NUTRIENT_CONTEXT[nutrient];
+  return context ? [header, body.join(' '), '', context] : [header, body.join(' ')];
 }
 
 export function renderWhyExplanation({ evald, explained, productName, profileLabel, profileParts = evald?.profileParts || null }) {

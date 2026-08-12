@@ -167,27 +167,23 @@ describe('renderFootnotes', () => {
   });
 });
 
-describe('the footnote moved out of the verdict and onto the list ask', () => {
-  // §3.5: the footnote is trivia — true, unactionable, and it fired even on a
-  // ❌ the reader had already been told to put down. The verdict keeps only
-  // what answers "should I buy this"; Explain more is where someone asked for
-  // everything, so that is where everything goes.
-  // Footnotes live with the ingredient list, not the explanation: "Worth
-  // knowing: Red 40" is a fact about the packet, which is what that ask is
-  // for. §7.1's Explain more is one recap line and at most two sections.
-  const why = (evald, name) => renderIngredientList({
-    evald, explained: [{ name: 'Red 40', tag: 'dye_red_40', violates: null, overridden: false, alwaysWarn: false, source: 'dictionary' }],
-    productName: name,
-  });
-
-  it('is absent from a ✅ verdict, and present under Explain more', () => {
+describe('the footnote left the verdict with the ingredient list', () => {
+  // §3.5 took it off the verdict as trivia — true, unactionable, and it fired
+  // even on a ❌ the reader had already been told to put down. It briefly
+  // moved to Explain more, then to the list ask; the list ask is now cut too,
+  // so it renders nowhere.
+  //
+  // 🔴 OPEN: that means "🧾 Worth knowing: Red 40 (color additive)" is
+  // currently unreachable. Nothing is broken by it — the tier was always
+  // reported-never-deciding — but the feature has no surface, and that is a
+  // decision to take deliberately rather than by omission.
+  it('no longer appears on any verdict', () => {
     const evald = evaluateVerdict(
       [ing('Sugar', null), ing('Red 40', 'dye_red_40')],
       profile('Vegetarian', [restriction('vegetarian', 'Vegetarian', ['gelatin'])])
     );
     expect(renderVerdict({ ...evald, productName: 'Fruit Snacks' }))
       .toBe("Fruit Snacks\n✅ You're good");
-    expect(why(evald, 'Fruit Snacks')).toContain('🧾 Worth knowing: Red 40 (color additive)');
   });
 
   it('never displaces the ❌ or its reason', () => {
@@ -201,42 +197,12 @@ describe('the footnote moved out of the verdict and onto the list ask', () => {
     expect(msg).not.toContain('Worth knowing');
   });
 
-  it('sits last under Explain more, below the reasoning and the rules', () => {
-    const evald = evaluateVerdict(
-      [ing('Gelatin', 'gelatin'), ing('Red 40', 'dye_red_40')],
-      profile('Vegetarian', [restriction('vegetarian', 'Vegetarian', ['gelatin'])])
-    );
-    const msg = why(evald, 'Gummies');
-    expect(msg.indexOf('🧾 Worth knowing:')).toBeGreaterThan(msg.indexOf('*Everything in it*'));
-  });
-
-  it('is absent entirely when the label has no footnote ingredient', () => {
-    const evald = evaluateVerdict([ing('Sugar', null), ing('Salt', null)], null);
-    expect(why(evald, 'Salted Sugar')).not.toContain('Worth knowing');
-  });
-
-  it('renders fine for a caller that passes no footnotes at all', () => {
-    // A stale cached verdict, or the "why" snapshot path — both predate this
-    // field and must still render rather than throw.
-    const msg = renderVerdict({ mode: 'verdict', verdict: 'safe', productName: 'Old Cache', profileLabel: 'Vegetarian' });
-    expect(msg).toContain("Old Cache\n✅ You're good");
-    expect(msg).not.toContain('Worth knowing');
+  it('the evaluator still COMPUTES footnotes, so restoring a surface is cheap', () => {
+    const evald = evaluateVerdict([ing('Red 40', 'dye_red_40')], null);
+    expect(evald.footnotes.map((f) => f.tag)).toContain('dye_red_40');
   });
 });
 
-
-// ============================================
-// The disclosure-mode veg call, found on staging 2026-08-09.
-//
-// The bug: this call had two states and matched only on vegStatus === ANIMAL,
-// so a POSSIBLY_ANIMAL ingredient fell through to `safe` — and `safe` renders
-// as the affirmative "✅ Vegetarian", not as "nothing disqualifying found".
-// Verdict mode returned ❓ for the identical tag. Same evaluator, two answers,
-// decided by whether the user happened to have set a diet.
-//
-// Disclosure mode is what every user sees BEFORE they tell us anything, so it
-// was the more-travelled path carrying the wrong answer.
-// ============================================
 describe('disclosure veg call — the third state', () => {
   const uncertainTags = ['emulsifier_471_472', 'l_cysteine'];
 

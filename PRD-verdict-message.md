@@ -587,55 +587,94 @@ current message got to nine lines.
 "Which allergens does the user care about" decomposes into four gates. **Three
 are already built.**
 
-### 5.2 Gate 1 — Candidate set — ✅ BUILT
+### 5.2 Gate 1 — Scope — ✅ BUILT `src/allergen-relevance.js`
 
-`TIERS.ALLERGY` in `watchlist.js`. `evaluateWithProfile` already produces the
-`allergens` array and already excludes anything covered by a confirmed
-restriction, so the headline conflict is never repeated as a heads-up.
+**Every askable allergy category, milk and gluten included:**
 
-**No work.**
-
-### 5.3 Gate 2 — Relevance — 🔴 NEW, BUILD THIS
-
-Is this allergen surprising *in this product*? Milk in cheese is not news. Milk
-in a packet of chips is.
-
-**Build it inverted.** Do not list surprising pairs — list **expected** pairs and
-suppress those. Everything not on the list shows.
-
-```js
-// category (OFF categories_tags) → allergens that need no mention
-const EXPECTED = {
-  'en:cheeses':        ['milk'],
-  'en:yogurts':        ['milk'],
-  'en:butters':        ['milk'],
-  'en:peanut-butters': ['peanut'],
-  'en:nut-butters':    ['tree_nut', 'peanut'],
-  'en:breads':         ['gluten'],
-  'en:pastas':         ['gluten'],
-  'en:mayonnaises':    ['egg'],
-  'en:soy-sauces':     ['soy'],
-  'en:tofu':           ['soy'],
-  // ~30 entries total
-};
+```
+peanut · tree_nut · sesame · soy · shellfish · dairy_free · gluten_free · eggless
 ```
 
-Why inverted, and why this is the safety-critical detail: **a missing or
-unrecognised category means the allergen shows.** OFF's `categories_tags` are
-inconsistent and frequently absent. An expected-pairs list fails toward showing;
-a surprising-pairs list would fail toward silence. On an allergen line, silence
-is the failure that hurts someone.
+**The line is a QUESTION, not a standing warning.** That single fact decides
+the scope, and an earlier draft of this section got it wrong by forgetting it.
 
-Accepted cost: we will sometimes say "has milk" on a cheese. Mildly redundant,
-never dangerous. That is the correct direction to be wrong in.
+That draft measured per-product firing rates — milk in 53.8% of Indian packaged
+products, wheat in 46.8% — concluded the line would become wallpaper, and cut
+both. **That is the right analysis for a permanent warning and the wrong one for
+an ask.** Answer yes and it becomes a rule, so every future scan gets a hard `❌`.
+Answer no, or ignore it twice, and `ask-ledger.js` retires the key permanently.
+The user never sees it again either way.
 
-Pure function, no I/O, fully unit-testable:
+So the number that matters is per-user-lifetime, not per-product. Simulated over
+400 users × 40 scans against the real product sample, one ask per turn:
+
+| User behaviour | Asks over 40 scans | In first 10 scans | In last 10 |
+|---|---|---|---|
+| declines | 5.9 | 3.5 | **0.2** |
+| "not now" | 10.8 | 4.1 | 1.3 |
+| ignores everything | 15.5 | 5.8 | 2.1 |
+
+It decays to nothing on its own. Cutting dairy and gluten would have removed the
+two most common questions in the product to solve a problem the cadence
+machinery already solves.
+
+#### 5.2.1 The ask is per CATEGORY, never per ingredient
+
+`milk_solids`, `whey_casein`, `lactose` and `ghee_butter_cream` are four tags
+and **one** question. Keyed on the tag, a user gets asked about milk solids,
+then whey, then lactose across three scans — which is exactly the "repeat asks
+for the same ingredient" failure §11 lists as a guardrail.
+
+`askCategoryFor(tagId)` maps a tag to the category to ask about, and
+`relevantAskCategories()` dedupes. It accepts a raw tag id or a subject tag,
+because callers sit on both sides of `subjectTag()` — otherwise "may contain
+peanuts" and a direct peanut hit become two asks.
+
+The category is also the only thing an ask can turn into: a rule is held at
+category level, so that is what the question has to be about.
+
+### 5.3 Gate 2 — Relevance — ✅ BUILT
+
+Is this worth spending an ask on, in THIS product? Peanuts in peanut butter are
+not. Peanuts in Maggi noodles are.
+
+**Built inverted.** It lists categories where an allergen is EXPECTED and
+suppresses those; everything not listed shows.
+
+Why inverted is the safety-critical detail: **a missing or unrecognised category
+means the allergen shows.** OFF has no `categories_tags` at all on ~1 in 9 real
+products. An expected-pairs list fails toward showing; a surprising-pairs list
+would fail toward silence. On an allergen line, silence is the failure that hurts
+someone. That property has its own test and must not be traded for a lower rate.
+
+Accepted cost: we will occasionally ask about peanuts in a peanut butter whose
+category tag is missing. Mildly redundant, never dangerous.
+
+Expect modest suppression. OFF's Indian categories are shallow — the sample's
+most common values are `en:snacks`, `en:plant-based-foods`, `en:Namkeen`, none
+of which a table can reason about. This gate earns its place on the cases that
+would make the app look stupid, not on the firing rate.
 
 ```js
+askCategoryFor(tagId) -> categoryId | null            // pure, no I/O
 isSurprisingAllergen(tagId, categoryTags) -> boolean
+relevantAskCategories(allergens, categoryTags) -> categoryId[]
 ```
 
-**Estimated size: one file, ~30 table entries, ~20 lines of logic.**
+Ships dark — nothing imports it until step 9, so no user-visible change and no
+cache bump.
+
+#### 5.3.1 Watch the front-loading
+
+The simulation's one uncomfortable number: a user who never answers sees an ask
+on ~58% of their first ten scans. The tail is fine; the opening is heavy, and
+cold start (§3.9) is asking its own question in the same window.
+
+`next-ask.js` precedence already guarantees one ask per turn, so they queue
+rather than collide. But an IGNORED ask records no outcome, so it arms no
+cooldown — which is why the ignore row is the worst of the three. **Treating two
+ignores as a soft decline** (§3.7) closes that gap and is the cheapest available
+fix if the opening proves too heavy in staging.
 
 ### 5.4 Gate 3 — Cadence — ✅ BUILT
 

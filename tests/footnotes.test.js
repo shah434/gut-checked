@@ -254,7 +254,7 @@ describe('the footnote rides the Btw, slot (§6)', () => {
       profile('Vegetarian', [restriction('vegetarian', 'Vegetarian', ['gelatin'])])
     );
     expect(renderVerdict({ ...evald, productName: 'Fruit Snacks' }))
-      .toBe("Fruit Snacks\n✅ You're good\n\nBtw, this has a color additive — Red 40.");
+      .toBe("Fruit Snacks\n✅ Fits your rules\n\nBtw, this has a color additive — Red 40.");
   });
 
   it('never displaces the ❌ or its reason, and stays off it entirely', () => {

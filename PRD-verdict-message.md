@@ -58,14 +58,14 @@ worse, not better — it reads as being gently managed.
 
 ```
 Amul Butter Cookies
-✅ You're good
+✅ Fits your rules
 
 [ Explain more ]
 ```
 
 ```
 Haldiram's Soan Papdi
-✅ You're good
+✅ Fits your rules
 
 Btw, over half of this is sugar.
 
@@ -134,7 +134,7 @@ Cold start (no rules yet) is not a verdict state at all. See §3.9.
 |---|---|---|
 | `❌` | `Better skip this` | Breaks a rule they set |
 | `⚠️` | `Your call` | An ambiguous ingredient hits a rule — **never an allergy, see §3.2.2** |
-| `✅` | `You're good` | Passes |
+| `✅` | `Fits your rules` | Passes |
 | `📷` | `I couldn't read the label` | No real label was read — see §3.8.2 |
 
 `📷` is new, and it is the correction of a real mistake in the earlier draft:
@@ -159,7 +159,7 @@ at the three moments where it's actually visible:
 | A verdict surprises them | The recap line in Explain more names the call, and `Why` names the rule that fired (§7.1) |
 | They want to check | Typed `my rules` — `profile-view.js` already does this |
 
-None of those is the verdict line. If the profile is set, `✅ You're good` is the
+None of those is the verdict line. If the profile is set, `✅ Fits your rules` is the
 entire message.
 
 #### 3.2.2 An allergy is never a `⚠️` — ✅ BUILT (`isAllergyRestriction`, [verdict-eval.js:88](src/verdict-eval.js:88))

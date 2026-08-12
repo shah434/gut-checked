@@ -612,10 +612,21 @@ export function displayName(name) {
 // across four symbols — "Vegetarian", "You're good", "Nothing you avoid",
 // "Your call", "I'd skip this one", "I only found this online" — which is
 // glyph sprawl traded for string sprawl.
+// `safe` reworded 2026-08-12: "Fits your rules", not "Fits your custom
+// diet" — a user whose only rule is a flagged allergy (no diet set at all,
+// `hasConfirmedDiet` false) still reaches a real ✅ here (verdict mode only
+// needs SOME restriction, per profiles.js's hasConfirmation), and calling
+// that a "diet" is the exact mislabeling §3.2.1's "a personal rule is never
+// called a diet" already exists to prevent (see the disclosure-mode `Not
+// vegetarian` line, which never says "diet" either). "Rules" is true
+// whether someone has a diet, a flagged allergy, or both — the earlier
+// "You're good" said nothing about WHY, which read as generic; this says
+// something was actually checked, without asserting a diet that may not
+// exist.
 export const CALL = {
   not_safe: '❌ Better skip this',
   uncertain: '⚠️ Your call',
-  safe: "✅ You're good",
+  safe: '✅ Fits your rules',
   unread: "📷 I couldn't read the label",
 };
 
@@ -1151,7 +1162,7 @@ function reasoningLine(evald) {
 const RECAP_CALL = {
   not_safe: 'better skip this',
   uncertain: 'your call',
-  safe: "you're good",
+  safe: 'fits your rules',
 };
 
 function recapLine(evald, productName) {

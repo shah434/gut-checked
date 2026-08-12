@@ -60,13 +60,13 @@ describe('renderVerdict — the new anatomy (§3.1–3.3, 2026-08-12)', () => {
     // unrelated questions, the message restated the user's own settings, and
     // it opened with a glyph rather than the thing they photographed.
     const msg = renderVerdict({ ...base, verdict: 'safe', productName: 'Amul Butter Cookies' });
-    expect(msg).toBe("Amul Butter Cookies\n✅ You're good");
+    expect(msg).toBe("Amul Butter Cookies\n✅ Fits your rules");
   });
 
   it('uses ONE fixed sentence per symbol — the reader learns each once', () => {
     const call = (verdict, extra = {}) =>
       renderVerdict({ ...base, verdict, productName: 'X', ...extra }).split('\n')[1];
-    expect(call('safe')).toBe("✅ You're good");
+    expect(call('safe')).toBe("✅ Fits your rules");
     expect(call('not_safe', { violations: [viol('egg', 'egg')] })).toBe('❌ Better skip this');
     expect(call('uncertain', { uncertain: { reason: 'E471 — source unclear' } })).toBe('⚠️ Your call');
   });
@@ -161,7 +161,7 @@ describe('renderVerdict — the new anatomy (§3.1–3.3, 2026-08-12)', () => {
         name: 'Enriched Flour Bleached (Wheat Flour, Niacin, Iron, Thiamin Mononitrate, Riboflavin, Folic Acid)',
         tag: 'wheat',
       }] });
-    expect(msg).toBe('X\n✅ You\'re good\n\nHeads up: has gluten. Want me to remember that?');
+    expect(msg).toBe('X\n✅ Fits your rules\n\nHeads up: has gluten. Want me to remember that?');
   });
 
   it('collapses milk, whey and ghee — three tags, one concern — into one "dairy"', () => {
@@ -619,7 +619,7 @@ describe('Explain more names an IDENTITY, never a personal rule', () => {
       mode: 'verdict', verdict: 'safe', productName: 'Plain Rice',
       profileParts: [{ label: 'Vegetarian', kind: 'identity' }],
     });
-    expect(msg).toContain("Plain Rice\n✅ You're good");
+    expect(msg).toContain("Plain Rice\n✅ Fits your rules");
   });
 });
 
@@ -663,7 +663,7 @@ describe('an assumed base diet is never stated as the user’s', () => {
       profileLabel: 'Vegetarian, Peanut allergy', profileParts: parts,
     }));
     expect(both[0]).toBe(both[1]);
-    expect(both[0]).toBe("Some Sweet\n✅ You're good");
+    expect(both[0]).toBe("Some Sweet\n✅ Fits your rules");
   });
 });
 

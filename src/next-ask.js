@@ -25,10 +25,16 @@
 // pending record is built here too: an ask that cannot be serialized must
 // not be offered at all, and that decision belongs with the decision.
 //
-// PRECEDENCE, unchanged from the chain it replaces: diet > variance >
-// category, never two in one turn. The diet ask outranks everything because
-// it is the one ask worth interrupting for — without a diet, every verdict
-// is a disclosure rather than an answer.
+// PRECEDENCE: cold-start offer > diet > variance > add loop > category,
+// never two in one turn.
+//
+// The diet ask used to outrank everything, on the argument that without a
+// diet every verdict is a disclosure rather than an answer. Still true — but
+// the contextual add offer satisfies that premise too: flagging one
+// ingredient flips hasProfile (effectiveRestrictions), so scan 2 is a real
+// verdict either way. Given both routes work, ask the better question
+// (2026-08-12, PRD-verdict-message.md §3.9). The picklist keeps its own key
+// and clock, so it still gets its turn on a scan with nothing to ask about.
 // ============================================
 
 import { serializePending } from './pending.js';
@@ -121,7 +127,31 @@ export function nextAsk({ user, profile, evald, flagHits, currentScanTags, tagge
   // `diet_ask_sent_at` is still WRITTEN below (dual-write, same posture as
   // declined_asks): it is what loadLedger seeds legacy users from, and a
   // rollback must not re-ask everyone.
-  if (isDisclosure && canAsk(ledger, DIET_ASK_KEY, dietClock(ledger))) {
+  // COLD START (PRD-verdict-message.md §3.9): before the abstract picker
+  // fires, check whether the packet in their hand can ask a better question.
+  //
+  // The diet picklist asks "what do you follow?" — abstract, open-ended, and
+  // it reads as homework at the exact moment the user has been given nothing
+  // yet. The add offer asks about ingredients we just found in the product
+  // they are holding: concrete, one tap, and it comes with the answer to their
+  // actual question already delivered above it.
+  //
+  // Same machinery either way. This is a precedence change, not a new ask —
+  // the loop below already builds the list from the scan, keys the ledger
+  // correctly, and is dismissible in one tap.
+  //
+  // Only when the scan HAS something to ask about. A clean label (nothing
+  // flaggable, or one thing, which the category ask handles better) falls
+  // through to the picklist, which is still the right question when the
+  // product gives us nothing to work with.
+  //
+  // The picklist is not retired: it keeps its own ledger key and clock, so a
+  // user who never answers a contextual ask still meets it on a later scan.
+  const coldStartFlaggable = isDisclosure ? flaggableFromScan(user, taggedIngredients) : [];
+  const coldStartWins = coldStartFlaggable.length >= 2
+    && canAsk(ledger, ADD_ASK_KEY, ledgerScans(ledger));
+
+  if (isDisclosure && !coldStartWins && canAsk(ledger, DIET_ASK_KEY, dietClock(ledger))) {
     const pending = serializePending({ need: 'diet_pick', intent });
     if (pending) {
       return {
@@ -221,7 +251,9 @@ export function nextAsk({ user, profile, evald, flagHits, currentScanTags, tagge
       // allergy-tier hits by the time this renders onto the same message —
       // the offer must not enumerate them a second time.
       const alreadyNamed = (evald?.allergens || []).map((a) => a.tag).filter(Boolean);
-      const offer = buildAddOffer(flaggable, { alreadyNamed });
+      // Cold start gets its own sentence — see buildAddOffer. `isDisclosure`
+      // IS the test for "has this user told us anything yet".
+      const offer = buildAddOffer(flaggable, { alreadyNamed, coldStart: isDisclosure });
       return {
         kind: 'rule_add_offer', key: ADD_ASK_KEY,
         appearances: ledgerScans(ledger),

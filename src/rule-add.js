@@ -180,9 +180,33 @@ export function humanList(tags) {
 // rather than trying to merge two of them — the picker one tap away shows the
 // FULL set anyway, including the tags the verdict didn't name (onion, garlic:
 // not allergy-tier, so they never reach the ⚠️ block).
-export function buildAddOffer(tags, { alreadyNamed = [] } = {}) {
+// `coldStart` — this user has no profile at all, so this is the first thing
+// the product has ever asked them (PRD-verdict-message.md §3.9).
+//
+// Same machinery, different sentence, and the difference is load-bearing:
+//
+//   - "flag" is jargon. To this audience it reads as report-for-abuse, and it
+//     is a word the app invented for itself. A first-time reader has no reason
+//     to know it. "Avoid" is what they would say out loud.
+//   - "for future scans" assumes there will be future scans. On scan one that
+//     is our hope, not their plan, and stating it as given is presumptuous.
+//   - "I ALSO spotted" continues a conversation that has not happened yet.
+//
+// A returning user has met "flag" in their profile, in the verdict CTA and in
+// the removal loop, so changing it for them would break a word they have
+// already learned. Hence a variant rather than a rewrite.
+export function buildAddOffer(tags, { alreadyNamed = [], coldStart = false } = {}) {
   const named = new Set(alreadyNamed || []);
   const overlaps = tags.some((t) => named.has(t));
+  if (coldStart) {
+    return {
+      body: `This has ${humanList(tags)} in it.\n\nDo you avoid any of these? I'll check every scan from now on.`,
+      buttons: [
+        { id: ADD_PICK_TOKEN, title: 'Yes, some of these' },
+        { id: ADD_NOT_NOW_TOKEN, title: 'No, none of them' },
+      ],
+    };
+  }
   return {
     body: overlaps
       ? 'Want me to flag any of these for future scans?'

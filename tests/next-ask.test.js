@@ -259,10 +259,55 @@ describe('the ADD loop vs the category ask', () => {
     expect(ask.kind).toBe('category_pick');
   });
 
-  it('the diet ask still outranks it', () => {
+  // COLD START (§3.9, 2026-08-12) — this reverses the old rule, deliberately.
+  //
+  // The diet picklist used to outrank everything on the argument that without
+  // a diet every verdict is a disclosure rather than an answer. True, but the
+  // add offer satisfies that premise too: flagging one ingredient flips
+  // hasProfile to true (effectiveRestrictions), so scan 2 is a real verdict
+  // either way. Verified, not assumed.
+  //
+  // Given both routes work, ask the better question. "What do you follow?" is
+  // abstract, open-ended homework at the exact moment the user has been given
+  // nothing yet. "Do you avoid any of these?" is about the packet in their
+  // hand, one tap, and arrives under the answer they came for.
+  it('the CONTEXTUAL offer now outranks the abstract diet picker', () => {
     const ask = callWithScan({}, disclosure(), [
       ing('wheat flour', 'wheat'), ing('sesame seeds', 'sesame'),
     ]);
+    expect(ask.kind).toBe('rule_add_offer');
+  });
+
+  it('falls back to the diet picker when the scan offers nothing to ask about', () => {
+    // A clean label gives us no concrete question, so the abstract one is
+    // still the right question — it is not retired, just outranked.
+    const ask = callWithScan({}, disclosure(), [ing('water', null), ing('salt', null)]);
+    expect(ask.kind).toBe('diet_pick');
+  });
+
+  it('declining the contextual ask stays quiet for a couple of scans', () => {
+    // A negative outcome arms the ledger's GLOBAL cooldown, so the diet
+    // picker does not immediately take the slot the add offer just vacated.
+    // This interaction is new: under the old precedence the diet ask fired
+    // first, so a declined add offer could never delay it. Asking a second
+    // question straight after someone said "not now" is exactly the
+    // behaviour the cooldown exists to prevent.
+    const spent = recordOutcome(recordShown(readLedger({}), 'rule_add', 0), 'rule_add', 'declined');
+    const ask = callWithScan({}, disclosure(), [
+      ing('wheat flour', 'wheat'), ing('sesame seeds', 'sesame'),
+    ], { ledger: spent });
+    expect(ask).toBeNull();
+  });
+
+  it('falls back to the diet picker once that cooldown has passed', () => {
+    // The abstract question is not retired by a declined concrete one — it
+    // gets its turn a couple of scans later, rather than the user never being
+    // asked anything again.
+    let led = recordOutcome(recordShown(readLedger({}), 'rule_add', 0), 'rule_add', 'declined');
+    led = recordScan(recordScan(recordScan(led)));
+    const ask = callWithScan({}, disclosure(), [
+      ing('wheat flour', 'wheat'), ing('sesame seeds', 'sesame'),
+    ], { ledger: led });
     expect(ask.kind).toBe('diet_pick');
   });
 
@@ -363,8 +408,31 @@ describe('precedence with the tradition ask in play', () => {
     expect(ask.kind).toBe('tradition_pick');
   });
 
-  it('the diet ask still outranks everything', () => {
-    expect(callWithScan({}, disclosure(), alliumScan()).kind).toBe('diet_pick');
+  it('speaks plain English on a first scan — no invented vocabulary', () => {
+    // The first thing the product ever says to someone. "Flag" reads as
+    // report-for-abuse to a new reader, and "for future scans" assumes a
+    // future they have not committed to. A returning user keeps "flag",
+    // which they have already met in their profile and in the verdict CTA.
+    const cold = callWithScan({}, disclosure(), [
+      ing('peanut oil', 'peanut'), ing('milk solids', 'milk_solids'),
+    ]);
+    expect(cold.kind).toBe('rule_add_offer');
+    expect(cold.body).toContain('Do you avoid any of these?');
+    expect(cold.body).not.toContain('flag');
+    expect(cold.buttons.map((b) => b.title)).toEqual(['Yes, some of these', 'No, none of them']);
+  });
+
+  it('a user who already has a profile keeps the original wording', () => {
+    const ask = callWithScan(vegUser(), verdictOn('wheat', 'Vegetarian'), [
+      ing('wheat flour', 'wheat'), ing('sesame seeds', 'sesame'),
+    ], { flagHits: { wheat: 1, sesame: 1 } });
+    expect(ask.kind).toBe('rule_add_offer');
+    expect(ask.body).toContain('flag');
+  });
+
+  it('the contextual offer outranks everything, including the diet picker', () => {
+    // See the cold-start note above: concrete beats abstract on a first scan.
+    expect(callWithScan({}, disclosure(), alliumScan()).kind).toBe('rule_add_offer');
   });
 });
 

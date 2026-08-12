@@ -567,9 +567,23 @@ export const BUTTON = {
 export function verdictButtons(v) {
   if (v?.askRiding) return [];
   const out = [];
-  // The allergen line asked a question — this is its answer. Only when it
-  // actually asked: on a ❌ the line states the fact without asking (§3.3).
-  if (v?.allergens?.length && v.verdict !== 'not_safe' && !v.askEnumerates) out.push(BUTTON.avoid);
+  // The allergen line asked a question — this is its answer.
+  //
+  // `flagPendingArmed` is REQUIRED, and it is the guard that stops a silent
+  // failure. A tap sends `__add_pick__` back as text, which only resolves
+  // against a rule_add_offer pending. With no pending armed the token matches
+  // nothing — and an unmatched token does not error, it falls through to
+  // normal routing and answers something else entirely. The button would look
+  // right and quietly do the wrong thing.
+  //
+  // So the caller must SET this only in the same breath as it writes the
+  // pending. Today nothing does, which is correct: the pending is written by
+  // the add-offer ask, and an ask takes the whole button row (above). The flag
+  // exists so that when someone wires it up, the coupling is explicit rather
+  // than assumed.
+  if (v?.flagPendingArmed && v?.allergens?.length && v.verdict !== 'not_safe' && !v.askEnumerates) {
+    out.push(BUTTON.avoid);
+  }
   if (v?.swap && (v.verdict === 'not_safe' || v.verdict === 'uncertain' || v.btw)) out.push(BUTTON.swap);
   out.push(BUTTON.explain);
   if (out.length > 3) out.splice(1, out.length - 3);

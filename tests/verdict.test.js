@@ -166,13 +166,21 @@ describe('verdictButtons (§3.7)', () => {
     // A tap sends the id back as text. An unmatched token does not error, it
     // falls through to normal routing and answers something else, silently.
     const b = verdictButtons({ verdict: 'safe', btw: 'x', swap: { text: 'y' },
-      allergens: [{ name: 'p', tag: 'peanut' }] });
+      allergens: [{ name: 'p', tag: 'peanut' }], flagPendingArmed: true });
     expect(b.map((x) => x.id)).toEqual(['__add_pick__', 'swap', 'why']);
+  });
+
+  it('never offers "Yes, avoid it" without the pending that makes it work', () => {
+    // The silent-failure guard: __add_pick__ only resolves against an armed
+    // rule_add_offer pending. Unmatched, it falls through to normal routing
+    // and answers something else — a button that looks right and isn't.
+    const b = verdictButtons({ verdict: 'safe', allergens: [{ name: 'p', tag: 'peanut' }] });
+    expect(b.map((x) => x.id)).not.toContain('__add_pick__');
   });
 
   it('Explain more always survives the cap — it is the one permanent button', () => {
     const b = verdictButtons({ verdict: 'not_safe', swap: { text: 'y' },
-      allergens: [{ name: 'p', tag: 'peanut' }] });
+      allergens: [{ name: 'p', tag: 'peanut' }], flagPendingArmed: true });
     expect(b[b.length - 1].id).toBe('why');
     expect(b.length).toBeLessThanOrEqual(3);
   });

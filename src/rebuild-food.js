@@ -27,8 +27,8 @@ import { parseIngredientsJson, parseProductNameLine, retagAgainstWatchlist,
 import { splitIngredientText } from './ingredient-split.js';
 import { findTagByExactAlias } from './watchlist.js';
 import { evaluateVerdict } from './verdict-eval.js';
-import { renderVerdict, renderPreparedFoodVerdict } from './verdict.js';
-import { normalizeOff, normalizeUsda, evaluateClaims } from './nutrition-claims.js';
+import { renderVerdict, renderPreparedFoodVerdict, verdictButtons } from './verdict.js';
+import { normalizeOff, normalizeUsda, evaluateClaims, btwNutritionLine } from './nutrition-claims.js';
 import { suggestSwap, verifiedSwap } from './swap-suggestions.js';
 import { pickSwapCategory, readCachedCandidates, warmCategoryCache, chooseSaferCandidate, candidateLabel } from './swap-discovery.js';
 import { logScanHistory } from './scan-history.js';
@@ -210,12 +210,25 @@ async function sendVerdictWithOptionalDietAsk({ phone, verdictMsg, user, intent,
 // why this needs no new routing and no pending record of its own.
 const SET_DIET_BUTTON = [{ id: 'Set my diet', title: 'Set my diet' }];
 
-async function sendVerdictWithAsk({ phone, verdictMsg, ask, env, offerDietButton = false }) {
+async function sendVerdictWithAsk({ phone, verdictMsg, ask, env, offerDietButton = false, buttons = [] }) {
   if (!ask) {
     if (offerDietButton) {
       // sendButtons degrades to plain text on any failure, so the verdict
       // itself can never be lost to this.
+      //
+      // The diet button still wins over the verdict's own row: someone with no
+      // diet gets a disclosure rather than an answer, so "Set my diet" is worth
+      // more to them than "Explain more". One row per message either way —
+      // WhatsApp allows one action block.
       await sendButtons(phone, verdictMsg, SET_DIET_BUTTON, env);
+      return false;
+    }
+    // §3.7's row. Only when it carries something beyond `Explain more`:
+    // a lone button on every clean ✅ is a permanent affordance in theory and
+    // furniture in practice, and it would turn every scan into an interactive
+    // message for no gain. The typed `why` still works, and always has.
+    if (buttons.length > 1) {
+      await sendButtons(phone, verdictMsg, buttons, env);
       return false;
     }
     await sendMessage(phone, verdictMsg, env);
@@ -1293,8 +1306,24 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // askingAboutTags/suppressDietCta already do.
     const swapOfferActive = !!swapSuggestion && !ask && !offerDietButton;
 
+    // §6: the one-line aside. Derived from nutriments, which sit OUTSIDE the
+    // verdict cache (productClaims is computed per scan, not stored), so this
+    // needs no cache bump. Same suppressions as productClaims — a
+    // single-ingredient product saying "over half of this is sugar" about
+    // sugar is true and useless.
+    const btwLine = (productNutriments && labelIngredientCount !== 1)
+      ? btwNutritionLine(
+          String(lookupSource).startsWith('usda')
+            ? normalizeUsda(productNutriments)
+            : normalizeOff(productNutriments),
+          { isLiquid: productIsLiquid },
+        )
+      : null;
+
     const verdictMsg = imageIntro + renderVerdict({
-      ...evald, productName, claims: productClaims, swap: swapOfferActive ? swapSuggestion : null,
+      ...evald, productName, claims: productClaims, btw: btwLine,
+      swap: swapOfferActive ? swapSuggestion : null,
+      askRiding: !!ask,
       // No footer hint when an ask is riding this same message
       // (2026-07-27, live): the hint landed BETWEEN the verdict body and
       // the question, so the message read as three unrelated endings
@@ -1378,8 +1407,14 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // The nudge sits with the button, under the verdict — one message, one
     // call to action, the reason immediately above the thing that acts on it.
     const bodyToSend = dietNudge ? `${verdictMsg}\n\n${dietNudge}` : verdictMsg;
+    // §3.7. `flagPendingArmed` is deliberately NOT set: `Yes, avoid it` needs
+    // a rule_add_offer pending to resolve against, and nothing arms one here.
+    // verdictButtons enforces that coupling rather than trusting it.
+    const verdictRow = verdictButtons({
+      ...evald, btw: btwLine, swap: swapOfferActive ? swapSuggestion : null, askRiding: !!ask,
+    });
     const askFiredThisTurn = await sendVerdictWithAsk({
-      phone, verdictMsg: bodyToSend, ask, env, offerDietButton,
+      phone, verdictMsg: bodyToSend, ask, env, offerDietButton, buttons: verdictRow,
     });
     if (askFiredThisTurn) {
       ledger = recordShown(ledger, ask.key, ask.appearances);

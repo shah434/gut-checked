@@ -412,6 +412,83 @@ describe('renderWhyExplanation (P1-25)', () => {
     expect(msg).toContain('⚠️ may contain peanuts — shared-facility warning, always shown');
   });
 
+  // ── Marker precedence (2026-08-12) ────────────────────────────────────────
+  // alwaysWarn used to be checked first, so the one case that matters most
+  // rendered as boilerplate: a DECLARED peanut allergy against "may contain
+  // peanuts" is a hard ❌ from the evaluator, but this list called it a
+  // "shared-facility warning, always shown" — routine, everybody gets this.
+  it('a declared allergy beats the shared-facility marker: ❌, but keeps the reason', () => {
+    const evald = {
+      mode: 'verdict', verdict: 'not_safe', profileLabel: 'Peanut allergy',
+      deciding: { name: 'may contain peanuts', detail: null, violates: 'Peanut allergy' },
+    };
+    const explained = [
+      { name: 'may contain peanuts', tag: 'cross_contamination:peanut', violates: 'Peanut allergy', overridden: false, alwaysWarn: true, source: 'dictionary' },
+    ];
+    const msg = renderWhyExplanation({ evald, explained, productName: null, profileLabel: 'Peanut allergy' });
+    expect(msg).toContain('❌ may contain peanuts — Peanut allergy (shared facility)');
+    // The marker changes; the shared-facility fact must NOT be lost with it —
+    // "may contain" and "contains" are different risks.
+    expect(msg).toContain('shared facility');
+    expect(msg).not.toContain('always shown');
+  });
+
+  it('the explanation cannot contradict the ❌ the message already gave', () => {
+    // The property this whole ordering exists to protect: if the verdict says
+    // not_safe because of an ingredient, the list must mark that same
+    // ingredient as the violation — not as a generic notice.
+    const evald = {
+      mode: 'verdict', verdict: 'not_safe', profileLabel: 'Tree nut allergy',
+      deciding: { name: 'may contain nuts', detail: null, violates: 'Tree nut allergy' },
+    };
+    const explained = [
+      { name: 'may contain nuts', tag: 'cross_contamination:nuts_unspecified', violates: 'Tree nut allergy', overridden: false, alwaysWarn: true, source: 'dictionary' },
+      { name: 'sugar', tag: null, violates: null, overridden: false, alwaysWarn: false, source: 'dictionary' },
+    ];
+    const msg = renderWhyExplanation({ evald, explained, productName: null, profileLabel: 'Tree nut allergy' });
+    // Marker lines only — the reasoning line at the top also names the
+    // ingredient, and it deliberately carries no marker.
+    const listed = msg.split('\n')
+      .filter((l) => /^[❌✅⚠️·]/.test(l))
+      .find((l) => l.includes('may contain nuts'));
+    expect(listed.startsWith('❌')).toBe(true);
+  });
+
+  it('an explicit override still beats the caution — the user said this is fine', () => {
+    const evald = { mode: 'verdict', verdict: 'safe', profileLabel: 'Peanut allergy', deciding: null };
+    const explained = [
+      { name: 'may contain peanuts', tag: 'cross_contamination:peanut', violates: null, overridden: true, alwaysWarn: true, source: 'dictionary' },
+    ];
+    const msg = renderWhyExplanation({ evald, explained, productName: null, profileLabel: 'Peanut allergy' });
+    expect(msg).toContain('✅ may contain peanuts — you said this is fine');
+  });
+
+  it('P1-13 regression: an UNDECLARED allergen still warns, unchanged', () => {
+    // Nothing is suppressed by the reorder. A user with no nut rule at all
+    // still sees the ⚠️ — that is the whole of P1-13 and it must not move.
+    const evald = { mode: 'verdict', verdict: 'safe', profileLabel: 'Vegan', deciding: null };
+    const explained = [
+      { name: 'may contain peanuts', tag: 'cross_contamination:peanut', violates: null, overridden: false, alwaysWarn: true, source: 'dictionary' },
+    ];
+    const msg = renderWhyExplanation({ evald, explained, productName: null, profileLabel: 'Vegan' });
+    expect(msg).toContain('⚠️ may contain peanuts — shared-facility warning, always shown');
+  });
+
+  it('markers and sort order agree: the ❌ line is first', () => {
+    const evald = {
+      mode: 'verdict', verdict: 'not_safe', profileLabel: 'Peanut allergy',
+      deciding: { name: 'may contain peanuts', detail: null, violates: 'Peanut allergy' },
+    };
+    const explained = [
+      { name: 'wheat flour', tag: null, violates: null, overridden: false, alwaysWarn: false, source: 'dictionary' },
+      { name: 'may contain peanuts', tag: 'cross_contamination:peanut', violates: 'Peanut allergy', overridden: false, alwaysWarn: true, source: 'dictionary' },
+    ];
+    const msg = renderWhyExplanation({ evald, explained, productName: null, profileLabel: 'Peanut allergy' });
+    const list = msg.split('\n').filter((l) => /^[❌✅⚠️·]/.test(l));
+    expect(list[0]).toContain('may contain peanuts');
+    expect(list[0].startsWith('❌')).toBe(true);
+  });
+
   it('disclosure mode explains the veg call', () => {
     const evald = { mode: 'disclosure', vegCall: { verdict: 'not_safe', deciding: { name: 'gelatin', detail: 'animal-derived' } } };
     const msg = renderWhyExplanation({ evald, explained: [], productName: 'Mystery Snack', profileLabel: null });

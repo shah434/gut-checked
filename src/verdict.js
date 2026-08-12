@@ -733,10 +733,40 @@ function reasoningLine(evald) {
     : `Nothing here was flagged.`;
 }
 
+// Marker precedence: violation → override → caution → plain (2026-08-12).
+//
+// `alwaysWarn` used to be checked FIRST, which inverted the one case that
+// matters most. A user with a declared peanut allergy scanning "may contain
+// peanuts" gets a hard ❌ from the evaluator (promoteToCategoryRule puts the
+// cross-contamination tag in their restrictions), and the message says so —
+// but this list rendered it as:
+//
+//   ⚠️ May Contain Peanuts — shared-facility warning, always shown
+//
+// "always shown" reads as ROUTINE, everybody gets this. For the one reader it
+// could actually hurt, the most important line on the screen was dressed as
+// boilerplate, and it contradicted the ❌ they had just been given.
+//
+// rankIngredient below already sorted violations above cautions, so the render
+// was disagreeing with its own sort order.
+//
+// Nothing is suppressed by this change: an alwaysWarn tag the user has NO rule
+// for still renders ⚠️, exactly as before. P1-13 stands — "may contain X" warns
+// everyone, and only that user telling us they don't have that allergy removes
+// it. This only decides which marker wins when BOTH apply.
 function ingredientLine(ing) {
-  if (ing.alwaysWarn) return `⚠️ ${ing.name} — shared-facility warning, always shown`;
-  if (ing.violates) return `❌ ${ing.name} — ${ing.violates}${ing.source === 'model' ? " (Claude's read)" : ''}`;
+  if (ing.violates) {
+    // A violation that is ALSO a shared-facility line keeps saying so. The
+    // marker changes (❌, because it broke their rule); the explanation does
+    // not, because "may contain peanuts" and "contains peanuts" are different
+    // risks and an allergic reader is exactly the person who needs to know
+    // which one this is. Dropping it would trade one kind of wrong marker for
+    // a missing fact.
+    const why = ing.alwaysWarn ? `${ing.violates} (shared facility)` : ing.violates;
+    return `❌ ${ing.name} — ${why}${ing.source === 'model' ? " (Claude's read)" : ''}`;
+  }
   if (ing.overridden) return `✅ ${ing.name} — you said this is fine`;
+  if (ing.alwaysWarn) return `⚠️ ${ing.name} — shared-facility warning, always shown`;
   return `· ${ing.name}`;
 }
 
@@ -744,7 +774,13 @@ function ingredientLine(ing) {
 // list could bury the ❌ lines deep in scan order; leading with what
 // actually matters means the user doesn't have to scroll to find it.
 // Stable within each group (rank ties keep their original relative order):
-// ❌ violates → ⚠️ alwaysWarn → ✅ overridden → · everything else.
+// violates → alwaysWarn → overridden → everything else.
+//
+// This is READING order, a different question from ingredientLine's marker
+// precedence above (which decides the symbol when an ingredient is both
+// overridden and alwaysWarn). A caution outranks an override for attention,
+// even though an explicit "this is fine" outranks it for labelling. Don't
+// collapse the two orderings — they answer different questions.
 function rankIngredient(ing) {
   if (ing.violates) return 0;
   if (ing.alwaysWarn) return 1;

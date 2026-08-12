@@ -4,10 +4,10 @@
 // lessons the removal loop already paid for and this must not re-lose.
 // ============================================
 import { describe, it, expect } from 'vitest';
+import { TAGS, TIERS } from '../src/watchlist.js';
 import {
   flaggableFromScan, buildAddOffer, buildAddPicker, matchAddReply,
-  ruleIdForTag, humanList, ADD_DONE_ROW_ID, ADD_PICK_TOKEN, ADD_NOT_NOW_TOKEN,
-} from '../src/rule-add.js';
+  ruleIdForTag, humanList, ADD_DONE_ROW_ID, ADD_PICK_TOKEN, ADD_NOT_NOW_TOKEN, tagPhrase } from '../src/rule-add.js';
 
 const ing = (name, tag) => ({ name, tag, confidence: 1, source: 'dictionary' });
 const vegUser = (extra = {}) => ({ base_diet: 'vegetarian', confirmed_profiles: ['vegetarian'], ...extra });
@@ -95,7 +95,16 @@ describe('buildAddOffer — the opening rung', () => {
   });
 
   it('reads correctly for a single ingredient', () => {
-    expect(buildAddOffer(['peanut']).body).toContain('I also spotted peanut.');
+    expect(buildAddOffer(['peanut']).body).toContain('Also spotted peanut.');
+  });
+
+  it('stays on one line — it rides under a full verdict on a phone', () => {
+    // Tightened 2026-08-12 from two paragraphs. The blank line spent a whole
+    // screen row on punctuation, and "Want any of these flagged" is just the
+    // passive of "flag any".
+    const offer = buildAddOffer(['peanut', 'wheat', 'sesame']);
+    expect(offer.body).not.toContain('\n');
+    expect(offer.body.length).toBeLessThanOrEqual(90);
   });
 });
 
@@ -230,7 +239,7 @@ describe('buildAddOffer — no repetition with the verdict above it', () => {
     const offer = buildAddOffer(['peanut', 'onion', 'garlic', 'wheat'], {
       alreadyNamed: ['peanut', 'wheat'],
     });
-    expect(offer.body).toBe('Want me to flag any of these for future scans?');
+    expect(offer.body).toBe('Flag any of these for future scans?');
     expect(offer.body).not.toContain('onion');
   });
 
@@ -242,5 +251,41 @@ describe('buildAddOffer — no repetition with the verdict above it', () => {
   it('treats a non-overlapping alreadyNamed as no overlap at all', () => {
     const offer = buildAddOffer(['onion', 'garlic'], { alreadyNamed: ['peanut'] });
     expect(offer.body).toContain('onion and garlic');
+  });
+});
+
+// ============================================
+// Prose phrasing (2026-08-12)
+//
+// Found live on a new user's FIRST scan: "Also spotted wheat, milk solids and
+// ghee butter cream." A tag id is a stable key, not English.
+// ============================================
+describe('tagPhrase — a tag id is a key, not a sentence', () => {
+  it('uses the tag\'s prose phrase where the id is not one', () => {
+    expect(tagPhrase('ghee_butter_cream')).toBe('butter or ghee');
+    expect(tagPhrase('emulsifier_471_472')).toBe('mono- & diglycerides');
+    expect(tagPhrase('natural_flavors_opaque')).toBe('natural flavours');
+  });
+
+  it('falls back to the id for the tags whose id already IS the word', () => {
+    expect(tagPhrase('wheat')).toBe('wheat');
+    expect(tagPhrase('milk_solids')).toBe('milk solids');
+  });
+
+  it('no offerable tag reads as run-together words or an internal suffix', () => {
+    // The actual bug class: three foods jammed together, a bare E-number pair,
+    // or a qualifier that only means something inside the codebase.
+    const offerable = Object.values(TAGS).filter((t) =>
+      t.tier !== TIERS.FOOTNOTE && !t.id.includes(':') && !Array.isArray(t.optIn));
+    for (const t of offerable) {
+      const p = tagPhrase(t.id);
+      expect(p, t.id).not.toMatch(/\d{3}/);
+      // Trailing qualifiers only — "animal shortening" is real prose, while
+      // "rennet animal" and "natural flavors opaque" are the id leaking out.
+      expect(p, t.id).not.toMatch(/\b(opaque|unspecified|contam)\b/);
+      expect(p, t.id).not.toMatch(/\s(animal|free)$/);
+      expect(p, t.id).not.toMatch(/^other\s/);
+      expect(p.split(' ').length, `${t.id} → "${p}"`).toBeLessThanOrEqual(3);
+    }
   });
 });

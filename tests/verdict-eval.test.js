@@ -21,7 +21,9 @@ describe('evaluateVerdict — disclosure mode (no diet)', () => {
       null
     );
     expect(out.mode).toBe('disclosure');
-    expect(out.vegCall).toEqual({ verdict: 'not_safe', deciding: { name: 'gelatin', detail: 'animal-derived' } });
+    // `tag` carried so the renderer can reach the gloss — disclosure mode is
+    // the audience least served by a bare "(animal-derived)".
+    expect(out.vegCall).toEqual({ verdict: 'not_safe', deciding: { name: 'gelatin', tag: 'gelatin', detail: 'animal-derived' } });
     expect(out.notable).toContainEqual({ category: 'gluten_free', name: 'maida' });
     expect(out.profileLabel).toBeNull();
   });
@@ -75,7 +77,9 @@ describe('evaluateVerdict — verdict mode', () => {
       profile('Vegan', [restriction('vegan', 'Vegan', veganTags)])
     );
     expect(out.verdict).toBe('not_safe');
-    expect(out.deciding).toEqual({ name: 'gelatin', tag: 'gelatin', detail: 'animal-derived', violates: 'Vegan' });
+    // `source` carried through so the renderer can say "Might have" for a
+    // model guess instead of asserting "Contains" (2026-08-12).
+    expect(out.deciding).toEqual({ name: 'gelatin', tag: 'gelatin', detail: 'animal-derived', violates: 'Vegan', source: 'dictionary', ruleId: 'category:vegan' });
   });
 
   it('milk violates a Vegan profile', () => {
@@ -115,14 +119,81 @@ describe('evaluateVerdict — verdict mode', () => {
     expect(out.uncertain.reason).toContain('some novel emulsifier');
   });
 
-  it('an ALLERGEN model tag ALWAYS stays at ❓, even at high confidence (safety backstop)', () => {
-    // peanut is allergy-tier: a model guess must never assert a hard allergen
-    // verdict — dictionary confirmation required, regardless of confidence.
+  // ── An ambiguity on a DECLARED ALLERGY is ❌, never ❓ (2026-08-12) ──────────
+  // Supersedes the old "an ALLERGEN model tag ALWAYS stays at ❓" test, which
+  // asserted the opposite. That rule was written to stop a model GUESS asserting
+  // a hard verdict; the guess is still not trusted, but the resolution moved
+  // from "ask the user" to "say skip". "Your call" is not a question a
+  // peanut-allergic person can safely be handed.
+  it('a model-guessed allergen on a DECLARED allergy is a hard ❌, not ❓', () => {
     const out = evaluateVerdict(
       [ing('groundnut extract', 'peanut', 'model', 0.99)],
       profile('Peanut allergy', [restriction('peanut', 'Peanut allergy', ['peanut'])])
     );
+    expect(out.verdict).toBe('not_safe');
+    expect(out.deciding.name).toBe('groundnut extract');
+    expect(out.deciding.violates).toBe('Peanut allergy');
+  });
+
+  it('escalates at LOW model confidence too — unsure means skip', () => {
+    const out = evaluateVerdict(
+      [ing('mystery nut paste', 'peanut', 'model', 0.3)],
+      profile('Peanut allergy', [restriction('peanut', 'Peanut allergy', ['peanut'])])
+    );
+    expect(out.verdict).toBe('not_safe');
+  });
+
+  it('escalates a possibly-animal ambiguity too, not just a model guess', () => {
+    // The OTHER route into ❓ — vegStatus POSSIBLY_ANIMAL, dictionary-sourced.
+    // The gate is on the restriction, so how we became unsure is irrelevant.
+    //
+    // Synthetic pairing on purpose: no POSSIBLY_ANIMAL tag currently carries an
+    // allergy category, so this combination can't arise from a real profile
+    // today. It's here so the gate stays honest if one ever is added (an
+    // ambiguous "vegetable oil — may be groundnut" is exactly that shape), and
+    // so nobody narrows the check to `source === 'model'` later.
+    const out = evaluateVerdict(
+      [ing('E471', 'emulsifier_471_472')],
+      profile('Peanut allergy', [restriction('peanut', 'Peanut allergy', ['emulsifier_471_472'])])
+    );
+    expect(out.verdict).toBe('not_safe');
+  });
+
+  it('does NOT escalate the same tag when the user has no allergy rule for it', () => {
+    // Identical ingredient, non-allergy restriction: still ❓. The escalation is
+    // gated on the restriction, so a vegan does not inherit allergy strictness.
+    const out = evaluateVerdict(
+      [ing('groundnut extract', 'peanut', 'model', 0.99)],
+      profile('Vegan', [restriction('vegan', 'Vegan', ['peanut'])])
+    );
     expect(out.verdict).toBe('uncertain');
+  });
+
+  it('does NOT escalate a diet category that merely looks allergy-shaped', () => {
+    // dairy_free/eggless/gluten_free can't distinguish an allergy from a diet —
+    // a vegan and a dairy-allergic user hold the identical category — so they
+    // stay on the ❓ path rather than silently hardening for everyone.
+    const out = evaluateVerdict(
+      [ing('unspecified milk derivative', 'milk_solids', 'model', 0.4)],
+      profile('Dairy-free', [restriction('dairy_free', 'Dairy-free', ['milk_solids'])])
+    );
+    expect(out.verdict).toBe('uncertain');
+  });
+
+  it('a dictionary-confirmed allergen is still ❌ (regression)', () => {
+    const out = evaluateVerdict(
+      [ing('peanut oil', 'peanut')],
+      profile('Peanut allergy', [restriction('peanut', 'Peanut allergy', ['peanut'])])
+    );
+    expect(out.verdict).toBe('not_safe');
+  });
+
+  it('an override still clears an allergy ambiguity (escalation runs after overrides)', () => {
+    const out = evaluateVerdict(
+      [ing('groundnut extract', 'peanut', 'model', 0.99)],
+      profile('Peanut allergy', [restriction('peanut', 'Peanut allergy', ['peanut'])], { peanut: 'allow' })
+    );
+    expect(out.verdict).toBe('safe');
   });
 
   it('a possibly-animal tag (E471) reaches ❓, not ❌ (P1-24)', () => {
@@ -242,9 +313,10 @@ describe('evaluate → renderVerdict pipeline', () => {
       profile('Vegan', [restriction('vegan', 'Vegan', ['gelatin'])])
     );
     const msg = renderVerdict({ ...evald, productName: 'Gummy Bears', hint: 'Reply "why" for details' });
-    expect(msg.split('\n')[0]).toBe('❌ Gummy Bears');
-    expect(msg).toContain('_Not suitable for your Vegan diet_');
-    expect(msg).toContain('🚫 Contains: gelatin (animal-derived).');
+    expect(msg.split('\n').slice(0,2).join('\n')).toBe('Gummy Bears\n❌ Better skip this');
+    // The gloss replaces the bare detail: "animal-derived" restates what ❌
+    // already implied, the gloss says the thing the reader didn't know.
+    expect(msg).toContain('Has gelatin — made from animal bones and skin.');
   });
 
   it('fresh user + gelatin+wheat renders the disclosure message (F2 acceptance)', () => {
@@ -253,10 +325,14 @@ describe('evaluate → renderVerdict pipeline', () => {
       null
     );
     const msg = renderVerdict({ ...evald, productName: 'Mystery Snack' });
-    expect(msg.split('\n')[0]).toBe('❌ Mystery Snack');
-    expect(msg).toContain('_Not vegetarian_');
-    expect(msg).toContain('🚫 Contains: gelatin (animal-derived).');
-    expect(msg).toContain('🔍 Also found: maida.');
+    expect(msg.split('\n')[0]).toBe('Mystery Snack');
+    expect(msg).toContain('Not vegetarian. Has');
+    // The gloss replaces the bare detail: "animal-derived" restates what ❌
+    // already implied, the gloss says the thing the reader didn't know.
+    // Disclosure mode still carries the old anatomy — see the note in
+    // renderVerdict; only verdict mode was rewritten in this pass.
+    expect(msg).toContain('Not vegetarian. Has gelatin — made from animal bones and skin.');
+    expect(msg).toContain('Also has maida.');
   });
 });
 
@@ -294,5 +370,38 @@ describe('explainIngredients (P1-25 "why" breakdown)', () => {
   it('null profile (disclosure mode) never marks anything as violating', () => {
     const out = explainIngredients([ing('gelatin', 'gelatin')], null);
     expect(out[0].violates).toBeNull();
+  });
+});
+
+// ── ruleId on each violation (migration 023) ─────────────────────────────────
+// The seam that lets rebuild-food.js check rule_first_hit_baseline without
+// re-deriving profiles.js's tag:/category: convention a second time. Two
+// different prefixes meet here: a restriction's OWN `category` field uses
+// `tag:x` for a personal tag rule and the bare category id for a confirmed
+// category — profile-edit.js's rule ids use the opposite shape, a bare tag id
+// and a `category:`-prefixed id. This is the one place that translates.
+describe('violations carry a ruleId (migration 023)', () => {
+  it('a personal TAG rule (restriction.category = "tag:x") becomes the bare id', () => {
+    const out = evaluateVerdict(
+      [ing('lactose', 'lactose')],
+      profile('Lactose', [restriction('tag:lactose', 'lactose', ['lactose'])])
+    );
+    expect(out.deciding.ruleId).toBe('lactose');
+  });
+
+  it('a confirmed CATEGORY (restriction.category = bare id) gets the category: prefix', () => {
+    const out = evaluateVerdict(
+      [ing('peanut oil', 'peanut')],
+      profile('Peanut allergy', [restriction('peanut', 'Peanut allergy', ['peanut'])])
+    );
+    expect(out.deciding.ruleId).toBe('category:peanut');
+  });
+
+  it('every named violation carries its own ruleId, not just `deciding`', () => {
+    const out = evaluateVerdict(
+      [ing('egg', 'egg'), ing('gelatin', 'gelatin')],
+      profile('Vegan', [restriction('vegan', 'Vegan', ['egg', 'gelatin'])])
+    );
+    expect(out.violations.map((v) => v.ruleId)).toEqual(['category:vegan', 'category:vegan']);
   });
 });

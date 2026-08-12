@@ -35,15 +35,15 @@ export const TAG_LIST = [
   // having one, so it was worth the extra look rather than typing the popular
   // answer.
   { id: 'gelatin', aliases: ['gelatine', 'e428', 'hydrolyzed collagen', 'kosher gelatin', 'bovine gelatin', 'fish gelatin', 'ins 428'],
-    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
-  { id: 'rennet_animal', aliases: ['rennet', 'enzymes (cheese)', 'traditional rennet'],
-    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL, gloss: "made from animal bones and skin" },
+  { id: 'rennet_animal', phrase: "rennet", aliases: ['rennet', 'enzymes (cheese)', 'traditional rennet'],
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL, gloss: "made from a calf's stomach" },
   { id: 'carmine', aliases: ['cochineal', 'e120', 'natural red 4', 'crimson lake'],
-    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL, gloss: "a red colour made from crushed insects" },
   { id: 'shellac', aliases: ['e904', "confectioner's glaze", 'resinous glaze'],
-    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL, gloss: "a shine made by insects" },
   { id: 'l_cysteine', aliases: ['e920'],
-    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL, gloss: "a dough softener that's sometimes made from feathers" },
   { id: 'isinglass', aliases: ['fish-derived fining agent'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'lard_tallow', aliases: ['lard', 'tallow', 'animal fat', 'shortening (unspecified)', 'dripping'],
@@ -64,12 +64,12 @@ export const TAG_LIST = [
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'pepsin_lipase', aliases: ['pepsin', 'lipase (animal)'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
-  { id: 'vitamin_d3_lanolin', aliases: ['vitamin d3', 'cholecalciferol'],
-    category: ['vegan'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
-  { id: 'omega_3_fish', aliases: ['omega-3', 'fish oil (fortified)'],
+  { id: 'vitamin_d3_lanolin', phrase: "vitamin D3", aliases: ['vitamin d3', 'cholecalciferol'],
+    category: ['vegan'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL, gloss: "vitamin D that usually comes from sheep's wool" },
+  { id: 'omega_3_fish', phrase: "fish oil", aliases: ['omega-3', 'fish oil (fortified)'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
-  { id: 'bone_char_sugar', aliases: ['natural charcoal-filtered sugar', 'bone char sugar'],
-    category: ['vegan'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
+  { id: 'bone_char_sugar', phrase: "bone-char sugar", aliases: ['natural charcoal-filtered sugar', 'bone char sugar'],
+    category: ['vegan'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL, gloss: "sugar that may have been filtered through cattle bone" },
 
   // ── Eggless ──────────────────────────────────────────────────────────
   // tier: ALLERGY (profiling audit, 2026-07-24 — was RELIGIOUS). Egg is a
@@ -86,7 +86,7 @@ export const TAG_LIST = [
   { id: 'egg', aliases: ['egg white', 'egg yolk', 'albumin', 'ovalbumin', 'meringue'],
     category: ['eggless', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'lysozyme', aliases: ['e1105'],
-    category: ['eggless', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
+    category: ['eggless', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL, gloss: "made from egg white" },
   { id: 'egg_lecithin', aliases: ['lecithin (egg)'],
     category: ['eggless', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'egg_binders', aliases: ['globulin', 'livetin', 'vitellin'],
@@ -100,7 +100,7 @@ export const TAG_LIST = [
   { id: 'honey', aliases: ['honey powder', 'mel'],
     category: ['vegan', 'jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'beeswax', aliases: ['e901'],
-    category: ['vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+    category: ['vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL, gloss: "a wax made by bees" },
   { id: 'whey_casein', aliases: ['whey', 'casein', 'caseinate', 'non-dairy creamer (casein)'],
     category: ['vegan', 'dairy_free'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
 
@@ -144,7 +144,7 @@ export const TAG_LIST = [
   // the accurate one. 'ginger root' (explicitly fresh) still flags.
   { id: 'potato', aliases: ['aloo'],
     category: ['jain'], notableGroup: 'onion_garlic_potato', tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
-  { id: 'other_root_veg', aliases: ['carrot', 'beetroot', 'radish', 'mooli', 'turnip', 'yam', 'suran', 'sweet potato', 'taro', 'arbi', 'ginger root', 'fresh ginger', 'fresh turmeric', 'lotus root', 'water chestnut'],
+  { id: 'other_root_veg', phrase: "root vegetables", aliases: ['carrot', 'beetroot', 'radish', 'mooli', 'turnip', 'yam', 'suran', 'sweet potato', 'taro', 'arbi', 'ginger root', 'fresh ginger', 'fresh turmeric', 'lotus root', 'water chestnut'],
     category: ['jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
   // No prior representation at all — strictness.js's THRESHOLD table has
   // always tracked this (Moderate+) but the watchlist never carried a tag
@@ -185,8 +185,8 @@ export const TAG_LIST = [
   // ── Onion/garlic ambiguity tags (shared by Jain + BAPS) ─────────────────
   // Previously 'nong'-only, inherited by jain/baps via extends; now tagged
   // directly onto both, same treatment as onion/garlic above.
-  { id: 'natural_flavors_opaque', aliases: ['natural flavors', 'spices (unspecified)'],
-    category: ['jain', 'baps'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
+  { id: 'natural_flavors_opaque', phrase: "natural flavours", aliases: ['natural flavors', 'spices (unspecified)'],
+    category: ['jain', 'baps'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT, gloss: "could be from anything — the label won't say" },
   { id: 'allium_family', aliases: ['chives', 'leeks', 'shallots', 'scallions'],
     category: ['jain', 'baps'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
 
@@ -209,7 +209,47 @@ export const TAG_LIST = [
   //     mentioned, never deciding. Empty category is what guarantees that.
   { id: 'pork', aliases: ['bacon', 'bacon bits', 'pork gelatin', 'ham'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
-  { id: 'emulsifier_471_472', aliases: ['e471', 'e472', 'mono- and diglycerides', 'mono and diglycerides', 'monoglycerides', 'diglycerides'],
+  // ── Four ingredients the app could not see at all (2026-08-12) ───────────
+  //
+  // §4 wrote glosses for these and §4.1 found they had no tags, so nothing
+  // ever matched them: a vegan scanning a product whose only issue was
+  // glycerin got a clean ✅. Writing an explanation for something the app
+  // cannot detect is decoration.
+  //
+  // All four are POSSIBLY_ANIMAL — genuinely either source, which is the whole
+  // reason they need a "⚠️ Your call" rather than a verdict. They are
+  // vegetarian/vegan questions, not allergy ones, so they carry no allergy
+  // tier and cannot escalate under §3.2.2.
+  //
+  // Deliberately NOT aliased to the specific forms that already resolve:
+  // "soy lecithin" and "e322" keep mapping to `soy` (a known source is not an
+  // ambiguity), and only a BARE "lecithin" — no source named — lands here.
+  { id: 'glycerin', phrase: 'glycerin', aliases: ['glycerin', 'glycerine', 'glycerol', 'e422', 'ins 422'],
+    gloss: "a sweet syrup, sometimes made from animal fat",
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
+  { id: 'stearic_acid', phrase: 'stearic acid', aliases: ['stearic acid', 'e570', 'ins 570', 'magnesium stearate', 'calcium stearate'],
+    gloss: "a waxy fat, sometimes made from animals",
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
+  // 'soy' is in the category list deliberately, and it is the difference
+  // between this being an improvement and a regression. Before this tag
+  // existed, 'e322' resolved to `soy` — asserting a source we don't have, but
+  // correctly flagging a soy-allergic user. Moving it here without the soy
+  // category would have QUIETLY STOPPED warning them, which is the one
+  // direction this app must never move.
+  //
+  // With it, both readings work: a vegetarian gets "⚠️ Your call" (the source
+  // is genuinely unknown), and a soy-allergic user gets a hard ❌, because
+  // §3.2.2 escalates an ambiguity that lands on a declared allergy. Unsure
+  // means skip.
+  { id: 'emulsifier_471_472', phrase: "mono- & diglycerides", aliases: ['e471', 'e472', 'ins 471', 'ins 472', 'mono- and diglycerides', 'mono and diglycerides', 'monoglycerides', 'diglycerides'],
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL, gloss: "a fat that's sometimes from animals" },
+  // AFTER emulsifier_471_472, same reason as lecithin above: TAG_LIST order is
+  // concern priority and the first containment match wins, so a bare
+  // "emulsifier" sitting higher stole "Emulsifiers (E471)" — discarding the
+  // E-number the label actually printed for a tag that says we don't know.
+  // Specific always beats unspecified.
+  { id: 'emulsifier_unspecified', phrase: 'an unnamed emulsifier', aliases: ['emulsifier', 'emulsifiers', 'emulsifying agent', 'stabiliser (unspecified)'],
+    gloss: "an oil-and-water blender the label never names",
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
   // The "flavor enhancer" numbers (2026-08-10) — often printed together as
   // "621, 627, 631, 635" on Indian snack labels, one line covering all three.
@@ -222,10 +262,15 @@ export const TAG_LIST = [
   // them vegan/vegetarian:yes with no ambiguity, so they are a neutral
   // footnote fact below, not a vegetarian question.
   { id: 'ribonucleotides', aliases: ['e627', 'disodium guanylate', 'e631', 'disodium inosinate', 'e635', "disodium 5'-ribonucleotide", 'ribonucleotides', 'ins 627', 'ins 631', 'ins 635'],
-    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL, gloss: "a flavour booster that's sometimes made from fish or meat" },
   { id: 'animal_shortening', aliases: ['shortening (animal)'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+  // footnoteLabel for the same reason as palm_oil, and it matters more here:
+  // "vanilla extract" and "mirin" do not read as alcohol to anyone who isn't
+  // already looking for it, and for this audience that is exactly the fact
+  // worth surfacing.
   { id: 'alcohol', aliases: ['ethanol', 'vanilla extract', 'wine vinegar', 'mirin', 'rum flavoring', 'beer batter'],
+    footnoteLabel: 'alcohol',
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
 
   // ── Dairy-free / Lactose-free ──────────────────────────────────────
@@ -240,11 +285,11 @@ export const TAG_LIST = [
     category: ['dairy_free', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'lactose', aliases: ['lactose (filler)'],
     category: ['dairy_free', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
-  { id: 'ghee_butter_cream', aliases: ['ghee', 'butter', 'cream', 'malai'],
+  { id: 'ghee_butter_cream', phrase: "butter or ghee", aliases: ['ghee', 'butter', 'cream', 'malai'],
     category: ['dairy_free', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
-  { id: 'paneer_khoya_curd', aliases: ['paneer', 'khoya', 'curd', 'dahi'],
+  { id: 'paneer_khoya_curd', phrase: "paneer or khoya", aliases: ['paneer', 'khoya', 'curd', 'dahi'],
     category: ['dairy_free', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
-  { id: 'buttermilk_milk_fat', aliases: ['buttermilk', 'milk fat'],
+  { id: 'buttermilk_milk_fat', phrase: "milk fat", aliases: ['buttermilk', 'milk fat'],
     category: ['dairy_free', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
 
   // ── Gluten-free ──────────────────────────────────────────────────────
@@ -256,7 +301,7 @@ export const TAG_LIST = [
     category: ['gluten_free'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
   { id: 'wheat_starch', aliases: ['hydrolyzed wheat protein'],
     category: ['gluten_free'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
-  { id: 'oats_cross_contam', aliases: ['oats (uncertified)'],
+  { id: 'oats_cross_contam', phrase: "oats", aliases: ['oats (uncertified)'],
     category: ['gluten_free'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
 
   // ── Allergy tiers: peanut / tree nut / sesame / soy — zero false negatives
@@ -278,6 +323,18 @@ export const TAG_LIST = [
   // to shrimp" resolved to no tag and silently wrote nothing. It is also
   // animal-derived, so it carries 'vegetarian'/'vegan' too: before this,
   // shrimp/crab in an ingredient list did not even fail the vegetarian call.
+  // Placed AFTER `soy` on purpose. TAG_LIST order is concern priority and the
+  // first matching tag wins containment, so sitting above `soy` made
+  // "Soy Lecithin (E322)" resolve here — throwing away a source the label
+  // actually named, and with it the soy-allergy match.
+  // 'e322' deliberately NOT listed — it already belongs to `soy`, and an
+  // E-number that is in practice always soy or sunflower lecithin (both plant)
+  // is not the ambiguous case. Duplicating it here silently stole the alias
+  // and would have stopped warning soy-allergic users. Only a BARE "lecithin",
+  // with no source named, is genuinely unknown.
+  { id: 'lecithin_unspecified', phrase: 'lecithin', aliases: ['lecithin'],
+    gloss: "usually from soy, but sometimes from egg",
+    category: ['vegetarian', 'vegan', 'soy'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
   { id: 'shellfish', aliases: ['shrimp', 'prawn', 'crab', 'lobster', 'crawfish', 'krill', 'oyster', 'mussel', 'clam', 'scallop', 'squid', 'calamari', 'shellfish extract'],
     category: ['shellfish', 'vegetarian', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   // Sulfites (2026-08-10) — not one of the US "top 9" allergens, but real:
@@ -407,8 +464,21 @@ export const TAG_LIST = [
   // NOT in the seed_oil group, and not an oversight: palm oil is pressed from
   // the fruit, not the seed. Filing it under "seed oils" would state something
   // false on a line whose entire claim to attention is that it only reports
-  // facts. Ungrouped, so it renders as its own name — which already says it.
+  // facts.
+  //
+  // `footnoteLabel` (2026-08-12) — what to CALL it when the packet doesn't.
+  // This tag was ungrouped on the reasoning that its own name already says
+  // what it is; a backtest of 345 real Indian products killed that: 30 of them
+  // print it as "Edible Vegetable Oil", "Refined Palmolein" or "Edible
+  // Vegetable Oil (Palmolein)", and the aside rendered those verbatim — true,
+  // and telling the reader nothing. With a label it reads "palm oil (listed as
+  // Edible Vegetable Oil)", which names the thing AND keeps the packet's own
+  // words so the line stays checkable. Only set it where the alias set is
+  // genuinely wider than the common name; a tag whose aliases all say
+  // themselves (phosphoric_acid) must not have one, or the aside repeats
+  // itself.
   { id: 'palm_oil', aliases: ['palm oil', 'palm kernel oil', 'palm olein', 'palmolein'],
+    footnoteLabel: 'palm oil',
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
 
   // Additional footnote groups (2026-08-10), every entry verified against

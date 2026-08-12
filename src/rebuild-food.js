@@ -27,8 +27,9 @@ import { parseIngredientsJson, parseProductNameLine, retagAgainstWatchlist,
 import { splitIngredientText } from './ingredient-split.js';
 import { findTagByExactAlias } from './watchlist.js';
 import { evaluateVerdict } from './verdict-eval.js';
-import { renderVerdict, renderPreparedFoodVerdict } from './verdict.js';
-import { normalizeOff, normalizeUsda, evaluateClaims } from './nutrition-claims.js';
+import { takeFirstHit } from './profile-edit.js';
+import { renderVerdict, renderPreparedFoodVerdict, verdictButtons } from './verdict.js';
+import { normalizeOff, normalizeUsda, evaluateClaims, btwNutritionLine } from './nutrition-claims.js';
 import { suggestSwap, verifiedSwap } from './swap-suggestions.js';
 import { pickSwapCategory, readCachedCandidates, warmCategoryCache, chooseSaferCandidate, candidateLabel } from './swap-discovery.js';
 import { logScanHistory } from './scan-history.js';
@@ -50,6 +51,35 @@ const TITHI_CLAIM_PATTERNS = [
 // OpenFoodFacts/search grounding, with no vision call at all.
 const SCAN_FAILED_RETRY =
   `Couldn't read that one clearly 🙏🏾\n\nTry a sharper photo of the *ingredients list* — or just type the product name and I'll look it up instead.`;
+
+// Scan acknowledgement (PRD-verdict-message.md §3.8.1).
+//
+// A scan is a vision call plus a lookup plus an evaluation — several seconds
+// during which we sent NOTHING. WhatsApp gives no spinner, no typing indicator
+// we control, and no signal beyond two grey ticks, so for that whole window the
+// user cannot tell "working" from "broken". This is the single most-hit moment
+// in the product and it had no design at all.
+//
+// Rules, all of which matter:
+//   - Fires on RECEIPT, before any work starts. Sending it after the lookup
+//     would defeat its only purpose.
+//   - Fire-and-forget via ctx.waitUntil, so it never adds latency to the reply
+//     it is covering, and a WhatsApp hiccup here can never fail a scan.
+//   - Exactly once per scan, and only for images. A typed question answers in
+//     well under a second and needs no cover.
+//   - No time estimate. "Just a few seconds" is a promise the p95 breaks.
+//
+// The 8-second follow-up in §3.8.1 is deliberately NOT built here. It needs a
+// timer racing the main work, and a cancellation miss would double-message the
+// user on the hot path — a worse failure than the silence it fixes. The ack
+// already answers "did that send?", which is the question people actually have.
+// Revisit if staging shows a fat tail.
+// 👀 and not 🔍: the magnifier is already spoken for by the verdict's
+// "🔍 Checked as:" line, and reusing it here would make an ack look like a
+// result. Eyes read as "I'm looking at it right now", which is exactly the
+// claim being made, and it stays outside the five sanctioned verdict symbols
+// (verdict.js SYMBOL) — this is not a verdict and must not dress like one.
+const SCAN_ACK = `Got it — reading the label… 👀`;
 
 // "Is this healthy?" deflection (P1-29d): the nutrition-panel engine is CUT
 // from the product, permanently, not deferred (BUSINESS_PLAN §3). Matched
@@ -181,12 +211,25 @@ async function sendVerdictWithOptionalDietAsk({ phone, verdictMsg, user, intent,
 // why this needs no new routing and no pending record of its own.
 const SET_DIET_BUTTON = [{ id: 'Set my diet', title: 'Set my diet' }];
 
-async function sendVerdictWithAsk({ phone, verdictMsg, ask, env, offerDietButton = false }) {
+async function sendVerdictWithAsk({ phone, verdictMsg, ask, env, offerDietButton = false, buttons = [] }) {
   if (!ask) {
     if (offerDietButton) {
       // sendButtons degrades to plain text on any failure, so the verdict
       // itself can never be lost to this.
+      //
+      // The diet button still wins over the verdict's own row: someone with no
+      // diet gets a disclosure rather than an answer, so "Set my diet" is worth
+      // more to them than "Explain more". One row per message either way —
+      // WhatsApp allows one action block.
       await sendButtons(phone, verdictMsg, SET_DIET_BUTTON, env);
+      return false;
+    }
+    // §3.7's row. Only when it carries something beyond `Explain more`:
+    // a lone button on every clean ✅ is a permanent affordance in theory and
+    // furniture in practice, and it would turn every scan into an interactive
+    // message for no gain. The typed `why` still works, and always has.
+    if (buttons.length > 1) {
+      await sendButtons(phone, verdictMsg, buttons, env);
       return false;
     }
     await sendMessage(phone, verdictMsg, env);
@@ -397,6 +440,13 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   let preExtractedIngredients = null;
 
   if (messageType === 'image') {
+    // Cover the silence before any work begins — see SCAN_ACK. Deliberately
+    // not awaited: this must not sit in front of the verdict it is covering,
+    // and a send failure here is cosmetic, so it must never fail the scan.
+    const ackTask = sendMessage(phone, SCAN_ACK, env)
+      .catch((err) => console.log(`[image] ack_failed err=${err.message}`));
+    if (ctx) ctx.waitUntil(ackTask);
+
     try {
       const { base64, mimeType } = await imagePromise;
       console.log(`[perf] image_ready=${Date.now() - t0}ms`);
@@ -1196,6 +1246,16 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     const updatedFlagHits = incremented ? incrementFlagHits(user, taggedIngredients) : (user.flag_hits || {});
     const currentScanTags = taggedIngredients.map((t) => t?.tag).filter(Boolean);
 
+    // "and you said no egg" (§3.2, migration 023) — the first verdict a rule
+    // actually catches something on, and only that one, names the rule.
+    // Scoped to a single-violation ❌ (verdict.js's renderVerdict enforces the
+    // same scope; passing more than one candidate here would just mean the
+    // first one that qualifies wins, which never happens since there's only
+    // ever one candidate in practice).
+    const firstHit = (evald.verdict === 'not_safe' && evald.violations?.length === 1)
+      ? takeFirstHit(user, updatedFlagHits, [evald.violations[0].ruleId])
+      : { ruleId: null, fields: {} };
+
     // The ask ledger (ask-ledger.js) decides whether an otherwise-eligible
     // ask has already had its chances. withLegacyDeclines folds in the
     // declined_asks array every existing user still carries, so a decline
@@ -1257,8 +1317,24 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // askingAboutTags/suppressDietCta already do.
     const swapOfferActive = !!swapSuggestion && !ask && !offerDietButton;
 
+    // §6: the one-line aside. Derived from nutriments, which sit OUTSIDE the
+    // verdict cache (productClaims is computed per scan, not stored), so this
+    // needs no cache bump. Same suppressions as productClaims — a
+    // single-ingredient product saying "over half of this is sugar" about
+    // sugar is true and useless.
+    const btwLine = (productNutriments && labelIngredientCount !== 1)
+      ? btwNutritionLine(
+          String(lookupSource).startsWith('usda')
+            ? normalizeUsda(productNutriments)
+            : normalizeOff(productNutriments),
+          { isLiquid: productIsLiquid },
+        )
+      : null;
+
     const verdictMsg = imageIntro + renderVerdict({
-      ...evald, productName, claims: productClaims, swap: swapOfferActive ? swapSuggestion : null,
+      ...evald, productName, claims: productClaims, btw: btwLine,
+      swap: swapOfferActive ? swapSuggestion : null,
+      askRiding: !!ask, firstHitRuleId: firstHit.ruleId,
       // No footer hint when an ask is riding this same message
       // (2026-07-27, live): the hint landed BETWEEN the verdict body and
       // the question, so the message read as three unrelated endings
@@ -1342,8 +1418,14 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // The nudge sits with the button, under the verdict — one message, one
     // call to action, the reason immediately above the thing that acts on it.
     const bodyToSend = dietNudge ? `${verdictMsg}\n\n${dietNudge}` : verdictMsg;
+    // §3.7. `flagPendingArmed` is deliberately NOT set: `Yes, avoid it` needs
+    // a rule_add_offer pending to resolve against, and nothing arms one here.
+    // verdictButtons enforces that coupling rather than trusting it.
+    const verdictRow = verdictButtons({
+      ...evald, btw: btwLine, swap: swapOfferActive ? swapSuggestion : null, askRiding: !!ask,
+    });
     const askFiredThisTurn = await sendVerdictWithAsk({
-      phone, verdictMsg: bodyToSend, ask, env, offerDietButton,
+      phone, verdictMsg: bodyToSend, ask, env, offerDietButton, buttons: verdictRow,
     });
     if (askFiredThisTurn) {
       ledger = recordShown(ledger, ask.key, ask.appearances);
@@ -1391,6 +1473,11 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // threshold counts. Both are deferred; neither blocks the reply.
     if (incremented) ctx.waitUntil(updateUser(phone, { flag_hits: updatedFlagHits }, env));
     ctx.waitUntil(saveLedger(updateUser, phone, ledger, env));
+    // Consume the first-hit baseline this same scan just spent (§3.2) — a
+    // separate write, same reasoning as flag_hits above: bundling it with a
+    // PATCH naming a column absent on this environment would fail the whole
+    // update. Only fires when takeFirstHit actually found something to delete.
+    if (firstHit.ruleId) ctx.waitUntil(updateUser(phone, firstHit.fields, env));
 
 
     return true;

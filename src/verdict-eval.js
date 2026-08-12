@@ -26,6 +26,24 @@
 // ============================================
 
 import { TAGS, TIERS, VEG_STATUS } from './watchlist.js';
+import { ALLERGY_PRIORITY } from './ask-queue.js';
+import { CATEGORY_RULE_PREFIX } from './profile-edit.js';
+
+// A restriction's `category` back to the rule id profile-edit.js writes and
+// reads (rule_added_at, rule_first_hit_baseline): a personal tag rule is
+// `tag:${id}` on the restriction but the BARE tag id as a rule id; a
+// confirmed category is the bare category id on the restriction but
+// `category:${id}` as a rule id. Two different prefix conventions meeting at
+// this one seam — see profiles.js's effectiveRestrictions (the `tag:` side)
+// and profile-edit.js's categoryRuleId (the `category:` side).
+//
+// Returns null for a restriction with no id to give (there is none today,
+// but a defensive null is cheaper than a crash if one is ever added).
+function ruleIdForRestriction(restriction) {
+  const cat = restriction?.category;
+  if (typeof cat !== 'string' || !cat) return null;
+  return cat.startsWith('tag:') ? cat.slice(4) : `${CATEGORY_RULE_PREFIX}${cat}`;
+}
 
 // Categories a disclosure-mode scan surfaces, and how each notable line reads.
 // Order itself is applied by verdict.js orderNotable(); this only maps a hit
@@ -52,6 +70,23 @@ const NOTABLE_LABEL = {
 function isAllergyTag(tagId) {
   const t = TAGS[tagId];
   return !!t && t.tier === TIERS.ALLERGY;
+}
+
+// Is this RESTRICTION a declared allergy — as opposed to a diet?
+//
+// Deliberately NOT isAllergyTag: TIERS.ALLERGY is broad (it covers meat, egg,
+// dairy and gluten), and a vegetarian is not someone who goes to hospital over
+// a trace of gelatin. ALLERGY_PRIORITY is the app's existing definition of a
+// declared allergy — the five that are both a tag id and a category id, stored
+// as the category by promoteToCategoryRule — so reuse it rather than writing a
+// second opinion about what counts.
+//
+// eggless/dairy_free/gluten_free are deliberately NOT here: the category can't
+// tell an allergy apart from a diet (a vegan and a dairy-allergic user hold the
+// identical `dairy_free`), so escalating them would silently harden a diet
+// preference into a safety rule for everyone who holds it.
+function isAllergyRestriction(restriction) {
+  return ALLERGY_PRIORITY.includes(restriction?.category);
 }
 
 // Confidence at/above which a MODEL-tagged NON-allergen ingredient may drive a
@@ -192,9 +227,13 @@ function evaluateDisclosure(taggedIngredients, opts = {}) {
 
   let vegCall;
   if (vegViolator) {
-    vegCall = { verdict: 'not_safe', deciding: { name: vegViolator.name, detail: tagDetail(vegViolator.tag) } };
+    // `tag` carried (2026-08-12) so the renderer can reach the ambiguity gloss.
+    // Disclosure mode is a user with NO profile — the audience most likely to
+    // be reading "gelatin" for the first time and least served by the bare
+    // "(animal-derived)", which only restates what the ❌ already implied.
+    vegCall = { verdict: 'not_safe', deciding: { name: vegViolator.name, tag: vegViolator.tag, detail: tagDetail(vegViolator.tag) } };
   } else if (vegUncertain) {
-    vegCall = { verdict: 'uncertain', deciding: { name: vegUncertain.name, detail: tagDetail(vegUncertain.tag) } };
+    vegCall = { verdict: 'uncertain', deciding: { name: vegUncertain.name, tag: vegUncertain.tag, detail: tagDetail(vegUncertain.tag) } };
   } else if (opts.weakSource) {
     // Same asymmetry as verdict mode: web copy can prove presence, never
     // absence, so a clean read off a non-label source cannot claim
@@ -292,7 +331,22 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
       if (!ing.tag || !forbidden.has(ing.tag)) continue;
       if (overrides[ing.tag] === 'allow') continue; // user override beats template
       if (resolvedSafe.has(ing.tag)) continue; // OFF-corroborated, treat like an override
-      if (isUncertainOnly(ing)) {
+      // An ambiguity landing on a declared ALLERGY is a hard ❌, never a ❓
+      // (2026-08-12). "Your call" asks the reader to make a judgement, which is
+      // fair for "is this gelatin from a cow or a plant" — their diet, their
+      // weighing. It is not fair for an allergy: the downside is a hospital,
+      // and there is no answer a peanut-allergic person should give but no.
+      // Asking is making them do our job at their own risk.
+      //
+      // Gated on the RESTRICTION, not the tag, and not inside isUncertainOnly —
+      // that predicate also gates footnotes and the vegetarian call, so
+      // changing it there would silently move two unrelated things.
+      //
+      // Direction of error: this produces MORE false ❌ (skip something that was
+      // actually fine) and FEWER false ✅. Same trade §5.3 makes for the
+      // allergen relevance gate, and the same one the zero-false-negative
+      // comment on isUncertainOnly already commits to.
+      if (isUncertainOnly(ing) && !isAllergyRestriction(restriction)) {
         uncertainHit = uncertainHit || { ing, restriction };
       } else if (!hardHits.some((h) => h.ing === ing)) {
         // Each distinct ingredient counts once, attributed to whichever
@@ -308,8 +362,20 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
   }
 
   if (hardHits.length) {
+    // `source` carried through (2026-08-12) so the renderer can tell a
+    // dictionary MATCH from a model GUESS. Without it the message says
+    // "Contains X" about something Claude believed it read on a blurry label —
+    // asserting a fact we do not have. Matters most on the path §3.2.2 just
+    // created, where an unconfirmed allergen now DECIDES the verdict: the call
+    // is right, but the sentence under it must not claim more than we know.
     const violations = hardHits.map((h) => ({
-      name: h.ing.name, tag: h.ing.tag, detail: tagDetail(h.ing.tag), violates: h.restriction.label,
+      name: h.ing.name, tag: h.ing.tag, detail: tagDetail(h.ing.tag),
+      violates: h.restriction.label, source: h.ing.source || null,
+      // `ruleId` (2026-08-12) — which personal rule or confirmed category
+      // this violation traces to, in profile-edit.js's own id shape. Lets
+      // rebuild-food.js check rule_first_hit_baseline without re-deriving
+      // the tag:/category: seam a second time.
+      ruleId: ruleIdForRestriction(h.restriction),
     }));
     return {
       mode: 'verdict', verdict: 'not_safe', profileLabel: profile.profileLabel, profileParts: profile.profileParts,
@@ -335,6 +401,11 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
         // can build resolvedSafe, source so it can exclude model-guessed
         // (as opposed to dictionary-confirmed-but-source-ambiguous) hits.
         tag: uncertainHit.ing.tag,
+        // `name` so the renderer can build "Has X — <gloss>." The `reason`
+        // above states the MECHANISM ("source isn't specified for Vegetarian");
+        // the gloss states the worry, and §4 is explicit that a reader cannot
+        // make the decision we are asking for without it.
+        name: uncertainHit.ing.name,
         category: uncertainHit.restriction.category,
         source: uncertainHit.ing.source,
       },

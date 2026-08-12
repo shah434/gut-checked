@@ -455,6 +455,9 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
     }
     const evald = evaluateVerdict(snapshot.taggedIngredients, snapshot.profile);
     const explained = explainIngredients(snapshot.taggedIngredients, snapshot.profile);
+    // `why` and `details` are aliases again — there is one answer now. The
+    // full ingredient list was briefly its own ask and is cut: nobody needs
+    // every ingredient listed back at them when they are holding the packet.
     const msg = renderWhyExplanation({
       evald, explained, productName: snapshot.productName,
       profileLabel: snapshot.profile?.profileLabel, profileParts: snapshot.profile?.profileParts,

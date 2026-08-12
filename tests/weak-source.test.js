@@ -46,13 +46,15 @@ describe('weak source — disclosure mode (no diet set)', () => {
   it('blames the SOURCE, not an ingredient, in the rendered copy', () => {
     const out = evaluateVerdict([ing('carbonated water')], null, { weakSource: true });
     const msg = renderVerdict({ ...out, productName: 'Mountain Dew' });
-    expect(msg).toContain('❓ Mountain Dew');
-    expect(msg).toContain("Couldn't read the actual label");
-    expect(msg).toContain('not the ingredients label');
-    expect(msg).toContain('barcode');
+    expect(msg).toContain('Mountain Dew');
+    expect(msg).toContain("📷 I couldn't read the label.");
+    // §3.8.2's wording: says what we have, where it came from, and the one
+    // thing that gets them a real answer.
+    expect(msg).toContain("that's not the same as the packet");
+    expect(msg).toContain('Send a photo of the ingredients');
     // Must NOT imply we saw something suspicious on the label.
     expect(msg).not.toContain('Might not be vegetarian');
-    expect(msg).not.toContain('_Vegetarian_');
+    expect(msg).not.toMatch(/^Vegetarian\.$/m);
   });
 });
 

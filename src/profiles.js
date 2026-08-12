@@ -23,8 +23,27 @@ import { CATEGORIES, TAGS, allTriggersForCategory, ancestorsOf } from './watchli
 // below (addCategory), which is what drives the "Vegetarian, Eggless, Vegan"
 // receipt line. eggetarian/non_vegetarian aren't part of that graph (no
 // watchlist category of their own) and stay hand-written.
+//
+// vegetarian is NOT ancestorsOf('vegetarian'), and the distinction is the
+// whole point (2026-08-12). The watchlist CATEGORY called 'vegetarian' means
+// "no animal flesh" — meat, fish, gelatin, rennet. The DIET people mean when
+// they say vegetarian, in this app's market, also means no egg. Egg lives in
+// its own 'eggless' category so that EGGETARIAN can take the flesh-free base
+// without it, which is exactly what eggetarian is: vegetarian, plus eggs.
+//
+// Before this, both base diets resolved to ['vegetarian'] and were therefore
+// IDENTICAL: someone who picked Vegetarian in the diet picker got ✅ on a
+// biscuit containing egg solids, and the picker's own Vegetarian/Eggetarian
+// choice changed nothing. The comment below has said "egg lives in the
+// eggless category, which eggetarian does NOT get" since it was written — the
+// code just never gave it to vegetarian either.
+//
+// Deliberately hand-written rather than added to CATEGORIES.vegetarian's
+// `extends`: putting eggless in the category graph would drag it into
+// eggetarian too (which resolves through the same category) and break the one
+// thing that separates them.
 const BASE_DIET_CATEGORIES = {
-  vegetarian: ancestorsOf('vegetarian'),
+  vegetarian: [...ancestorsOf('vegetarian'), 'eggless'],
   eggetarian: ['vegetarian'],
   vegan: ancestorsOf('vegan'),
   non_vegetarian: [],
@@ -38,8 +57,20 @@ const BASE_DIET_CATEGORIES = {
 // from it — called an eggetarian user "Vegetarian" (live bug 2026-07-27:
 // "Suitable for your Vegetarian diet" for a user whose diet is Eggetarian).
 // Only affects the label; the restrictions/matching side is untouched.
+//
+// vegetarian and vegan added 2026-08-12, alongside vegetarian gaining
+// 'eggless'. A base diet expands to SEVERAL categories but the user picked ONE
+// thing, so all of them render as that one name and the existing Set dedupes
+// them. Without this a vegetarian's profile read "Vegetarian, Eggless" — true,
+// redundant, and it invites "wait, are those different?".
+//
+// The graph-based collapsing below cannot do this job: eggless is deliberately
+// NOT an ancestor of vegetarian (that would drag it into eggetarian too), so
+// there is no `extends` edge for it to follow.
 const BASE_DIET_DISPLAY_LABEL = {
+  vegetarian: 'Vegetarian',
   eggetarian: 'Eggetarian',
+  vegan: 'Vegan',
 };
 
 // The confirmed_profiles entries that represent a DIET IDENTITY the user

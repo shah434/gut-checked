@@ -80,6 +80,9 @@ const PROFILE_SELECT_FIELDS = [
   // Absent until migration 017 runs; profile-edit.js gates every write on it
   // being present here, so an un-migrated environment simply shows no dates.
   'rule_added_at',
+  // Absent until migration 023 runs; same gate, same fallback (verdict.js
+  // §3.2's "and you said no egg" line simply never fires).
+  'rule_first_hit_baseline',
 ];
 export async function fetchProfile(phone, env) {
   try {

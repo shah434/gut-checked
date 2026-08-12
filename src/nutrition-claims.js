@@ -196,3 +196,90 @@ export function evaluateClaims(nutriments, opts = {}) {
   }
   return out;
 }
+
+// ── The `Btw,` line (PRD-verdict-message.md §6) ──────────────────────────────
+//
+// A SECOND, much higher bar, layered on top of evaluateClaims. The two answer
+// different questions and both are wanted: HIGH means "high", which most
+// packaged food clears and which belongs in Explain more; this means
+// "surprising", which is the only thing worth a line in the verdict itself.
+//
+// THE THRESHOLD IS WHATEVER MAKES THE SENTENCE LITERALLY TRUE. That is the
+// whole design, and it replaces an earlier "2× the HIGH bar" proposal that a
+// backtest killed (§10.0.1). Two things were wrong with a multiplier:
+//
+//  1. It fired on 29.4% of 599 real Indian products against a 15% guardrail.
+//     Saturated fat alone was 20.5% — Indian packaged snacks are fried in palm
+//     oil, so a 10 g satfat bar catches most of the aisle. The three nutrients
+//     are not distributed alike, so one multiplier could never fit all three.
+//  2. Worse, it made the copy FALSE. At 2× the satfat bar is 10 g/100g and the
+//     line reads "a third of this is fat" — about a product that is a tenth
+//     fat. Deriving the number from the claim makes that impossible by
+//     construction, and removes a tuning knob nobody could defend: "2×" was a
+//     guess, "over half" is a fact about the packet.
+//
+// Measured firing rates on the same sample: sugar 3.2%, satfat 0.8%,
+// salt 7.0%, any 10.9%.
+const BTW_BAR = {
+  // Share of the product. Both work as a share because both are bulk
+  // ingredients — you can meaningfully say a biscuit is "half sugar".
+  sugars: 50,
+  satfat: 33,
+  // Salt does NOT work as a share: it is harmful in small quantities, so its
+  // share is always a small number — 2.8 g/100g renders as "2.8% salt", which
+  // lands as nothing at all. It is expressed against the DAILY LIMIT instead.
+  // WHO says under 5 g of salt a day, the most widely cited nutrition figure
+  // there is and what FSSAI's own reference values are built against. Stored
+  // as sodium; 2.5 g salt = half a day.
+  saltPerDay: 5,
+};
+
+// Salt bands, so the line never claims precision it doesn't have.
+const SALT_BANDS = [
+  { min: 6.25, line: `100g of this is more than a day's salt.` },
+  { min: 3.75, line: `100g of this is a whole day's salt.` },
+  { min: 2.25, line: `100g of this is about half your salt for the day.` },
+];
+
+// Returns ONE line, or null. Never two — §4 allows a single `Btw,` per
+// message, and a message that lists three nutrients is a nutrition panel
+// rather than an aside.
+//
+// Order is by how surprising the claim is, not by harm: "over half of this is
+// sugar" is a more arresting fact than a salt figure, and the salt line is the
+// most likely of the three to fire.
+//
+// LOWERCASE INITIAL, because the caller renders it as `Btw, ${line}` and
+// "Btw, Over half of this is sugar." was what actually shipped — a capital
+// mid-sentence, one clause after a comma. The PRD's own example (§6) is
+// lowercase and so is the test that pins the rendered line; the generator was
+// the odd one out. renderWhyExplanation re-capitalizes when it uses the same
+// sentence as a section opener, which is the correct place to decide that.
+export function btwNutritionLine(nutriments, opts = {}) {
+  const n = nutriments || {};
+  const num = (v) => (typeof v === 'number' && !Number.isNaN(v) ? v : null);
+
+  const sugars = num(n.sugars);
+  if (sugars != null && sugars >= BTW_BAR.sugars && sugars <= PLAUSIBLE.sugars[1]) {
+    return `over half of this is sugar.`;
+  }
+
+  const satfat = num(n.satfat);
+  if (satfat != null && satfat >= BTW_BAR.satfat && satfat <= PLAUSIBLE.satfat[1]) {
+    return `a third of this is fat.`;
+  }
+
+  const sodium = num(n.sodium);
+  if (sodium != null && sodium >= 0 && sodium <= PLAUSIBLE.sodium[1]) {
+    const salt = saltFromSodium(sodium);
+    // A drink: 100 g of it is not a thing anyone can picture, so the number is
+    // dropped rather than made up. A vague true sentence beats a precise
+    // misleading one; the figure is one tap away under Explain more.
+    if (opts.isLiquid) {
+      return salt >= 2.25 ? `this is seriously salty.` : null;
+    }
+    for (const band of SALT_BANDS) if (salt >= band.min) return band.line;
+  }
+
+  return null;
+}

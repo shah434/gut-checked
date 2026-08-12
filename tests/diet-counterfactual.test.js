@@ -51,8 +51,18 @@ describe('dietGap — finds the real gaps', () => {
     expect(dietGap([ing('Milk solids', 'milk_solids')], noDietUser).missed).toContain('Milk solids');
   });
 
-  it('surfaces egg', () => {
-    expect(dietGap([ing('Egg white', 'egg')], noDietUser).missed).toContain('Egg white');
+  it('no longer surfaces egg — the assumed vegetarian default now covers it', () => {
+    // Changed 2026-08-12 with the Vegetarian/Eggetarian fix. Egg used to be a
+    // gap because the assumed-vegetarian lens permitted it; now vegetarian
+    // means no egg, so there is nothing for another diet to newly catch. A
+    // "gap" that is already closed must not be offered as a reason to pick a
+    // diet — that would point at something the user already has.
+    expect(dietGap([ing('Egg white', 'egg')], noDietUser).missed).toEqual([]);
+  });
+
+  it('still surfaces egg for an EGGETARIAN, the one diet that permits it', () => {
+    const eggetarian = effectiveRestrictions({ base_diet: 'eggetarian', confirmed_profiles: ['eggetarian'] });
+    expect(dietGap([ing('Egg white', 'egg')], eggetarian).missed).toContain('Egg white');
   });
 
   it('does not repeat an ingredient flagged by several candidate diets', () => {

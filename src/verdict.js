@@ -12,7 +12,9 @@
 // orderNotable), but the renderer itself never re-derives a verdict.
 // ============================================
 
-import { findTagByAlias, TIERS } from './watchlist.js';
+import { findTagByAlias, TIERS, TAGS, CATEGORIES } from './watchlist.js';
+import { ADD_PICK_TOKEN } from './rule-add.js';
+import { ruleLabel, CATEGORY_RULE_PREFIX } from './profile-edit.js';
 
 // Five sanctioned symbols. No decorative emoji anywhere in a verdict (P1-21).
 //
@@ -138,24 +140,35 @@ function shortNotableName(name) {
     .trim();
 }
 
-// ── Footnotes (2026-08-09) ───────────────────────────────────────────────────
-// One line, last in the body, on EVERY scan that hits a FOOTNOTE-tier tag —
-// identical for every profile, because footnote tags carry no category and so
-// no profile has anything to say about them (see collectFootnotes).
+// ── Footnotes → the `Btw,` aside (2026-08-09, rehomed 2026-08-12) ────────────
 //
-// It is deliberately the plainest line in the message: no verdict symbol, no
-// adjective, no implied advice. "🧾 Worth knowing: Red 40 (artificial colors)"
-// states a fact and stops. The moment it says "contains artificial dyes ⚠️" it
-// is making a health claim this product does not make and cannot support, and
-// it starts competing with ❌ for the reader's attention — which is the one
-// thing the tier exists to prevent.
+// Red 40 and the rest USED to be their own line, "🧾 Worth knowing: Red 40
+// (color additive)", last in the body of every scan that hit a FOOTNOTE-tier
+// tag. §3.5 cut that line: a fifth glyph and a permanent extra row for trivia,
+// firing even on a ❌ the reader had already been told to put down. For a few
+// hours it had no surface at all, which was worse — the tier still computed,
+// nothing rendered.
 //
-// 🧾 rather than reusing 🔍, which was the first cut: disclosure mode already
-// prints "🔍 Also found: Peanuts." two lines up, and "🔍 Also in here: Red 40"
-// under it read as the same line written twice — nothing told the reader why
-// peanuts and Red 40 were separated. The marker AND the wording both had to
-// diverge. 🧾 is the label itself: this line is a transcription, not a
-// finding. Still functional, not decorative, so P1-21 holds.
+// It now rides the ONE aside slot, `Btw,` (§6), behind the nutrition line.
+// That is the right home for three reasons:
+//   - the slot's job is already "one true thing about the food that isn't the
+//     verdict", which is exactly what a footnote is;
+//   - it inherits the slot's suppression rules for free — ✅ and cold start
+//     only, never on a ❌ or a ⚠️ (see asideLine), which is precisely the
+//     misfire that got the old line cut;
+//   - one slot means it can never stack with the sugar line into a panel.
+//
+// Nutrition WINS the slot when both are available. "over half of this is
+// sugar" is the more consequential fact and the rarer one (~11% of real
+// products vs. a color or preservative on most of the aisle), so ranking
+// additives above it would make the aside wallpaper and bury the line people
+// actually act on.
+//
+// The tier's promise is unchanged and load-bearing: no verdict symbol, no
+// adjective, no implied advice. "has color additives (Red 40)" states a fact
+// and stops. The moment it says "contains artificial dyes ⚠️" it is making a
+// health claim this product cannot support, and it starts competing with ❌
+// for attention — the one thing the tier exists to prevent.
 //
 // Named groups collapse a run of related hits into one phrase; an ungrouped
 // tag renders as its bare name (watchlist.js explains when to add a group).
@@ -175,31 +188,151 @@ const FOOTNOTE_GROUP_LABEL = {
   flavor_enhancer: { one: 'flavor enhancer', many: 'flavor enhancers' },
 };
 
-// Bounded so a heavily-additive label can't turn the last line of the message
-// into its longest one. Six is roughly two phrases' worth; past that the line
-// has stopped being a footnote and the "why" breakdown is the right surface.
-const FOOTNOTE_MAX = 6;
+// One aside, so one group — "assuming that's the most important one" is the
+// whole design. This is the ranking that decides which.
+//
+// It is ordered by how much someone would want to know, not by any health
+// judgement (the tier forbids one). Colors and sweeteners are the "what is
+// this doing in my food" items people scan labels for; palm oil is named
+// explicitly because it is the single additive this audience asks about most
+// and it carries no group, so it would otherwise sort behind an antioxidant.
+// Preservatives and antioxidants are on almost everything, so they rank last —
+// a fact that is true of the entire aisle is not worth the one slot.
+const FOOTNOTE_ASIDE_ORDER = [
+  'color', 'sweetener', 'flavor_enhancer', '__solo:palm_oil', 'seed_oil',
+  'preservative', 'antioxidant',
+];
 
-export function renderFootnotes(footnotes) {
-  const list = (footnotes || []).slice(0, FOOTNOTE_MAX);
+// At most two named, then a count. Three names in an aside is a list, and the
+// point of the line is that it can be read without stopping.
+const ASIDE_NAMES = 2;
+
+function article(word) {
+  return /^[aeiou]/i.test(word) ? 'an' : 'a';
+}
+
+// Indian labels are very often set in full caps, and the old 🧾 line got away
+// with printing them verbatim because it was explicitly a TRANSCRIPTION — caps
+// read as "this is what the packet says". Inside a sentence they read as
+// shouting: "Btw, this has REFINED PALM OIL." was 16 of the 345 products in
+// the backtest sample, the single most common aside there is.
+//
+// Only a name that is ENTIRELY caps is touched, and only word by word, so a
+// genuine acronym survives: BHA and MSG are single short words and are left
+// alone, E322 and INS 471 contain digits and are left alone, while "REFINED
+// PALM OIL" becomes "Refined Palm Oil". A name that already has any lowercase
+// is the author's own casing and is never second-guessed.
+// The allowlist is the additive-code vocabulary this domain actually prints,
+// and it exists because a length rule cannot separate "OIL" from "INS": both
+// are three caps. Guessing by length gave "Refined Palm OIL" one way and
+// "Ins 471" the other.
+const CAPS_KEEP = /^(E|INS|SIN|FD|C|BHA|BHT|TBHQ|EDTA|MSG|GMO|UHT)$/;
+
+function softenCaps(name) {
+  const s = String(name || '');
+  if (/[a-z]/.test(s)) return s;
+  return s.replace(/[A-Za-z]+/g, (w) =>
+    CAPS_KEEP.test(w) ? w : w.charAt(0) + w.slice(1).toLowerCase());
+}
+
+// An ingredient name, or a sentence that happens to sit in the ingredient
+// list? Real Indian labels print batch-code legends inside the ingredients
+// panel — the sample contained "MATCH THE SYMBOL (^ OR AA WITH THE LAST
+// CHARACTER OF BATCH NUMBER WHEREIN A DENOTES REFINED PALMOLEIN…", 150
+// characters of it, and the aside rendered the whole thing.
+//
+// The old line survived this by luck: it was bounded by COUNT (six entries),
+// never by length, so one junk entry was one junk line. Bounds are on the
+// shape of an ingredient name instead — "REFINED PALM OIL & INTERESTERIFIED
+// VEGETABLE FAT" is a real one at 6 words, and nothing real is longer.
+const MAX_ASIDE_NAME = 50;
+function looksLikeAnIngredient(name) {
+  const s = String(name || '').trim();
+  return !!s && s.length <= MAX_ASIDE_NAME && s.split(/\s+/).length <= 6;
+}
+
+// Same word, ignoring case, plural and punctuation — "Colours" vs "color
+// additive" is not caught by this, but "Colours" vs "colour" is, which is the
+// shape the real products take.
+function sameWord(a, b) {
+  // British spellings are the norm on Indian labels — "Colours" against the
+  // group word "color" is the actual case, and without the fold it slipped
+  // through as "a color additive — Colours".
+  const norm = (x) => String(x || '').toLowerCase()
+    .replace(/our/g, 'or').replace(/[^a-z]/g, '').replace(/s$/, '');
+  const na = norm(a);
+  return !!na && (na === norm(b) || na === norm(b.split(' ')[0]));
+}
+
+// Returns the aside CLAUSE (lowercase, no `Btw,` prefix — the caller adds it,
+// same contract as btwNutritionLine), or null.
+export function footnoteAside(footnotes) {
+  const list = (footnotes || []).filter(Boolean);
   if (!list.length) return null;
+
+  // Ungrouped entries each get their own bucket so they never merge with one
+  // another under a shared label they don't have.
   const order = [];
   const byGroup = new Map();
+  const labelled = new Map();   // group key → the tag's footnoteLabel, if any
   for (const f of list) {
-    // Ungrouped entries each get their own bucket so they never merge with
-    // one another under a shared label they don't have.
-    const key = f.group || `__solo:${f.tag}`;
+    const name = softenCaps(shortNotableName(f.name));
+    // A group whose every name is unprintable is skipped entirely rather than
+    // rendered label-only ("this has a color additive." names nothing and
+    // answers nothing), so the ranking below falls through to the next group.
+    if (!looksLikeAnIngredient(name)) continue;
+    const group = FOOTNOTE_GROUP_LABEL[f.group] ? f.group : null;
+    // "a color additive — Colours" — three real products in the sample list
+    // the additive class as the ingredient, so the name added nothing but a
+    // stutter. Nothing else in the entry is wrong, so drop just the name.
+    if (group && sameWord(name, FOOTNOTE_GROUP_LABEL[group].one)) continue;
+    const key = group || `__solo:${f.tag}`;
     if (!byGroup.has(key)) { byGroup.set(key, []); order.push(key); }
-    byGroup.get(key).push(shortNotableName(f.name));
+    byGroup.get(key).push(name);
+    if (!group) {
+      const lab = TAGS[f.tag]?.footnoteLabel;
+      // Only when the packet didn't already say it — "palm oil (listed as
+      // Palm Oil)" is the stutter this exists to avoid.
+      if (lab && !name.toLowerCase().includes(lab.toLowerCase())) labelled.set(key, lab);
+    }
   }
-  const phrases = order.map((key) => {
-    const names = byGroup.get(key).join(', ');
-    const label = FOOTNOTE_GROUP_LABEL[key];
-    if (!label) return names;
-    return `${names} (${byGroup.get(key).length > 1 ? label.many : label.one})`;
-  });
-  const more = (footnotes || []).length > FOOTNOTE_MAX ? ' and more' : '';
-  return `🧾 Worth knowing: ${phrases.join(' · ')}${more}`;
+  if (!order.length) return null;
+
+  const rank = (k) => {
+    const i = FOOTNOTE_ASIDE_ORDER.indexOf(k);
+    return i === -1 ? FOOTNOTE_ASIDE_ORDER.length : i;
+  };
+  // Stable: equal ranks keep the order the ingredients appeared in.
+  const key = order.slice().sort((a, b) => rank(a) - rank(b))[0];
+  const names = byGroup.get(key);
+  const label = FOOTNOTE_GROUP_LABEL[key];
+
+  // No group means no group LABEL, and inventing one would be the E441
+  // mistake. The tag's own footnoteLabel is not an invention — it is the
+  // common name for the thing the alias already matched — so it renders with
+  // the packet's wording kept alongside it.
+  if (!label) {
+    const shownSolo = names.slice(0, ASIDE_NAMES);
+    const lab = labelled.get(key);
+    // Quoted, not bracketed: the packet's own wording routinely carries its
+    // own brackets ("Edible Vegetable Oil (Palmolein)"), and "palm oil (listed
+    // as Edible Vegetable Oil (Palmolein))" was the real output. Quotes also
+    // do the honest work here — they mark the words as the LABEL's, not ours.
+    if (lab && shownSolo.length === 1) return `this has ${lab}, listed as "${shownSolo[0]}".`;
+    return `this has ${shownSolo.join(' and ')}.`;
+  }
+
+  const head = names.length > 1 ? label.many : `${article(label.one)} ${label.one}`;
+  const shown = names.slice(0, ASIDE_NAMES);
+  const rest = names.length - shown.length;
+  const inside = rest > 0
+    ? `${shown.join(', ')} and ${rest} more`
+    : shown.join(' and ');
+  // An em-dash, not brackets: real ingredient names carry their own brackets
+  // ("Tartrazine (Yellow 5)" is how labels print it, and shortNotableName
+  // keeps a short alias like that deliberately), so "(Red 40 and Tartrazine
+  // (Yellow 5))" was the actual output.
+  return `this has ${head} — ${inside}.`;
 }
 
 // ── Claims vs reality (2026-08-10, use case #2) ──────────────────────────────
@@ -428,98 +561,284 @@ function renderCheckedAs(v) {
 // diet they never picked, and routing it through the avoid branch renders
 // "_You avoid vegetarian_". Both were checked against the real renderer
 // before this third branch was added.
-function violationLine(v, violatedLabel) {
-  const parts = Array.isArray(v.profileParts) ? v.profileParts : null;
-  if (!parts || !parts.length) return `_Not suitable for your ${violatedLabel} diet_`;
-  const match = parts.find((p) => p.label === violatedLabel);
-  if (match?.kind === 'avoid') return `_You avoid ${avoidTerm(violatedLabel)}_`;
-  if (match?.kind === 'default') return `_Not ${violatedLabel.toLowerCase()}_`;
-  return `_Not suitable for your ${violatedLabel} diet_`;
+// violationLine() and avoidTerm() were REMOVED here (2026-08-12).
+//
+// They rendered the italic diet line — "_Not suitable for your Vegetarian
+// diet_" / "_You avoid garlic_" / "_Not vegetarian_" — which §3.2.1 took off
+// the verdict: it restated the user's own setting on the most-read line in
+// the product, §2's central complaint.
+//
+// The two fixes they carried are NOT lost, and that mattered more than the
+// code itself:
+//   - never call a personal rule a diet ("_Suitable for your garlic diet_",
+//     found live 2026-07-27) — now enforced by reasoningLine's `chosen` filter
+//     and by checkedAsPart, both of which read profileParts.kind rather than
+//     guessing from list order.
+//   - never state an ASSUMED base diet as the user's own (2026-07-28) — the
+//     same two render kind:'default' as "(assumed)".
+// Their tests moved to renderWhyExplanation, with the behaviour.
+
+
+// ── Product name (PRD-verdict-message.md §3.6) ──────────────────────────────
+// Line 1 is the name alone and it is the first thing in the notification
+// preview, so it cannot be allowed to push the verdict out of view. OFF titles
+// routinely run past 60 characters ("Maggi 2-Minute Masala Noodles Instant
+// Noodles 70g Pack of 12").
+//
+// Two wrapped lines is acceptable; three is not. Break on a word boundary,
+// never mid-word. Display only — the full name still goes to history, the
+// cache key and Explain more.
+const NAME_CAP = 45;
+
+export function displayName(name) {
+  const raw = String(name || '').trim();
+  if (!raw) return null;
+  if (raw.length <= NAME_CAP) return raw;
+  const cut = raw.slice(0, NAME_CAP);
+  const lastSpace = cut.lastIndexOf(' ');
+  // A single 45-character word has no boundary to break on; cutting mid-word
+  // is still better than three wrapped lines, so fall back to the hard slice.
+  return (lastSpace > 20 ? cut.slice(0, lastSpace) : cut).replace(/[\s,;:-]+$/, '') + '…';
 }
 
-// "Peanut allergy" → "peanut"; shares avoidPhrase's rules without its "no".
-function avoidTerm(label) {
-  return avoidPhrase(label).replace(/^no /, '');
+// ── The call: one fixed sentence per symbol (§3.2) ──────────────────────────
+// The reader learns each one once. An earlier draft had seven headline strings
+// across four symbols — "Vegetarian", "You're good", "Nothing you avoid",
+// "Your call", "I'd skip this one", "I only found this online" — which is
+// glyph sprawl traded for string sprawl.
+export const CALL = {
+  not_safe: '❌ Better skip this',
+  uncertain: '⚠️ Your call',
+  safe: "✅ You're good",
+  unread: "📷 I couldn't read the label",
+};
+
+// "Contains" vs "Might have" (PRD-verdict-message.md §3.2.2, step 8).
+//
+// A dictionary match is a fact: the alias was on the label. A MODEL tag is
+// Claude's reading of a blurry panel, and the dictionary did not confirm it.
+// Saying "Contains groundnut extract" about a guess asserts something we do
+// not know.
+//
+// This matters more since an unconfirmed allergen started DECIDING the verdict
+// (§3.2.2): the ❌ is right — unsure means skip — but the sentence under it has
+// to be honest about which kind of certainty it rests on, or the one user who
+// checks the packet finds no groundnut and stops trusting the app.
+//
+// Only the deciding line hedges. "Might have" on every ingredient would make
+// the whole message sound unsure.
+function containsVerb(violations) {
+  const anyGuess = (violations || []).some((x) => x && x.source === 'model');
+  return anyGuess ? 'Might have' : 'Contains';
+}
+
+// The plain-English gloss for a tag, when the dictionary has one (§4).
+//
+// Preferred over `detail` because it says more with the same space: "gelatin
+// (animal-derived)" tells a reader the category they already inferred from ❌,
+// while "gelatin — made from animal bones and skin" tells them the thing they
+// did not know. `detail` stays as the fallback for the ~76 tags with no gloss.
+function glossFor(tag) {
+  return (tag && TAGS[tag] && TAGS[tag].gloss) || null;
+}
+
+// One violation, rendered. Gloss wins over detail; neither is required.
+function violationPhrase(d) {
+  const gloss = glossFor(d.tag);
+  if (gloss) return `${d.name} — ${gloss}`;
+  return d.detail ? `${d.name} (${d.detail})` : d.name;
+}
+
+// "and you said no egg" (§3.2, migration 023) — the clause naming the rule.
+// NOT ruleLabel() verbatim: ruleLabel returns the PICKER's own words
+// ("Peanut allergy", "Gluten-free"), and "no" doesn't compose with either —
+// "and you said no peanut allergy" reads as its own opposite (like they said
+// they DON'T have the allergy), and "and you said no gluten-free" is simply
+// not a sentence. Three shapes, by what kind of rule id this is:
+function firstHitClause(ruleId) {
+  if (!ruleId) return '';
+  if (ruleId.startsWith(CATEGORY_RULE_PREFIX)) {
+    const catId = ruleId.slice(CATEGORY_RULE_PREFIX.length);
+    const label = CATEGORIES[catId]?.label || catId.replace(/_/g, ' ');
+    // Declared allergy — "Peanut allergy" → "you flagged a peanut allergy"
+    // ("Egg allergy" → "an egg allergy" — same article() the footnote aside
+    // uses, reused here for the same reason).
+    if (/\b(allergy|sensitivity)$/i.test(label)) {
+      const lower = label.toLowerCase();
+      return ` — and you flagged ${article(lower)} ${lower}`;
+    }
+    // A "-free" diet category — "Gluten-free" → "you said no gluten".
+    if (/-free$/i.test(label)) {
+      return ` — and you said no ${label.replace(/-free$/i, '').toLowerCase()}`;
+    }
+    return ` — and you said no ${label.toLowerCase()}`;
+  }
+  // A bare personal tag rule — "egg" → "you said no egg".
+  return ` — and you said no ${ruleLabel(ruleId).toLowerCase()}`;
+}
+
+
+// ── Buttons (PRD-verdict-message.md §3.7) ───────────────────────────────────
+//
+// Three fixed labels, no per-scan text. Nothing has to be generated or
+// truncated per scan, and each one means the same thing every time.
+//
+// This supersedes the earlier "one CTA per message" discipline, which existed
+// because every CTA was a TYPED instruction ("Reply *swap*", 'Type "flag
+// peanut"') and two typed instructions in one message read as competing
+// orders. Buttons don't compete the same way: they sit in a row, they are
+// visibly optional, and WhatsApp gives us three. What that rule was really
+// protecting — never ask the same question twice in two modalities — is kept
+// below by yielding the whole set to a riding ask.
+//
+// `Flag` was rejected as a label: to this audience it reads as report-for-
+// abuse. The button answers the question the line above it asked, in the
+// user's own words.
+// Every id is a token that ALREADY RESOLVES. None of them is new:
+//
+//   __add_pick__  rule-add.js ADD_PICK_TOKEN — opens the existing picker, the
+//                 same one the typed offer opens. The Heads up: line asks
+//                 "want me to remember that?" and this is its yes.
+//   swap          worker.js:629, the swap_offer pending accepts /^swap$/i
+//   why           commands.js:443, alongside "details"
+//
+// This is the id-IS-the-name convention from CLAUDE.md doing its job: a tap
+// sends the id back as text, so tap and typed word take one path. Inventing
+// `avoid_it` here — as a first draft did — would have shipped a button that
+// resolved nowhere, silently, since an unmatched token just falls through to
+// normal routing and answers something else.
+export const BUTTON = {
+  avoid: { id: ADD_PICK_TOKEN, title: 'Yes, avoid it' },
+  swap: { id: 'swap', title: 'Find a swap' },
+  explain: { id: 'why', title: 'Explain more' },
+};
+
+// Priority: avoid → swap → explain, capped at 3, dropping from the middle.
+// `Explain more` therefore always survives — it is the only button present on
+// every state, which makes it the one permanent affordance in the product.
+//
+// Its id is `why`, the command that already exists, so a tap and a typed
+// "why" resolve down one path (the id-IS-the-name convention in CLAUDE.md).
+// Two doors into the same room is how one of them rots unnoticed.
+//
+// Returns [] when an ask is riding this message: the ask brings its own
+// buttons, and two button rows cannot both be sent. That is the part of the
+// one-CTA rule worth keeping.
+export function verdictButtons(v) {
+  if (v?.askRiding) return [];
+  const out = [];
+  // The allergen line asked a question — this is its answer.
+  //
+  // `flagPendingArmed` is REQUIRED, and it is the guard that stops a silent
+  // failure. A tap sends `__add_pick__` back as text, which only resolves
+  // against a rule_add_offer pending. With no pending armed the token matches
+  // nothing — and an unmatched token does not error, it falls through to
+  // normal routing and answers something else entirely. The button would look
+  // right and quietly do the wrong thing.
+  //
+  // So the caller must SET this only in the same breath as it writes the
+  // pending. Today nothing does, which is correct: the pending is written by
+  // the add-offer ask, and an ask takes the whole button row (above). The flag
+  // exists so that when someone wires it up, the coupling is explicit rather
+  // than assumed.
+  if (v?.flagPendingArmed && v?.allergens?.length && v.verdict !== 'not_safe' && !v.askEnumerates) {
+    out.push(BUTTON.avoid);
+  }
+  // `asideLine` rather than `v.btw`: a ✅ whose only aside is the palm-oil
+  // footnote is a case suggestSwap DOES produce a swap for (pickReason keys on
+  // that footnote), and gating on the nutrition line alone hid the button on
+  // exactly those scans.
+  if (v?.swap && (v.verdict === 'not_safe' || v.verdict === 'uncertain' || asideLine(v))) out.push(BUTTON.swap);
+  out.push(BUTTON.explain);
+  if (out.length > 3) out.splice(1, out.length - 3);
+  return out;
+}
+
+// The ⚠️ reason, in the ambiguity's own words where we have them.
+//
+// §4: "`⚠️ Your call` is asking someone to make a decision, and they cannot
+// make it if they don't understand what the question is." The evaluator's own
+// reason — "Glycerin — source isn't specified for Vegetarian" — states the
+// mechanism, not the worry. The gloss states the worry, which is the whole
+// point of writing them.
+function uncertainReason(u) {
+  if (!u) return null;
+  const gloss = glossFor(u.tag);
+  if (gloss && u.name) return `Has ${u.name} — ${gloss}.`;
+  const r = u.reason;
+  return r ? `${r.charAt(0).toUpperCase()}${r.slice(1)}.` : null;
+}
+
+// The ONE aside (§6). Nutrition first, then the footnote — see the ranking
+// note above FOOTNOTE_ASIDE_ORDER for why that way round.
+//
+// `v.btw` stays nutrition-ONLY and is not overloaded with the footnote text:
+// renderWhyExplanation keys its nutrient section off it and falls back to
+// sniffing the sentence for "sugar"/"salt", so a footnote sentence in that
+// field would silently render "🧾 ... (color additive)" under a *The fat*
+// header.
+function asideLine(v) {
+  return v?.btw || footnoteAside(v?.footnotes);
 }
 
 export function renderVerdict(v) {
   const body = [];
   if (v.mode === 'disclosure') {
-    // Allergy-line prominence (see ALLERGY_SELFCHECK above). "Confident safe"
-    // = a disclosure whose veg call came back clean. Anything else (❌, or a
-    // disclosure that already found an animal-derived ingredient) is a read
-    // where being wrong has consequences, so the line gets promoted into the
-    // body instead of the footer.
+    // ── Cold start is not a verdict (§3.9.2) ─────────────────────────────
+    //
+    // Nobody has told us anything, so there is no rule to check and nothing
+    // to put a ✅/❌ against. Answering as though there were is what produced
+    // "✅ Britannia Good Day / _Vegetarian_ / 🔍 Checked as: no diet set yet"
+    // — a tick, a claim and a disclaimer, three lines saying we cannot
+    // actually answer.
+    //
+    // So: the name, then the facts, then (from the caller) the one question
+    // that turns this into a real verdict next time.
+    //
+    // "🔍 Checked as: no diet set yet — general ingredients only" is GONE for
+    // the same reason it left verdict mode in §3.2.1. There it restated the
+    // user's own settings; here it restates OUR limitation, which is worse —
+    // it spends a line telling someone what the product can't do at the exact
+    // moment they are deciding whether to keep using it.
     const confidentSafe = v.vegCall?.verdict === 'safe';
     const allergyProminent = !!v.hasAllergyTag && !confidentSafe;
 
-    const sym = v.vegCall ? SYMBOL[v.vegCall.verdict] : '';
-    body.push(`${sym} ${v.productName || 'This'}`.trim());
-    // Three states, matching evaluateDisclosure's veg call. '_Vegetarian_' is
-    // an affirmative CLAIM, not "nothing was found" — which is exactly why an
-    // ingredient whose source the label never states cannot land here. See the
-    // ❓ branch in evaluateDisclosure for the live bug that established this.
+    body.push(displayName(v.productName) || 'This');
+
+    // The veg call is the one thing we CAN say without a profile, so it leads
+    // — as a plain statement about the food, not a verdict about the user.
     if (v.vegCall) {
-      const VEG_LINE = {
-        not_safe: '_Not vegetarian_',
-        uncertain: '_Might not be vegetarian_',
-        safe: '_Vegetarian_',
-      };
-      // A weak-source ❓ is doubt about the SOURCE, not about an ingredient, so
-      // "might not be vegetarian" would point the finger at the wrong thing —
-      // it implies we saw something suspicious. We didn't; we never saw the
-      // label at all, and the line has to say that.
-      const line = v.vegCall.weakSource
-        ? "_Couldn't read the actual label_"
-        : (VEG_LINE[v.vegCall.verdict] || VEG_LINE.safe);
-      body.push('', line);
+      if (v.vegCall.weakSource) {
+        // Doubt about the SOURCE, not the ingredients. "Might not be
+        // vegetarian" would point at the wrong thing — it implies we saw
+        // something suspicious. We saw no label at all.
+        body.push('', "📷 I couldn't read the label.",
+          "I found this online, but that's not the same as the packet. Send a photo of the ingredients and I'll check properly.");
+      } else if (v.vegCall.verdict === 'not_safe' && v.vegCall.deciding) {
+        // Two sentences, not one clause. violationPhrase may already carry an
+        // em-dash for its gloss, and "Not vegetarian — has gelatin — made from
+        // animal bones and skin" reads as a list of asides.
+        body.push('', `Not vegetarian. Has ${violationPhrase(v.vegCall.deciding)}.`);
+      } else if (v.vegCall.verdict === 'uncertain' && v.vegCall.deciding) {
+        body.push('', `Might not be vegetarian. ${v.vegCall.deciding.name} could come from plants or animals, and the label doesn't say.`);
+      } else {
+        body.push('', 'Vegetarian.');
+      }
     }
 
-    const named = (d) => (d.detail ? `${d.name} (${d.detail})` : d.name);
-    if (v.vegCall?.verdict === 'not_safe' && v.vegCall.deciding) {
-      body.push('', `🚫 Contains: ${named(v.vegCall.deciding)}.`);
-    } else if (v.vegCall?.weakSource) {
-      body.push('', "❓ Why: I read this from the web, not the ingredients label.", "Snap the barcode and I'll check the real one 🙏🏾");
-    } else if (v.vegCall?.verdict === 'uncertain' && v.vegCall.deciding) {
-      // Says WHY it can't answer, in the label's own terms. Verdict mode's
-      // equivalent line names the restriction it couldn't clear ("...for
-      // Vegetarian"); here there is no restriction to name, so the reason has
-      // to be self-contained — otherwise ❓ reads as the app malfunctioning
-      // rather than the label being silent.
-      body.push('', `❓ Why: ${v.vegCall.deciding.name} — could come from plants or animals, and the label doesn't say.`);
-    }
-
-    // Stands down entirely when an ask is riding this message (2026-07-28).
-    // Live: "🔍 Also found: Medium White Cheddar Cheese (cultured milk, salt,
-    // enzymes), Potato Starch (added to prevent caking)." sat four lines above
-    // "I also spotted milk solids and potato" — the same finding, twice, in
-    // two registers. Same rule the typed "flag X" CTA already follows: any ask
-    // wins the turn, because it is the one the user can act on.
-    //
-    // The parenthetical gloss is dropped even when it does show: it is the
-    // label's own sub-ingredient list, which turns a scannable line into a
-    // paragraph without telling the reader anything they can act on.
+    // The rest of what we found, unless the ask below is about to list the
+    // same things — the same finding twice, in two registers, was a live bug
+    // (2026-07-28) and the rule that fixed it still applies.
     const asking = v.askingAboutTags instanceof Set
       ? v.askingAboutTags
       : new Set(v.askingAboutTags || []);
-    if (v.notable && v.notable.length && !asking.size) {
-      body.push('', `🔍 Also found: ${v.notable.map((n) => shortNotableName(n.name)).join(', ')}.`);
+    if (v.notable && v.notable.length && !asking.size && !v.askEnumerates) {
+      body.push('', `Also has ${v.notable.map((n) => shortNotableName(n.name)).join(', ')}.`);
     }
 
-    // Same "what was this measured against" line as verdict mode, stating
-    // the gap instead of a profile (2026-07-27). Placed BEFORE the promoted
-    // allergy line so the escalation stays the last thing read in the body.
-    const checkedAsDisclosure = renderCheckedAs(v);
-    if (checkedAsDisclosure) body.push('', checkedAsDisclosure);
-
-    // Claims-vs-reality above the footnote (a nutrition fact outranks a dye
-    // note) but still below the allergy escalation, which keeps the last word.
-    const claimsDisclosure = renderClaims(v.claims);
-    if (claimsDisclosure) body.push('', claimsDisclosure);
-    const footnoteDisclosure = renderFootnotes(v.footnotes);
-    if (footnoteDisclosure) body.push('', footnoteDisclosure);
-    const swapDisclosure = renderSwapOffer(v.swap);
-    if (swapDisclosure) body.push('', swapDisclosure);
+    // §6's aside still applies — it is about the food, and needs no profile.
+    const aside = asideLine(v);
+    if (aside) body.push('', `Btw, ${aside}`);
 
     // Promoted allergy line sits WITH the body — this is the "we might be
     // wrong and it matters" case.
@@ -547,58 +866,73 @@ export function renderVerdict(v) {
   const named = (d) => (d.detail ? `${d.name} (${d.detail})` : d.name);
   const prefParts = v.profileLabel ? v.profileLabel.split(', ') : [];
 
+  // ── The new anatomy (§3.1–3.3, 2026-08-12) ───────────────────────────────
+  //
+  //   Britannia Good Day          line 1: the name, alone
+  //   ❌ Better skip this          line 2: the call, one fixed sentence
+  //                               blank
+  //   Has egg.                     the reason — ❌ / ⚠️ only, never on ✅
+  //
+  // What was removed, and why each was carrying its weight badly:
+  //
+  //   "_Not suitable for your Vegetarian diet_" — restates the user's own
+  //   setting on the most-read line in the product. §2's central complaint.
+  //   Profile visibility moved to the three surfaces in §3.2.1.
+  //
+  //   "🔍 Checked as: Vegetarian · no peanut" — same fact, second time, in the
+  //   same message. Now lives in Explain more, where someone who tapped
+  //   BECAUSE a verdict surprised them will actually look for it.
+  //
+  //   "🚫" on the reason line — the header symbol already says which way this
+  //   went. A second symbol two lines down reads as a second verdict.
+  const nameLine = displayName(v.productName) || 'This';
+
   if (v.verdict === 'not_safe') {
     const violations = (v.violations && v.violations.length) ? v.violations : (v.deciding ? [v.deciding] : []);
-    // Prefer `deciding` (the canonical single "most relevant" violation —
-    // see verdict-eval.js) but fall back to violations[0] so a caller that
-    // only passes `violations` still gets the diet line right.
-    const violatedLabel = v.deciding?.violates || violations[0]?.violates || null;
-    body.push(`❌ ${v.productName || 'This'}`);
-    if (violatedLabel) body.push('', violationLine(v, violatedLabel));
+    body.push(nameLine, CALL.not_safe);
+    const verb = containsVerb(violations) === 'Contains' ? 'Has' : 'Might have';
     if (violations.length === 1) {
-      body.push('', `🚫 Contains: ${named(violations[0])}.`);
+      // "and you said no egg" (§3.2, migration 023) — the FIRST verdict a
+      // rule actually catches something on, and only that one, names the
+      // rule. `firstHitRuleId` is the caller's (rebuild-food.js) call: it
+      // compares rule_first_hit_baseline against this scan's updated
+      // flag_hits and passes through at most one qualifying id, already
+      // consumed (deleted from the stored map) so it can never fire twice.
+      // Scoped to the single-violation case on purpose — the two-line tail
+      // below already exists to keep a multi-violation ❌ from turning into a
+      // list, and grafting a second clause onto ONE of several named things
+      // would make it look like this one mattered more than the others.
+      const named = (v.firstHitRuleId && violations[0].ruleId === v.firstHitRuleId)
+        ? firstHitClause(v.firstHitRuleId)
+        : '';
+      body.push('', `${verb} ${violationPhrase(violations[0])}${named}.`);
     } else if (violations.length > 1) {
-      const shown = violations.slice(0, 2).map((viol) => `• ${named(viol)}`);
-      body.push('', '🚫 Contains ingredients like:', ...shown);
-      // "details" (aliased to "why" in commands.js) is where the full
-      // breakdown lives — only pointed at when there's genuinely more to see.
-      if (violations.length > 2) body.push('• Type "details" to see the rest.');
+      // Two named inline, then an honest tail. §3.4: with no gloss the tail
+      // attaches to the sentence; with one it gets its own, because a gloss
+      // has already closed the sentence.
+      const shown = violations.slice(0, 2).map(violationPhrase);
+      const more = violations.length > 2;
+      const lastHasGloss = /—/.test(shown[shown.length - 1]);
+      if (more && lastHasGloss) body.push('', `${verb} ${shown.join(', ')}. And more.`);
+      else if (more) body.push('', `${verb} ${shown.join(' and ')}, and more.`);
+      else body.push('', `${verb} ${shown.join(' and ')}.`);
     }
   } else if (v.verdict === 'uncertain') {
-    body.push(`❓ ${v.productName || 'This'}`);
-    body.push('', `_Can't say for sure_`);
-    if (v.uncertain?.reason) body.push('', `❓ Why: ${v.uncertain.reason}`);
-    if (v.uncertain?.nextAction) body.push(v.uncertain.nextAction);
+    body.push(nameLine, CALL.uncertain);
+    // §4's glosses put the reason IN the message, which is what retired the
+    // separate "Why?" button — so this line has to carry its weight.
+    const reason = uncertainReason(v.uncertain);
+    if (reason) body.push('', reason);
   } else {
-    // Safe: name the user's primary diet pick. profileLabel's parts are in
-    // construction order (base_diet/overlay categories first, personal
-    // allergy flags last — profiles.js), so the first part is reliably the
-    // user's own top-level diet identity, not a personal add-on.
-    // The first IDENTITY part, not simply the first part (2026-07-27). This
-    // used to take prefParts[0] on the reasoning that profileLabel is built
-    // identity-first — true for every base_diet EXCEPT non_vegetarian, whose
-    // BASE_DIET_CATEGORIES entry is [] (profiles.js). Such a user carrying
-    // only a personal rule would have had a ✅ read "_Suitable for your
-    // garlic diet_", the same nonsense the ❌ path was just fixed for. It was
-    // correct by luck, not by construction.
-    const parts = Array.isArray(v.profileParts) && v.profileParts.length ? v.profileParts : null;
-    const identityLabel = parts
-      ? (parts.find((p) => p.kind === 'identity')?.label || null)
-      : (prefParts[0] || null);
-    // No identity, but an ASSUMED base diet — say what the food is, not what
-    // the user is. Same substitution as violationLine's 'default' branch:
-    // "_Vegetarian_" is disclosure mode's own ✅ wording, and it is the only
-    // honest ✅ line available when nobody ever told us their diet.
-    const defaultLabel = parts && !identityLabel
-      ? (parts.find((p) => p.kind === 'default')?.label || null)
-      : null;
-    body.push(`✅ ${v.productName || 'This'}`);
-    if (identityLabel) body.push('', `_Suitable for your ${identityLabel} diet_`);
-    else if (defaultLabel) body.push('', `_${defaultLabel}_`);
+    // ✅ names no diet. "✅ Vegetarian" for a user who told us they are
+    // vegetarian spends the most valuable line on the least surprising fact
+    // (§2), and it is not an answer to "should I buy this" (§1).
+    body.push(nameLine, CALL.safe);
   }
 
-  const checkedAs = renderCheckedAs(v);
-  if (checkedAs) body.push('', checkedAs);
+  // renderCheckedAs is deliberately NOT called here any more — §3.2.1 moved
+  // profile visibility off the verdict. It still serves "why" and the
+  // prepared-food path, which have no other surface for it.
 
   // Only lists allergens the user HASN'T already told us about —
   // evaluateWithProfile already excludes anything covered by a confirmed
@@ -616,48 +950,69 @@ export function renderVerdict(v) {
   // about one category, so the list still adds real information beside it —
   // that was the 2026-07-27 call (the CTA yields, the list stays) and it
   // stands. Only an ask that already enumerates a SUPERSET replaces it.
+  // §6: one aside, ✅ only. On a ❌ they have been told to put it down, so
+  // sugar content is not why; on a ⚠️ they are already being asked to decide
+  // one thing and a second consideration muddies it. The footnote inherits
+  // exactly this gate — which is what makes it safe to give Red 40 a surface
+  // again after §3.5 cut its own line for firing on a ❌.
+  if (v.verdict === 'safe') {
+    const aside = asideLine(v);
+    if (aside) body.push('', `Btw, ${aside}`);
+  }
+
+  // ── Heads up: the allergen line (§3.3) ───────────────────────────────────
+  //
+  // Two things with different costs, and splitting them is what let the FACT
+  // survive on a ❌:
+  //   the fact     "has pistachios"              one short line, safety info
+  //   the question "Want me to remember that?"   an ask slot, an interruption
+  //
+  // The fact appears on EVERY state. No verdict, threshold or prediction can
+  // withhold it. Only the question is withheld, and only on ❌ — asking while
+  // someone is putting the packet back is bad timing, and they will give a
+  // better answer on a scan where they might actually eat it.
+  //
+  // We do not know they won't eat it. We know we told them not to.
   if (v.allergens && v.allergens.length && !v.askEnumerates) {
-    body.push('', '⚠️ I also found:', ...v.allergens.map((a) => `• ${named(a)}`));
-    // The typed CTA is suppressed for any allergen an INTERACTIVE ask is
-    // about to cover in this same turn (askingAboutTags — see the header).
-    // Both used to fire: the verdict said 'Type "flag peanut"' and the
-    // category ask arrived two seconds later with [Peanut allergy] [None],
-    // asking the identical question in a second modality. They were built a
-    // month apart and never reconciled (found in the recommendation-engine
-    // review, 2026-07-27). Buttons win — one tap beats typing — so the CTA
-    // yields, but only for the tags actually being asked about: a scan whose
-    // ask is about gluten must still invite "flag sesame" for the sesame it
-    // ALSO found, or the mixed case silently loses its self-serve path.
-    // Tag-scoped suppression was the first cut of this (keep the CTA for any
-    // allergen the ask does NOT cover). Live testing killed it: a scan with a
-    // peanut category ask still printed 'Type "flag wheat fibre"' just above
-    // the buttons, and the message read as two competing instructions
-    // regardless of the fact that they named different ingredients.
-    //
-    // So ANY ask riding this message suppresses the CTA outright. Nothing is
-    // stranded by that: the add loop's picker lists every flaggable tag on
-    // the label, and a category ask's own turn ends in one tap, after which
-    // the next scan is free to offer the rest.
+    // A cross-contamination advisory IS a sentence already — its name is the
+    // label's own words ("may contain peanuts"), so prefixing "has" produces
+    // "has may contain peanuts". Those keep their own phrasing; real
+    // ingredients get the verb.
+    const advisory = [];
+    const direct = [];
+    for (const a of v.allergens) {
+      const n = a.name.toLowerCase();
+      (/^(may contain|made (on|in)|processed in|manufactured in)/.test(n) ? advisory : direct).push(n);
+    }
+    const joinList = (xs) => xs.length === 1 ? xs[0]
+      : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
     const asking = v.askingAboutTags instanceof Set
       ? v.askingAboutTags
       : new Set(v.askingAboutTags || []);
-    const uncovered = asking.size ? [] : v.allergens;
-    if (uncovered.length) {
-      const first = uncovered[0].name.toLowerCase();
-      body.push('', `💡 Type "flag ${first}" (or whichever ones apply) if you'd like me to remember ${first} for future scans.`);
-    }
+    // The question is suppressed on ❌ and whenever an interactive ask is
+    // already covering it in this same turn.
+    const askable = v.verdict !== 'not_safe' && !asking.size;
+    const phrases = [];
+    if (direct.length) phrases.push(`${askable ? 'has' : 'also has'} ${joinList(direct)}`);
+    if (advisory.length) phrases.push(joinList(advisory));
+    const said = phrases.join(', and ');
+    body.push('', askable
+      ? `Heads up: ${said}. Want me to remember that?`
+      : `Heads up: ${said}.`);
   }
 
   // Claims-vs-reality, then the footnote — both below everything actionable,
   // claims first because a "high in sugar" is more use to the reader than a
   // dye note.
-  const claimsLine = renderClaims(v.claims);
-  if (claimsLine) body.push('', claimsLine);
-  const footnoteLine = renderFootnotes(v.footnotes);
-  if (footnoteLine) body.push('', footnoteLine);
-  const swapLine = renderSwapOffer(v.swap);
-  if (swapLine) body.push('', swapLine);
-
+  // Footnotes and the swap offer are NOT lines any more (§3.5, 2026-08-12).
+  //
+  // The footnote ("Worth knowing: Palm Oil") is trivia: true, unactionable,
+  // and it fired even on a ❌ the reader had already been told to put down.
+  // It moves to Explain more, which exists to hold exactly this.
+  //
+  // The swap is not gone, it is a BUTTON (§3.7). A line reading "Want a swap
+  // suggestion? Reply *swap*" was the same offer twice once a button existed —
+  // and the button is the better half, since one tap beats typing.
   return finishVerdict(v, body);
 }
 
@@ -733,41 +1088,261 @@ function reasoningLine(evald) {
     : `Nothing here was flagged.`;
 }
 
-function ingredientLine(ing) {
-  if (ing.alwaysWarn) return `⚠️ ${ing.name} — shared-facility warning, always shown`;
-  if (ing.violates) return `❌ ${ing.name} — ${ing.violates}${ing.source === 'model' ? " (Claude's read)" : ''}`;
-  if (ing.overridden) return `✅ ${ing.name} — you said this is fine`;
-  return `· ${ing.name}`;
+// ── Explain more (§7.1) ─────────────────────────────────────────────────────
+//
+//   Britannia Good Day — better skip this
+//
+//   *Why*
+//   Has egg solids. Also gelatin — made from animal bones and skin.
+//
+//   *The sugar*
+//   A quarter of this is sugar. High starts at 21g per 100g; this is 24g.
+//
+// A SECOND message, sent only after the tap, so it costs nothing on the scans
+// nobody taps — which is most of them.
+//
+// One recap line, then at most two sections. §7.1.2 is explicit about what is
+// NOT here and each was in an earlier draft: no ingredient list, no "What I
+// checked against" section, no thresholds table, no buttons. This message
+// exists to EXPLAIN, and a data dump is not an explanation.
+
+// The recap: product name and the call, on one line. By the time this arrives
+// the verdict may have scrolled away, so this is the one repetition worth
+// paying for. A line, not a section.
+const RECAP_CALL = {
+  not_safe: 'better skip this',
+  uncertain: 'your call',
+  safe: "you're good",
+};
+
+function recapLine(evald, productName) {
+  const name = displayName(productName);
+  if (evald?.mode === 'disclosure') return name;
+  const call = RECAP_CALL[evald?.verdict];
+  if (!name) return call ? call.charAt(0).toUpperCase() + call.slice(1) : null;
+  return call ? `${name} — ${call}` : name;
 }
 
-// Violations first (2026-07-25, live-testing feedback) — a long ingredient
-// list could bury the ❌ lines deep in scan order; leading with what
-// actually matters means the user doesn't have to scroll to find it.
-// Stable within each group (rank ties keep their original relative order):
-// ❌ violates → ⚠️ alwaysWarn → ✅ overridden → · everything else.
-function rankIngredient(ing) {
-  if (ing.violates) return 0;
-  if (ing.alwaysWarn) return 1;
-  if (ing.overridden) return 2;
-  return 3;
+// *Why* — what we found AND what it means, in the same sentence.
+//
+// An earlier draft split these into "What I found" then "What that means".
+// Merging them is deliberate: repeating "Has egg." at the top wastes the
+// screen (they read it two seconds ago and tapped BECAUSE they wanted more),
+// and nobody speaks in two sections — real speech is "it's got egg solids,
+// that's just dried egg."
+//
+// Glosses are capped at two (§7.1.1). Findings scale fine — one clause each —
+// but explanations don't: four is four paragraphs, the wall of text this
+// design exists to avoid. So a gloss is gated on UNFAMILIARITY, not on count.
+// Nobody needs egg explained; everybody needs mono- & diglycerides explained.
+const MAX_GLOSSES = 2;
+
+function whySection(evald) {
+  // ✅ — name the rules it passed (§7.1.3). This is the §2 sin on the verdict
+  // line and correct here: they tapped a button asking what was checked, so
+  // answering that is the whole job, and it is where someone notices "no
+  // onion" is wrong.
+  if (evald?.mode === 'verdict' && evald.verdict === 'safe') {
+    // "breaks Vegetarian and no peanut" does not parse. Identities are a thing
+    // the food can break; avoidances are a list. So: "Nothing here breaks
+    // vegetarian, and no peanuts." Identities lowercase — mid-sentence they
+    // are ordinary words, not proper nouns.
+    const parts = (Array.isArray(evald.profileParts) ? evald.profileParts : [])
+      .filter((x) => x.kind !== 'default');
+    const identities = parts.filter((x) => x.kind === 'identity').map((x) => x.label.toLowerCase());
+    const avoids = parts.filter((x) => x.kind !== 'identity').map(checkedAsPart);
+    if (identities.length && avoids.length) {
+      return `Nothing here breaks ${humanJoin(identities)}, and ${humanJoin(avoids)}.`;
+    }
+    if (identities.length) return `Nothing here breaks ${humanJoin(identities)}.`;
+    if (avoids.length) return `Nothing here has ${humanJoin(avoids.map((a) => a.replace(/^no /, '')))}.`;
+    return 'Nothing here breaks any rule you have set.';
+  }
+
+  if (evald?.mode === 'disclosure') {
+    if (evald.vegCall?.weakSource) return null;
+    if (evald.vegCall?.verdict === 'not_safe' && evald.vegCall.deciding) {
+      return `Not vegetarian. Has ${violationPhrase(evald.vegCall.deciding)}.`;
+    }
+    if (evald.vegCall?.verdict === 'uncertain' && evald.vegCall.deciding) {
+      return `${evald.vegCall.deciding.name} could come from plants or animals, and the label doesn't say.`;
+    }
+    return 'Nothing here breaks vegetarian.';
+  }
+
+  if (evald?.verdict === 'uncertain') return uncertainReason(evald.uncertain);
+
+  const violations = (evald?.violations?.length ? evald.violations : (evald?.deciding ? [evald.deciding] : []));
+  if (!violations.length) return null;
+  let glossed = 0;
+  const parts = violations.map((v) => {
+    const gloss = glossFor(v.tag);
+    if (gloss && glossed < MAX_GLOSSES) { glossed += 1; return `${v.name} — ${gloss}`; }
+    return v.name;
+  });
+  const verb = containsVerb(violations) === 'Contains' ? 'Has' : 'Might have';
+  if (parts.length === 1) return `${verb} ${parts[0]}.`;
+  return `${verb} ${parts[0]}. Also ${humanJoin(parts.slice(1))}.`;
+}
+
+function humanJoin(xs) {
+  if (xs.length <= 1) return xs[0] || '';
+  return `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
+}
+
+// *The sugar* / *The salt* — named after the nutrient, not headed "Health".
+// A filing label carries no information, and "Health" invites the wellness-app
+// tone §9 exists to prevent. Naming the nutrient keeps the sentence on the
+// packet and off the person (§7.2). Omitted when nothing fired, which is most
+// scans.
+const NUTRIENT_HEADER = { sugars: '*The sugar*', sodium: '*The salt*', satfat: '*The fat*' };
+
+// ── Saying the number in a way a person can act on (2026-08-12) ─────────────
+//
+// The version this replaces:
+//
+//   Over half of this is sugar. That's about 15 teaspoons in every 100g.
+//   High starts at 21g per 100g; this is 58g.
+//
+// Every sentence was true and the paragraph meant nothing. Three problems,
+// and the third is the one that matters:
+//
+//  1. It says the same quantity THREE times in three different systems — a
+//     share ("over half"), a kitchen measure ("15 teaspoons"), a lab figure
+//     ("58g"). The reader has to reconcile them before they learn anything,
+//     and reconciling them is arithmetic.
+//  2. "100g" appears twice and means nothing on its own. Nobody knows what
+//     100g of a biscuit is. It cannot be dropped — per-100g is the only basis
+//     OFF reports reliably (serving_size is frequently garbage, see
+//     nutrition-claims.js) — but it can be said ONCE.
+//  3. THE BAR AND THE AMOUNT WERE IN DIFFERENT UNITS. "15 teaspoons" against
+//     "high starts at 21g" is not a comparison a reader can do in their head;
+//     it is two facts sitting next to each other. Putting both in teaspoons
+//     ("high starts at 5 teaspoons; this has about three times that") is the
+//     entire fix, and it is why the multiple is spelled in words rather than
+//     printed as "2.8×".
+//
+// So each nutrient gets its own shape rather than one template, because what
+// makes each understandable is different: sugar has a kitchen unit and a bar,
+// salt has a kitchen unit and a widely-known daily number that is more useful
+// than any bar, fat has neither and leans entirely on the multiple.
+const GRAMS_PER_TSP_SUGAR = 4;
+
+// Sugar only. Salt DOESN'T get a teaspoon figure even though the conversion is
+// easy, because its aside already states the quantity in the better unit — a
+// day's worth — and the two disagreed at the edges: 6.75g of salt is "more
+// than a day's salt" and also "about 1 teaspoon", one sentence after another.
+// Fat has no spoon measure anyone uses. So one nutrient, one unit.
+function teaspoons(nutrient, grams) {
+  if (nutrient !== 'sugars') return null;
+  return Math.round(grams / GRAMS_PER_TSP_SUGAR);
+}
+
+const MULTIPLE_WORD = ['three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+
+// "about three times that" — words, not "2.8×". The point of this line is that
+// it needs no decoding, and a decimal multiplier is a thing to decode. Null
+// below 1.5×, where "about twice" would overstate; in practice the aside only
+// fires well above the HIGH bar, so that branch is a guard, not a case.
+function plainMultiple(value, threshold) {
+  if (!threshold || !(value > 0)) return null;
+  const n = value / threshold;
+  if (n < 1.5) return null;
+  if (n < 2.5) return 'about twice that';
+  const r = Math.round(n);
+  return r <= 10 ? `about ${MULTIPLE_WORD[r - 3]} times that` : 'many times that';
+}
+
+// Saturated fat is the one nutrient whose NAME needs explaining. The aside
+// says "a third of this is fat" and the bar below it says "saturated fat" —
+// two different words for what the reader thinks is one thing, and the gap
+// between them is where trust goes. So the section names it once, in kitchen
+// terms.
+//
+// Sugar and salt get no equivalent line. Both used to end on a "chai, mithai
+// and biscuits already add up across a day" note: that is the running-total
+// framing this app deliberately does not do (§9 — no tracker, no daily tally),
+// and the teaspoon comparison already does the explaining. This line stays on
+// the FOOD, never the reader's body; "South Asians are at higher risk of heart
+// disease" is a medical claim this app is not qualified to make (§7.2).
+const SATFAT_GLOSS =
+  "That's saturated fat — the kind in ghee, coconut oil and palm oil, which is what most Indian snacks are fried in.";
+
+function nutrientSection(evald) {
+  if (!evald?.btw) return null;
+
+  // The SENTENCE decides which nutrient this section is about, and the claim
+  // is then looked up to match it. Reading `claims[0]` instead was wrong on
+  // any product that cleared two bars: a high-sugar, very-salty snack takes
+  // the salt aside (the sugar branch needs 50g) while claims[0] is sugar, so
+  // the section rendered "*The sugar*" under a line about salt.
+  const nutrient = /sugar/i.test(evald.btw) ? 'sugars'
+    : /salt/i.test(evald.btw) ? 'sodium'
+    : 'satfat';
+  const claim = (evald.claims || []).find((c) => c?.nutrient === nutrient) || null;
+  const header = NUTRIENT_HEADER[nutrient] || '*The fat*';
+
+  // The aside sentence, re-capitalized as a section opener.
+  const lead = [evald.btw.charAt(0).toUpperCase() + evald.btw.slice(1)];
+  const tsp = claim ? teaspoons(nutrient, claim.value) : null;
+  if (nutrient === 'sugars' && tsp >= 2) {
+    lead.push(`In every 100g there's about ${tsp} teaspoons.`);
+  } else if (nutrient === 'satfat') {
+    lead.push(SATFAT_GLOSS);
+  }
+
+  const out = [header, lead.join(' ')];
+
+  if (nutrient === 'sodium') {
+    // No bar arithmetic for salt: there is one number nearly everyone has
+    // heard and it is more use than a per-100g cutoff. WHO's limit is 5g of
+    // salt a day, which is a level teaspoon — so the amount above and the
+    // limit are already in the same unit, and no comparison needs computing.
+    out.push('', 'The usual advice is under 1 teaspoon of salt a day, counting everything you eat.');
+  } else if (claim) {
+    const bar = teaspoons(nutrient, claim.threshold);
+    const times = plainMultiple(claim.value, claim.threshold);
+    // Bar in the SAME unit as the amount, or not at all.
+    const barText = bar >= 1
+      ? `Food is called high in sugar at ${bar} teaspoons per 100g.`
+      : `Food is called high in ${nutrient === 'satfat' ? 'saturated fat' : 'sugar'} at ${claim.threshold}g per 100g.`;
+    out.push('', times ? `${barText} This has ${times}.` : barText);
+  }
+
+  return out;
 }
 
 export function renderWhyExplanation({ evald, explained, productName, profileLabel, profileParts = evald?.profileParts || null }) {
-  const lines = [reasoningLine(evald)];
-  if (explained.length) {
-    const ordered = explained
-      .map((ing, idx) => ({ ing, idx }))
-      .sort((a, b) => rankIngredient(a.ing) - rankIngredient(b.ing) || a.idx - b.idx)
-      .map(({ ing }) => ing);
-    lines.push('');
-    lines.push('Full ingredient list:');
-    for (const ing of ordered) lines.push(ingredientLine(ing));
+  const v = { ...evald, profileLabel, profileParts };
+  const out = [];
+
+  const recap = recapLine(v, productName);
+  if (recap) out.push(recap);
+
+  // 📷 — we never read their packet. Say what we have and where it came from
+  // (§7.1.3): showing a database record unlabelled presents it as if we read
+  // the label, which is the exact thing this state exists to be honest about.
+  if (v.mode === 'disclosure' && v.vegCall?.weakSource) {
+    out.push('', '*What I could check*',
+      'I have an ingredient list from an online database — not from your packet, and recipes change.');
+    const names = (explained || []).map((i) => i.name).filter(Boolean);
+    if (names.length) out.push('', '*What that list says*', names.join(', ') + '.');
+    out.push('', "Send a photo of the ingredients and I'll check properly.");
+    return assemble([out.join('\n')]);
   }
-  return assemble([
-    lines.join('\n'),
-    '',
-    receiptLine(productName, profileLabel, profileParts),
-  ]);
+
+  const why = whySection(v);
+  if (why) out.push('', '*Why*', why);
+
+  const nutrient = nutrientSection(v);
+  if (nutrient) out.push('', ...nutrient);
+
+  // Footnotes live with the ingredient list, not here — "🧾 Worth knowing:
+  // Red 40" is a fact about the packet, which is what that ask is for. §7.1's
+  // shape is one recap line and at most two sections, and a third would be
+  // exactly the data dump §7.1.2 cuts.
+
+  return assemble([out.join('\n')]);
 }
 
 // ── Prepared-food photos (P1-29a) ────────────────────────────────────────────

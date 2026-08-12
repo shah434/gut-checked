@@ -73,7 +73,12 @@ const SCAN_FAILED_RETRY =
 // user on the hot path — a worse failure than the silence it fixes. The ack
 // already answers "did that send?", which is the question people actually have.
 // Revisit if staging shows a fat tail.
-const SCAN_ACK = `Got it — reading the label…`;
+// 👀 and not 🔍: the magnifier is already spoken for by the verdict's
+// "🔍 Checked as:" line, and reusing it here would make an ack look like a
+// result. Eyes read as "I'm looking at it right now", which is exactly the
+// claim being made, and it stays outside the five sanctioned verdict symbols
+// (verdict.js SYMBOL) — this is not a verdict and must not dress like one.
+const SCAN_ACK = `Got it — reading the label… 👀`;
 
 // "Is this healthy?" deflection (P1-29d): the nutrition-panel engine is CUT
 // from the product, permanently, not deferred (BUSINESS_PLAN §3). Matched

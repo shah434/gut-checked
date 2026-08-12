@@ -408,26 +408,23 @@ describe('precedence with the tradition ask in play', () => {
     expect(ask.kind).toBe('tradition_pick');
   });
 
-  it('speaks plain English on a first scan — no invented vocabulary', () => {
-    // The first thing the product ever says to someone. "Flag" reads as
-    // report-for-abuse to a new reader, and "for future scans" assumes a
-    // future they have not committed to. A returning user keeps "flag",
-    // which they have already met in their profile and in the verdict CTA.
+  it('asks the same short question of a new user and a returning one', () => {
+    // One wording, one pair of buttons, no first-run variant: one thing for
+    // the reader to learn and one string to test. It rides under a full
+    // verdict on a phone, so it stays to a single line.
     const cold = callWithScan({}, disclosure(), [
       ing('peanut oil', 'peanut'), ing('milk solids', 'milk_solids'),
     ]);
-    expect(cold.kind).toBe('rule_add_offer');
-    expect(cold.body).toContain('Do you avoid any of these?');
-    expect(cold.body).not.toContain('flag');
-    expect(cold.buttons.map((b) => b.title)).toEqual(['Yes, some of these', 'No, none of them']);
-  });
-
-  it('a user who already has a profile keeps the original wording', () => {
-    const ask = callWithScan(vegUser(), verdictOn('wheat', 'Vegetarian'), [
+    const returning = callWithScan(vegUser(), verdictOn('wheat', 'Vegetarian'), [
       ing('wheat flour', 'wheat'), ing('sesame seeds', 'sesame'),
     ], { flagHits: { wheat: 1, sesame: 1 } });
-    expect(ask.kind).toBe('rule_add_offer');
-    expect(ask.body).toContain('flag');
+
+    for (const ask of [cold, returning]) {
+      expect(ask.kind).toBe('rule_add_offer');
+      expect(ask.body).not.toContain('\n');            // one line, no blank row
+      expect(ask.body.length).toBeLessThanOrEqual(90);
+      expect(ask.buttons.map((b) => b.title)).toEqual(['Pick them', 'Not right now']);
+    }
   });
 
   it('the contextual offer outranks everything, including the diet picker', () => {

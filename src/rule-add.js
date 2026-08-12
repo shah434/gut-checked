@@ -180,37 +180,22 @@ export function humanList(tags) {
 // rather than trying to merge two of them — the picker one tap away shows the
 // FULL set anyway, including the tags the verdict didn't name (onion, garlic:
 // not allergy-tier, so they never reach the ⚠️ block).
-// `coldStart` — this user has no profile at all, so this is the first thing
-// the product has ever asked them (PRD-verdict-message.md §3.9).
+// ONE offer, one wording, one pair of buttons — no cold-start variant. A
+// first-time and a returning user meet the same question, so there is one
+// thing to learn and one string to test.
 //
-// Same machinery, different sentence, and the difference is load-bearing:
-//
-//   - "flag" is jargon. To this audience it reads as report-for-abuse, and it
-//     is a word the app invented for itself. A first-time reader has no reason
-//     to know it. "Avoid" is what they would say out loud.
-//   - "for future scans" assumes there will be future scans. On scan one that
-//     is our hope, not their plan, and stating it as given is presumptuous.
-//   - "I ALSO spotted" continues a conversation that has not happened yet.
-//
-// A returning user has met "flag" in their profile, in the verdict CTA and in
-// the removal loop, so changing it for them would break a word they have
-// already learned. Hence a variant rather than a rewrite.
-export function buildAddOffer(tags, { alreadyNamed = [], coldStart = false } = {}) {
+// Tightened 2026-08-12. It was two paragraphs — "I also spotted X.\n\nWant any
+// of these flagged for future scans?" — riding UNDER a full verdict, on a
+// phone. The words carried no information the shorter form doesn't: "I" adds
+// nothing, "Want any of these ... flagged" is the passive of "flag any", and
+// the blank line spent a whole screen row on punctuation.
+export function buildAddOffer(tags, { alreadyNamed = [] } = {}) {
   const named = new Set(alreadyNamed || []);
   const overlaps = tags.some((t) => named.has(t));
-  if (coldStart) {
-    return {
-      body: `This has ${humanList(tags)} in it.\n\nDo you avoid any of these? I'll check every scan from now on.`,
-      buttons: [
-        { id: ADD_PICK_TOKEN, title: 'Yes, some of these' },
-        { id: ADD_NOT_NOW_TOKEN, title: 'No, none of them' },
-      ],
-    };
-  }
   return {
     body: overlaps
-      ? 'Want me to flag any of these for future scans?'
-      : `I also spotted ${humanList(tags)}.\n\nWant any of these flagged for future scans?`,
+      ? 'Flag any of these for future scans?'
+      : `Also spotted ${humanList(tags)}. Flag any for future scans?`,
     buttons: [
       { id: ADD_PICK_TOKEN, title: 'Pick them' },
       { id: ADD_NOT_NOW_TOKEN, title: 'Not right now' },

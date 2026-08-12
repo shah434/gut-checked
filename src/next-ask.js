@@ -251,9 +251,7 @@ export function nextAsk({ user, profile, evald, flagHits, currentScanTags, tagge
       // allergy-tier hits by the time this renders onto the same message —
       // the offer must not enumerate them a second time.
       const alreadyNamed = (evald?.allergens || []).map((a) => a.tag).filter(Boolean);
-      // Cold start gets its own sentence — see buildAddOffer. `isDisclosure`
-      // IS the test for "has this user told us anything yet".
-      const offer = buildAddOffer(flaggable, { alreadyNamed, coldStart: isDisclosure });
+      const offer = buildAddOffer(flaggable, { alreadyNamed });
       return {
         kind: 'rule_add_offer', key: ADD_ASK_KEY,
         appearances: ledgerScans(ledger),

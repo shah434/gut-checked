@@ -447,11 +447,9 @@ work, ask the better question.
 What a first scan asks now:
 
 ```
-This has wheat, peanut and milk solids in it.
+Also spotted wheat, peanut and milk solids. Flag any for future scans?
 
-Do you avoid any of these? I'll check every scan from now on.
-
-[ Yes, some of these ]   [ No, none of them ]
+[ Pick them ]   [ Not right now ]
 ```
 
 versus what it used to ask:
@@ -465,15 +463,20 @@ Tell me your diet and any allergies. Just type it — like
 [ Choose your diet ▾ ]
 ```
 
+**One wording, one pair of buttons — no first-run variant.** A cold-start
+variant was written and then reverted: the mechanism is already built and
+already learned, so a second string would mean two things to test and two
+things for a reader to learn, for a question that is the same question either
+way.
+
+**It is one line.** It was two paragraphs, and it rides UNDER a full verdict on
+a phone. "I" added nothing, "Want any of these flagged" is the passive of "flag
+any", and the blank line spent a whole screen row on punctuation. Pinned by a
+test: no newline, 90 characters.
+
 **The picklist is not retired.** It keeps its own ledger key and clock, so it
 still fires on a scan with nothing concrete to ask about, and on a later scan
 if the contextual ask goes unanswered.
-
-**Cold start gets its own sentence.** "Flag" reads as *report for abuse* to a
-first-time reader and is a word the app invented for itself; "for future scans"
-assumes a future they have not committed to. A returning user keeps "flag" —
-they have met it in their profile, the verdict CTA and the removal loop, so
-changing it for them would break a word already learned.
 
 **One new interaction, found by a test rather than by reasoning:** declining the
 contextual ask arms the ledger's global cooldown, so the diet picklist does not

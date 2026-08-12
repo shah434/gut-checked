@@ -325,14 +325,14 @@ describe('evaluate → renderVerdict pipeline', () => {
       null
     );
     const msg = renderVerdict({ ...evald, productName: 'Mystery Snack' });
-    expect(msg.split('\n')[0]).toBe('❌ Mystery Snack');
-    expect(msg).toContain('_Not vegetarian_');
+    expect(msg.split('\n')[0]).toBe('Mystery Snack');
+    expect(msg).toContain('Not vegetarian. Has');
     // The gloss replaces the bare detail: "animal-derived" restates what ❌
     // already implied, the gloss says the thing the reader didn't know.
     // Disclosure mode still carries the old anatomy — see the note in
     // renderVerdict; only verdict mode was rewritten in this pass.
-    expect(msg).toContain('🚫 Contains: gelatin — made from animal bones and skin.');
-    expect(msg).toContain('🔍 Also found: maida.');
+    expect(msg).toContain('Not vegetarian. Has gelatin — made from animal bones and skin.');
+    expect(msg).toContain('Also has maida.');
   });
 });
 

@@ -202,20 +202,22 @@ describe('verdictButtons (§3.7)', () => {
 });
 
 describe('renderVerdict — disclosure mode (no diet), mirrors verdict mode\'s shape (2026-07-26 v8)', () => {
-  it('line 1 is "{symbol} {product}", an italic veg call, a Contains line, notable ingredients, and the CTA footer', () => {
+  it('is the name, a plain veg statement, and what else is in it (§3.9.2)', () => {
     const msg = renderVerdict({
       mode: 'disclosure',
       productName: 'Parle-G Gold',
       profileLabel: null,
-      vegCall: { verdict: 'not_safe', deciding: { name: 'gelatin', detail: 'animal-derived' } },
+      // `tag` is what the evaluator actually supplies, and what lets the
+      // gloss replace the bare "(animal-derived)".
+      vegCall: { verdict: 'not_safe', deciding: { name: 'gelatin', tag: 'gelatin', detail: 'animal-derived' } },
       notable: orderNotable([
         { category: 'gluten_free', name: 'wheat (maida)' },
       ]),
     });
-    expect(msg.split('\n')[0]).toBe('❌ Parle-G Gold');
-    expect(msg).toContain('_Not vegetarian_');
-    expect(msg).toContain('🚫 Contains: gelatin (animal-derived).');
-    expect(msg).toContain('🔍 Also found: wheat (maida).');
+    expect(msg.split('\n')[0]).toBe('Parle-G Gold');
+    expect(msg).toContain('Not vegetarian. Has');
+    expect(msg).toContain('Not vegetarian. Has gelatin — made from animal bones and skin.');
+    expect(msg).toContain('Also has wheat (maida).');
     expect(msg).toContain('💡 Customize further by typing "change my diet"');
     expect(msg).not.toContain('--------------------');
   });
@@ -226,10 +228,10 @@ describe('renderVerdict — disclosure mode (no diet), mirrors verdict mode\'s s
       vegCall: { verdict: 'safe' },
       notable: [{ category: 'dairy_free', name: 'milk solids' }],
     });
-    expect(msg.split('\n')[0]).toBe('✅ Lay\'s Classic');
-    expect(msg).toContain('_Vegetarian_');
-    expect(msg).toContain('🔍 Also found: milk solids.');
-    expect(msg).not.toContain('🚫 Contains');
+    expect(msg.split('\n')[0]).toBe('Lay\'s Classic');
+    expect(msg).toContain('Vegetarian.');
+    expect(msg).toContain('Also has milk solids.');
+    expect(msg).not.toContain('Not vegetarian');
   });
 
   it('suppresses the "customize your diet" footer CTA when the caller is about to append the real diet-ask picklist', () => {
@@ -620,57 +622,31 @@ describe('what Explain more says it checked against', () => {
 // It's also how the line gets DISCOVERED: someone learns to trust and check
 // it before they have a profile at all.
 // ============================================
-describe('renderVerdict — "Checked as:" in disclosure mode', () => {
-  const disclosure = (extra = {}) => renderVerdict({
-    mode: 'disclosure', productName: 'Some Snack',
-    vegCall: { verdict: 'safe' }, notable: [], cautions: [], ...extra,
-  });
-
-  it('states the gap instead of a profile', () => {
-    expect(disclosure()).toContain('🔍 Checked as: no diet set yet — general ingredients only');
-  });
-
-  it('carries no call to action — the footer already has one', () => {
-    // Status here, instruction in the footer. Repeating "change my diet" one
-    // line above itself reads as nagging.
-    const msg = disclosure();
-    const checkedLine = msg.split('\n').find((l) => l.startsWith('🔍 Checked as:'));
-    expect(checkedLine).not.toContain('change my diet');
-    expect(msg).toContain('💡 Customize further by typing "change my diet"');
-  });
-
-  it('still appears when the diet picklist is riding this same message', () => {
-    // suppressDietCta drops the FOOTER cta only — the status line is not a
-    // competing CTA, and the picklist below it makes more sense with it.
-    const msg = disclosure({ suppressDietCta: true });
-    expect(msg).toContain('🔍 Checked as: no diet set yet');
-    expect(msg).not.toContain('💡 Customize further');
-  });
-
-  it('sits above the promoted allergy line, so the escalation reads last', () => {
-    const msg = disclosure({
-      vegCall: { verdict: 'not_safe', deciding: { name: 'gelatin' } },
-      hasAllergyTag: true,
-    });
-    expect(msg.indexOf('🔍 Checked as:')).toBeLessThan(msg.indexOf(ALLERGY_SELFCHECK));
-  });
-
-  it('a verdict-mode message with no profile at all still shows nothing', () => {
-    // Only disclosure mode gets the no-diet wording; an empty verdict-mode
-    // profile is a bug, not a state to narrate.
+describe('cold start states no profile line at all (§3.9.2)', () => {
+  // "🔍 Checked as: no diet set yet — general ingredients only" is GONE.
+  // §3.2.1 took the profile line off the verdict because it restated the
+  // user's own settings; here it restated OUR limitation, which is worse — a
+  // line spent telling someone what the product can't do, at the exact moment
+  // they are deciding whether to keep using it.
+  it('says nothing about diets, set or unset', () => {
     const msg = renderVerdict({
-      mode: 'verdict', verdict: 'safe', productName: 'Snack',
-      deciding: null, profileLabel: null, profileParts: [],
+      mode: 'disclosure', productName: 'Some Snack', profileLabel: null,
+      vegCall: { verdict: 'safe' },
     });
-    expect(msg).not.toContain('Checked as:');
+    expect(msg).toContain('Some Snack\n\nVegetarian.');
+    expect(msg).not.toContain('Checked as');
+  });
+
+  it('leads with the name, not a symbol — there is no verdict to give', () => {
+    const msg = renderVerdict({
+      mode: 'disclosure', productName: 'Some Snack', profileLabel: null,
+      vegCall: { verdict: 'safe' }, suppressDietCta: true,
+    });
+    expect(msg.split('\n')[0]).toBe('Some Snack');
+    expect(msg).not.toMatch(/^[✅❌⚠️❓]/);
   });
 });
 
-// ============================================
-// "_Not suitable for your garlic diet_" (live, 2026-07-27). A rule you ADDED
-// is not a diet you FOLLOW. Reuses profileParts' identity/avoid split rather
-// than inventing a second opinion about which is which.
-// ============================================
 describe('a personal rule is never called a diet (§3.2.1 successor)', () => {
   // The italic "_Not suitable for your Vegetarian diet_" line left the verdict
   // with §3.2.1 — it restated the user's own setting on the most-read line.
@@ -845,7 +821,7 @@ describe('renderVerdict — disclosure verdicts do not repeat themselves', () =>
   });
 
   it('keeps "Also found" when nothing else is asking', () => {
-    expect(cheese()).toContain('🔍 Also found:');
+    expect(cheese()).toContain('Also has');
   });
 
   it('drops a sub-ingredient list from the name', () => {
@@ -998,6 +974,6 @@ describe('the deciding line does not claim more than we know', () => {
       mode: 'disclosure', productName: 'Gummy Bears',
       vegCall: { verdict: 'not_safe', deciding: { name: 'gelatin', tag: 'gelatin', detail: 'animal-derived' } },
     });
-    expect(msg).toContain('Contains: gelatin — made from animal bones and skin.');
+    expect(msg).toContain('Not vegetarian. Has gelatin — made from animal bones and skin.');
   });
 });

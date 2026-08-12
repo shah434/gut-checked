@@ -153,6 +153,14 @@ function alsoCoveredBy(tag) {
 // peanut allergy, wheat and sesame allergy" both misreads the label and tells
 // the user they have an allergy they haven't claimed.
 export function tagPhrase(tag) {
+  // `phrase` when the tag carries one. A tag id is a stable key, not English:
+  // ghee_butter_cream reads as "ghee butter cream", which is three foods run
+  // together, and emulsifier_471_472 as "emulsifier 471 472". Found live on a
+  // new user's very first scan (2026-08-12), which is the worst place for the
+  // app to look unfinished. Underscore-stripping stays as the fallback — it is
+  // right for the ~77 tags whose id already IS the word.
+  const def = TAGS[tag];
+  if (def && def.phrase) return def.phrase;
   return String(tag || '').replace(/_/g, ' ');
 }
 

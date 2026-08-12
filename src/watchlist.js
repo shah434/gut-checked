@@ -36,7 +36,7 @@ export const TAG_LIST = [
   // answer.
   { id: 'gelatin', aliases: ['gelatine', 'e428', 'hydrolyzed collagen', 'kosher gelatin', 'bovine gelatin', 'fish gelatin', 'ins 428'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL, gloss: "made from animal bones and skin" },
-  { id: 'rennet_animal', aliases: ['rennet', 'enzymes (cheese)', 'traditional rennet'],
+  { id: 'rennet_animal', phrase: "rennet", aliases: ['rennet', 'enzymes (cheese)', 'traditional rennet'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL, gloss: "made from a calf's stomach" },
   { id: 'carmine', aliases: ['cochineal', 'e120', 'natural red 4', 'crimson lake'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL, gloss: "a red colour made from crushed insects" },
@@ -64,11 +64,11 @@ export const TAG_LIST = [
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'pepsin_lipase', aliases: ['pepsin', 'lipase (animal)'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
-  { id: 'vitamin_d3_lanolin', aliases: ['vitamin d3', 'cholecalciferol'],
+  { id: 'vitamin_d3_lanolin', phrase: "vitamin D3", aliases: ['vitamin d3', 'cholecalciferol'],
     category: ['vegan'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL, gloss: "vitamin D that usually comes from sheep's wool" },
-  { id: 'omega_3_fish', aliases: ['omega-3', 'fish oil (fortified)'],
+  { id: 'omega_3_fish', phrase: "fish oil", aliases: ['omega-3', 'fish oil (fortified)'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
-  { id: 'bone_char_sugar', aliases: ['natural charcoal-filtered sugar', 'bone char sugar'],
+  { id: 'bone_char_sugar', phrase: "bone-char sugar", aliases: ['natural charcoal-filtered sugar', 'bone char sugar'],
     category: ['vegan'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL, gloss: "sugar that may have been filtered through cattle bone" },
 
   // ── Eggless ──────────────────────────────────────────────────────────
@@ -144,7 +144,7 @@ export const TAG_LIST = [
   // the accurate one. 'ginger root' (explicitly fresh) still flags.
   { id: 'potato', aliases: ['aloo'],
     category: ['jain'], notableGroup: 'onion_garlic_potato', tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
-  { id: 'other_root_veg', aliases: ['carrot', 'beetroot', 'radish', 'mooli', 'turnip', 'yam', 'suran', 'sweet potato', 'taro', 'arbi', 'ginger root', 'fresh ginger', 'fresh turmeric', 'lotus root', 'water chestnut'],
+  { id: 'other_root_veg', phrase: "root vegetables", aliases: ['carrot', 'beetroot', 'radish', 'mooli', 'turnip', 'yam', 'suran', 'sweet potato', 'taro', 'arbi', 'ginger root', 'fresh ginger', 'fresh turmeric', 'lotus root', 'water chestnut'],
     category: ['jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
   // No prior representation at all — strictness.js's THRESHOLD table has
   // always tracked this (Moderate+) but the watchlist never carried a tag
@@ -185,7 +185,7 @@ export const TAG_LIST = [
   // ── Onion/garlic ambiguity tags (shared by Jain + BAPS) ─────────────────
   // Previously 'nong'-only, inherited by jain/baps via extends; now tagged
   // directly onto both, same treatment as onion/garlic above.
-  { id: 'natural_flavors_opaque', aliases: ['natural flavors', 'spices (unspecified)'],
+  { id: 'natural_flavors_opaque', phrase: "natural flavours", aliases: ['natural flavors', 'spices (unspecified)'],
     category: ['jain', 'baps'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT, gloss: "could be from anything — the label won't say" },
   { id: 'allium_family', aliases: ['chives', 'leeks', 'shallots', 'scallions'],
     category: ['jain', 'baps'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
@@ -209,7 +209,7 @@ export const TAG_LIST = [
   //     mentioned, never deciding. Empty category is what guarantees that.
   { id: 'pork', aliases: ['bacon', 'bacon bits', 'pork gelatin', 'ham'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
-  { id: 'emulsifier_471_472', aliases: ['e471', 'e472', 'mono- and diglycerides', 'mono and diglycerides', 'monoglycerides', 'diglycerides'],
+  { id: 'emulsifier_471_472', phrase: "mono- & diglycerides", aliases: ['e471', 'e472', 'mono- and diglycerides', 'mono and diglycerides', 'monoglycerides', 'diglycerides'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL, gloss: "a fat that's sometimes from animals" },
   // The "flavor enhancer" numbers (2026-08-10) — often printed together as
   // "621, 627, 631, 635" on Indian snack labels, one line covering all three.
@@ -240,11 +240,11 @@ export const TAG_LIST = [
     category: ['dairy_free', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'lactose', aliases: ['lactose (filler)'],
     category: ['dairy_free', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
-  { id: 'ghee_butter_cream', aliases: ['ghee', 'butter', 'cream', 'malai'],
+  { id: 'ghee_butter_cream', phrase: "butter or ghee", aliases: ['ghee', 'butter', 'cream', 'malai'],
     category: ['dairy_free', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
-  { id: 'paneer_khoya_curd', aliases: ['paneer', 'khoya', 'curd', 'dahi'],
+  { id: 'paneer_khoya_curd', phrase: "paneer or khoya", aliases: ['paneer', 'khoya', 'curd', 'dahi'],
     category: ['dairy_free', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
-  { id: 'buttermilk_milk_fat', aliases: ['buttermilk', 'milk fat'],
+  { id: 'buttermilk_milk_fat', phrase: "milk fat", aliases: ['buttermilk', 'milk fat'],
     category: ['dairy_free', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
 
   // ── Gluten-free ──────────────────────────────────────────────────────
@@ -256,7 +256,7 @@ export const TAG_LIST = [
     category: ['gluten_free'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
   { id: 'wheat_starch', aliases: ['hydrolyzed wheat protein'],
     category: ['gluten_free'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
-  { id: 'oats_cross_contam', aliases: ['oats (uncertified)'],
+  { id: 'oats_cross_contam', phrase: "oats", aliases: ['oats (uncertified)'],
     category: ['gluten_free'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
 
   // ── Allergy tiers: peanut / tree nut / sesame / soy — zero false negatives

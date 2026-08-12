@@ -272,8 +272,8 @@ describe('disclosure veg call — the third state', () => {
   it('renders ❓ with a self-contained reason, never a bare shrug', () => {
     const out = evaluateVerdict([ing('mono- and diglycerides', 'emulsifier_471_472')], null);
     const msg = renderVerdict({ ...out, productName: 'Sandwich Bread' });
-    expect(msg).toContain('❓ Sandwich Bread');
-    expect(msg).toContain('_Might not be vegetarian_');
+    expect(msg).toContain('Sandwich Bread');
+    expect(msg).toContain('Might not be vegetarian.');
     expect(msg).toContain("the label doesn't say");
     expect(msg).not.toContain('_Vegetarian_');
   });

@@ -593,77 +593,60 @@ export function verdictButtons(v) {
 export function renderVerdict(v) {
   const body = [];
   if (v.mode === 'disclosure') {
-    // Allergy-line prominence (see ALLERGY_SELFCHECK above). "Confident safe"
-    // = a disclosure whose veg call came back clean. Anything else (❌, or a
-    // disclosure that already found an animal-derived ingredient) is a read
-    // where being wrong has consequences, so the line gets promoted into the
-    // body instead of the footer.
+    // ── Cold start is not a verdict (§3.9.2) ─────────────────────────────
+    //
+    // Nobody has told us anything, so there is no rule to check and nothing
+    // to put a ✅/❌ against. Answering as though there were is what produced
+    // "✅ Britannia Good Day / _Vegetarian_ / 🔍 Checked as: no diet set yet"
+    // — a tick, a claim and a disclaimer, three lines saying we cannot
+    // actually answer.
+    //
+    // So: the name, then the facts, then (from the caller) the one question
+    // that turns this into a real verdict next time.
+    //
+    // "🔍 Checked as: no diet set yet — general ingredients only" is GONE for
+    // the same reason it left verdict mode in §3.2.1. There it restated the
+    // user's own settings; here it restates OUR limitation, which is worse —
+    // it spends a line telling someone what the product can't do at the exact
+    // moment they are deciding whether to keep using it.
     const confidentSafe = v.vegCall?.verdict === 'safe';
     const allergyProminent = !!v.hasAllergyTag && !confidentSafe;
 
-    const sym = v.vegCall ? SYMBOL[v.vegCall.verdict] : '';
-    body.push(`${sym} ${v.productName || 'This'}`.trim());
-    // Three states, matching evaluateDisclosure's veg call. '_Vegetarian_' is
-    // an affirmative CLAIM, not "nothing was found" — which is exactly why an
-    // ingredient whose source the label never states cannot land here. See the
-    // ❓ branch in evaluateDisclosure for the live bug that established this.
+    body.push(displayName(v.productName) || 'This');
+
+    // The veg call is the one thing we CAN say without a profile, so it leads
+    // — as a plain statement about the food, not a verdict about the user.
     if (v.vegCall) {
-      const VEG_LINE = {
-        not_safe: '_Not vegetarian_',
-        uncertain: '_Might not be vegetarian_',
-        safe: '_Vegetarian_',
-      };
-      // A weak-source ❓ is doubt about the SOURCE, not about an ingredient, so
-      // "might not be vegetarian" would point the finger at the wrong thing —
-      // it implies we saw something suspicious. We didn't; we never saw the
-      // label at all, and the line has to say that.
-      const line = v.vegCall.weakSource
-        ? "_Couldn't read the actual label_"
-        : (VEG_LINE[v.vegCall.verdict] || VEG_LINE.safe);
-      body.push('', line);
+      if (v.vegCall.weakSource) {
+        // Doubt about the SOURCE, not the ingredients. "Might not be
+        // vegetarian" would point at the wrong thing — it implies we saw
+        // something suspicious. We saw no label at all.
+        body.push('', "📷 I couldn't read the label.",
+          "I found this online, but that's not the same as the packet. Send a photo of the ingredients and I'll check properly.");
+      } else if (v.vegCall.verdict === 'not_safe' && v.vegCall.deciding) {
+        // Two sentences, not one clause. violationPhrase may already carry an
+        // em-dash for its gloss, and "Not vegetarian — has gelatin — made from
+        // animal bones and skin" reads as a list of asides.
+        body.push('', `Not vegetarian. Has ${violationPhrase(v.vegCall.deciding)}.`);
+      } else if (v.vegCall.verdict === 'uncertain' && v.vegCall.deciding) {
+        body.push('', `Might not be vegetarian. ${v.vegCall.deciding.name} could come from plants or animals, and the label doesn't say.`);
+      } else {
+        body.push('', 'Vegetarian.');
+      }
     }
 
-    const named = (d) => (d.detail ? `${d.name} (${d.detail})` : d.name);
-    if (v.vegCall?.verdict === 'not_safe' && v.vegCall.deciding) {
-      body.push('', `🚫 Contains: ${violationPhrase(v.vegCall.deciding)}.`);
-    } else if (v.vegCall?.weakSource) {
-      body.push('', "❓ Why: I read this from the web, not the ingredients label.", "Snap the barcode and I'll check the real one 🙏🏾");
-    } else if (v.vegCall?.verdict === 'uncertain' && v.vegCall.deciding) {
-      // Says WHY it can't answer, in the label's own terms. Verdict mode's
-      // equivalent line names the restriction it couldn't clear ("...for
-      // Vegetarian"); here there is no restriction to name, so the reason has
-      // to be self-contained — otherwise ❓ reads as the app malfunctioning
-      // rather than the label being silent.
-      body.push('', `❓ Why: ${v.vegCall.deciding.name} — could come from plants or animals, and the label doesn't say.`);
-    }
-
-    // Stands down entirely when an ask is riding this message (2026-07-28).
-    // Live: "🔍 Also found: Medium White Cheddar Cheese (cultured milk, salt,
-    // enzymes), Potato Starch (added to prevent caking)." sat four lines above
-    // "I also spotted milk solids and potato" — the same finding, twice, in
-    // two registers. Same rule the typed "flag X" CTA already follows: any ask
-    // wins the turn, because it is the one the user can act on.
-    //
-    // The parenthetical gloss is dropped even when it does show: it is the
-    // label's own sub-ingredient list, which turns a scannable line into a
-    // paragraph without telling the reader anything they can act on.
+    // The rest of what we found, unless the ask below is about to list the
+    // same things — the same finding twice, in two registers, was a live bug
+    // (2026-07-28) and the rule that fixed it still applies.
     const asking = v.askingAboutTags instanceof Set
       ? v.askingAboutTags
       : new Set(v.askingAboutTags || []);
-    if (v.notable && v.notable.length && !asking.size) {
-      body.push('', `🔍 Also found: ${v.notable.map((n) => shortNotableName(n.name)).join(', ')}.`);
+    if (v.notable && v.notable.length && !asking.size && !v.askEnumerates) {
+      body.push('', `Also has ${v.notable.map((n) => shortNotableName(n.name)).join(', ')}.`);
     }
 
-    // Same "what was this measured against" line as verdict mode, stating
-    // the gap instead of a profile (2026-07-27). Placed BEFORE the promoted
-    // allergy line so the escalation stays the last thing read in the body.
-    const checkedAsDisclosure = renderCheckedAs(v);
-    if (checkedAsDisclosure) body.push('', checkedAsDisclosure);
-
-    // Claims-vs-reality above the footnote (a nutrition fact outranks a dye
-    // note) but still below the allergy escalation, which keeps the last word.
-    const claimsDisclosure = renderClaims(v.claims);
-    if (claimsDisclosure) body.push('', claimsDisclosure);
+    // §6's aside still applies — it is about the food, and needs no profile.
+    if (v.btw) body.push('', `Btw, ${v.btw}`);
 
     // Promoted allergy line sits WITH the body — this is the "we might be
     // wrong and it matters" case.

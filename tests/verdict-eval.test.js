@@ -405,3 +405,28 @@ describe('violations carry a ruleId (migration 023)', () => {
     expect(out.violations.map((v) => v.ruleId)).toEqual(['category:vegan', 'category:vegan']);
   });
 });
+
+// ── allergens dedupe by TAG, not raw name (2026-08-12 live bug) ─────────────
+// The same allergen printed under two different label strings — a standalone
+// "Soy Lecithin" AND "Chocolate Chips (... Soy Lecithin ...)" — used to count
+// as two entries, because the map was keyed on the raw name. One allergen is
+// one fact regardless of how many places on the label spell it out (same
+// reasoning collectFootnotes already applies to footnote tags).
+describe('allergens dedupe by subject tag (2026-08-12)', () => {
+  it('collapses two differently-worded mentions of the same allergen into one', () => {
+    const out = evaluateVerdict(
+      [ing('Soy Lecithin', 'soy'), ing('Chocolate Chips (Sugar, Soy Lecithin)', 'soy')],
+      profile('Vegan', [restriction('vegan', 'Vegan', ['gelatin'])])
+    );
+    expect(out.allergens).toHaveLength(1);
+    expect(out.allergens[0].name).toBe('Soy Lecithin');
+  });
+
+  it('still keeps genuinely different allergens apart', () => {
+    const out = evaluateVerdict(
+      [ing('Soy Lecithin', 'soy'), ing('Whey Protein', 'whey_casein')],
+      profile('Vegan', [restriction('vegan', 'Vegan', ['gelatin'])])
+    );
+    expect(out.allergens.map((a) => a.tag)).toEqual(['soy', 'whey_casein']);
+  });
+});

@@ -15,6 +15,7 @@
 import { findTagByAlias, TIERS, TAGS, CATEGORIES } from './watchlist.js';
 import { ADD_PICK_TOKEN } from './rule-add.js';
 import { ruleLabel, CATEGORY_RULE_PREFIX } from './profile-edit.js';
+import { askCategoryFor } from './allergen-relevance.js';
 
 // Five sanctioned symbols. No decorative emoji anywhere in a verdict (P1-21).
 //
@@ -202,6 +203,17 @@ const FOOTNOTE_ASIDE_ORDER = [
   'color', 'sweetener', 'flavor_enhancer', '__solo:palm_oil', 'seed_oil',
   'preservative', 'antioxidant',
 ];
+
+// ASKABLE_CATEGORIES (allergen-relevance.js), said as a plain noun for the
+// "Heads up: has X" line — not the picker's own label ("Peanut allergy",
+// "Gluten-free"), which doesn't compose with "has" ("has gluten-free" isn't
+// a sentence). This is the display-only counterpart to firstHitClause below,
+// which solves the identical "picker label doesn't compose with plain
+// prose" problem for a different sentence shape.
+const HEADS_UP_ALLERGEN_LABEL = {
+  peanut: 'peanut', tree_nut: 'tree nuts', sesame: 'sesame', soy: 'soy',
+  shellfish: 'shellfish', dairy_free: 'dairy', gluten_free: 'gluten', eggless: 'egg',
+};
 
 // At most two named, then a count. Three names in an aside is a list, and the
 // point of the line is that it can be read without stopping.
@@ -439,12 +451,6 @@ function assemble(parts) {
 //     findTriggeredCategory is hoisted above the render for this reason.
 //     Empty/absent means "no ask this turn": every allergen keeps its CTA.
 //
-//   suppressDietCta boolean  (2026-07-25) — true when the caller is about to
-//     append the actual diet-ask picklist onto this same turn (see
-//     rebuild-food.js's sendVerdictWithOptionalDietAsk) — avoids two
-//     competing "set your diet" CTAs back to back in one message. Has no
-//     effect when profileLabel is set (the CTA never shows then anyway).
-//
 // Returns the assembled WhatsApp message string.
 //
 // Disclosure mode (no diet set) now mirrors verdict mode's shape (2026-07-26
@@ -606,10 +612,21 @@ export function displayName(name) {
 // across four symbols — "Vegetarian", "You're good", "Nothing you avoid",
 // "Your call", "I'd skip this one", "I only found this online" — which is
 // glyph sprawl traded for string sprawl.
+// `safe` reworded 2026-08-12: "Fits your rules", not "Fits your custom
+// diet" — a user whose only rule is a flagged allergy (no diet set at all,
+// `hasConfirmedDiet` false) still reaches a real ✅ here (verdict mode only
+// needs SOME restriction, per profiles.js's hasConfirmation), and calling
+// that a "diet" is the exact mislabeling §3.2.1's "a personal rule is never
+// called a diet" already exists to prevent (see the disclosure-mode `Not
+// vegetarian` line, which never says "diet" either). "Rules" is true
+// whether someone has a diet, a flagged allergy, or both — the earlier
+// "You're good" said nothing about WHY, which read as generic; this says
+// something was actually checked, without asserting a diet that may not
+// exist.
 export const CALL = {
   not_safe: '❌ Better skip this',
   uncertain: '⚠️ Your call',
-  safe: "✅ You're good",
+  safe: '✅ Fits your rules',
   unread: "📷 I couldn't read the label",
 };
 
@@ -964,7 +981,7 @@ export function renderVerdict(v) {
   //
   // Two things with different costs, and splitting them is what let the FACT
   // survive on a ❌:
-  //   the fact     "has pistachios"              one short line, safety info
+  //   the fact     "has soy"                      one short line, safety info
   //   the question "Want me to remember that?"   an ask slot, an interruption
   //
   // The fact appears on EVERY state. No verdict, threshold or prediction can
@@ -973,6 +990,17 @@ export function renderVerdict(v) {
   // better answer on a scan where they might actually eat it.
   //
   // We do not know they won't eat it. We know we told them not to.
+  //
+  // Named by ALLERGEN, not by the ingredient that happened to carry it
+  // (2026-08-12, live user report — "why would i care about those things...
+  // i dont know what chocolate chips means and why its bad for me"). Two
+  // fixes stacked before this one, both real and both insufficient alone:
+  // shortening "enriched flour bleached (wheat flour, niacin, iron...)" down
+  // to "enriched flour bleached" fixed the wall of text but still names an
+  // INGREDIENT — nobody scanning a label for a soy allergy is asking "does
+  // this have chocolate chips", they're asking "does this have soy". The fix
+  // is the same reframing `askCategoryFor` already applies for the ASK this
+  // line offers: group by the CONCERN, not the carrier.
   if (v.allergens && v.allergens.length && !v.askEnumerates) {
     // A cross-contamination advisory IS a sentence already — its name is the
     // label's own words ("may contain peanuts"), so prefixing "has" produces
@@ -980,12 +1008,40 @@ export function renderVerdict(v) {
     // ingredients get the verb.
     const advisory = [];
     const direct = [];
+    const seenCategory = new Set();
     for (const a of v.allergens) {
-      const n = a.name.toLowerCase();
-      (/^(may contain|made (on|in)|processed in|manufactured in)/.test(n) ? advisory : direct).push(n);
+      const n = shortNotableName(a.name).toLowerCase();
+      if (/^(may contain|made (on|in)|processed in|manufactured in)/.test(n)) {
+        advisory.push(n);
+        continue;
+      }
+      // The category IS the label whenever one exists — "soy", not "soy
+      // lecithin" or "chocolate chips". This also dedupes for free: milk
+      // solids, whey and ghee are three tags and one concern, so they now
+      // collapse to one "dairy" the same way the ask itself already does
+      // (allergen-relevance.js's whole point). Falls back to the shortened
+      // ingredient name only for the rare allergy-tier tag with no askable
+      // category (e.g. a declared sulfite sensitivity) — naming SOMETHING
+      // beats silence on a safety line, even if it can't be grouped.
+      const cat = askCategoryFor(a.tag);
+      const label = cat ? HEADS_UP_ALLERGEN_LABEL[cat] || cat.replace(/_/g, ' ') : n;
+      if (!seenCategory.has(label)) { seenCategory.add(label); direct.push(label); }
     }
     const joinList = (xs) => xs.length === 1 ? xs[0]
       : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
+    // Capped at 3, not the ingredient-list's 2 (§3.4) — a category word
+    // ("gluten", "soy", "dairy") is short and there are at most 8 that exist
+    // (ASKABLE_CATEGORIES), so three of them is still one readable clause,
+    // not a list. The cap exists for the genuine edge case (a product
+    // touching most of the allergen set at once), not the common one.
+    const shownDirect = direct.slice(0, 3);
+    const moreDirect = direct.length - shownDirect.length;
+    // A comma before the tail, same as the ❌ reason's own "and more." (§3.4)
+    // — without it, two "and"s in one clause ("X and Y and 3 more") reads as
+    // a run-on rather than a named pair plus a count.
+    const directPhrase = moreDirect > 0
+      ? `${shownDirect.join(', ')}, and ${moreDirect} more`
+      : joinList(shownDirect);
     const asking = v.askingAboutTags instanceof Set
       ? v.askingAboutTags
       : new Set(v.askingAboutTags || []);
@@ -993,7 +1049,7 @@ export function renderVerdict(v) {
     // already covering it in this same turn.
     const askable = v.verdict !== 'not_safe' && !asking.size;
     const phrases = [];
-    if (direct.length) phrases.push(`${askable ? 'has' : 'also has'} ${joinList(direct)}`);
+    if (direct.length) phrases.push(`${askable ? 'has' : 'also has'} ${directPhrase}`);
     if (advisory.length) phrases.push(joinList(advisory));
     const said = phrases.join(', and ');
     body.push('', askable
@@ -1016,26 +1072,20 @@ export function renderVerdict(v) {
   return finishVerdict(v, body);
 }
 
-// Shared tail: the calm allergy footer variant, the rotating hint, and the
-// "no diet set" CTA. Both mode branches above build their own body, then
-// converge on this identical footer logic.
+// Shared tail: the calm allergy footer variant and the rotating hint. Both
+// mode branches above build their own body, then converge on this identical
+// footer logic.
+//
+// The typed "💡 Customize further by typing \"change my diet\"" CTA that used
+// to live here is GONE (2026-08-12, live user report). Removed rather than
+// reworded: `next-ask.js`'s "Set my diet" BUTTON (2026-07-28) already covers
+// the same job — a tappable affordance is strictly better than a typed hint
+// nobody could be sure would parse — so this was a second, weaker path to the
+// same outcome, permanently occupying the footer of every no-diet scan. Its
+// `noDietSet`/`suppressDietCta` plumbing went with it; nothing else read them.
 function finishVerdict(v, body) {
-  // Footer stack: the calm allergy variant (confident ✅ only), the rotating
-  // hint, then — permanent, zero-cost (2026-07-24 affordance, moved from the
-  // receipt line into the footer, then reworded 2026-07-25) — the "no diet
-  // set" prompt. Only when no diet is set at all AND the caller isn't about
-  // to append the real diet-ask picklist onto this same message (that would
-  // be two competing CTAs back to back — see suppressDietCta above).
   const footer = [];
   if (v.hint) footer.push(v.hint);
-  // `noDietSet` when the caller knows (it consults hasConfirmedDiet), falling
-  // back to the old `!profileLabel` test for callers that don't pass it —
-  // including stale "why" snapshots. The fallback is why this line was
-  // invisible to the very users who most need it: someone who flagged a
-  // peanut allergy has a profileLabel ("Vegetarian, Peanut allergy") and no
-  // diet, so the CTA suppressed itself for the one group with no other way in.
-  const noDietSet = v.noDietSet ?? !v.profileLabel;
-  if (noDietSet && !v.suppressDietCta) footer.push('💡 Customize further by typing "change my diet"');
 
   return [
     body.join('\n'),
@@ -1112,7 +1162,7 @@ function reasoningLine(evald) {
 const RECAP_CALL = {
   not_safe: 'better skip this',
   uncertain: 'your call',
-  safe: "you're good",
+  safe: 'fits your rules',
 };
 
 function recapLine(evald, productName) {

@@ -512,6 +512,52 @@ function violationPhrase(d) {
   return d.detail ? `${d.name} (${d.detail})` : d.name;
 }
 
+
+// ── Buttons (PRD-verdict-message.md §3.7) ───────────────────────────────────
+//
+// Three fixed labels, no per-scan text. Nothing has to be generated or
+// truncated per scan, and each one means the same thing every time.
+//
+// This supersedes the earlier "one CTA per message" discipline, which existed
+// because every CTA was a TYPED instruction ("Reply *swap*", 'Type "flag
+// peanut"') and two typed instructions in one message read as competing
+// orders. Buttons don't compete the same way: they sit in a row, they are
+// visibly optional, and WhatsApp gives us three. What that rule was really
+// protecting — never ask the same question twice in two modalities — is kept
+// below by yielding the whole set to a riding ask.
+//
+// `Flag` was rejected as a label: to this audience it reads as report-for-
+// abuse. The button answers the question the line above it asked, in the
+// user's own words.
+export const BUTTON = {
+  avoid: { id: 'avoid_it', title: 'Yes, avoid it' },
+  swap: { id: 'swap', title: 'Find a swap' },
+  explain: { id: 'why', title: 'Explain more' },
+};
+
+// Priority: avoid → swap → explain, capped at 3, dropping from the middle.
+// `Explain more` therefore always survives — it is the only button present on
+// every state, which makes it the one permanent affordance in the product.
+//
+// Its id is `why`, the command that already exists, so a tap and a typed
+// "why" resolve down one path (the id-IS-the-name convention in CLAUDE.md).
+// Two doors into the same room is how one of them rots unnoticed.
+//
+// Returns [] when an ask is riding this message: the ask brings its own
+// buttons, and two button rows cannot both be sent. That is the part of the
+// one-CTA rule worth keeping.
+export function verdictButtons(v) {
+  if (v?.askRiding) return [];
+  const out = [];
+  // The allergen line asked a question — this is its answer. Only when it
+  // actually asked: on a ❌ the line states the fact without asking (§3.3).
+  if (v?.allergens?.length && v.verdict !== 'not_safe' && !v.askEnumerates) out.push(BUTTON.avoid);
+  if (v?.swap && (v.verdict === 'not_safe' || v.verdict === 'uncertain' || v.btw)) out.push(BUTTON.swap);
+  out.push(BUTTON.explain);
+  if (out.length > 3) out.splice(1, out.length - 3);
+  return out;
+}
+
 export function renderVerdict(v) {
   const body = [];
   if (v.mode === 'disclosure') {
@@ -586,10 +632,6 @@ export function renderVerdict(v) {
     // note) but still below the allergy escalation, which keeps the last word.
     const claimsDisclosure = renderClaims(v.claims);
     if (claimsDisclosure) body.push('', claimsDisclosure);
-    const footnoteDisclosure = renderFootnotes(v.footnotes);
-    if (footnoteDisclosure) body.push('', footnoteDisclosure);
-    const swapDisclosure = renderSwapOffer(v.swap);
-    if (swapDisclosure) body.push('', swapDisclosure);
 
     // Promoted allergy line sits WITH the body — this is the "we might be
     // wrong and it matters" case.
@@ -736,11 +778,15 @@ export function renderVerdict(v) {
   // Claims-vs-reality, then the footnote — both below everything actionable,
   // claims first because a "high in sugar" is more use to the reader than a
   // dye note.
-  const footnoteLine = renderFootnotes(v.footnotes);
-  if (footnoteLine) body.push('', footnoteLine);
-  const swapLine = renderSwapOffer(v.swap);
-  if (swapLine) body.push('', swapLine);
-
+  // Footnotes and the swap offer are NOT lines any more (§3.5, 2026-08-12).
+  //
+  // The footnote ("Worth knowing: Palm Oil") is trivia: true, unactionable,
+  // and it fired even on a ❌ the reader had already been told to put down.
+  // It moves to Explain more, which exists to hold exactly this.
+  //
+  // The swap is not gone, it is a BUTTON (§3.7). A line reading "Want a swap
+  // suggestion? Reply *swap*" was the same offer twice once a button existed —
+  // and the button is the better half, since one tap beats typing.
   return finishVerdict(v, body);
 }
 

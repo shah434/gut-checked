@@ -587,55 +587,71 @@ current message got to nine lines.
 "Which allergens does the user care about" decomposes into four gates. **Three
 are already built.**
 
-### 5.2 Gate 1 — Candidate set — ✅ BUILT
+### 5.2 Gate 1 — Scope — ✅ BUILT `src/allergen-relevance.js`
 
-`TIERS.ALLERGY` in `watchlist.js`. `evaluateWithProfile` already produces the
-`allergens` array and already excludes anything covered by a confirmed
-restriction, so the headline conflict is never repeated as a heads-up.
+**This is the gate that does the work, and the earlier draft had it as a
+no-op.** It said "TIERS.ALLERGY, no work." Measurement says otherwise.
 
-**No work.**
+Over 327 real Indian products with usable ingredient text, run through the
+app's own split → retag → evaluate path:
 
-### 5.3 Gate 2 — Relevance — 🔴 NEW, BUILD THIS
+| Candidate set | Category gate | Scans showing a line |
+|---|---|---|
+| every `TIERS.ALLERGY` tag | off | **55.7%** |
+| every `TIERS.ALLERGY` tag | on | **35.2%** |
+| the five anaphylactic allergens | off | 24.2% |
+| the five anaphylactic allergens | on | **22.0%** |
 
-Is this allergen surprising *in this product*? Milk in cheese is not news. Milk
-in a packet of chips is.
+Guardrail is 25%. **The category table cannot rescue the broad set** — it only
+moves 55.7% to 35.2%. What blows the budget is `milk_solids` (53.8% of products)
+and `wheat` (46.8%): in Indian packaged food they are in nearly everything.
 
-**Build it inverted.** Do not list surprising pairs — list **expected** pairs and
-suppress those. Everything not on the list shows.
-
-```js
-// category (OFF categories_tags) → allergens that need no mention
-const EXPECTED = {
-  'en:cheeses':        ['milk'],
-  'en:yogurts':        ['milk'],
-  'en:butters':        ['milk'],
-  'en:peanut-butters': ['peanut'],
-  'en:nut-butters':    ['tree_nut', 'peanut'],
-  'en:breads':         ['gluten'],
-  'en:pastas':         ['gluten'],
-  'en:mayonnaises':    ['egg'],
-  'en:soy-sauces':     ['soy'],
-  'en:tofu':           ['soy'],
-  // ~30 entries total
-};
-```
-
-Why inverted, and why this is the safety-critical detail: **a missing or
-unrecognised category means the allergen shows.** OFF's `categories_tags` are
-inconsistent and frequently absent. An expected-pairs list fails toward showing;
-a surprising-pairs list would fail toward silence. On an allergen line, silence
-is the failure that hurts someone.
-
-Accepted cost: we will sometimes say "has milk" on a cheese. Mildly redundant,
-never dangerous. That is the correct direction to be wrong in.
-
-Pure function, no I/O, fully unit-testable:
+So the line covers exactly:
 
 ```js
-isSurprisingAllergen(tagId, categoryTags) -> boolean
+peanut · tree_nut · nuts_unspecified · sesame · soy · shellfish
 ```
 
-**Estimated size: one file, ~30 table entries, ~20 lines of logic.**
+**Excluding milk and gluten is a safety argument, not a tidiness one.** A
+heads-up that appears on half of all scans is one people stop reading, and the
+scan where it stops being read is the peanut one. They are also a different kind
+of risk: someone who reacts to milk or gluten sets a rule and gets a hard `❌`
+from the evaluator, which is a stronger signal than this line could ever be.
+
+Subject tags, not raw ids — `cross_contamination:peanut` arrives as `peanut` via
+`subjectTag()`, so a "may contain" trace and a direct ingredient are one entry.
+
+### 5.3 Gate 2 — Relevance — ✅ BUILT
+
+Is this allergen surprising *in this product*? Peanuts in peanut butter are not
+news. Peanuts in Maggi noodles are.
+
+**Worth about 2 points, not 30** — 24.2% → 22.0%. The earlier draft treated this
+as the whole solution; it isn't, because OFF's Indian categories are shallow.
+The sample's most common values are `en:snacks`, `en:plant-based-foods`,
+`en:Namkeen` — nothing a table can reason about. It earns its place on the cases
+that would make the app look stupid, not on the firing rate.
+
+**Built inverted.** It lists categories where an allergen is EXPECTED and
+suppresses those; everything else shows.
+
+Why inverted is the safety-critical detail: **a missing or unrecognised category
+means the allergen shows.** OFF has no `categories_tags` at all on ~1 in 9 real
+products. An expected-pairs list fails toward showing; a surprising-pairs list
+would fail toward silence. On an allergen line, silence is the failure that hurts
+someone. That property has its own test and must not be traded away for a lower
+firing rate.
+
+Accepted cost: we will occasionally say "has peanuts" about peanut butter whose
+category tag is missing. Mildly redundant, never dangerous.
+
+```js
+isSurprisingAllergen(tagId, categoryTags) -> boolean   // pure, no I/O
+relevantAllergens(allergens, categoryTags) -> allergens[]
+```
+
+Shipped module measures **21.7%** on the sample. Ships dark — nothing imports it
+until step 9, so no user-visible change and no cache bump.
 
 ### 5.4 Gate 3 — Cadence — ✅ BUILT
 

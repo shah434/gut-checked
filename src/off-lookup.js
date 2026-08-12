@@ -344,7 +344,16 @@ const OFF_SEARCH_API = 'https://world.openfoodfacts.org/cgi/search.pl';
 // The bug was invisible in the code — off-lookup.js was already correct. Only
 // the data was old. That is exactly the failure mode a version in the key
 // prevents, and why this is a constant rather than a one-off cache purge.
-const OFF_CACHE_VERSION = 'v2';
+//
+// v2 -> v3 (2026-08-11, feature/swap-suggestions merge): `categories_tags` was
+// added to lookupByUpc's `fields=` list and to the cached result as
+// `categoriesTags`, which swap-discovery.js's pickSwapCategory reads to decide
+// whether a flagged scan can offer a same-category swap. A v2-cached entry has
+// no `categoriesTags` key, so without this bump every already-cached product
+// would silently produce NO swap offer — not a crash, just a feature quietly
+// not firing on exactly the products people re-scan most. Same failure shape
+// as v1->v2, caught before shipping this time instead of after.
+const OFF_CACHE_VERSION = 'v3';
 
 const CACHE_TTL = 60 * 60 * 24 * 30; // 30 days — community cache; long enough to
 // amortize repeat scans of the same product, short enough that a product a

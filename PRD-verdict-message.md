@@ -950,6 +950,44 @@ line already says why the peanut matters.
 explaining. If an ingredient has a gloss, it gets one; if not, it doesn't. There
 is nothing new to author and no second opinion to maintain.
 
+#### 7.1.3 The two states that had no answer — decided 2026-08-12
+
+**On a clean `✅`: name the rules it passed.**
+
+```
+Amul Butter Cookies — you're good
+
+*Why*
+Nothing here breaks vegetarian, and no peanuts.
+```
+
+This is the §2 sin — restating the user's own settings — and it is correct
+here for the same reason it was wrong there. §2 objects to spending the
+*verdict line* on the least surprising fact. This is not the verdict line: the
+user tapped a button asking what was checked, so answering that question is the
+whole job. It is also the §3.2.1 profile-visibility surface, which is where
+someone notices "no onion" is wrong.
+
+**On `📷`: say what we have, and where it came from.**
+
+```
+Mountain Dew
+
+*What I could check*
+I have an ingredient list from an online database — not from
+your packet, and recipes change.
+
+*What that list says*
+Carbonated water, sugar, citric acid…
+
+Send a photo of the ingredients and I'll check properly.
+```
+
+The provenance line is not a disclaimer, it is the point. Showing a database
+record without saying so presents it as if we read their packet — the exact
+thing the `📷` state exists to be honest about. The ask repeats at the bottom
+because it is still the only thing that gets them a real answer.
+
 #### 7.1.2 What is deliberately not here
 
 No ingredient list, no `What I checked against` section, no thresholds table, no

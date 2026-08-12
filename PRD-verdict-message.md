@@ -162,7 +162,7 @@ at the three moments where it's actually visible:
 None of those is the verdict line. If the profile is set, `✅ You're good` is the
 entire message.
 
-#### 3.2.2 An allergy is never a `⚠️` — 🔴 ENGINE CHANGE
+#### 3.2.2 An allergy is never a `⚠️` — ✅ BUILT (`isAllergyRestriction`, [verdict-eval.js:88](src/verdict-eval.js:88))
 
 **If an ingredient might be something the user is allergic to, the answer is
 `❌`.** Not "your call", not a softer symbol. Unsure means skip.
@@ -490,8 +490,15 @@ could not happen. It is the correct behaviour — asking a second question
 straight after someone said "not now" is what the cooldown exists to prevent —
 and it now has a test.
 
-**3. The second scan must feel different.** 🔴 NOT BUILT. The "and you said no
-egg" line belongs to the renderer (§3.2), so it lands in step 8.
+**3. The second scan must feel different.** ✅ BUILT (2026-08-12, migration
+023 + [verdict.js](src/verdict.js)'s `firstHitClause`). The FIRST verdict a
+rule actually catches something on, and only that one, names the rule: "Has
+egg — and you said no egg." Told apart from every later scan by comparing
+`flag_hits` against a baseline captured the moment the rule was confirmed —
+see the migration file for the mechanism. Scoped to a single-violation `❌`;
+a declared allergy and a `-free` diet category each get their own grammar
+("you flagged a peanut allergy" / "you said no gluten") because "and you said
+no peanut allergy" reads as its own opposite.
 
 **4. One question per scan, and it stops.** ✅ Already true — `next-ask.js`
 precedence returns exactly one descriptor, and `ask-ledger` caps and retires it.
@@ -599,19 +606,13 @@ INGREDIENT NAME is still opaque, and it lands in the `❌` reason line and in
 Explain more's `Why`. "Has carmine" tells a reader nothing; "a red colour made
 from crushed insects" tells them everything. 12 glossed in total.
 
-**🔴 Four of §4's own gloss table have no tag at all**, so they are never
-detected, never glossed, and never produce any verdict:
-
-| Ingredient | Status |
-|---|---|
-| Glycerin / E422 | **no tag** — undetected |
-| Stearic acid / E570 | **no tag** — undetected |
-| Lecithin (bare) | only `e322`/`soy lecithin` match, both → `soy` |
-| Emulsifier (unspecified) | **no tag** — undetected |
-
-This is a bigger hole than any wording. A vegan scanning a product whose only
-issue is glycerin currently gets a clean `✅`. Writing a gloss for an ingredient
-the app cannot see is decoration.
+**✅ FIXED (2026-08-12).** Four of §4's own gloss table had no tag at all, so
+they were never detected, never glossed, and never produced any verdict:
+`glycerin`, `stearic_acid`, `lecithin_unspecified` and `emulsifier_unspecified`
+now all exist in `watchlist.js`, tier POSSIBLY_ANIMAL, each glossed. A vegan
+scanning a product whose only issue is glycerin now gets `⚠️ Your call`, not a
+clean `✅`. `lecithin_unspecified` carries `soy` in its categories so a
+soy-allergic user gets `❌` via §3.2.2 while a vegetarian gets `⚠️`.
 
 **Out of scope here, deliberately.** Adding tags changes verdicts — it is not
 the data-only, no-behaviour-change step this one is — and it needs its own
@@ -1154,10 +1155,16 @@ a rule **they set themselves**, so someone who never declared a peanut allergy
 cannot turn peanut warnings off, by accident or otherwise. Don't add a second
 copy of that predicate, and don't loosen it.
 
-#### 7.4.1 The one real bug here — 🔴 FIX THIS
+#### 7.4.1 The bug this described no longer has code to have it
 
-`ingredientLine` ([verdict.js:736](src/verdict.js:736)) checks `alwaysWarn`
-**before** `violates`, so the `⚠️` wins over the `❌`.
+`ingredientLine` doesn't exist any more — the whole ingredient-list surface it
+rendered was cut in the §3.5/§7 rewrite (no ingredient list anywhere, ever;
+"why" explains, it doesn't enumerate). The marker precedence this section was
+protecting survives as a rule, not a render order: `isAllergyRestriction`
+([verdict-eval.js:88](src/verdict-eval.js:88)) makes an allergy hit a `❌`
+before any `⚠️`/cross-contamination line is even reachable, so the failure
+mode this section traced (a `⚠️` reading as boilerplate under a `❌` that
+contradicts it) can't recur — there's no `⚠️` on that path any more, full stop.
 
 Trace a user who declared a peanut allergy, scanning a packet marked "may contain
 peanuts". `promoteToCategoryRule` makes it a hard hit, so the message correctly

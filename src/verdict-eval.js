@@ -306,18 +306,27 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
   // hit's "shared facility" detail must win over the plainer tagDetail() the
   // first pass would otherwise set for the same name, without moving it to
   // the end of the list just because it was touched twice.
+  // Keyed by the SUBJECT tag, not the raw ingredient name (2026-08-12, live
+  // bug: a Betty Crocker cake mix's "Heads up:" line named EIGHT separate
+  // label entries — "chocolate chips (sugar, chocolate liquor, cocoa butter,
+  // soy lecithin, ...)" AND a standalone "Soy Lecithin" both counted, because
+  // they are different raw strings for the one same allergen). One allergen
+  // is one fact, however many places on the label spell it out — the same
+  // reasoning collectFootnotes already applies ("one entry per distinct TAG,
+  // a label naming palm oil three times is one footnote, not three").
   const restrictedTags = new Set((profile.restrictions || []).flatMap((r) => r.violatingTags || []));
   const allergenMap = new Map();
   for (const ing of taggedIngredients) {
-    if (ing.tag && isAllergyTag(ing.tag) && !restrictedTags.has(ing.tag) && !allergenMap.has(ing.name)) {
-      allergenMap.set(ing.name, { name: ing.name, detail: tagDetail(ing.tag), tag: subjectTag(ing.tag) });
+    const subject = subjectTag(ing.tag);
+    if (ing.tag && isAllergyTag(ing.tag) && !restrictedTags.has(ing.tag) && !allergenMap.has(subject)) {
+      allergenMap.set(subject, { name: ing.name, detail: tagDetail(ing.tag), tag: subject });
     }
   }
   for (const c of cautions) {
-    if (allergenMap.has(c.name)) {
-      allergenMap.get(c.name).detail = c.detail;
+    if (allergenMap.has(c.tag)) {
+      allergenMap.get(c.tag).detail = c.detail;
     } else {
-      allergenMap.set(c.name, { name: c.name, detail: c.detail, tag: c.tag });
+      allergenMap.set(c.tag, { name: c.name, detail: c.detail, tag: c.tag });
     }
   }
   const allergens = [...allergenMap.values()];

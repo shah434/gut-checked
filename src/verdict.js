@@ -975,11 +975,32 @@ export function renderVerdict(v) {
     const advisory = [];
     const direct = [];
     for (const a of v.allergens) {
-      const n = a.name.toLowerCase();
+      // shortNotableName (2026-08-12, live bug): `a.name` is the RAW label
+      // string, kept deliberately WHOLE with its parenthetical contents by
+      // identify.js's extraction schema — that is correct for TAGGING (a
+      // forbidden sub-ingredient hides in exactly those brackets) and wrong
+      // for DISPLAY. A Betty Crocker cake mix's Heads up: line named "enriched
+      // flour bleached (wheat flour, niacin, iron, thiamin mononitrate,
+      // riboflavin, folic acid)" verbatim — one clause of what was meant to be
+      // a one-line safety fact. Same helper the footnote aside already uses
+      // for the identical problem.
+      const n = shortNotableName(a.name).toLowerCase();
       (/^(may contain|made (on|in)|processed in|manufactured in)/.test(n) ? advisory : direct).push(n);
     }
     const joinList = (xs) => xs.length === 1 ? xs[0]
       : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
+    // Capped at 2 named, same shape as the ❌ reason's own violation tail
+    // (§3.4) — this line's whole claim to attention is being readable at a
+    // glance, and the allergenMap dedupe above (by TAG, not raw name) still
+    // leaves room for a dense label to name several DIFFERENT allergens.
+    const shownDirect = direct.slice(0, 2);
+    const moreDirect = direct.length - shownDirect.length;
+    // A comma before the tail, same as the ❌ reason's own "and more." (§3.4)
+    // — without it, two "and"s in one clause ("X and Y and 3 more") reads as
+    // a run-on rather than a named pair plus a count.
+    const directPhrase = moreDirect > 0
+      ? `${shownDirect.join(', ')}, and ${moreDirect} more`
+      : joinList(shownDirect);
     const asking = v.askingAboutTags instanceof Set
       ? v.askingAboutTags
       : new Set(v.askingAboutTags || []);
@@ -987,7 +1008,7 @@ export function renderVerdict(v) {
     // already covering it in this same turn.
     const askable = v.verdict !== 'not_safe' && !asking.size;
     const phrases = [];
-    if (direct.length) phrases.push(`${askable ? 'has' : 'also has'} ${joinList(direct)}`);
+    if (direct.length) phrases.push(`${askable ? 'has' : 'also has'} ${directPhrase}`);
     if (advisory.length) phrases.push(joinList(advisory));
     const said = phrases.join(', and ');
     body.push('', askable

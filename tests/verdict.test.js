@@ -138,6 +138,39 @@ describe('renderVerdict — the new anatomy (§3.1–3.3, 2026-08-12)', () => {
     expect(msg).not.toContain('Heads up:');
   });
 
+  // Live bug, 2026-08-12: a Betty Crocker cake mix's Heads up: line named
+  // "enriched flour bleached (wheat flour, niacin, iron, thiamin
+  // mononitrate, riboflavin, folic acid)" verbatim — the raw label string,
+  // brackets and all. `a.name` is kept deliberately WHOLE by identify.js's
+  // extraction schema (a forbidden sub-ingredient hides in exactly those
+  // brackets), which is correct for TAGGING and was never cleaned up before
+  // DISPLAY on this one surface, though every other surface in this file
+  // already runs it through shortNotableName.
+  it('shortens a raw compound-ingredient name instead of printing the label verbatim', () => {
+    const msg = renderVerdict({ ...base, verdict: 'safe', productName: 'X',
+      allergens: [{
+        name: 'Enriched Flour Bleached (Wheat Flour, Niacin, Iron, Thiamin Mononitrate, Riboflavin, Folic Acid)',
+        tag: 'wheat',
+      }] });
+    expect(msg).toContain('Heads up: has enriched flour bleached.');
+    expect(msg).not.toContain('Niacin');
+    expect(msg).not.toContain('(');
+  });
+
+  it('caps at two named allergens, with a count for the rest — same shape as the ❌ tail', () => {
+    const allergens = ['wheat flour', 'chocolate chips', 'condensed milk', 'whey protein', 'butter']
+      .map((name, i) => ({ name, tag: `t${i}` }));
+    const msg = renderVerdict({ ...base, verdict: 'safe', productName: 'X', allergens });
+    expect(msg).toContain('Heads up: has wheat flour, chocolate chips, and 3 more.');
+    expect(msg).not.toContain('condensed milk');
+  });
+
+  it('drops the "Want me to remember" question once the list is capped with a count — still one clean sentence', () => {
+    const allergens = ['a', 'b', 'c'].map((name, i) => ({ name, tag: `t${i}` }));
+    const msg = renderVerdict({ ...base, verdict: 'safe', productName: 'X', allergens });
+    expect(msg).toContain('Heads up: has a, b, and 1 more. Want me to remember that?');
+  });
+
   it('caps the product name on a word boundary (§3.6)', () => {
     const msg = renderVerdict({ ...base, verdict: 'safe',
       productName: 'Maggi 2-Minute Masala Noodles Instant Noodles 70g Pack of 12' });

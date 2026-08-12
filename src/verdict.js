@@ -13,6 +13,7 @@
 // ============================================
 
 import { findTagByAlias, TIERS, TAGS } from './watchlist.js';
+import { ADD_PICK_TOKEN } from './rule-add.js';
 
 // Five sanctioned symbols. No decorative emoji anywhere in a verdict (P1-21).
 //
@@ -529,8 +530,21 @@ function violationPhrase(d) {
 // `Flag` was rejected as a label: to this audience it reads as report-for-
 // abuse. The button answers the question the line above it asked, in the
 // user's own words.
+// Every id is a token that ALREADY RESOLVES. None of them is new:
+//
+//   __add_pick__  rule-add.js ADD_PICK_TOKEN — opens the existing picker, the
+//                 same one the typed offer opens. The Heads up: line asks
+//                 "want me to remember that?" and this is its yes.
+//   swap          worker.js:629, the swap_offer pending accepts /^swap$/i
+//   why           commands.js:443, alongside "details"
+//
+// This is the id-IS-the-name convention from CLAUDE.md doing its job: a tap
+// sends the id back as text, so tap and typed word take one path. Inventing
+// `avoid_it` here — as a first draft did — would have shipped a button that
+// resolved nowhere, silently, since an unmatched token just falls through to
+// normal routing and answers something else.
 export const BUTTON = {
-  avoid: { id: 'avoid_it', title: 'Yes, avoid it' },
+  avoid: { id: ADD_PICK_TOKEN, title: 'Yes, avoid it' },
   swap: { id: 'swap', title: 'Find a swap' },
   explain: { id: 'why', title: 'Explain more' },
 };

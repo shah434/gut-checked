@@ -95,7 +95,16 @@ describe('buildAddOffer — the opening rung', () => {
   });
 
   it('reads correctly for a single ingredient', () => {
-    expect(buildAddOffer(['peanut']).body).toContain('I also spotted peanut.');
+    expect(buildAddOffer(['peanut']).body).toContain('Also spotted peanut.');
+  });
+
+  it('stays on one line — it rides under a full verdict on a phone', () => {
+    // Tightened 2026-08-12 from two paragraphs. The blank line spent a whole
+    // screen row on punctuation, and "Want any of these flagged" is just the
+    // passive of "flag any".
+    const offer = buildAddOffer(['peanut', 'wheat', 'sesame']);
+    expect(offer.body).not.toContain('\n');
+    expect(offer.body.length).toBeLessThanOrEqual(90);
   });
 });
 
@@ -230,7 +239,7 @@ describe('buildAddOffer — no repetition with the verdict above it', () => {
     const offer = buildAddOffer(['peanut', 'onion', 'garlic', 'wheat'], {
       alreadyNamed: ['peanut', 'wheat'],
     });
-    expect(offer.body).toBe('Want me to flag any of these for future scans?');
+    expect(offer.body).toBe('Flag any of these for future scans?');
     expect(offer.body).not.toContain('onion');
   });
 

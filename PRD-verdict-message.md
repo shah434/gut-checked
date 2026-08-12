@@ -428,50 +428,73 @@ limitations. It says *has peanuts* to someone who may be allergic and delivers
 it as a footnote. And `Set my rules` reads as homework — a vague, open-ended
 request made before we've given anything.
 
-#### 3.9.2 The four rules
+#### 3.9.2 The four rules — ✅ PARTLY BUILT
 
-**1. Answer first. Never ask first.** If the opening move is a photo, that photo
-gets an answer. Facts we're certain of, no verdict, no apology.
+**1. Answer first. Never ask first.** ✅ Already true. The ask rides on the same
+message as the verdict (`nextAsk` returns a descriptor the renderer appends), so
+the answer is always above the question.
 
-**2. Build the profile from the packet in their hand.** Do not ask "what do you
-avoid?" — it's abstract, it's large, and people freeze. Ask about what is
-literally in front of them, as a tap:
+**2. Build the profile from the packet in their hand.** ✅ **BUILT — and it
+needed no new module, only a precedence change.**
 
-```
-Maggi Masala Noodles
+`rule-add.js` already does exactly what §3.9 describes: a list built from the
+scanned ingredients, one tap each, row ids that ARE the rule names, dismissible
+in one tap, ledger-backed. It was simply unreachable for a profile-less user,
+because the diet picklist returned first.
 
-Vegetarian. Has peanuts, milk and wheat.
+The old rule was "diet outranks everything — without a diet every verdict is a
+disclosure rather than an answer." Still true, but **the add offer satisfies that
+premise too**: flagging one ingredient flips `hasProfile` (verified, not
+assumed — `effectiveRestrictions` on a peanut-only user returns
+`hasProfile: true`), so scan 2 is a real verdict either way. Given both routes
+work, ask the better question.
 
-Do you avoid any of these?
-
-[ Peanuts ]  [ Milk ]  [ None of these ]
-```
-
-One tap, about their actual snack, at the highest-intent moment they will ever
-have with us. The options come from the ingredients just parsed, ranked by
-`ALLERGY_PRIORITY` (§5.5) — which already exists and already ranks by harm, so
-the most dangerous candidate is never the one that got cut for space.
-
-`None of these` matters: it's a real answer that costs one tap, it stops the
-question recurring, and it teaches that we take *no* for an answer. This is the
-one place a negative button earns its slot — unlike §3.7, there is no verdict
-competing for the space.
-
-**3. The second scan must feel different.** The first verdict after a rule is
-set names the rule, once (§3.2):
+What a first scan asks now:
 
 ```
-Has egg — and you said no egg.
+Also spotted wheat, peanut and milk solids. Flag any for future scans?
+
+[ Pick them ]   [ Not right now ]
 ```
 
-That is the moment the user learns this thing now works for them personally. In
-the earlier draft that moment did not exist anywhere in the product.
+versus what it used to ask:
 
-**4. One question per scan, and it stops.** Peanuts on scan one, milk on scan
-three, never two at once, and stop after a few. `next-ask.js` precedence and
-`ask-ledger` cadence already enforce exactly this — the cold-start ask is just
-another consumer of that machinery, not a new one. Profile building should feel
-like a side effect of using the app, never like a form.
+```
+💡 Want more personalized scans?
+
+Tell me your diet and any allergies. Just type it — like
+"vegetarian, allergic to peanuts and sesame" — or pick below.
+
+[ Choose your diet ▾ ]
+```
+
+**One wording, one pair of buttons — no first-run variant.** A cold-start
+variant was written and then reverted: the mechanism is already built and
+already learned, so a second string would mean two things to test and two
+things for a reader to learn, for a question that is the same question either
+way.
+
+**It is one line.** It was two paragraphs, and it rides UNDER a full verdict on
+a phone. "I" added nothing, "Want any of these flagged" is the passive of "flag
+any", and the blank line spent a whole screen row on punctuation. Pinned by a
+test: no newline, 90 characters.
+
+**The picklist is not retired.** It keeps its own ledger key and clock, so it
+still fires on a scan with nothing concrete to ask about, and on a later scan
+if the contextual ask goes unanswered.
+
+**One new interaction, found by a test rather than by reasoning:** declining the
+contextual ask arms the ledger's global cooldown, so the diet picklist does not
+immediately take the slot the add offer just vacated. Under the old order that
+could not happen. It is the correct behaviour — asking a second question
+straight after someone said "not now" is what the cooldown exists to prevent —
+and it now has a test.
+
+**3. The second scan must feel different.** 🔴 NOT BUILT. The "and you said no
+egg" line belongs to the renderer (§3.2), so it lands in step 8.
+
+**4. One question per scan, and it stops.** ✅ Already true — `next-ask.js`
+precedence returns exactly one descriptor, and `ask-ledger` caps and retires it.
 
 #### 3.9.3 If they type `hi` instead of scanning
 
@@ -1194,7 +1217,8 @@ about ninety seconds to find by running it.
 6. ~~**Waiting + failure states** (§3.8)~~ — ✅ **DONE**. Ack built; the four
    read-failure messages turned out to already exist and are better than this
    PRD credited (§3.8.2). Tone alignment folded into step 8.
-7. **Cold start** (§3.9) — the highest-value change. Independent of the renderer.
+7. ~~**Cold start** (§3.9)~~ — ✅ **MOSTLY DONE**. Rules 1, 2 and 4 built; rule 3
+   (the "and you said no egg" line) is renderer work and moves to step 8.
 8. **Renderer rewrite** — the visible change. Everything above must be in first.
 9. **Call-site wiring** in `rebuild-food.js`.
 

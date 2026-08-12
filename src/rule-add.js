@@ -180,13 +180,22 @@ export function humanList(tags) {
 // rather than trying to merge two of them — the picker one tap away shows the
 // FULL set anyway, including the tags the verdict didn't name (onion, garlic:
 // not allergy-tier, so they never reach the ⚠️ block).
+// ONE offer, one wording, one pair of buttons — no cold-start variant. A
+// first-time and a returning user meet the same question, so there is one
+// thing to learn and one string to test.
+//
+// Tightened 2026-08-12. It was two paragraphs — "I also spotted X.\n\nWant any
+// of these flagged for future scans?" — riding UNDER a full verdict, on a
+// phone. The words carried no information the shorter form doesn't: "I" adds
+// nothing, "Want any of these ... flagged" is the passive of "flag any", and
+// the blank line spent a whole screen row on punctuation.
 export function buildAddOffer(tags, { alreadyNamed = [] } = {}) {
   const named = new Set(alreadyNamed || []);
   const overlaps = tags.some((t) => named.has(t));
   return {
     body: overlaps
-      ? 'Want me to flag any of these for future scans?'
-      : `I also spotted ${humanList(tags)}.\n\nWant any of these flagged for future scans?`,
+      ? 'Flag any of these for future scans?'
+      : `Also spotted ${humanList(tags)}. Flag any for future scans?`,
     buttons: [
       { id: ADD_PICK_TOKEN, title: 'Pick them' },
       { id: ADD_NOT_NOW_TOKEN, title: 'Not right now' },

@@ -52,7 +52,7 @@ describe('orderNotable (P1-22 disclosure order)', () => {
 
 describe('renderVerdict — the new anatomy (§3.1–3.3, 2026-08-12)', () => {
   const P = [{ label: 'Vegetarian', kind: 'identity' }, { label: 'Peanut allergy', kind: 'avoid' }];
-  const base = { mode: 'verdict', profileLabel: 'Vegetarian, Peanut allergy', profileParts: P, noDietSet: false };
+  const base = { mode: 'verdict', profileLabel: 'Vegetarian, Peanut allergy', profileParts: P };
   const viol = (name, tag, over = {}) => ({ name, tag, detail: null, violates: 'Vegetarian', source: 'dictionary', ...over });
 
   it('is the name alone, then the call — nothing about the user', () => {
@@ -249,7 +249,6 @@ describe('renderVerdict — disclosure mode (no diet), mirrors verdict mode\'s s
     expect(msg).toContain('Not vegetarian. Has');
     expect(msg).toContain('Not vegetarian. Has gelatin — made from animal bones and skin.');
     expect(msg).toContain('Also has wheat (maida).');
-    expect(msg).toContain('💡 Customize further by typing "change my diet"');
     expect(msg).not.toContain('--------------------');
   });
 
@@ -263,14 +262,6 @@ describe('renderVerdict — disclosure mode (no diet), mirrors verdict mode\'s s
     expect(msg).toContain('Vegetarian.');
     expect(msg).toContain('Also has milk solids.');
     expect(msg).not.toContain('Not vegetarian');
-  });
-
-  it('suppresses the "customize your diet" footer CTA when the caller is about to append the real diet-ask picklist', () => {
-    const msg = renderVerdict({
-      mode: 'disclosure', productName: 'Lay\'s Classic', profileLabel: null,
-      vegCall: { verdict: 'safe' }, suppressDietCta: true,
-    });
-    expect(msg).not.toContain('Customize further');
   });
 });
 
@@ -504,7 +495,7 @@ describe('cold start states no profile line at all (§3.9.2)', () => {
   it('leads with the name, not a symbol — there is no verdict to give', () => {
     const msg = renderVerdict({
       mode: 'disclosure', productName: 'Some Snack', profileLabel: null,
-      vegCall: { verdict: 'safe' }, suppressDietCta: true,
+      vegCall: { verdict: 'safe' },
     });
     expect(msg.split('\n')[0]).toBe('Some Snack');
     expect(msg).not.toMatch(/^[✅❌⚠️❓]/);
@@ -615,53 +606,26 @@ describe('an assumed base diet is never stated as the user’s', () => {
   it('the verdict says nothing about the user either way', () => {
     const both = [assumed, picked].map((parts) => renderVerdict({
       mode: 'verdict', verdict: 'safe', productName: 'Some Sweet',
-      profileLabel: 'Vegetarian, Peanut allergy', profileParts: parts, noDietSet: false,
+      profileLabel: 'Vegetarian, Peanut allergy', profileParts: parts,
     }));
     expect(both[0]).toBe(both[1]);
     expect(both[0]).toBe("Some Sweet\n✅ You're good");
   });
 });
 
-describe('renderVerdict — the "no diet set" CTA', () => {
-  const base = {
-    mode: 'verdict', verdict: 'safe', productName: 'Plain Biscuits',
-  };
-  const CTA = '💡 Customize further by typing "change my diet"';
-
-  it('shows for a user with an allergy but no diet — the case it used to miss', () => {
-    const msg = renderVerdict({
-      ...base,
-      profileLabel: 'Vegetarian, Peanut allergy',
-      profileParts: [{ label: 'Vegetarian', kind: 'default' }, { label: 'Peanut allergy', kind: 'avoid' }],
-      noDietSet: true,
-    });
-    expect(msg).toContain(CTA);
-  });
-
-  it('does not show once a diet is actually set', () => {
-    const msg = renderVerdict({
-      ...base,
-      profileLabel: 'Vegan',
-      profileParts: [{ label: 'Vegan', kind: 'identity' }],
-      noDietSet: false,
-    });
-    expect(msg).not.toContain(CTA);
-  });
-
-  it('stands down when the "Set my diet" button is riding the same message', () => {
-    const msg = renderVerdict({ ...base, noDietSet: true, suppressDietCta: true });
-    expect(msg).not.toContain(CTA);
-  });
-
-  it('stands down when the real picklist is riding the same message', () => {
-    const msg = renderVerdict({ mode: 'disclosure', vegCall: { verdict: 'safe' }, suppressDietCta: true });
-    expect(msg).not.toContain(CTA);
-  });
-
-  // Stale "why" snapshots and any caller not yet passing the field.
-  it('falls back to the old profileLabel test when noDietSet is absent', () => {
-    expect(renderVerdict({ ...base, profileLabel: null })).toContain(CTA);
-    expect(renderVerdict({ ...base, profileLabel: 'Vegan' })).not.toContain(CTA);
+// The "💡 Customize further by typing \"change my diet\"" footer CTA that used
+// to live here is gone (2026-08-12, live user report) — next-ask.js's "Set my
+// diet" BUTTON already covers the job with a tap instead of a typed hint, so
+// this was a second, weaker path to the same outcome. See verdict.js's
+// finishVerdict.
+describe('renderVerdict — no stray diet CTA', () => {
+  it('never shows the removed footer line, on any state', () => {
+    const cases = [
+      { mode: 'verdict', verdict: 'safe', productName: 'Plain Biscuits' },
+      { mode: 'verdict', verdict: 'safe', productName: 'Plain Biscuits', profileLabel: null },
+      { mode: 'disclosure', productName: 'Plain Biscuits', vegCall: { verdict: 'safe' } },
+    ];
+    for (const c of cases) expect(renderVerdict(c)).not.toContain('Customize further');
   });
 });
 
@@ -940,7 +904,7 @@ describe('the nutrient section (§7.1)', () => {
 // render layer's whole job here is composing the sentence, never deciding
 // whether it fires.
 describe('the "and you said no X" first-hit clause (§3.2)', () => {
-  const base = { mode: 'verdict', profileLabel: 'Vegetarian', noDietSet: false };
+  const base = { mode: 'verdict', profileLabel: 'Vegetarian' };
   const viol = (over = {}) => ({ name: 'egg', tag: 'egg', detail: null, violates: 'Egg allergy', source: 'dictionary', ...over });
 
   it('appends the clause when the violation matches firstHitRuleId', () => {

@@ -439,12 +439,6 @@ function assemble(parts) {
 //     findTriggeredCategory is hoisted above the render for this reason.
 //     Empty/absent means "no ask this turn": every allergen keeps its CTA.
 //
-//   suppressDietCta boolean  (2026-07-25) — true when the caller is about to
-//     append the actual diet-ask picklist onto this same turn (see
-//     rebuild-food.js's sendVerdictWithOptionalDietAsk) — avoids two
-//     competing "set your diet" CTAs back to back in one message. Has no
-//     effect when profileLabel is set (the CTA never shows then anyway).
-//
 // Returns the assembled WhatsApp message string.
 //
 // Disclosure mode (no diet set) now mirrors verdict mode's shape (2026-07-26
@@ -1016,26 +1010,20 @@ export function renderVerdict(v) {
   return finishVerdict(v, body);
 }
 
-// Shared tail: the calm allergy footer variant, the rotating hint, and the
-// "no diet set" CTA. Both mode branches above build their own body, then
-// converge on this identical footer logic.
+// Shared tail: the calm allergy footer variant and the rotating hint. Both
+// mode branches above build their own body, then converge on this identical
+// footer logic.
+//
+// The typed "💡 Customize further by typing \"change my diet\"" CTA that used
+// to live here is GONE (2026-08-12, live user report). Removed rather than
+// reworded: `next-ask.js`'s "Set my diet" BUTTON (2026-07-28) already covers
+// the same job — a tappable affordance is strictly better than a typed hint
+// nobody could be sure would parse — so this was a second, weaker path to the
+// same outcome, permanently occupying the footer of every no-diet scan. Its
+// `noDietSet`/`suppressDietCta` plumbing went with it; nothing else read them.
 function finishVerdict(v, body) {
-  // Footer stack: the calm allergy variant (confident ✅ only), the rotating
-  // hint, then — permanent, zero-cost (2026-07-24 affordance, moved from the
-  // receipt line into the footer, then reworded 2026-07-25) — the "no diet
-  // set" prompt. Only when no diet is set at all AND the caller isn't about
-  // to append the real diet-ask picklist onto this same message (that would
-  // be two competing CTAs back to back — see suppressDietCta above).
   const footer = [];
   if (v.hint) footer.push(v.hint);
-  // `noDietSet` when the caller knows (it consults hasConfirmedDiet), falling
-  // back to the old `!profileLabel` test for callers that don't pass it —
-  // including stale "why" snapshots. The fallback is why this line was
-  // invisible to the very users who most need it: someone who flagged a
-  // peanut allergy has a profileLabel ("Vegetarian, Peanut allergy") and no
-  // diet, so the CTA suppressed itself for the one group with no other way in.
-  const noDietSet = v.noDietSet ?? !v.profileLabel;
-  if (noDietSet && !v.suppressDietCta) footer.push('💡 Customize further by typing "change my diet"');
 
   return [
     body.join('\n'),

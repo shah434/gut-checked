@@ -1314,7 +1314,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // and the diet button (2026-08-11): it went from a plain informational
     // line to something that itself asks for a reply ("Reply *swap*"), so it
     // has to stand down exactly when they do, for the same reason
-    // askingAboutTags/suppressDietCta already do.
+    // askingAboutTags already does.
     const swapOfferActive = !!swapSuggestion && !ask && !offerDietButton;
 
     // §6: the one-line aside. Derived from nutriments, which sit OUTSIDE the
@@ -1349,27 +1349,10 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       // exactly when the real picklist is riding this message, and there is
       // only one place that decides that.
       //
-      // ...and equally when the "Set my diet" BUTTON is riding it. A typed
-      // instruction one line above a button offering the identical thing is
-      // two versions of one offer — the same duplicate, in the same two
-      // modalities, that askingAboutTags exists to stop for allergens.
-      // ANY ask, not just the diet picklist (2026-07-28). Live: an add-loop
-      // offer ("Want any of these flagged?") arrived with '💡 Customize
-      // further by typing "change my diet"' one line above it — two calls to
-      // action, one tappable and one typed, competing in the same message.
-      // This is the identical fix, for the identical reason, that the typed
-      // "flag X" CTA already got: an ask wins the turn outright, because it
-      // is the one thing the user can act on with a tap.
-      suppressDietCta: !!ask || offerDietButton,
       // The add loop's picker lists every flaggable tag on the label, which
       // is a superset of the allergy-tier "I also found" block — so that
       // block stands down rather than showing a shorter, contradicting list.
       askEnumerates: ask?.kind === 'rule_add_offer',
-      // Whether this user has actually told us a diet. renderVerdict fell
-      // back to `!profileLabel`, which is false for anyone carrying a flagged
-      // allergy — so the one group with a profile but no diet never saw the
-      // CTA at all.
-      noDietSet: !hasConfirmedDiet(user),
       askingAboutTags,
     });
 

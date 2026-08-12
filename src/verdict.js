@@ -222,6 +222,33 @@ export function renderClaims(claims) {
   return `📊 By the numbers: ${list.map((c) => c.text).join(' · ')}`;
 }
 
+// ── Swap suggestion (2026-08-10) ────────────────────────────────────────────
+// One line of what-to-look-for, when the scan flagged something worth acting
+// on. See swap-suggestions.js for why this is category-level advice and not a
+// named product — briefly: no free catalogue covers this bot's users, and a
+// named recommendation would be the only thing here that actively tells
+// someone to eat something without running it through the verdict engine.
+//
+// 🔄 — a fourth non-verdict glyph, distinct from 📊 (a number found), 🧾 (an
+// ingredient found) and the five reserved verdict symbols. Placed LAST of the
+// informational stack, below the footnote: it is the least certain line in the
+// message and must not compete with the safety call for attention.
+export function renderSwapSuggestion(swap) {
+  if (!swap || !swap.text) return null;
+  return `🔄 ${swap.text}`;
+}
+
+// The offer that rides the verdict itself (2026-08-11). Previously the swap
+// text landed inline on every scan that had one — now it's held back behind
+// a yes/no, and sent as its OWN message (renderSwapSuggestion, above) once
+// the user actually asks for it. Same "worth knowing, not worth insisting
+// on" tone as the rest of this stack; no health claim, no product name here
+// even for the verified tier — that's what the follow-up message is for.
+export function renderSwapOffer(swap) {
+  if (!swap || !swap.text) return null;
+  return `🔄 Want a swap suggestion? Reply *swap*`;
+}
+
 // Order a caller's notable-ingredient list into the P1-22 disclosure sequence.
 // Each item: { category, name }. Stable; unknown categories keep input order
 // after the known ones.
@@ -491,6 +518,8 @@ export function renderVerdict(v) {
     if (claimsDisclosure) body.push('', claimsDisclosure);
     const footnoteDisclosure = renderFootnotes(v.footnotes);
     if (footnoteDisclosure) body.push('', footnoteDisclosure);
+    const swapDisclosure = renderSwapOffer(v.swap);
+    if (swapDisclosure) body.push('', swapDisclosure);
 
     // Promoted allergy line sits WITH the body — this is the "we might be
     // wrong and it matters" case.
@@ -626,6 +655,8 @@ export function renderVerdict(v) {
   if (claimsLine) body.push('', claimsLine);
   const footnoteLine = renderFootnotes(v.footnotes);
   if (footnoteLine) body.push('', footnoteLine);
+  const swapLine = renderSwapOffer(v.swap);
+  if (swapLine) body.push('', swapLine);
 
   return finishVerdict(v, body);
 }

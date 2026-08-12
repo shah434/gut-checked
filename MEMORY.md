@@ -1173,6 +1173,63 @@ routes a display name through them.
 that is German (`lang:"en"`, name "Orangensaft"), and
 `abbreviated_product_name` is a retailer code. Neither helps.
 
+## 7l. Swap suggestions, and why the named-product tier was cut (2026-08-10)
+
+Branch `feature/swap-suggestions`, PR #100. Shipped as ONE line of
+category-level advice (`swap-suggestions.js`, pure and synchronous) plus an
+empty hand-verified seed table. An earlier version of this PR had a Kroger
+Products API tier that found real in-stock alternatives; it was removed before
+merge. **Do not rebuild it without reading this section** — the reasons are
+external facts, not preferences, and none of them have changed.
+
+**What was checked, against the live API and real store data, not docs:**
+
+- **No category browse.** Kroger's product search accepts only `filter.term`,
+  `locationId`, `productId`, `brand`, `fulfillment`, `start`, `limit`. The
+  original code was written against a `filter.categoryId` that does not exist
+  and would have silently returned nothing.
+- **No nutrition or ingredients at all** in the Kroger response, so every
+  candidate needed a second OpenFoodFacts lookup joined on UPC, on the
+  latency-critical verdict path — against an API that 503'd on four of five
+  calls the same evening.
+- **36 states, effectively no NYC/Northeast presence.** This bot's users are
+  the NYC-area Jain community. The "in stock nearby" tier — the entire reason
+  to name a product — would rarely fire correctly for them.
+- **`filter.locationId` is required** for price/availability/aisle, which needs
+  a zip and a Locations API call the scan flow does not have.
+
+**The safety reason, which outranks all of the above.** A swap is the only
+thing this app does that ACTIVELY tells someone to eat something. The cut
+version's `verifyCandidate` checked the one flagged nutrient (or a palm-oil
+regex) and **never the user's own restrictions** — so it could recommend a
+lower-sugar biscuit containing gelatin to a Jain user, or a lower-sodium snack
+with peanut traces to someone with a peanut allergy. Any future named-product
+tier MUST run each candidate through `evaluateVerdict` against the real
+profile. That is the gate, not a nice-to-have.
+
+**Discovery alternatives, measured:**
+
+- OpenFoodFacts category search works (`categories_tags` + `countries_tags`,
+  nutriments in the same call) and US data is good — 1,696 US potato crisps,
+  0% missing sodium/sugars, real brands (Lay's 0.826, Kirkland 0.393 g/100g,
+  a genuine >50% reduction). BUT: 4 of 5 calls 503'd, the one success took
+  6.2s, and a live record showed `sodium=428.57 g/100g` (a mg/g unit error).
+  The inverse of that error — a wrongly near-zero value — would look like an
+  excellent swap and passes every check we have.
+- **Coverage is worst exactly where the users are**: ~10,000 Indian products in
+  OFF, against 1,696 US potato crisps alone.
+- Spoonacular is the only source found with nutrient-RANGE filters
+  (`maxSugar`, `maxSodium`) — i.e. the swap query in one call, $0-149/mo.
+  FatSecret has better regional coverage and veg/vegan + allergen flags, but
+  text search only, and those flags are gated behind a separate access
+  conversation and are still rolling out for BRANDED foods.
+
+**If this is revisited, the high-quality version is narrow:** same-brand line
+extensions ("this brand makes a no-added-sugar version") — obviously
+comparable, same shelf, no taste gamble, verifiable once by hand. That is what
+`SWAP_SEED` is shaped for. Broad "search a category for something healthier"
+produces mediocre suggestions for this user base at the highest cost.
+
 ---
 
 ## 8. Next, in order

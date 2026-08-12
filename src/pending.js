@@ -44,12 +44,12 @@ const ALLOWED_JOURNEYS = new Set([
 // (remove_confirm removed 2026-07-26 — allergy-tier unflagging no longer
 // gets an extra Yes/Cancel step; picking it from a removal list IS the
 // confirmation now.)
-const ALLOWED_NEEDS = new Set(['city', 'city_pick', 'fast_pick', 'tithi_followup', 'tithi_food_followup', 'food_followup', 'upvas_pick', 'delete_confirm', 'reminder_confirm', 'diet_pick', 'category_pick', 'variance_pick', 'jain_customize_pick', 'reset_confirm', 'rule_remove_pick', 'diet_switch_confirm', 'rule_remove_more', 'rule_clear_confirm', 'rule_add_offer', 'rule_add_pick', 'tradition_pick']);
+const ALLOWED_NEEDS = new Set(['city', 'city_pick', 'fast_pick', 'tithi_followup', 'tithi_food_followup', 'food_followup', 'upvas_pick', 'delete_confirm', 'reminder_confirm', 'diet_pick', 'category_pick', 'variance_pick', 'jain_customize_pick', 'reset_confirm', 'rule_remove_pick', 'diet_switch_confirm', 'rule_remove_more', 'rule_clear_confirm', 'rule_add_offer', 'rule_add_pick', 'tradition_pick', 'swap_offer']);
 // ── Serialize ───────────────────────────────────────────────────────────────
 // Build the JSON string to store in users.pending_action.
 // Returns null if the input is structurally invalid — callers should treat a
 // null return as "don't set a pending record" rather than storing garbage.
-export function serializePending({ need, intent, choices, reminder, categoryId, tag, text, auto }) {
+export function serializePending({ need, intent, choices, reminder, categoryId, tag, text, auto, swap }) {
   if (!ALLOWED_NEEDS.has(need)) {
     console.log(`[pending] refuse_serialize bad_need=${need}`);
     return null;
@@ -103,10 +103,19 @@ export function serializePending({ need, intent, choices, reminder, categoryId, 
     console.log(`[pending] refuse_serialize diet_switch_confirm_without_text`);
     return null;
   }
+  // swap_offer (2026-08-11) — holds the already-computed swap (see
+  // swap-suggestions.js) so the follow-up "yes" sends the EXACT line the user
+  // was offered, rather than recomputing it against data that may have
+  // changed (cache warmed, profile edited) between the offer and the reply.
+  if (need === 'swap_offer' && !isValidSwap(swap)) {
+    console.log(`[pending] refuse_serialize swap_offer_without_swap`);
+    return null;
+  }
 
   const record = { need, intent, created_at: Date.now() };
   if (need === 'city_pick') record.choices = choices;
   if (need === 'reminder_confirm') record.reminder = reminder;
+  if (need === 'swap_offer') record.swap = swap;
   if (need === 'category_pick') {
     record.categoryId = categoryId;
     record.choices = choices;
@@ -197,10 +206,15 @@ export function readPending(storedValue) {
     console.log(`[pending] event=corrupt reason=diet_switch_confirm_without_text`);
     return null;
   }
+  if (parsed.need === 'swap_offer' && !isValidSwap(parsed.swap)) {
+    console.log(`[pending] event=corrupt reason=swap_offer_without_swap`);
+    return null;
+  }
 
   const clean = { need: parsed.need, intent: parsed.intent };
   if (parsed.need === 'city_pick') clean.choices = parsed.choices;
   if (parsed.need === 'reminder_confirm') clean.reminder = parsed.reminder;
+  if (parsed.need === 'swap_offer') clean.swap = parsed.swap;
   if (parsed.need === 'category_pick') {
     clean.categoryId = parsed.categoryId;
     clean.choices = parsed.choices;
@@ -222,6 +236,7 @@ export function readPending(storedValue) {
     tithi_food_followup: 30 * 60 * 1000,
     food_followup:       30 * 60 * 1000,
     reminder_confirm:    30 * 60 * 1000,         // 30 min — a "yes" must be prompt
+    swap_offer:          30 * 60 * 1000,         // 30 min — same convention as reminder_confirm
     diet_pick:           24 * 60 * 60 * 1000,     // 24h — matches the WhatsApp session window
     category_pick:       24 * 60 * 60 * 1000,     // 24h — same convention as diet_pick
     variance_pick:       24 * 60 * 60 * 1000,     // 24h — same convention as diet_pick/category_pick
@@ -309,5 +324,15 @@ function isValidReminder(r) {
   }
   if (typeof r.display !== 'string' || !r.display) return false;
   if (typeof r.city !== 'string' || !r.city) return false;
+  return true;
+}
+
+// A swap object stashed for the user to ask for with "yes"/"swap". Shape
+// comes straight from suggestSwap() — see swap-suggestions.js.
+const SWAP_TIERS = new Set(['generic', 'seed', 'verified']);
+function isValidSwap(s) {
+  if (!s || typeof s !== 'object') return false;
+  if (typeof s.text !== 'string' || !s.text) return false;
+  if (!SWAP_TIERS.has(s.tier)) return false;
   return true;
 }

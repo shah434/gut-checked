@@ -791,6 +791,44 @@ it (§10.0.1).
 Measured on 599 real Indian products from OpenFoodFacts. Comfortably under
 §11's 15% guardrail, with room for the data to be worse than the sample.
 
+### 6.1 The footnote shares the slot (2026-08-12)
+
+`Btw,` is **one slot with two possible fillers**, ranked. Nutrition first; if
+no nutrition line fired, the ingredient footnote — `Btw, this has a color
+additive — Red 40.`
+
+Red 40 and the other FOOTNOTE-tier tags used to own a line of their own
+(`🧾 Worth knowing: Red 40 (color additive)`). §3.5 cut it: a fifth glyph and a
+permanent extra row for trivia, firing even on a `❌` the reader had already
+been told to put down. For a few hours it had no surface at all, which was
+worse — the tier still computed and nothing rendered.
+
+Riding the aside slot is the right home because it inherits the slot's rules
+for free: **`✅` and cold start only, never on a `❌` or a `⚠️`** — precisely the
+misfire that got the old line cut — and one slot means it can never stack with
+the sugar line into a nutrition panel.
+
+**Nutrition outranks it.** "over half of this is sugar" is the more
+consequential fact and the rarer one; a color or preservative is on most of the
+aisle. Ranking additives first would make the aside wallpaper and bury the line
+people act on.
+
+**Measured** on the 345 products of the backtest sample with a usable
+ingredient list: the aside fires on **43.8%** of them — nutrition 15.9%,
+footnote 27.8%. Higher than the nutrition line alone, and worth watching in
+§11: it is a `✅`-only line, so it never competes with a safety call, but if it
+reads as wallpaper the lever is `FOOTNOTE_ASIDE_ORDER`, not the copy.
+
+Four things the real data forced, none of which the old line had to handle
+because a transcription can get away with what a sentence cannot:
+
+| Found | Fix |
+|---|---|
+| `Btw, this has REFINED PALM OIL.` — 19 of 345 products print full caps | Soften an all-caps name to title case, with an allowlist so `INS 471`, `BHA` and `E322` survive |
+| A 140-character batch-code legend sitting in the ingredients panel rendered verbatim | Reject anything that isn't shaped like an ingredient name (>50 chars or >6 words); fall through to the next group |
+| `this has Edible Vegetable Oil.` — 30 products list palm oil under a name that never says "palm" | `footnoteLabel` on the tag: `this has palm oil, listed as "Edible Vegetable Oil".` Names the thing AND keeps the packet's words, so the line stays checkable |
+| `a color additive — Colours` — three products list the additive class as the ingredient | Drop a name that is just the group word (British spellings folded) |
+
 **Why derive the bar from the sentence.** The 2× proposal had the copy and the
 threshold drifting apart: at 2× the satfat bar is 10 g/100g, and the line says
 "a third of this is fat" — the message would have been **false** on most scans
@@ -887,8 +925,11 @@ Egg solids: dried egg, powdered. It's in there for
 texture, not taste, which is why it doesn't taste eggy.
 
 *The sugar*
-A quarter of this is sugar. High starts at 21g per 100g;
-this is 24g.
+Over half of this is sugar. In every 100g there's about
+15 teaspoons.
+
+Food is called high in sugar at 5 teaspoons per 100g.
+This has about three times that.
 ```
 
 **The recap line** is the product name and the call, on one line. By the time
@@ -911,6 +952,41 @@ wellness-app tone §9 exists to prevent. Naming the nutrient keeps the sentence 
 the packet and off the person (§7.2).
 
 Omitted when nothing fired. Most scans will have no second section at all.
+
+##### One quantity, one unit (2026-08-12)
+
+The version this replaced was three true sentences that meant nothing:
+
+> Over half of this is sugar. That's about 15 teaspoons in every 100g.
+> High starts at 21g per 100g; this is 58g.
+
+1. **It states one quantity three times in three systems** — a share, a kitchen
+   measure, a lab figure. The reader has to reconcile them before they learn
+   anything, and reconciling them is arithmetic.
+2. **`100g` appears twice and means nothing alone.** Nobody knows what 100g of a
+   biscuit is. It cannot be dropped (per-100g is the only basis OFF reports
+   reliably) but it can be said once.
+3. **The bar and the amount were in different units.** `15 teaspoons` against
+   `high starts at 21g` is not a comparison anyone can do in their head — it is
+   two facts sitting next to each other. Putting both in teaspoons is the whole
+   fix, and it is why the multiple is spelled in words (`about three times
+   that`) rather than printed as `2.8×`.
+
+So each nutrient gets its own shape, because what makes each understandable
+differs:
+
+| | Kitchen unit | The comparison |
+|---|---|---|
+| sugar | teaspoons (4 g each) | the HIGH bar, also in teaspoons, then the multiple |
+| salt | none given | `The usual advice is under 1 teaspoon of salt a day, counting everything you eat.` The aside already says "a whole day's salt", which is the better unit — and a teaspoon figure **contradicted** it at the edges (6.75 g of salt is "more than a day's salt" *and* "about 1 teaspoon", one sentence apart) |
+| fat | none exists | the multiple alone, plus one line naming what saturated fat *is* — the aside says "fat" and the bar says "saturated fat", and the gap between them is where trust goes |
+
+**No daily running total.** Both the sugar and salt sections used to close on
+"chai, mithai and biscuits already add up across a day". That is the
+running-total framing §9 rules out, and the teaspoon comparison already does the
+explaining. The one context line that survives is on saturated fat, because
+"where is all this fat coming from" is a real question with a specific answer —
+and it stays on the food, never the reader's body (§7.2).
 
 #### 7.1.1 Explain only what needs explaining
 
@@ -1002,10 +1078,11 @@ that fire when a mistake is fresh.
 ### 7.2 The nutrient section is facts, never advice
 
 The moment the app says a product is mostly sugar, "says who" is a fair
-question — so the section names the figure and the bar in the same breath:
-`High starts at 21g per 100g; this is 24g.` That's what separates this from a
-wellness app with opinions, and it's why the threshold is inline rather than in a
-sources footer nobody reads.
+question — so the section names the amount and the bar in the same breath and
+**in the same unit**: `Food is called high in sugar at 5 teaspoons per 100g.
+This has about three times that.` That's what separates this from a wellness app
+with opinions, and it's why the threshold is inline rather than in a sources
+footer nobody reads.
 
 `nutrition-claims.js` already documents the provenance in comments — FSSAI's
 Indian Nutrition Rating reference values and the UK FSA front-of-pack cutoffs,

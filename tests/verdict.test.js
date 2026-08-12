@@ -5,7 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   renderVerdict, receiptLine, orderNotable, renderWhyExplanation, renderPreparedFoodVerdict,
-  verdictButtons, displayName, renderIngredientList,
+  verdictButtons, displayName,
   SYMBOL, ALLERGY_SELFCHECK, ALLERGY_SELFCHECK_CALM, DISCLOSURE_ORDER,
 } from '../src/verdict.js';
 
@@ -147,11 +147,42 @@ describe('renderVerdict — the new anatomy (§3.1–3.3, 2026-08-12)', () => {
     expect(line).not.toMatch(/\s…$/);
   });
 
-  it('carries no footnote and no swap LINE — those moved behind a tap', () => {
+  it('carries no swap LINE — that moved behind a button', () => {
     const msg = renderVerdict({ ...base, verdict: 'safe', productName: 'X',
-      footnotes: [{ name: 'Palm Oil', tag: 'palm_oil' }], swap: { text: 'try another' } });
-    expect(msg).not.toContain('Palm Oil');
+      swap: { text: 'try another' } });
     expect(msg).not.toContain('swap');
+    expect(msg).not.toContain('try another');
+  });
+
+  it('the footnote rides the Btw, aside on a ✅ — its own 🧾 line is gone', () => {
+    const msg = renderVerdict({ ...base, verdict: 'safe', productName: 'X',
+      footnotes: [{ name: 'Palm Oil', tag: 'palm_oil' }] });
+    expect(msg).toContain('Btw, this has Palm Oil.');
+    expect(msg).not.toContain('🧾');
+    expect(msg).not.toContain('Worth knowing');
+  });
+
+  it('and never on a ❌ or a ⚠️ — the misfire that got the old line cut', () => {
+    for (const verdict of ['not_safe', 'uncertain']) {
+      const msg = renderVerdict({ ...base, verdict, productName: 'X',
+        violations: [viol('gelatin', 'gelatin')],
+        uncertain: { name: 'shellac', tag: 'shellac', reason: 'source unclear' },
+        footnotes: [{ name: 'Palm Oil', tag: 'palm_oil' }] });
+      expect(msg, verdict).not.toContain('Palm Oil');
+      expect(msg, verdict).not.toContain('Btw,');
+    }
+  });
+
+  it('nutrition wins the one aside slot when both are available', () => {
+    // Ranking additives above the sugar line would make the aside wallpaper:
+    // a color or preservative is on most of the aisle, "over half of this is
+    // sugar" fires on ~11% of real products.
+    const msg = renderVerdict({ ...base, verdict: 'safe', productName: 'X',
+      btw: 'over half of this is sugar.',
+      footnotes: [{ name: 'Red 40', tag: 'dye_red_40', group: 'color' }] });
+    expect(msg).toContain('Btw, over half of this is sugar.');
+    expect(msg).not.toContain('Red 40');
+    expect(msg.match(/Btw,/g)).toHaveLength(1);
   });
 
   it('falls back to `deciding` when `violations` is absent (older callers)', () => {
@@ -810,5 +841,91 @@ describe('the deciding line does not claim more than we know', () => {
       vegCall: { verdict: 'not_safe', deciding: { name: 'gelatin', tag: 'gelatin', detail: 'animal-derived' } },
     });
     expect(msg).toContain('Not vegetarian. Has gelatin — made from animal bones and skin.');
+  });
+});
+
+// ── The health section, said in one unit (§7.1, 2026-08-12) ─────────────────
+//
+// What this replaced, and why it was worth replacing even though every
+// sentence in it was true:
+//
+//   Over half of this is sugar. That's about 15 teaspoons in every 100g.
+//   High starts at 21g per 100g; this is 58g.
+//
+// Three statements of one quantity in three systems — a share, a kitchen
+// measure and a lab figure — and, fatally, THE BAR AND THE AMOUNT IN
+// DIFFERENT UNITS. "15 teaspoons" against "high starts at 21g" is not a
+// comparison anyone can do in their head. Everything below pins the fix.
+describe('the nutrient section (§7.1)', () => {
+  const why = (btw, claims) => renderWhyExplanation({
+    evald: { mode: 'verdict', verdict: 'safe', btw, claims,
+             profileParts: [{ kind: 'identity', label: 'Vegetarian' }] },
+    explained: [], productName: 'Test Product',
+  });
+
+  it('states the sugar bar in TEASPOONS, the same unit as the amount', () => {
+    const msg = why('over half of this is sugar.',
+      [{ nutrient: 'sugars', value: 58, threshold: 21 }]);
+    expect(msg).toContain("In every 100g there's about 15 teaspoons.");
+    expect(msg).toContain('Food is called high in sugar at 5 teaspoons per 100g. This has about three times that.');
+    // The lab figure is gone: it was the third way of saying the same number.
+    expect(msg).not.toContain('58g');
+    expect(msg).not.toContain('High starts at');
+  });
+
+  it('spells the multiple in words — a decimal is a thing to decode', () => {
+    expect(why('a third of this is fat.', [{ nutrient: 'satfat', value: 35, threshold: 5 }]))
+      .toContain('This has about seven times that.');
+  });
+
+  it('gives salt no teaspoon figure — its aside is already in the better unit', () => {
+    // 6.75g of salt is "more than a day's salt" AND "about 1 teaspoon"; the
+    // two sentences disagreed with each other one line apart.
+    const msg = why(`100g of this is more than a day's salt.`,
+      [{ nutrient: 'sodium', value: 2.7, threshold: 0.45 }]);
+    expect(msg).toContain('The usual advice is under 1 teaspoon of salt a day, counting everything you eat.');
+    expect(msg).not.toMatch(/about [\d.]+ teaspoons? of salt/);
+    expect(msg).not.toContain('times that');
+  });
+
+  it('names saturated fat once, in kitchen terms', () => {
+    // The aside says "fat" and the bar says "saturated fat" — two words for
+    // what the reader thinks is one thing.
+    const msg = why('a third of this is fat.', [{ nutrient: 'satfat', value: 35, threshold: 5 }]);
+    expect(msg).toContain("That's saturated fat — the kind in ghee, coconut oil and palm oil");
+  });
+
+  it('carries no daily running total — this app is not a tracker (§9)', () => {
+    for (const [btw, claim] of [
+      ['over half of this is sugar.', { nutrient: 'sugars', value: 58, threshold: 21 }],
+      [`100g of this is a whole day's salt.`, { nutrient: 'sodium', value: 1.8, threshold: 0.45 }],
+      ['a third of this is fat.', { nutrient: 'satfat', value: 35, threshold: 5 }],
+    ]) {
+      const msg = why(btw, [claim]);
+      expect(msg, btw).not.toMatch(/add up|across a day|adds to that/i);
+    }
+  });
+
+  it('makes no claim about the reader\'s body (§7.2)', () => {
+    const msg = why('over half of this is sugar.', [{ nutrient: 'sugars', value: 58, threshold: 21 }]);
+    expect(msg).not.toMatch(/diabet|heart disease|your health|risk|you should/i);
+  });
+
+  it('headers the nutrient the ASIDE is about, not claims[0]', () => {
+    // A high-sugar, very-salty snack takes the salt aside (the sugar branch
+    // needs 50g) while claims[0] is sugar — so the section rendered "*The
+    // sugar*" under a line about salt.
+    const msg = why(`100g of this is more than a day's salt.`, [
+      { nutrient: 'sugars', value: 30, threshold: 21 },
+      { nutrient: 'sodium', value: 2.7, threshold: 0.45 },
+    ]);
+    expect(msg).toContain('*The salt*');
+    expect(msg).not.toContain('*The sugar*');
+  });
+
+  it('says nothing at all when no aside fired — most scans', () => {
+    const msg = why(null, []);
+    expect(msg).not.toContain('*The sugar*');
+    expect(msg).not.toContain('teaspoon');
   });
 });

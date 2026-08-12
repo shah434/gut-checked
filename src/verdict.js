@@ -139,24 +139,35 @@ function shortNotableName(name) {
     .trim();
 }
 
-// ── Footnotes (2026-08-09) ───────────────────────────────────────────────────
-// One line, last in the body, on EVERY scan that hits a FOOTNOTE-tier tag —
-// identical for every profile, because footnote tags carry no category and so
-// no profile has anything to say about them (see collectFootnotes).
+// ── Footnotes → the `Btw,` aside (2026-08-09, rehomed 2026-08-12) ────────────
 //
-// It is deliberately the plainest line in the message: no verdict symbol, no
-// adjective, no implied advice. "🧾 Worth knowing: Red 40 (artificial colors)"
-// states a fact and stops. The moment it says "contains artificial dyes ⚠️" it
-// is making a health claim this product does not make and cannot support, and
-// it starts competing with ❌ for the reader's attention — which is the one
-// thing the tier exists to prevent.
+// Red 40 and the rest USED to be their own line, "🧾 Worth knowing: Red 40
+// (color additive)", last in the body of every scan that hit a FOOTNOTE-tier
+// tag. §3.5 cut that line: a fifth glyph and a permanent extra row for trivia,
+// firing even on a ❌ the reader had already been told to put down. For a few
+// hours it had no surface at all, which was worse — the tier still computed,
+// nothing rendered.
 //
-// 🧾 rather than reusing 🔍, which was the first cut: disclosure mode already
-// prints "🔍 Also found: Peanuts." two lines up, and "🔍 Also in here: Red 40"
-// under it read as the same line written twice — nothing told the reader why
-// peanuts and Red 40 were separated. The marker AND the wording both had to
-// diverge. 🧾 is the label itself: this line is a transcription, not a
-// finding. Still functional, not decorative, so P1-21 holds.
+// It now rides the ONE aside slot, `Btw,` (§6), behind the nutrition line.
+// That is the right home for three reasons:
+//   - the slot's job is already "one true thing about the food that isn't the
+//     verdict", which is exactly what a footnote is;
+//   - it inherits the slot's suppression rules for free — ✅ and cold start
+//     only, never on a ❌ or a ⚠️ (see asideLine), which is precisely the
+//     misfire that got the old line cut;
+//   - one slot means it can never stack with the sugar line into a panel.
+//
+// Nutrition WINS the slot when both are available. "over half of this is
+// sugar" is the more consequential fact and the rarer one (~11% of real
+// products vs. a color or preservative on most of the aisle), so ranking
+// additives above it would make the aside wallpaper and bury the line people
+// actually act on.
+//
+// The tier's promise is unchanged and load-bearing: no verdict symbol, no
+// adjective, no implied advice. "has color additives (Red 40)" states a fact
+// and stops. The moment it says "contains artificial dyes ⚠️" it is making a
+// health claim this product cannot support, and it starts competing with ❌
+// for attention — the one thing the tier exists to prevent.
 //
 // Named groups collapse a run of related hits into one phrase; an ungrouped
 // tag renders as its bare name (watchlist.js explains when to add a group).
@@ -176,31 +187,151 @@ const FOOTNOTE_GROUP_LABEL = {
   flavor_enhancer: { one: 'flavor enhancer', many: 'flavor enhancers' },
 };
 
-// Bounded so a heavily-additive label can't turn the last line of the message
-// into its longest one. Six is roughly two phrases' worth; past that the line
-// has stopped being a footnote and the "why" breakdown is the right surface.
-const FOOTNOTE_MAX = 6;
+// One aside, so one group — "assuming that's the most important one" is the
+// whole design. This is the ranking that decides which.
+//
+// It is ordered by how much someone would want to know, not by any health
+// judgement (the tier forbids one). Colors and sweeteners are the "what is
+// this doing in my food" items people scan labels for; palm oil is named
+// explicitly because it is the single additive this audience asks about most
+// and it carries no group, so it would otherwise sort behind an antioxidant.
+// Preservatives and antioxidants are on almost everything, so they rank last —
+// a fact that is true of the entire aisle is not worth the one slot.
+const FOOTNOTE_ASIDE_ORDER = [
+  'color', 'sweetener', 'flavor_enhancer', '__solo:palm_oil', 'seed_oil',
+  'preservative', 'antioxidant',
+];
 
-export function renderFootnotes(footnotes) {
-  const list = (footnotes || []).slice(0, FOOTNOTE_MAX);
+// At most two named, then a count. Three names in an aside is a list, and the
+// point of the line is that it can be read without stopping.
+const ASIDE_NAMES = 2;
+
+function article(word) {
+  return /^[aeiou]/i.test(word) ? 'an' : 'a';
+}
+
+// Indian labels are very often set in full caps, and the old 🧾 line got away
+// with printing them verbatim because it was explicitly a TRANSCRIPTION — caps
+// read as "this is what the packet says". Inside a sentence they read as
+// shouting: "Btw, this has REFINED PALM OIL." was 16 of the 345 products in
+// the backtest sample, the single most common aside there is.
+//
+// Only a name that is ENTIRELY caps is touched, and only word by word, so a
+// genuine acronym survives: BHA and MSG are single short words and are left
+// alone, E322 and INS 471 contain digits and are left alone, while "REFINED
+// PALM OIL" becomes "Refined Palm Oil". A name that already has any lowercase
+// is the author's own casing and is never second-guessed.
+// The allowlist is the additive-code vocabulary this domain actually prints,
+// and it exists because a length rule cannot separate "OIL" from "INS": both
+// are three caps. Guessing by length gave "Refined Palm OIL" one way and
+// "Ins 471" the other.
+const CAPS_KEEP = /^(E|INS|SIN|FD|C|BHA|BHT|TBHQ|EDTA|MSG|GMO|UHT)$/;
+
+function softenCaps(name) {
+  const s = String(name || '');
+  if (/[a-z]/.test(s)) return s;
+  return s.replace(/[A-Za-z]+/g, (w) =>
+    CAPS_KEEP.test(w) ? w : w.charAt(0) + w.slice(1).toLowerCase());
+}
+
+// An ingredient name, or a sentence that happens to sit in the ingredient
+// list? Real Indian labels print batch-code legends inside the ingredients
+// panel — the sample contained "MATCH THE SYMBOL (^ OR AA WITH THE LAST
+// CHARACTER OF BATCH NUMBER WHEREIN A DENOTES REFINED PALMOLEIN…", 150
+// characters of it, and the aside rendered the whole thing.
+//
+// The old line survived this by luck: it was bounded by COUNT (six entries),
+// never by length, so one junk entry was one junk line. Bounds are on the
+// shape of an ingredient name instead — "REFINED PALM OIL & INTERESTERIFIED
+// VEGETABLE FAT" is a real one at 6 words, and nothing real is longer.
+const MAX_ASIDE_NAME = 50;
+function looksLikeAnIngredient(name) {
+  const s = String(name || '').trim();
+  return !!s && s.length <= MAX_ASIDE_NAME && s.split(/\s+/).length <= 6;
+}
+
+// Same word, ignoring case, plural and punctuation — "Colours" vs "color
+// additive" is not caught by this, but "Colours" vs "colour" is, which is the
+// shape the real products take.
+function sameWord(a, b) {
+  // British spellings are the norm on Indian labels — "Colours" against the
+  // group word "color" is the actual case, and without the fold it slipped
+  // through as "a color additive — Colours".
+  const norm = (x) => String(x || '').toLowerCase()
+    .replace(/our/g, 'or').replace(/[^a-z]/g, '').replace(/s$/, '');
+  const na = norm(a);
+  return !!na && (na === norm(b) || na === norm(b.split(' ')[0]));
+}
+
+// Returns the aside CLAUSE (lowercase, no `Btw,` prefix — the caller adds it,
+// same contract as btwNutritionLine), or null.
+export function footnoteAside(footnotes) {
+  const list = (footnotes || []).filter(Boolean);
   if (!list.length) return null;
+
+  // Ungrouped entries each get their own bucket so they never merge with one
+  // another under a shared label they don't have.
   const order = [];
   const byGroup = new Map();
+  const labelled = new Map();   // group key → the tag's footnoteLabel, if any
   for (const f of list) {
-    // Ungrouped entries each get their own bucket so they never merge with
-    // one another under a shared label they don't have.
-    const key = f.group || `__solo:${f.tag}`;
+    const name = softenCaps(shortNotableName(f.name));
+    // A group whose every name is unprintable is skipped entirely rather than
+    // rendered label-only ("this has a color additive." names nothing and
+    // answers nothing), so the ranking below falls through to the next group.
+    if (!looksLikeAnIngredient(name)) continue;
+    const group = FOOTNOTE_GROUP_LABEL[f.group] ? f.group : null;
+    // "a color additive — Colours" — three real products in the sample list
+    // the additive class as the ingredient, so the name added nothing but a
+    // stutter. Nothing else in the entry is wrong, so drop just the name.
+    if (group && sameWord(name, FOOTNOTE_GROUP_LABEL[group].one)) continue;
+    const key = group || `__solo:${f.tag}`;
     if (!byGroup.has(key)) { byGroup.set(key, []); order.push(key); }
-    byGroup.get(key).push(shortNotableName(f.name));
+    byGroup.get(key).push(name);
+    if (!group) {
+      const lab = TAGS[f.tag]?.footnoteLabel;
+      // Only when the packet didn't already say it — "palm oil (listed as
+      // Palm Oil)" is the stutter this exists to avoid.
+      if (lab && !name.toLowerCase().includes(lab.toLowerCase())) labelled.set(key, lab);
+    }
   }
-  const phrases = order.map((key) => {
-    const names = byGroup.get(key).join(', ');
-    const label = FOOTNOTE_GROUP_LABEL[key];
-    if (!label) return names;
-    return `${names} (${byGroup.get(key).length > 1 ? label.many : label.one})`;
-  });
-  const more = (footnotes || []).length > FOOTNOTE_MAX ? ' and more' : '';
-  return `🧾 Worth knowing: ${phrases.join(' · ')}${more}`;
+  if (!order.length) return null;
+
+  const rank = (k) => {
+    const i = FOOTNOTE_ASIDE_ORDER.indexOf(k);
+    return i === -1 ? FOOTNOTE_ASIDE_ORDER.length : i;
+  };
+  // Stable: equal ranks keep the order the ingredients appeared in.
+  const key = order.slice().sort((a, b) => rank(a) - rank(b))[0];
+  const names = byGroup.get(key);
+  const label = FOOTNOTE_GROUP_LABEL[key];
+
+  // No group means no group LABEL, and inventing one would be the E441
+  // mistake. The tag's own footnoteLabel is not an invention — it is the
+  // common name for the thing the alias already matched — so it renders with
+  // the packet's wording kept alongside it.
+  if (!label) {
+    const shownSolo = names.slice(0, ASIDE_NAMES);
+    const lab = labelled.get(key);
+    // Quoted, not bracketed: the packet's own wording routinely carries its
+    // own brackets ("Edible Vegetable Oil (Palmolein)"), and "palm oil (listed
+    // as Edible Vegetable Oil (Palmolein))" was the real output. Quotes also
+    // do the honest work here — they mark the words as the LABEL's, not ours.
+    if (lab && shownSolo.length === 1) return `this has ${lab}, listed as "${shownSolo[0]}".`;
+    return `this has ${shownSolo.join(' and ')}.`;
+  }
+
+  const head = names.length > 1 ? label.many : `${article(label.one)} ${label.one}`;
+  const shown = names.slice(0, ASIDE_NAMES);
+  const rest = names.length - shown.length;
+  const inside = rest > 0
+    ? `${shown.join(', ')} and ${rest} more`
+    : shown.join(' and ');
+  // An em-dash, not brackets: real ingredient names carry their own brackets
+  // ("Tartrazine (Yellow 5)" is how labels print it, and shortNotableName
+  // keeps a short alias like that deliberately), so "(Red 40 and Tartrazine
+  // (Yellow 5))" was the actual output.
+  return `this has ${head} — ${inside}.`;
 }
 
 // ── Claims vs reality (2026-08-10, use case #2) ──────────────────────────────
@@ -584,7 +715,11 @@ export function verdictButtons(v) {
   if (v?.flagPendingArmed && v?.allergens?.length && v.verdict !== 'not_safe' && !v.askEnumerates) {
     out.push(BUTTON.avoid);
   }
-  if (v?.swap && (v.verdict === 'not_safe' || v.verdict === 'uncertain' || v.btw)) out.push(BUTTON.swap);
+  // `asideLine` rather than `v.btw`: a ✅ whose only aside is the palm-oil
+  // footnote is a case suggestSwap DOES produce a swap for (pickReason keys on
+  // that footnote), and gating on the nutrition line alone hid the button on
+  // exactly those scans.
+  if (v?.swap && (v.verdict === 'not_safe' || v.verdict === 'uncertain' || asideLine(v))) out.push(BUTTON.swap);
   out.push(BUTTON.explain);
   if (out.length > 3) out.splice(1, out.length - 3);
   return out;
@@ -603,6 +738,18 @@ function uncertainReason(u) {
   if (gloss && u.name) return `Has ${u.name} — ${gloss}.`;
   const r = u.reason;
   return r ? `${r.charAt(0).toUpperCase()}${r.slice(1)}.` : null;
+}
+
+// The ONE aside (§6). Nutrition first, then the footnote — see the ranking
+// note above FOOTNOTE_ASIDE_ORDER for why that way round.
+//
+// `v.btw` stays nutrition-ONLY and is not overloaded with the footnote text:
+// renderWhyExplanation keys its nutrient section off it and falls back to
+// sniffing the sentence for "sugar"/"salt", so a footnote sentence in that
+// field would silently render "🧾 ... (color additive)" under a *The fat*
+// header.
+function asideLine(v) {
+  return v?.btw || footnoteAside(v?.footnotes);
 }
 
 export function renderVerdict(v) {
@@ -661,7 +808,8 @@ export function renderVerdict(v) {
     }
 
     // §6's aside still applies — it is about the food, and needs no profile.
-    if (v.btw) body.push('', `Btw, ${v.btw}`);
+    const aside = asideLine(v);
+    if (aside) body.push('', `Btw, ${aside}`);
 
     // Promoted allergy line sits WITH the body — this is the "we might be
     // wrong and it matters" case.
@@ -762,8 +910,13 @@ export function renderVerdict(v) {
   // stands. Only an ask that already enumerates a SUPERSET replaces it.
   // §6: one aside, ✅ only. On a ❌ they have been told to put it down, so
   // sugar content is not why; on a ⚠️ they are already being asked to decide
-  // one thing and a second consideration muddies it.
-  if (v.btw && v.verdict === 'safe') body.push('', `Btw, ${v.btw}`);
+  // one thing and a second consideration muddies it. The footnote inherits
+  // exactly this gate — which is what makes it safe to give Red 40 a surface
+  // again after §3.5 cut its own line for firing on a ❌.
+  if (v.verdict === 'safe') {
+    const aside = asideLine(v);
+    if (aside) body.push('', `Btw, ${aside}`);
+  }
 
   // ── Heads up: the allergen line (§3.3) ───────────────────────────────────
   //
@@ -1002,54 +1155,119 @@ function humanJoin(xs) {
 // scans.
 const NUTRIENT_HEADER = { sugars: '*The sugar*', sodium: '*The salt*', satfat: '*The fat*' };
 
-// A unit people can picture, and where this nutrient already comes from in a
-// South Asian kitchen.
+// ── Saying the number in a way a person can act on (2026-08-12) ─────────────
 //
-// "62g per 100g" is checkable and unimaginable. Teaspoons are the unit sugar
-// is actually measured in at home. The context line is deliberately about the
-// FOOD LANDSCAPE, not the reader's body: "chai, mithai and biscuits already
-// add up" is a fact about what else is on the shelf, while "South Asians are
-// at higher risk of diabetes" is a medical claim about the person — which is
-// the wellness-app tone §9 exists to prevent and which this app is not
-// qualified to make. §7.2's rule holds: the sentence stays on the packet.
-const NUTRIENT_CONTEXT = {
-  sugars: 'Chai, mithai and biscuits already add up across a day — this one is concentrated.',
-  sodium: 'Pickles, papad and namkeen already carry a lot of salt; this adds to that.',
-  satfat: 'Most Indian snacks are fried in palm oil, which is where most of this comes from.',
-};
+// The version this replaces:
+//
+//   Over half of this is sugar. That's about 15 teaspoons in every 100g.
+//   High starts at 21g per 100g; this is 58g.
+//
+// Every sentence was true and the paragraph meant nothing. Three problems,
+// and the third is the one that matters:
+//
+//  1. It says the same quantity THREE times in three different systems — a
+//     share ("over half"), a kitchen measure ("15 teaspoons"), a lab figure
+//     ("58g"). The reader has to reconcile them before they learn anything,
+//     and reconciling them is arithmetic.
+//  2. "100g" appears twice and means nothing on its own. Nobody knows what
+//     100g of a biscuit is. It cannot be dropped — per-100g is the only basis
+//     OFF reports reliably (serving_size is frequently garbage, see
+//     nutrition-claims.js) — but it can be said ONCE.
+//  3. THE BAR AND THE AMOUNT WERE IN DIFFERENT UNITS. "15 teaspoons" against
+//     "high starts at 21g" is not a comparison a reader can do in their head;
+//     it is two facts sitting next to each other. Putting both in teaspoons
+//     ("high starts at 5 teaspoons; this has about three times that") is the
+//     entire fix, and it is why the multiple is spelled in words rather than
+//     printed as "2.8×".
+//
+// So each nutrient gets its own shape rather than one template, because what
+// makes each understandable is different: sugar has a kitchen unit and a bar,
+// salt has a kitchen unit and a widely-known daily number that is more useful
+// than any bar, fat has neither and leans entirely on the multiple.
+const GRAMS_PER_TSP_SUGAR = 4;
 
-const GRAMS_PER_TSP = { sugars: 4, sodium: 6 };   // 1 tsp sugar ≈ 4g; 1 tsp salt ≈ 6g
-
-function everydayUnit(nutrient, grams) {
-  if (nutrient === 'sugars') {
-    const tsp = Math.round(grams / GRAMS_PER_TSP.sugars);
-    return tsp >= 2 ? `about ${tsp} teaspoons in every 100g` : null;
-  }
-  if (nutrient === 'sodium') {
-    // Stored as sodium; salt is what a kitchen measures.
-    const tsp = Math.round((grams * 2.5) / GRAMS_PER_TSP.sodium * 2) / 2;
-    return tsp >= 0.5 ? `about ${tsp} teaspoon${tsp === 1 ? '' : 's'} of salt in every 100g` : null;
-  }
-  return null;
+// Sugar only. Salt DOESN'T get a teaspoon figure even though the conversion is
+// easy, because its aside already states the quantity in the better unit — a
+// day's worth — and the two disagreed at the edges: 6.75g of salt is "more
+// than a day's salt" and also "about 1 teaspoon", one sentence after another.
+// Fat has no spoon measure anyone uses. So one nutrient, one unit.
+function teaspoons(nutrient, grams) {
+  if (nutrient !== 'sugars') return null;
+  return Math.round(grams / GRAMS_PER_TSP_SUGAR);
 }
+
+const MULTIPLE_WORD = ['three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+
+// "about three times that" — words, not "2.8×". The point of this line is that
+// it needs no decoding, and a decimal multiplier is a thing to decode. Null
+// below 1.5×, where "about twice" would overstate; in practice the aside only
+// fires well above the HIGH bar, so that branch is a guard, not a case.
+function plainMultiple(value, threshold) {
+  if (!threshold || !(value > 0)) return null;
+  const n = value / threshold;
+  if (n < 1.5) return null;
+  if (n < 2.5) return 'about twice that';
+  const r = Math.round(n);
+  return r <= 10 ? `about ${MULTIPLE_WORD[r - 3]} times that` : 'many times that';
+}
+
+// Saturated fat is the one nutrient whose NAME needs explaining. The aside
+// says "a third of this is fat" and the bar below it says "saturated fat" —
+// two different words for what the reader thinks is one thing, and the gap
+// between them is where trust goes. So the section names it once, in kitchen
+// terms.
+//
+// Sugar and salt get no equivalent line. Both used to end on a "chai, mithai
+// and biscuits already add up across a day" note: that is the running-total
+// framing this app deliberately does not do (§9 — no tracker, no daily tally),
+// and the teaspoon comparison already does the explaining. This line stays on
+// the FOOD, never the reader's body; "South Asians are at higher risk of heart
+// disease" is a medical claim this app is not qualified to make (§7.2).
+const SATFAT_GLOSS =
+  "That's saturated fat — the kind in ghee, coconut oil and palm oil, which is what most Indian snacks are fried in.";
 
 function nutrientSection(evald) {
   if (!evald?.btw) return null;
-  const claim = (evald.claims || [])[0];
-  const nutrient = claim?.nutrient
-    || (/sugar/i.test(evald.btw) ? 'sugars' : /salt/i.test(evald.btw) ? 'sodium' : 'satfat');
+
+  // The SENTENCE decides which nutrient this section is about, and the claim
+  // is then looked up to match it. Reading `claims[0]` instead was wrong on
+  // any product that cleared two bars: a high-sugar, very-salty snack takes
+  // the salt aside (the sugar branch needs 50g) while claims[0] is sugar, so
+  // the section rendered "*The sugar*" under a line about salt.
+  const nutrient = /sugar/i.test(evald.btw) ? 'sugars'
+    : /salt/i.test(evald.btw) ? 'sodium'
+    : 'satfat';
+  const claim = (evald.claims || []).find((c) => c?.nutrient === nutrient) || null;
   const header = NUTRIENT_HEADER[nutrient] || '*The fat*';
 
-  const body = [evald.btw.charAt(0).toUpperCase() + evald.btw.slice(1)];
-  const unit = claim ? everydayUnit(nutrient, claim.value) : null;
-  if (unit) body.push(`That's ${unit}.`);
-  // The figure and the bar in the same breath — what separates this from a
-  // wellness app with opinions, and why the threshold is inline rather than in
-  // a sources footer nobody reads.
-  if (claim) body.push(`High starts at ${claim.threshold}g per 100g; this is ${Math.round(claim.value * 10) / 10}g.`);
+  // The aside sentence, re-capitalized as a section opener.
+  const lead = [evald.btw.charAt(0).toUpperCase() + evald.btw.slice(1)];
+  const tsp = claim ? teaspoons(nutrient, claim.value) : null;
+  if (nutrient === 'sugars' && tsp >= 2) {
+    lead.push(`In every 100g there's about ${tsp} teaspoons.`);
+  } else if (nutrient === 'satfat') {
+    lead.push(SATFAT_GLOSS);
+  }
 
-  const context = NUTRIENT_CONTEXT[nutrient];
-  return context ? [header, body.join(' '), '', context] : [header, body.join(' ')];
+  const out = [header, lead.join(' ')];
+
+  if (nutrient === 'sodium') {
+    // No bar arithmetic for salt: there is one number nearly everyone has
+    // heard and it is more use than a per-100g cutoff. WHO's limit is 5g of
+    // salt a day, which is a level teaspoon — so the amount above and the
+    // limit are already in the same unit, and no comparison needs computing.
+    out.push('', 'The usual advice is under 1 teaspoon of salt a day, counting everything you eat.');
+  } else if (claim) {
+    const bar = teaspoons(nutrient, claim.threshold);
+    const times = plainMultiple(claim.value, claim.threshold);
+    // Bar in the SAME unit as the amount, or not at all.
+    const barText = bar >= 1
+      ? `Food is called high in sugar at ${bar} teaspoons per 100g.`
+      : `Food is called high in ${nutrient === 'satfat' ? 'saturated fat' : 'sugar'} at ${claim.threshold}g per 100g.`;
+    out.push('', times ? `${barText} This has ${times}.` : barText);
+  }
+
+  return out;
 }
 
 export function renderWhyExplanation({ evald, explained, productName, profileLabel, profileParts = evald?.profileParts || null }) {

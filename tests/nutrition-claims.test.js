@@ -253,8 +253,8 @@ describe('evaluateClaims — concentrate qualifier', () => {
 // ============================================
 describe('btwNutritionLine (§6)', () => {
   it('fires on sugar only when the sentence is true', () => {
-    expect(btwNutritionLine({ sugars: 50 })).toBe('Over half of this is sugar.');
-    expect(btwNutritionLine({ sugars: 72 })).toBe('Over half of this is sugar.');
+    expect(btwNutritionLine({ sugars: 50 })).toBe('over half of this is sugar.');
+    expect(btwNutritionLine({ sugars: 72 })).toBe('over half of this is sugar.');
     expect(btwNutritionLine({ sugars: 49.9 })).toBeNull();
   });
 
@@ -265,7 +265,7 @@ describe('btwNutritionLine (§6)', () => {
   });
 
   it('fires on saturated fat only at a genuine third', () => {
-    expect(btwNutritionLine({ satfat: 33 })).toBe('A third of this is fat.');
+    expect(btwNutritionLine({ satfat: 33 })).toBe('a third of this is fat.');
     // The bug the sentence-derived bar exists to prevent: 2x HIGH was 10g.
     expect(btwNutritionLine({ satfat: 10 })).toBeNull();
     expect(btwNutritionLine({ satfat: 20 })).toBeNull();
@@ -281,7 +281,7 @@ describe('btwNutritionLine (§6)', () => {
   });
 
   it('drops the number for a drink — 100g of a drink is unpicturable', () => {
-    expect(btwNutritionLine({ sodium: 1.6 }, { isLiquid: true })).toBe('This is seriously salty.');
+    expect(btwNutritionLine({ sodium: 1.6 }, { isLiquid: true })).toBe('this is seriously salty.');
     expect(btwNutritionLine({ sodium: 0.5 }, { isLiquid: true })).toBeNull();
   });
 
@@ -289,7 +289,7 @@ describe('btwNutritionLine (§6)', () => {
     // Sugar wins: the most arresting of the three, and salt is the most
     // likely to fire, so ordering by surprise keeps the line interesting.
     expect(btwNutritionLine({ sugars: 60, satfat: 40, sodium: 3.0 }))
-      .toBe('Over half of this is sugar.');
+      .toBe('over half of this is sugar.');
   });
 
   it('ignores implausible values rather than reporting garbage', () => {

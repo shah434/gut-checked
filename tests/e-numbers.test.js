@@ -13,7 +13,7 @@ import { describe, it, expect } from 'vitest';
 import { findTagByAlias, TAG_LIST, TIERS, CATEGORIES, VEG_STATUS } from '../src/watchlist.js';
 import { tagsFromOffAdditives } from '../src/ingredient-tagging.js';
 import { evaluateVerdict } from '../src/verdict-eval.js';
-import { renderFootnotes } from '../src/verdict.js';
+import { footnoteAside } from '../src/verdict.js';
 import { effectiveRestrictions } from '../src/profiles.js';
 
 describe('E441 vs E428 — the halal-site trap', () => {
@@ -237,7 +237,7 @@ describe('found by testing against REAL products (Kurkure, Parle-G, Thums Up), 2
 
 describe('natural additives do not get called "artificial"', () => {
   it('stevia and paprika extract share a group with synthetic entries, worded neutrally', () => {
-    const line = renderFootnotes([
+    const line = footnoteAside([
       { name: 'Stevia', tag: 'stevia', group: 'sweetener' },
     ]);
     expect(line).toContain('sweetener');
@@ -245,7 +245,7 @@ describe('natural additives do not get called "artificial"', () => {
   });
 
   it('color additives group is neutral, not "artificial", now that paprika extract is in it', () => {
-    const line = renderFootnotes([
+    const line = footnoteAside([
       { name: 'Paprika Extract', tag: 'paprika_extract', group: 'color' },
     ]);
     expect(line).toContain('color additive');

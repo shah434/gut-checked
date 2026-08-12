@@ -265,7 +265,12 @@ export const TAG_LIST = [
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL, gloss: "a flavour booster that's sometimes made from fish or meat" },
   { id: 'animal_shortening', aliases: ['shortening (animal)'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+  // footnoteLabel for the same reason as palm_oil, and it matters more here:
+  // "vanilla extract" and "mirin" do not read as alcohol to anyone who isn't
+  // already looking for it, and for this audience that is exactly the fact
+  // worth surfacing.
   { id: 'alcohol', aliases: ['ethanol', 'vanilla extract', 'wine vinegar', 'mirin', 'rum flavoring', 'beer batter'],
+    footnoteLabel: 'alcohol',
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
 
   // ── Dairy-free / Lactose-free ──────────────────────────────────────
@@ -459,8 +464,21 @@ export const TAG_LIST = [
   // NOT in the seed_oil group, and not an oversight: palm oil is pressed from
   // the fruit, not the seed. Filing it under "seed oils" would state something
   // false on a line whose entire claim to attention is that it only reports
-  // facts. Ungrouped, so it renders as its own name — which already says it.
+  // facts.
+  //
+  // `footnoteLabel` (2026-08-12) — what to CALL it when the packet doesn't.
+  // This tag was ungrouped on the reasoning that its own name already says
+  // what it is; a backtest of 345 real Indian products killed that: 30 of them
+  // print it as "Edible Vegetable Oil", "Refined Palmolein" or "Edible
+  // Vegetable Oil (Palmolein)", and the aside rendered those verbatim — true,
+  // and telling the reader nothing. With a label it reads "palm oil (listed as
+  // Edible Vegetable Oil)", which names the thing AND keeps the packet's own
+  // words so the line stays checkable. Only set it where the alias set is
+  // genuinely wider than the common name; a tag whose aliases all say
+  // themselves (phosphoric_acid) must not have one, or the aside repeats
+  // itself.
   { id: 'palm_oil', aliases: ['palm oil', 'palm kernel oil', 'palm olein', 'palmolein'],
+    footnoteLabel: 'palm oil',
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
 
   // Additional footnote groups (2026-08-10), every entry verified against

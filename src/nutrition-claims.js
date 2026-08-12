@@ -248,18 +248,25 @@ const SALT_BANDS = [
 // Order is by how surprising the claim is, not by harm: "over half of this is
 // sugar" is a more arresting fact than a salt figure, and the salt line is the
 // most likely of the three to fire.
+//
+// LOWERCASE INITIAL, because the caller renders it as `Btw, ${line}` and
+// "Btw, Over half of this is sugar." was what actually shipped — a capital
+// mid-sentence, one clause after a comma. The PRD's own example (§6) is
+// lowercase and so is the test that pins the rendered line; the generator was
+// the odd one out. renderWhyExplanation re-capitalizes when it uses the same
+// sentence as a section opener, which is the correct place to decide that.
 export function btwNutritionLine(nutriments, opts = {}) {
   const n = nutriments || {};
   const num = (v) => (typeof v === 'number' && !Number.isNaN(v) ? v : null);
 
   const sugars = num(n.sugars);
   if (sugars != null && sugars >= BTW_BAR.sugars && sugars <= PLAUSIBLE.sugars[1]) {
-    return `Over half of this is sugar.`;
+    return `over half of this is sugar.`;
   }
 
   const satfat = num(n.satfat);
   if (satfat != null && satfat >= BTW_BAR.satfat && satfat <= PLAUSIBLE.satfat[1]) {
-    return `A third of this is fat.`;
+    return `a third of this is fat.`;
   }
 
   const sodium = num(n.sodium);
@@ -269,7 +276,7 @@ export function btwNutritionLine(nutriments, opts = {}) {
     // dropped rather than made up. A vague true sentence beats a precise
     // misleading one; the figure is one tap away under Explain more.
     if (opts.isLiquid) {
-      return salt >= 2.25 ? `This is seriously salty.` : null;
+      return salt >= 2.25 ? `this is seriously salty.` : null;
     }
     for (const band of SALT_BANDS) if (salt >= band.min) return band.line;
   }

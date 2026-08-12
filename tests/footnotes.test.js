@@ -1,6 +1,6 @@
 // ============================================
 // footnotes.test.js — the FOOTNOTE tier, end to end: watchlist shape →
-// collectFootnotes → renderFootnotes → the assembled message.
+// collectFootnotes → footnoteAside → the assembled message.
 //
 // The tier's entire promise is "mentioned, never deciding." Two things could
 // break it silently, so both are pinned here rather than left to review:
@@ -11,7 +11,7 @@
 // ============================================
 import { describe, it, expect } from 'vitest';
 import { evaluateVerdict } from '../src/verdict-eval.js';
-import { renderVerdict, renderWhyExplanation, renderIngredientList, renderFootnotes } from '../src/verdict.js';
+import { renderVerdict, footnoteAside } from '../src/verdict.js';
 import { TAG_LIST, TAGS, TIERS } from '../src/watchlist.js';
 
 const ing = (name, tag, source = 'dictionary', confidence = 1) => ({ name, tag, confidence, source, conflict: false });
@@ -37,8 +37,8 @@ describe('watchlist — the FOOTNOTE tier invariant', () => {
     // not a crash, but silently not what the author intended.
     const grouped = TAG_LIST.filter((t) => t.tier === TIERS.FOOTNOTE && t.footnoteGroup);
     for (const t of grouped) {
-      const line = renderFootnotes([{ name: 'x', tag: t.id, group: t.footnoteGroup }]);
-      expect(line, t.id).toMatch(/\(.+\)$/);
+      const line = footnoteAside([{ name: 'x', tag: t.id, group: t.footnoteGroup }]);
+      expect(line, t.id).toMatch(/^this has an? .+ — x\.$/);
     }
   });
 
@@ -114,79 +114,150 @@ describe('collectFootnotes', () => {
   });
 });
 
-describe('renderFootnotes', () => {
+describe('footnoteAside — the clause, not the old 🧾 line', () => {
   it('returns null when there is nothing to say', () => {
-    expect(renderFootnotes([])).toBeNull();
-    expect(renderFootnotes(null)).toBeNull();
-    expect(renderFootnotes(undefined)).toBeNull();
+    expect(footnoteAside([])).toBeNull();
+    expect(footnoteAside(null)).toBeNull();
+    expect(footnoteAside(undefined)).toBeNull();
+  });
+
+  it('is a lowercase clause with no glyph — the caller supplies "Btw, "', () => {
+    // Same contract as btwNutritionLine, because they compete for one slot
+    // and renderVerdict must not care which one it got.
+    const line = footnoteAside([{ name: 'Red 40', tag: 'dye_red_40', group: 'color' }]);
+    expect(line).toBe('this has a color additive — Red 40.');
+    expect(line).not.toContain('🧾');
   });
 
   it('collapses a group into one phrase and pluralizes it', () => {
-    const line = renderFootnotes([
+    expect(footnoteAside([
       { name: 'Red 40', tag: 'dye_red_40', group: 'color' },
       { name: 'Yellow 5', tag: 'dye_yellow_5', group: 'color' },
-    ]);
-    expect(line).toBe('🧾 Worth knowing: Red 40, Yellow 5 (color additives)');
+    ])).toBe('this has color additives — Red 40 and Yellow 5.');
   });
 
-  it('uses the singular when a group has one member', () => {
-    expect(renderFootnotes([{ name: 'Canola Oil', tag: 'seed_oil_canola', group: 'seed_oil' }]))
-      .toBe('🧾 Worth knowing: Canola Oil (seed oil)');
+  it('gets the article right on a vowel', () => {
+    expect(footnoteAside([{ name: 'BHA', tag: 'anti_bha', group: 'antioxidant' }]))
+      .toBe('this has an antioxidant — BHA.');
+  });
+
+  it('uses an em-dash, so a name that carries its own brackets does not nest', () => {
+    // "(Red 40 and Tartrazine (Yellow 5))" was the real output of the first
+    // cut — shortNotableName KEEPS a short parenthetical alias on purpose.
+    const line = footnoteAside([
+      { name: 'Tartrazine (Yellow 5)', tag: 'dye_yellow_5', group: 'color' },
+    ]);
+    expect(line).toBe('this has a color additive — Tartrazine (Yellow 5).');
   });
 
   it('renders an ungrouped tag as its bare name — no invented label', () => {
-    expect(renderFootnotes([{ name: 'Palm Oil', tag: 'palm_oil', group: null }]))
-      .toBe('🧾 Worth knowing: Palm Oil');
-  });
-
-  it('never merges two ungrouped tags under one label', () => {
-    const line = renderFootnotes([
-      { name: 'Palm Oil', tag: 'palm_oil', group: null },
-      { name: 'Vanilla Extract', tag: 'alcohol', group: null },
-    ]);
-    expect(line).toBe('🧾 Worth knowing: Palm Oil · Vanilla Extract');
+    expect(footnoteAside([{ name: 'Palm Oil', tag: 'palm_oil', group: null }]))
+      .toBe('this has Palm Oil.');
   });
 
   it('drops a sub-ingredient gloss, keeps a short alias', () => {
-    expect(renderFootnotes([{ name: 'Palm Oil (fully refined, bleached, deodorized)', tag: 'palm_oil', group: null }]))
-      .toBe('🧾 Worth knowing: Palm Oil');
+    expect(footnoteAside([{ name: 'Palm Oil (fully refined, bleached, deodorized)', tag: 'palm_oil', group: null }]))
+      .toBe('this has Palm Oil.');
   });
 
-  it('caps the line and says so', () => {
-    const many = ['dye_red_40', 'dye_red_3', 'dye_yellow_5', 'dye_yellow_6', 'dye_blue_1', 'dye_blue_2', 'dye_green_3']
+  it('names at most two, then counts the rest', () => {
+    const many = ['dye_red_40', 'dye_red_3', 'dye_yellow_5', 'dye_yellow_6']
       .map((tag, i) => ({ name: `Dye ${i}`, tag, group: 'color' }));
-    const line = renderFootnotes(many);
-    expect(line).toContain('and more');
-    expect(line).not.toContain('Dye 6');
+    expect(footnoteAside(many)).toBe('this has color additives — Dye 0, Dye 1 and 2 more.');
+  });
+
+  it('picks ONE group — the ranked one, not the first seen', () => {
+    // One aside slot, so one group. A preservative is on most of the aisle;
+    // a color is the thing people scan a label for.
+    const line = footnoteAside([
+      { name: 'Sodium Benzoate', tag: 'pres_benzoate', group: 'preservative' },
+      { name: 'Red 40', tag: 'dye_red_40', group: 'color' },
+    ]);
+    expect(line).toBe('this has a color additive — Red 40.');
+    expect(line).not.toContain('Benzoate');
+  });
+
+  it('ranks palm oil above an antioxidant despite carrying no group', () => {
+    expect(footnoteAside([
+      { name: 'BHA', tag: 'anti_bha', group: 'antioxidant' },
+      { name: 'Palm Oil', tag: 'palm_oil', group: null },
+    ])).toBe('this has Palm Oil.');
+  });
+
+  it('softens a SHOUTED name but keeps a real additive code', () => {
+    // 19 of 345 real Indian products in the backtest print "REFINED PALM OIL".
+    // The old 🧾 line got away with caps because it was openly a transcription;
+    // inside a sentence they read as shouting.
+    expect(footnoteAside([{ name: 'REFINED PALM OIL', tag: 'palm_oil', group: null }]))
+      .toBe('this has Refined Palm Oil.');
+    expect(footnoteAside([{ name: 'INS 471', tag: 'dye_red_40', group: 'color' }]))
+      .toBe('this has a color additive — INS 471.');
+    expect(footnoteAside([{ name: 'BHA', tag: 'anti_bha', group: 'antioxidant' }]))
+      .toBe('this has an antioxidant — BHA.');
+  });
+
+  it('refuses a batch-code legend that is sitting in the ingredient list', () => {
+    // Verbatim from a real product. The old line was bounded by COUNT and
+    // never by length, so it rendered all 140 characters of this.
+    const junk = 'MATCH THE SYMBOL (^ OR AA WITH THE LAST CHARACTER OF BATCH NUMBER WHEREIN A DENOTES REFINED PALMOLEIN AND AA DENOTES REFINED RICE BRAN OIL.';
+    expect(footnoteAside([{ name: junk, tag: 'palm_oil', group: null }])).toBeNull();
+    // …and it falls through to the next group rather than going silent.
+    expect(footnoteAside([
+      { name: junk, tag: 'palm_oil', group: null },
+      { name: 'Red 40', tag: 'dye_red_40', group: 'color' },
+    ])).toBe('this has a color additive — Red 40.');
+  });
+
+  it('names the thing when the packet does not — keeping the packet\'s words', () => {
+    // 30 of 345 sample products list palm oil under a name that never says
+    // "palm": the aside said "this has Edible Vegetable Oil", which is true
+    // and tells the reader nothing.
+    expect(footnoteAside([{ name: 'Edible Vegetable Oil', tag: 'palm_oil', group: null }]))
+      .toBe('this has palm oil, listed as "Edible Vegetable Oil".');
+    expect(footnoteAside([{ name: 'Vanilla Extract', tag: 'alcohol', group: null }]))
+      .toBe('this has alcohol, listed as "Vanilla Extract".');
+  });
+
+  it('does not stutter when the packet already said it', () => {
+    expect(footnoteAside([{ name: 'Refined Palm Oil', tag: 'palm_oil', group: null }]))
+      .toBe('this has Refined Palm Oil.');
+  });
+
+  it('drops a "name" that is just the group word, British spelling included', () => {
+    // Three real products list the additive CLASS as the ingredient, giving
+    // "a color additive — Colours".
+    expect(footnoteAside([{ name: 'Colours', tag: 'dye_red_40', group: 'color' }])).toBeNull();
+    expect(footnoteAside([
+      { name: 'Colours', tag: 'dye_red_40', group: 'color' },
+      { name: 'Palm Oil', tag: 'palm_oil', group: null },
+    ])).toBe('this has Palm Oil.');
+    // But a class name that carries the actual code still says something.
+    expect(footnoteAside([{ name: 'Preservative (INS 211)', tag: 'pres_benzoate', group: 'preservative' }]))
+      .toBe('this has a preservative — Preservative (INS 211).');
   });
 
   it('makes no health claim and carries no verdict symbol', () => {
-    const line = renderFootnotes([{ name: 'Red 40', tag: 'dye_red_40', group: 'color' }]);
+    const line = footnoteAside([{ name: 'Red 40', tag: 'dye_red_40', group: 'color' }]);
     for (const sym of ['❌', '⚠️', '✅', '❓', '🚫']) expect(line).not.toContain(sym);
     expect(line).not.toMatch(/avoid|unhealthy|harmful|bad|risk/i);
   });
 });
 
-describe('the footnote left the verdict with the ingredient list', () => {
-  // §3.5 took it off the verdict as trivia — true, unactionable, and it fired
-  // even on a ❌ the reader had already been told to put down. It briefly
-  // moved to Explain more, then to the list ask; the list ask is now cut too,
-  // so it renders nowhere.
-  //
-  // 🔴 OPEN: that means "🧾 Worth knowing: Red 40 (color additive)" is
-  // currently unreachable. Nothing is broken by it — the tier was always
-  // reported-never-deciding — but the feature has no surface, and that is a
-  // decision to take deliberately rather than by omission.
-  it('no longer appears on any verdict', () => {
+describe('the footnote rides the Btw, slot (§6)', () => {
+  // §3.5 took it off the verdict as its own 🧾 line — true, unactionable, and
+  // it fired even on a ❌ the reader had already been told to put down. For a
+  // few hours it had no surface at all, which was worse. It now shares the one
+  // aside slot with the nutrition line, which is what buys back the ❌ gate.
+  it('appears on a ✅ as the aside', () => {
     const evald = evaluateVerdict(
       [ing('Sugar', null), ing('Red 40', 'dye_red_40')],
       profile('Vegetarian', [restriction('vegetarian', 'Vegetarian', ['gelatin'])])
     );
     expect(renderVerdict({ ...evald, productName: 'Fruit Snacks' }))
-      .toBe("Fruit Snacks\n✅ You're good");
+      .toBe("Fruit Snacks\n✅ You're good\n\nBtw, this has a color additive — Red 40.");
   });
 
-  it('never displaces the ❌ or its reason', () => {
+  it('never displaces the ❌ or its reason, and stays off it entirely', () => {
     const evald = evaluateVerdict(
       [ing('Gelatin', 'gelatin'), ing('Red 40', 'dye_red_40')],
       profile('Vegetarian', [restriction('vegetarian', 'Vegetarian', ['gelatin'])])
@@ -194,12 +265,21 @@ describe('the footnote left the verdict with the ingredient list', () => {
     const msg = renderVerdict({ ...evald, productName: 'Gummies' });
     expect(msg).toContain('Gummies\n❌ Better skip this');
     expect(msg).toContain('Has Gelatin — made from animal bones and skin.');
-    expect(msg).not.toContain('Worth knowing');
+    expect(msg).not.toContain('Red 40');
+    expect(msg).not.toContain('Btw,');
   });
 
-  it('the evaluator still COMPUTES footnotes, so restoring a surface is cheap', () => {
+  it('yields the slot to the nutrition line', () => {
     const evald = evaluateVerdict([ing('Red 40', 'dye_red_40')], null);
-    expect(evald.footnotes.map((f) => f.tag)).toContain('dye_red_40');
+    const msg = renderVerdict({ ...evald, productName: 'Fruit Snacks', btw: 'over half of this is sugar.' });
+    expect(msg).toContain('Btw, over half of this is sugar.');
+    expect(msg).not.toContain('Red 40');
+  });
+
+  it('shows on cold start too — it needs no profile', () => {
+    const evald = evaluateVerdict([ing('Sugar', null), ing('Red 40', 'dye_red_40')], null);
+    expect(renderVerdict({ ...evald, productName: 'Fruit Snacks' }))
+      .toContain('Btw, this has a color additive — Red 40.');
   });
 });
 

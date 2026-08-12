@@ -10,7 +10,7 @@
 // Fixtures are the real OFF/USDA records probed 2026-08-10.
 // ============================================
 import { describe, it, expect } from 'vitest';
-import { normalizeOff, normalizeUsda, evaluateClaims } from '../src/nutrition-claims.js';
+import { normalizeOff, normalizeUsda, evaluateClaims, btwNutritionLine } from '../src/nutrition-claims.js';
 
 const claims = (n) => evaluateClaims(n).map((c) => c.nutrient);
 
@@ -248,5 +248,76 @@ describe('evaluateClaims — concentrate qualifier', () => {
   it('applies to every claim on the product, not just sugar', () => {
     const out = evaluateClaims(normalizeOff({ sugars_100g: 90, sodium_100g: 1 }), { isConcentrate: true });
     for (const c of out) expect(c.text).toContain('diluted strength is lower');
+  });
+});
+
+// ============================================
+// The `Btw,` line (PRD-verdict-message.md §6)
+//
+// A second, much higher bar than HIGH. The threshold IS whatever makes the
+// sentence true — which is the point: an earlier "2× the HIGH bar" proposal
+// fired on 29.4% of real Indian products against a 15% guardrail, AND made the
+// copy false (a 10g satfat bar saying "a third of this is fat").
+// ============================================
+describe('btwNutritionLine (§6)', () => {
+  it('fires on sugar only when the sentence is true', () => {
+    expect(btwNutritionLine({ sugars: 50 })).toBe('Over half of this is sugar.');
+    expect(btwNutritionLine({ sugars: 72 })).toBe('Over half of this is sugar.');
+    expect(btwNutritionLine({ sugars: 49.9 })).toBeNull();
+  });
+
+  it('does NOT fire at the old 2x bar — an Oreo must land under it', () => {
+    // 2x sugar was 42g. A biscuit at 42g is not "over half sugar", and saying
+    // so would be a false statement in the one line that has to be checkable.
+    expect(btwNutritionLine({ sugars: 42 })).toBeNull();
+  });
+
+  it('fires on saturated fat only at a genuine third', () => {
+    expect(btwNutritionLine({ satfat: 33 })).toBe('A third of this is fat.');
+    // The bug the sentence-derived bar exists to prevent: 2x HIGH was 10g.
+    expect(btwNutritionLine({ satfat: 10 })).toBeNull();
+    expect(btwNutritionLine({ satfat: 20 })).toBeNull();
+  });
+
+  it('bands salt against the daily limit, never as a share of the product', () => {
+    // 2.8g/100g salt as a share reads "2.8% salt", which lands as nothing.
+    // Against the WHO 5g day it is a real, actionable number.
+    expect(btwNutritionLine({ sodium: 1.0 })).toBe('100g of this is about half your salt for the day.');
+    expect(btwNutritionLine({ sodium: 1.6 })).toBe(`100g of this is a whole day's salt.`);
+    expect(btwNutritionLine({ sodium: 3.0 })).toBe(`100g of this is more than a day's salt.`);
+    expect(btwNutritionLine({ sodium: 0.5 })).toBeNull();
+  });
+
+  it('drops the number for a drink — 100g of a drink is unpicturable', () => {
+    expect(btwNutritionLine({ sodium: 1.6 }, { isLiquid: true })).toBe('This is seriously salty.');
+    expect(btwNutritionLine({ sodium: 0.5 }, { isLiquid: true })).toBeNull();
+  });
+
+  it('returns ONE line, never a nutrition panel', () => {
+    // Sugar wins: the most arresting of the three, and salt is the most
+    // likely to fire, so ordering by surprise keeps the line interesting.
+    expect(btwNutritionLine({ sugars: 60, satfat: 40, sodium: 3.0 }))
+      .toBe('Over half of this is sugar.');
+  });
+
+  it('ignores implausible values rather than reporting garbage', () => {
+    // Same guard evaluateClaims uses — OFF has unit-confusion errors, and a
+    // garbage HIGH is worse than a missed one on the line that must be
+    // checkable against the packet.
+    expect(btwNutritionLine({ sugars: 400 })).toBeNull();
+    expect(btwNutritionLine({ sodium: 900 })).toBeNull();
+  });
+
+  it('survives missing, null and non-numeric input', () => {
+    expect(btwNutritionLine(null)).toBeNull();
+    expect(btwNutritionLine({})).toBeNull();
+    expect(btwNutritionLine({ sugars: null, satfat: undefined, sodium: 'lots' })).toBeNull();
+  });
+
+  it('leaves the existing HIGH claims untouched — they serve Explain more', () => {
+    // The two bars answer different questions and both are wanted.
+    const claims = evaluateClaims({ sugars: 24 });
+    expect(claims).toHaveLength(1);
+    expect(btwNutritionLine({ sugars: 24 })).toBeNull();
   });
 });

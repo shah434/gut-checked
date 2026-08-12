@@ -932,42 +932,192 @@ function rankIngredient(ing) {
   return 3;
 }
 
-// The profile-visibility surface (§3.2.1, §7.1), moved here from the verdict.
-// Same logic, new home: on the verdict line it restated the user's own
-// settings; here it answers the question they just tapped, and it is where
-// someone notices "no onion" is wrong.
-function checkedAgainstSection(v) {
-  const line = renderCheckedAs(v);
-  if (!line) return null;
-  return ['*What I checked against*', line.replace(/^🔍 Checked as:\s*/, '')];
+// ── The full ingredient list — a SEPARATE ask (§7.1.2) ──────────────────────
+//
+// §7.1.2 cuts the list from Explain more: "this message exists to EXPLAIN, and
+// a data dump is not an explanation. A user who wants the full list can ask
+// for it; that's a separate ask with a separate answer."
+//
+// This is that separate answer. `why` and `details` were aliases in
+// commands.js; they are now two questions with two shapes — "why did you say
+// that" and "what's actually in it". Splitting them is what lets Explain more
+// stay short WITHOUT deleting the list, and it keeps ingredientLine's marker
+// precedence (a declared allergy beats the shared-facility notice) on a real
+// surface instead of orphaning it.
+export function renderIngredientList({ evald, explained, productName }) {
+  const name = displayName(productName);
+  const out = name ? [name, ''] : [];
+  if (!explained || !explained.length) {
+    out.push("I don't have an ingredient list for this one.");
+    return assemble([out.join('\n')]);
+  }
+  const ordered = explained
+    .map((ing, idx) => ({ ing, idx }))
+    .sort((a, b) => rankIngredient(a.ing) - rankIngredient(b.ing) || a.idx - b.idx)
+    .map(({ ing }) => ing);
+  out.push('*Everything in it*');
+  for (const ing of ordered) out.push(ingredientLine(ing));
+  const foot = renderFootnotes(evald?.footnotes);
+  if (foot) { out.push(''); out.push(foot); }
+  return assemble([out.join('\n')]);
+}
+
+// ── Explain more (§7.1) ─────────────────────────────────────────────────────
+//
+//   Britannia Good Day — better skip this
+//
+//   *Why*
+//   Has egg solids. Also gelatin — made from animal bones and skin.
+//
+//   *The sugar*
+//   A quarter of this is sugar. High starts at 21g per 100g; this is 24g.
+//
+// A SECOND message, sent only after the tap, so it costs nothing on the scans
+// nobody taps — which is most of them.
+//
+// One recap line, then at most two sections. §7.1.2 is explicit about what is
+// NOT here and each was in an earlier draft: no ingredient list, no "What I
+// checked against" section, no thresholds table, no buttons. This message
+// exists to EXPLAIN, and a data dump is not an explanation.
+
+// The recap: product name and the call, on one line. By the time this arrives
+// the verdict may have scrolled away, so this is the one repetition worth
+// paying for. A line, not a section.
+const RECAP_CALL = {
+  not_safe: 'better skip this',
+  uncertain: 'your call',
+  safe: "you're good",
+};
+
+function recapLine(evald, productName) {
+  const name = displayName(productName);
+  if (evald?.mode === 'disclosure') return name;
+  const call = RECAP_CALL[evald?.verdict];
+  if (!name) return call ? call.charAt(0).toUpperCase() + call.slice(1) : null;
+  return call ? `${name} — ${call}` : name;
+}
+
+// *Why* — what we found AND what it means, in the same sentence.
+//
+// An earlier draft split these into "What I found" then "What that means".
+// Merging them is deliberate: repeating "Has egg." at the top wastes the
+// screen (they read it two seconds ago and tapped BECAUSE they wanted more),
+// and nobody speaks in two sections — real speech is "it's got egg solids,
+// that's just dried egg."
+//
+// Glosses are capped at two (§7.1.1). Findings scale fine — one clause each —
+// but explanations don't: four is four paragraphs, the wall of text this
+// design exists to avoid. So a gloss is gated on UNFAMILIARITY, not on count.
+// Nobody needs egg explained; everybody needs mono- & diglycerides explained.
+const MAX_GLOSSES = 2;
+
+function whySection(evald) {
+  // ✅ — name the rules it passed (§7.1.3). This is the §2 sin on the verdict
+  // line and correct here: they tapped a button asking what was checked, so
+  // answering that is the whole job, and it is where someone notices "no
+  // onion" is wrong.
+  if (evald?.mode === 'verdict' && evald.verdict === 'safe') {
+    // "breaks Vegetarian and no peanut" does not parse. Identities are a thing
+    // the food can break; avoidances are a list. So: "Nothing here breaks
+    // vegetarian, and no peanuts." Identities lowercase — mid-sentence they
+    // are ordinary words, not proper nouns.
+    const parts = (Array.isArray(evald.profileParts) ? evald.profileParts : [])
+      .filter((x) => x.kind !== 'default');
+    const identities = parts.filter((x) => x.kind === 'identity').map((x) => x.label.toLowerCase());
+    const avoids = parts.filter((x) => x.kind !== 'identity').map(checkedAsPart);
+    if (identities.length && avoids.length) {
+      return `Nothing here breaks ${humanJoin(identities)}, and ${humanJoin(avoids)}.`;
+    }
+    if (identities.length) return `Nothing here breaks ${humanJoin(identities)}.`;
+    if (avoids.length) return `Nothing here has ${humanJoin(avoids.map((a) => a.replace(/^no /, '')))}.`;
+    return 'Nothing here breaks any rule you have set.';
+  }
+
+  if (evald?.mode === 'disclosure') {
+    if (evald.vegCall?.weakSource) return null;
+    if (evald.vegCall?.verdict === 'not_safe' && evald.vegCall.deciding) {
+      return `Not vegetarian. Has ${violationPhrase(evald.vegCall.deciding)}.`;
+    }
+    if (evald.vegCall?.verdict === 'uncertain' && evald.vegCall.deciding) {
+      return `${evald.vegCall.deciding.name} could come from plants or animals, and the label doesn't say.`;
+    }
+    return 'Nothing here breaks vegetarian.';
+  }
+
+  if (evald?.verdict === 'uncertain') {
+    const r = evald.uncertain?.reason;
+    return r ? `${r.charAt(0).toUpperCase()}${r.slice(1)}.` : null;
+  }
+
+  const violations = (evald?.violations?.length ? evald.violations : (evald?.deciding ? [evald.deciding] : []));
+  if (!violations.length) return null;
+  let glossed = 0;
+  const parts = violations.map((v) => {
+    const gloss = glossFor(v.tag);
+    if (gloss && glossed < MAX_GLOSSES) { glossed += 1; return `${v.name} — ${gloss}`; }
+    return v.name;
+  });
+  const verb = containsVerb(violations) === 'Contains' ? 'Has' : 'Might have';
+  if (parts.length === 1) return `${verb} ${parts[0]}.`;
+  return `${verb} ${parts[0]}. Also ${humanJoin(parts.slice(1))}.`;
+}
+
+function humanJoin(xs) {
+  if (xs.length <= 1) return xs[0] || '';
+  return `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
+}
+
+// *The sugar* / *The salt* — named after the nutrient, not headed "Health".
+// A filing label carries no information, and "Health" invites the wellness-app
+// tone §9 exists to prevent. Naming the nutrient keeps the sentence on the
+// packet and off the person (§7.2). Omitted when nothing fired, which is most
+// scans.
+const NUTRIENT_HEADER = { sugars: '*The sugar*', sodium: '*The salt*', satfat: '*The fat*' };
+
+function nutrientSection(evald) {
+  if (!evald?.btw) return null;
+  const claim = (evald.claims || [])[0];
+  const header = NUTRIENT_HEADER[claim?.nutrient]
+    || (/sugar/i.test(evald.btw) ? '*The sugar*' : /salt/i.test(evald.btw) ? '*The salt*' : '*The fat*');
+  const body = [evald.btw.charAt(0).toUpperCase() + evald.btw.slice(1)];
+  // The figure and the bar in the same breath — that is what separates this
+  // from a wellness app with opinions, and why the threshold is inline rather
+  // than in a sources footer nobody reads.
+  if (claim) body.push(`High starts at ${claim.threshold}g per 100g; this is ${Math.round(claim.value * 10) / 10}g.`);
+  return [header, body.join(' ')];
 }
 
 export function renderWhyExplanation({ evald, explained, productName, profileLabel, profileParts = evald?.profileParts || null }) {
-  const lines = [reasoningLine(evald)];
-  if (explained.length) {
-    const ordered = explained
-      .map((ing, idx) => ({ ing, idx }))
-      .sort((a, b) => rankIngredient(a.ing) - rankIngredient(b.ing) || a.idx - b.idx)
-      .map(({ ing }) => ing);
-    lines.push('');
-    lines.push('Full ingredient list:');
-    for (const ing of ordered) lines.push(ingredientLine(ing));
+  const v = { ...evald, profileLabel, profileParts };
+  const out = [];
+
+  const recap = recapLine(v, productName);
+  if (recap) out.push(recap);
+
+  // 📷 — we never read their packet. Say what we have and where it came from
+  // (§7.1.3): showing a database record unlabelled presents it as if we read
+  // the label, which is the exact thing this state exists to be honest about.
+  if (v.mode === 'disclosure' && v.vegCall?.weakSource) {
+    out.push('', '*What I could check*',
+      'I have an ingredient list from an online database — not from your packet, and recipes change.');
+    const names = (explained || []).map((i) => i.name).filter(Boolean);
+    if (names.length) out.push('', '*What that list says*', names.join(', ') + '.');
+    out.push('', "Send a photo of the ingredients and I'll check properly.");
+    return assemble([out.join('\n')]);
   }
-  // This section REPLACES the old receipt footer here — both said
-  // "Vegetarian · no peanut", one as a section and one as a trailing line, on
-  // a screen whose whole job is to be scannable. receiptLine stays for
-  // renderPreparedFoodVerdict, which has no sections and no other surface.
-  const checked = checkedAgainstSection({ ...evald, profileLabel, profileParts });
-  if (checked) { lines.push(''); lines.push(...checked); }
 
-  // Footnotes land here now (§3.5). They left the verdict because they are
-  // trivia — true, unactionable, and they fired even on a ❌ the reader had
-  // already been told to put down. This screen is where someone asked for
-  // everything, so this is where "everything" belongs.
-  const foot = renderFootnotes(evald?.footnotes);
-  if (foot) { lines.push(''); lines.push(foot); }
+  const why = whySection(v);
+  if (why) out.push('', '*Why*', why);
 
-  return assemble([lines.join('\n')]);
+  const nutrient = nutrientSection(v);
+  if (nutrient) out.push('', ...nutrient);
+
+  // Footnotes live with the ingredient list, not here — "🧾 Worth knowing:
+  // Red 40" is a fact about the packet, which is what that ask is for. §7.1's
+  // shape is one recap line and at most two sections, and a third would be
+  // exactly the data dump §7.1.2 cuts.
+
+  return assemble([out.join('\n')]);
 }
 
 // ── Prepared-food photos (P1-29a) ────────────────────────────────────────────

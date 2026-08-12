@@ -18,7 +18,7 @@ import { shouldTryProfileEdit } from './edit-parser.js';
 import { hasSelfDeclaredDiet, parseDietAndAllergiesLocally } from './diet-allergy-parser.js';
 import { updateUser } from './database.js';
 import { explainIngredients, evaluateVerdict } from './verdict-eval.js';
-import { renderWhyExplanation } from './verdict.js';
+import { renderWhyExplanation, renderIngredientList } from './verdict.js';
 import { overlayCategoryFor } from './profiles.js';
 import {
   armDeleteConfirmation, armResetConfirmation, applyConversationalEdit,
@@ -455,10 +455,18 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
     }
     const evald = evaluateVerdict(snapshot.taggedIngredients, snapshot.profile);
     const explained = explainIngredients(snapshot.taggedIngredients, snapshot.profile);
-    const msg = renderWhyExplanation({
-      evald, explained, productName: snapshot.productName,
-      profileLabel: snapshot.profile?.profileLabel, profileParts: snapshot.profile?.profileParts,
-    });
+    // `why` and `details` were aliases; they are now two questions with two
+    // shapes (§7.1.2). "Why did you say that" gets the explanation — short,
+    // one recap line and at most two sections. "What's in it" gets the full
+    // list. Splitting them is what lets Explain more stay short without
+    // deleting the list.
+    const wantsList = text.trim().toLowerCase() === 'details';
+    const msg = wantsList
+      ? renderIngredientList({ evald, explained, productName: snapshot.productName })
+      : renderWhyExplanation({
+          evald, explained, productName: snapshot.productName,
+          profileLabel: snapshot.profile?.profileLabel, profileParts: snapshot.profile?.profileParts,
+        });
     await sendMessage(phone, msg, env);
     return true;
   }

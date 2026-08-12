@@ -11,7 +11,7 @@
 // ============================================
 import { describe, it, expect } from 'vitest';
 import { evaluateVerdict } from '../src/verdict-eval.js';
-import { renderVerdict, renderWhyExplanation, renderFootnotes } from '../src/verdict.js';
+import { renderVerdict, renderWhyExplanation, renderIngredientList, renderFootnotes } from '../src/verdict.js';
 import { TAG_LIST, TAGS, TIERS } from '../src/watchlist.js';
 
 const ing = (name, tag, source = 'dictionary', confidence = 1) => ({ name, tag, confidence, source, conflict: false });
@@ -167,14 +167,17 @@ describe('renderFootnotes', () => {
   });
 });
 
-describe('the footnote moved out of the verdict and into Explain more', () => {
+describe('the footnote moved out of the verdict and onto the list ask', () => {
   // §3.5: the footnote is trivia — true, unactionable, and it fired even on a
   // ❌ the reader had already been told to put down. The verdict keeps only
   // what answers "should I buy this"; Explain more is where someone asked for
   // everything, so that is where everything goes.
-  const why = (evald, name) => renderWhyExplanation({
-    evald, explained: [], productName: name,
-    profileLabel: evald.profileLabel || null, profileParts: evald.profileParts || null,
+  // Footnotes live with the ingredient list, not the explanation: "Worth
+  // knowing: Red 40" is a fact about the packet, which is what that ask is
+  // for. §7.1's Explain more is one recap line and at most two sections.
+  const why = (evald, name) => renderIngredientList({
+    evald, explained: [{ name: 'Red 40', tag: 'dye_red_40', violates: null, overridden: false, alwaysWarn: false, source: 'dictionary' }],
+    productName: name,
   });
 
   it('is absent from a ✅ verdict, and present under Explain more', () => {
@@ -204,7 +207,7 @@ describe('the footnote moved out of the verdict and into Explain more', () => {
       profile('Vegetarian', [restriction('vegetarian', 'Vegetarian', ['gelatin'])])
     );
     const msg = why(evald, 'Gummies');
-    expect(msg.indexOf('🧾 Worth knowing:')).toBeGreaterThan(msg.indexOf('*What I checked against*'));
+    expect(msg.indexOf('🧾 Worth knowing:')).toBeGreaterThan(msg.indexOf('*Everything in it*'));
   });
 
   it('is absent entirely when the label has no footnote ingredient', () => {
@@ -292,6 +295,6 @@ describe('disclosure veg call — the third state', () => {
       evald, explained: explainIngredients(items, null), productName: 'Bread', profileLabel: null,
     });
     expect(why).not.toContain('Nothing here breaks vegetarian');
-    expect(why).toContain("the label doesn't say which");
+    expect(why).toContain("could come from plants or animals, and the label doesn't say");
   });
 });

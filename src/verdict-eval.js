@@ -26,6 +26,7 @@
 // ============================================
 
 import { TAGS, TIERS, VEG_STATUS } from './watchlist.js';
+import { ALLERGY_PRIORITY } from './ask-queue.js';
 
 // Categories a disclosure-mode scan surfaces, and how each notable line reads.
 // Order itself is applied by verdict.js orderNotable(); this only maps a hit
@@ -52,6 +53,23 @@ const NOTABLE_LABEL = {
 function isAllergyTag(tagId) {
   const t = TAGS[tagId];
   return !!t && t.tier === TIERS.ALLERGY;
+}
+
+// Is this RESTRICTION a declared allergy — as opposed to a diet?
+//
+// Deliberately NOT isAllergyTag: TIERS.ALLERGY is broad (it covers meat, egg,
+// dairy and gluten), and a vegetarian is not someone who goes to hospital over
+// a trace of gelatin. ALLERGY_PRIORITY is the app's existing definition of a
+// declared allergy — the five that are both a tag id and a category id, stored
+// as the category by promoteToCategoryRule — so reuse it rather than writing a
+// second opinion about what counts.
+//
+// eggless/dairy_free/gluten_free are deliberately NOT here: the category can't
+// tell an allergy apart from a diet (a vegan and a dairy-allergic user hold the
+// identical `dairy_free`), so escalating them would silently harden a diet
+// preference into a safety rule for everyone who holds it.
+function isAllergyRestriction(restriction) {
+  return ALLERGY_PRIORITY.includes(restriction?.category);
 }
 
 // Confidence at/above which a MODEL-tagged NON-allergen ingredient may drive a
@@ -292,7 +310,22 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
       if (!ing.tag || !forbidden.has(ing.tag)) continue;
       if (overrides[ing.tag] === 'allow') continue; // user override beats template
       if (resolvedSafe.has(ing.tag)) continue; // OFF-corroborated, treat like an override
-      if (isUncertainOnly(ing)) {
+      // An ambiguity landing on a declared ALLERGY is a hard ❌, never a ❓
+      // (2026-08-12). "Your call" asks the reader to make a judgement, which is
+      // fair for "is this gelatin from a cow or a plant" — their diet, their
+      // weighing. It is not fair for an allergy: the downside is a hospital,
+      // and there is no answer a peanut-allergic person should give but no.
+      // Asking is making them do our job at their own risk.
+      //
+      // Gated on the RESTRICTION, not the tag, and not inside isUncertainOnly —
+      // that predicate also gates footnotes and the vegetarian call, so
+      // changing it there would silently move two unrelated things.
+      //
+      // Direction of error: this produces MORE false ❌ (skip something that was
+      // actually fine) and FEWER false ✅. Same trade §5.3 makes for the
+      // allergen relevance gate, and the same one the zero-false-negative
+      // comment on isUncertainOnly already commits to.
+      if (isUncertainOnly(ing) && !isAllergyRestriction(restriction)) {
         uncertainHit = uncertainHit || { ing, restriction };
       } else if (!hardHits.some((h) => h.ing === ing)) {
         // Each distinct ingredient counts once, attributed to whichever

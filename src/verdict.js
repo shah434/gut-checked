@@ -442,6 +442,40 @@ function avoidTerm(label) {
   return avoidPhrase(label).replace(/^no /, '');
 }
 
+// ── Product name (PRD-verdict-message.md §3.6) ──────────────────────────────
+// Line 1 is the name alone and it is the first thing in the notification
+// preview, so it cannot be allowed to push the verdict out of view. OFF titles
+// routinely run past 60 characters ("Maggi 2-Minute Masala Noodles Instant
+// Noodles 70g Pack of 12").
+//
+// Two wrapped lines is acceptable; three is not. Break on a word boundary,
+// never mid-word. Display only — the full name still goes to history, the
+// cache key and Explain more.
+const NAME_CAP = 45;
+
+export function displayName(name) {
+  const raw = String(name || '').trim();
+  if (!raw) return null;
+  if (raw.length <= NAME_CAP) return raw;
+  const cut = raw.slice(0, NAME_CAP);
+  const lastSpace = cut.lastIndexOf(' ');
+  // A single 45-character word has no boundary to break on; cutting mid-word
+  // is still better than three wrapped lines, so fall back to the hard slice.
+  return (lastSpace > 20 ? cut.slice(0, lastSpace) : cut).replace(/[\s,;:-]+$/, '') + '…';
+}
+
+// ── The call: one fixed sentence per symbol (§3.2) ──────────────────────────
+// The reader learns each one once. An earlier draft had seven headline strings
+// across four symbols — "Vegetarian", "You're good", "Nothing you avoid",
+// "Your call", "I'd skip this one", "I only found this online" — which is
+// glyph sprawl traded for string sprawl.
+export const CALL = {
+  not_safe: '❌ Better skip this',
+  uncertain: '⚠️ Your call',
+  safe: "✅ You're good",
+  unread: "📷 I couldn't read the label",
+};
+
 // "Contains" vs "Might have" (PRD-verdict-message.md §3.2.2, step 8).
 //
 // A dictionary match is a fact: the alias was on the label. A MODEL tag is
@@ -583,59 +617,59 @@ export function renderVerdict(v) {
   const named = (d) => (d.detail ? `${d.name} (${d.detail})` : d.name);
   const prefParts = v.profileLabel ? v.profileLabel.split(', ') : [];
 
+  // ── The new anatomy (§3.1–3.3, 2026-08-12) ───────────────────────────────
+  //
+  //   Britannia Good Day          line 1: the name, alone
+  //   ❌ Better skip this          line 2: the call, one fixed sentence
+  //                               blank
+  //   Has egg.                     the reason — ❌ / ⚠️ only, never on ✅
+  //
+  // What was removed, and why each was carrying its weight badly:
+  //
+  //   "_Not suitable for your Vegetarian diet_" — restates the user's own
+  //   setting on the most-read line in the product. §2's central complaint.
+  //   Profile visibility moved to the three surfaces in §3.2.1.
+  //
+  //   "🔍 Checked as: Vegetarian · no peanut" — same fact, second time, in the
+  //   same message. Now lives in Explain more, where someone who tapped
+  //   BECAUSE a verdict surprised them will actually look for it.
+  //
+  //   "🚫" on the reason line — the header symbol already says which way this
+  //   went. A second symbol two lines down reads as a second verdict.
+  const nameLine = displayName(v.productName) || 'This';
+
   if (v.verdict === 'not_safe') {
     const violations = (v.violations && v.violations.length) ? v.violations : (v.deciding ? [v.deciding] : []);
-    // Prefer `deciding` (the canonical single "most relevant" violation —
-    // see verdict-eval.js) but fall back to violations[0] so a caller that
-    // only passes `violations` still gets the diet line right.
-    const violatedLabel = v.deciding?.violates || violations[0]?.violates || null;
-    body.push(`❌ ${v.productName || 'This'}`);
-    if (violatedLabel) body.push('', violationLine(v, violatedLabel));
-    const verb = containsVerb(violations);
+    body.push(nameLine, CALL.not_safe);
+    const verb = containsVerb(violations) === 'Contains' ? 'Has' : 'Might have';
     if (violations.length === 1) {
-      body.push('', `🚫 ${verb}: ${violationPhrase(violations[0])}.`);
+      body.push('', `${verb} ${violationPhrase(violations[0])}.`);
     } else if (violations.length > 1) {
-      const shown = violations.slice(0, 2).map((viol) => `• ${violationPhrase(viol)}`);
-      body.push('', `🚫 ${verb} ingredients like:`, ...shown);
-      // "details" (aliased to "why" in commands.js) is where the full
-      // breakdown lives — only pointed at when there's genuinely more to see.
-      if (violations.length > 2) body.push('• Type "details" to see the rest.');
+      // Two named inline, then an honest tail. §3.4: with no gloss the tail
+      // attaches to the sentence; with one it gets its own, because a gloss
+      // has already closed the sentence.
+      const shown = violations.slice(0, 2).map(violationPhrase);
+      const more = violations.length > 2;
+      const lastHasGloss = /—/.test(shown[shown.length - 1]);
+      if (more && lastHasGloss) body.push('', `${verb} ${shown.join(', ')}. And more.`);
+      else if (more) body.push('', `${verb} ${shown.join(' and ')}, and more.`);
+      else body.push('', `${verb} ${shown.join(' and ')}.`);
     }
   } else if (v.verdict === 'uncertain') {
-    body.push(`❓ ${v.productName || 'This'}`);
-    body.push('', `_Can't say for sure_`);
-    if (v.uncertain?.reason) body.push('', `❓ Why: ${v.uncertain.reason}`);
-    if (v.uncertain?.nextAction) body.push(v.uncertain.nextAction);
+    body.push(nameLine, CALL.uncertain);
+    // §4's glosses put the reason IN the message, which is what retired the
+    // separate "Why?" button — so this line has to carry its weight.
+    if (v.uncertain?.reason) body.push('', `${v.uncertain.reason.charAt(0).toUpperCase()}${v.uncertain.reason.slice(1)}.`);
   } else {
-    // Safe: name the user's primary diet pick. profileLabel's parts are in
-    // construction order (base_diet/overlay categories first, personal
-    // allergy flags last — profiles.js), so the first part is reliably the
-    // user's own top-level diet identity, not a personal add-on.
-    // The first IDENTITY part, not simply the first part (2026-07-27). This
-    // used to take prefParts[0] on the reasoning that profileLabel is built
-    // identity-first — true for every base_diet EXCEPT non_vegetarian, whose
-    // BASE_DIET_CATEGORIES entry is [] (profiles.js). Such a user carrying
-    // only a personal rule would have had a ✅ read "_Suitable for your
-    // garlic diet_", the same nonsense the ❌ path was just fixed for. It was
-    // correct by luck, not by construction.
-    const parts = Array.isArray(v.profileParts) && v.profileParts.length ? v.profileParts : null;
-    const identityLabel = parts
-      ? (parts.find((p) => p.kind === 'identity')?.label || null)
-      : (prefParts[0] || null);
-    // No identity, but an ASSUMED base diet — say what the food is, not what
-    // the user is. Same substitution as violationLine's 'default' branch:
-    // "_Vegetarian_" is disclosure mode's own ✅ wording, and it is the only
-    // honest ✅ line available when nobody ever told us their diet.
-    const defaultLabel = parts && !identityLabel
-      ? (parts.find((p) => p.kind === 'default')?.label || null)
-      : null;
-    body.push(`✅ ${v.productName || 'This'}`);
-    if (identityLabel) body.push('', `_Suitable for your ${identityLabel} diet_`);
-    else if (defaultLabel) body.push('', `_${defaultLabel}_`);
+    // ✅ names no diet. "✅ Vegetarian" for a user who told us they are
+    // vegetarian spends the most valuable line on the least surprising fact
+    // (§2), and it is not an answer to "should I buy this" (§1).
+    body.push(nameLine, CALL.safe);
   }
 
-  const checkedAs = renderCheckedAs(v);
-  if (checkedAs) body.push('', checkedAs);
+  // renderCheckedAs is deliberately NOT called here any more — §3.2.1 moved
+  // profile visibility off the verdict. It still serves "why" and the
+  // prepared-food path, which have no other surface for it.
 
   // Only lists allergens the user HASN'T already told us about —
   // evaluateWithProfile already excludes anything covered by a confirmed
@@ -653,43 +687,55 @@ export function renderVerdict(v) {
   // about one category, so the list still adds real information beside it —
   // that was the 2026-07-27 call (the CTA yields, the list stays) and it
   // stands. Only an ask that already enumerates a SUPERSET replaces it.
+  // §6: one aside, ✅ only. On a ❌ they have been told to put it down, so
+  // sugar content is not why; on a ⚠️ they are already being asked to decide
+  // one thing and a second consideration muddies it.
+  if (v.btw && v.verdict === 'safe') body.push('', `Btw, ${v.btw}`);
+
+  // ── Heads up: the allergen line (§3.3) ───────────────────────────────────
+  //
+  // Two things with different costs, and splitting them is what let the FACT
+  // survive on a ❌:
+  //   the fact     "has pistachios"              one short line, safety info
+  //   the question "Want me to remember that?"   an ask slot, an interruption
+  //
+  // The fact appears on EVERY state. No verdict, threshold or prediction can
+  // withhold it. Only the question is withheld, and only on ❌ — asking while
+  // someone is putting the packet back is bad timing, and they will give a
+  // better answer on a scan where they might actually eat it.
+  //
+  // We do not know they won't eat it. We know we told them not to.
   if (v.allergens && v.allergens.length && !v.askEnumerates) {
-    body.push('', '⚠️ I also found:', ...v.allergens.map((a) => `• ${named(a)}`));
-    // The typed CTA is suppressed for any allergen an INTERACTIVE ask is
-    // about to cover in this same turn (askingAboutTags — see the header).
-    // Both used to fire: the verdict said 'Type "flag peanut"' and the
-    // category ask arrived two seconds later with [Peanut allergy] [None],
-    // asking the identical question in a second modality. They were built a
-    // month apart and never reconciled (found in the recommendation-engine
-    // review, 2026-07-27). Buttons win — one tap beats typing — so the CTA
-    // yields, but only for the tags actually being asked about: a scan whose
-    // ask is about gluten must still invite "flag sesame" for the sesame it
-    // ALSO found, or the mixed case silently loses its self-serve path.
-    // Tag-scoped suppression was the first cut of this (keep the CTA for any
-    // allergen the ask does NOT cover). Live testing killed it: a scan with a
-    // peanut category ask still printed 'Type "flag wheat fibre"' just above
-    // the buttons, and the message read as two competing instructions
-    // regardless of the fact that they named different ingredients.
-    //
-    // So ANY ask riding this message suppresses the CTA outright. Nothing is
-    // stranded by that: the add loop's picker lists every flaggable tag on
-    // the label, and a category ask's own turn ends in one tap, after which
-    // the next scan is free to offer the rest.
+    // A cross-contamination advisory IS a sentence already — its name is the
+    // label's own words ("may contain peanuts"), so prefixing "has" produces
+    // "has may contain peanuts". Those keep their own phrasing; real
+    // ingredients get the verb.
+    const advisory = [];
+    const direct = [];
+    for (const a of v.allergens) {
+      const n = a.name.toLowerCase();
+      (/^(may contain|made (on|in)|processed in|manufactured in)/.test(n) ? advisory : direct).push(n);
+    }
+    const joinList = (xs) => xs.length === 1 ? xs[0]
+      : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
     const asking = v.askingAboutTags instanceof Set
       ? v.askingAboutTags
       : new Set(v.askingAboutTags || []);
-    const uncovered = asking.size ? [] : v.allergens;
-    if (uncovered.length) {
-      const first = uncovered[0].name.toLowerCase();
-      body.push('', `💡 Type "flag ${first}" (or whichever ones apply) if you'd like me to remember ${first} for future scans.`);
-    }
+    // The question is suppressed on ❌ and whenever an interactive ask is
+    // already covering it in this same turn.
+    const askable = v.verdict !== 'not_safe' && !asking.size;
+    const phrases = [];
+    if (direct.length) phrases.push(`${askable ? 'has' : 'also has'} ${joinList(direct)}`);
+    if (advisory.length) phrases.push(joinList(advisory));
+    const said = phrases.join(', and ');
+    body.push('', askable
+      ? `Heads up: ${said}. Want me to remember that?`
+      : `Heads up: ${said}.`);
   }
 
   // Claims-vs-reality, then the footnote — both below everything actionable,
   // claims first because a "high in sugar" is more use to the reader than a
   // dye note.
-  const claimsLine = renderClaims(v.claims);
-  if (claimsLine) body.push('', claimsLine);
   const footnoteLine = renderFootnotes(v.footnotes);
   if (footnoteLine) body.push('', footnoteLine);
   const swapLine = renderSwapOffer(v.swap);

@@ -96,7 +96,11 @@ function profileFingerprint(profile) {
 // `source`, so every cached ❌ would render as the confident "Contains" —
 // including the model-guessed allergens v7 itself introduced. Same reasoning
 // as every bump above: don't let a stale entry serve pre-fix behaviour.
-const CACHE_SCHEMA_VERSION = 'v8';
+// v8 → v9 (2026-08-12): a Vegetarian base diet now forbids egg. Every cached
+// ✅ for a vegetarian user on an egg-containing product is wrong under the new
+// rule, and would keep saying ✅ for up to 90 days on exactly the products
+// this fixes.
+const CACHE_SCHEMA_VERSION = 'v9';
 
 export async function buildCacheKey(productName, taggedIngredients, profile) {
   const identity = await sha256Hex(productIdentity(productName, taggedIngredients));

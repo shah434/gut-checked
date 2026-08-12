@@ -3,6 +3,7 @@
 // (F2 #3b). Also verifies the cross-schema (new/old column) fallback.
 // ============================================
 import { describe, it, expect } from 'vitest';
+import { ancestorsOf } from '../src/watchlist.js';
 import { effectiveRestrictions, overlayCategoryFor, hasConfirmedAllergy, hasConfirmedDiet } from '../src/profiles.js';
 
 const catOf = (r, category) => r.restrictions.find((x) => x.category === category);
@@ -435,5 +436,49 @@ describe('profileParts kind — identity vs default', () => {
     const r = effectiveRestrictions({ confirmed_profiles: ['peanut'] });
     expect(r.restrictions.some((x) => x.category === 'vegetarian')).toBe(true);
     expect(catOf(r, 'vegetarian').violatingTags).toContain('gelatin');
+  });
+});
+
+// ============================================
+// Vegetarian means no egg (2026-08-12)
+//
+// The picker offered "Vegetarian" and "Eggetarian" as separate choices while
+// both resolved to the same rules, so the choice did nothing and someone who
+// picked Vegetarian got ✅ on a biscuit containing egg solids.
+// ============================================
+describe('the Vegetarian / Eggetarian distinction is real', () => {
+  const forbids = (diet, tag) => effectiveRestrictions({
+    base_diet: diet, confirmed_profiles: [diet], restricted_ingredients: [], ingredient_overrides: {},
+  }).restrictions.some((r) => (r.violatingTags || []).includes(tag));
+
+  it('Vegetarian forbids egg', () => {
+    expect(forbids('vegetarian', 'egg')).toBe(true);
+  });
+
+  it('Eggetarian does not — that is the only thing separating them', () => {
+    expect(forbids('eggetarian', 'egg')).toBe(false);
+  });
+
+  it('both still forbid meat, and neither forbids dairy', () => {
+    for (const d of ['vegetarian', 'eggetarian']) {
+      expect(forbids(d, 'gelatin'), d).toBe(true);
+      expect(forbids(d, 'milk_solids'), d).toBe(false);
+    }
+  });
+
+  it('Vegan forbids all three', () => {
+    for (const t of ['egg', 'gelatin', 'milk_solids']) expect(forbids('vegan', t), t).toBe(true);
+  });
+
+  it('a vegetarian reads as "Vegetarian", not "Vegetarian, Eggless"', () => {
+    // True but redundant, and it invites "wait, are those different?".
+    const p = effectiveRestrictions({ base_diet: 'vegetarian', confirmed_profiles: ['vegetarian'] });
+    expect(p.profileLabel).toBe('Vegetarian');
+    expect(p.profileParts.filter((x) => x.kind === 'identity')).toHaveLength(1);
+  });
+
+  it('eggless stays OUT of the category graph, or eggetarian would inherit it', () => {
+    // Why BASE_DIET_CATEGORIES hand-writes it instead of using `extends`.
+    expect(ancestorsOf('vegetarian')).not.toContain('eggless');
   });
 });

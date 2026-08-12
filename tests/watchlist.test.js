@@ -354,3 +354,81 @@ describe('watchlist — Jain root_veg split (migration Phase 1)', () => {
     expect(jainTriggers).toContain('sprouted_pulses');
   });
 });
+
+// ============================================
+// Ambiguity glosses (PRD-verdict-message.md §4)
+//
+// A gloss is the plain-English answer to "what IS this and what's uncertain
+// about it". It is the single most important copy in the verdict redesign:
+// `⚠️ Your call` asks someone to make a decision, and they cannot make it if
+// they don't know what the question is. Nobody knows what a diglyceride is —
+// that is not a failing on their part, it is the reason they're using this.
+// ============================================
+describe('ambiguity glosses (§4)', () => {
+  const glossed = Object.values(TAGS).filter((t) => t.gloss);
+
+  it('every POSSIBLY_ANIMAL tag has one — these are the ⚠️ Your call verdicts', () => {
+    // Mandatory, not nice-to-have: we are asking the reader to decide, so the
+    // message has to say what about. A missing gloss here ships a "your call"
+    // with nothing to go on.
+    for (const t of Object.values(TAGS)) {
+      if (t.vegStatus === VEG_STATUS.POSSIBLY_ANIMAL) {
+        expect(typeof t.gloss, `${t.id} needs a gloss`).toBe('string');
+        expect(t.gloss.length, t.id).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it('no gloss runs past 12 words', () => {
+    for (const t of glossed) {
+      expect(t.gloss.trim().split(/\s+/).length, `${t.id}: "${t.gloss}"`).toBeLessThanOrEqual(12);
+    }
+  });
+
+  it('no gloss uses the jargon it exists to replace', () => {
+    // "an emulsifier derived from glycerol" is two words nobody knows
+    // explaining a third. An E-number is the name of the problem, not the
+    // problem. Both are real label language and both leave the reader exactly
+    // where they started.
+    const banned = /\b(emulsifier|derived|glycerol|stabiliser|stabilizer|additive|compound|synthesis|hydrolys|e\d{3}|ins\s?\d{3})\b/i;
+    for (const t of glossed) {
+      expect(banned.test(t.gloss), `${t.id}: "${t.gloss}"`).toBe(false);
+    }
+  });
+
+  it('no gloss is just the tag id restated', () => {
+    // "shellac — a shellac" is a real failure mode when these are written in
+    // bulk. The rule is NOT "never repeat a word from the id" — sometimes the
+    // id word is the everyday name and repeating it is right
+    // (vitamin_d3_lanolin → "vitamin D that usually comes from sheep's wool";
+    // the reader knows "vitamin D", it's "lanolin" they don't). The rule is
+    // that real content has to survive once the id words are removed.
+    for (const t of glossed) {
+      const idWords = new Set(t.id.split('_'));
+      const remaining = t.gloss.toLowerCase()
+        .replace(/[^a-z\s]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length > 3 && !idWords.has(w));
+      expect(remaining.length, `${t.id}: "${t.gloss}" adds nothing beyond its own name`)
+        .toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  it('reads as a fragment, not a sentence — it completes "Has X — ..."', () => {
+    // Rendered as: "Has mono- & diglycerides — a fat that's sometimes from
+    // animals." A capitalised, full-stopped gloss would double-punctuate.
+    for (const t of glossed) {
+      expect(t.gloss.endsWith('.'), `${t.id} ends with a full stop`).toBe(false);
+      expect(/^[A-Z]/.test(t.gloss), `${t.id} starts capitalised`).toBe(false);
+    }
+  });
+
+  it('says what the thing IS, not only that it is uncertain', () => {
+    // "could be animal or plant" is true and useless — it never says what the
+    // thing is. Every ambiguous gloss must name a noun the reader knows.
+    const namesAThing = /\b(fat|shine|wax|colour|color|sugar|softener|booster|vitamin|stomach|bones?|skin|white|anything)\b/i;
+    for (const t of glossed) {
+      expect(namesAThing.test(t.gloss), `${t.id}: "${t.gloss}"`).toBe(true);
+    }
+  });
+});

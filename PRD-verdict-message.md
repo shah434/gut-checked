@@ -554,6 +554,44 @@ or fewer.
 The test for every one of these: read it to someone who doesn't cook and doesn't
 read labels. If they can tell you what the worry is, it passes.
 
+#### 4.1 What building this actually found — ✅ DONE, and the estimate was wrong
+
+**"~40 ambiguity glosses" was off by roughly 8×. There are five.**
+
+`POSSIBLY_ANIMAL` is the entire `⚠️ Your call` population, and the watchlist
+holds exactly five: `emulsifier_471_472`, `l_cysteine`, `vitamin_d3_lanolin`,
+`bone_char_sugar`, `ribonucleotides`. All five are now glossed, which was the
+mandatory part — a "your call" with nothing to go on is the one thing this
+section exists to prevent.
+
+Seven more were glossed beyond the brief. `gelatin`, `carmine`, `shellac`,
+`rennet_animal`, `lysozyme`, `beeswax` and `natural_flavors_opaque` are all
+`ANIMAL`, so the verdict is certain and no decision is being asked for — but the
+INGREDIENT NAME is still opaque, and it lands in the `❌` reason line and in
+Explain more's `Why`. "Has carmine" tells a reader nothing; "a red colour made
+from crushed insects" tells them everything. 12 glossed in total.
+
+**🔴 Four of §4's own gloss table have no tag at all**, so they are never
+detected, never glossed, and never produce any verdict:
+
+| Ingredient | Status |
+|---|---|
+| Glycerin / E422 | **no tag** — undetected |
+| Stearic acid / E570 | **no tag** — undetected |
+| Lecithin (bare) | only `e322`/`soy lecithin` match, both → `soy` |
+| Emulsifier (unspecified) | **no tag** — undetected |
+
+This is a bigger hole than any wording. A vegan scanning a product whose only
+issue is glycerin currently gets a clean `✅`. Writing a gloss for an ingredient
+the app cannot see is decoration.
+
+**Out of scope here, deliberately.** Adding tags changes verdicts — it is not
+the data-only, no-behaviour-change step this one is — and it needs its own
+tests, its own review of what `vegStatus` each should carry, and a cache bump.
+Tracked as its own task. Two of §4's remaining entries were also already
+`ANIMAL` rather than ambiguous (`shellac`, `rennet`), and one is `PLANT`
+(`natural flavors`), so the original table conflated three different situations.
+
 Failing versions, for contrast — each is real label or dictionary language, and
 each leaves the reader exactly where they started:
 
@@ -1145,8 +1183,9 @@ about ninety seconds to find by running it.
 3. ~~**Backtest** (§10.0)~~ — ✅ **DONE 2026-08-12**, results in §10.0.1. Killed the 2× bar, resized both gates, found two bugs.
 4. **Allergen relevance gate** (§5.3) — new file, pure, no call sites touched.
    Ships dark. Nothing changes for users.
-5. **Glosses into the watchlist** (§4) — data only, unread until the renderer
-   uses them.
+5. ~~**Glosses into the watchlist** (§4)~~ — ✅ **DONE**. 12 glossed, not ~40 (§4.1).
+   Data only, unread until the renderer uses them. Found 4 ingredients in §4's
+   own table with no tag at all — separate task, see §4.1.
 6. **Waiting + failure states** (§3.8) — independent of the renderer, no cache
    involvement, and they improve the current message immediately. Ship early.
 7. **Cold start** (§3.9) — the highest-value change. Independent of the renderer.

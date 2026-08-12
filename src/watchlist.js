@@ -35,15 +35,15 @@ export const TAG_LIST = [
   // having one, so it was worth the extra look rather than typing the popular
   // answer.
   { id: 'gelatin', aliases: ['gelatine', 'e428', 'hydrolyzed collagen', 'kosher gelatin', 'bovine gelatin', 'fish gelatin', 'ins 428'],
-    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL, gloss: "made from animal bones and skin" },
   { id: 'rennet_animal', aliases: ['rennet', 'enzymes (cheese)', 'traditional rennet'],
-    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL, gloss: "made from a calf's stomach" },
   { id: 'carmine', aliases: ['cochineal', 'e120', 'natural red 4', 'crimson lake'],
-    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL, gloss: "a red colour made from crushed insects" },
   { id: 'shellac', aliases: ['e904', "confectioner's glaze", 'resinous glaze'],
-    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL, gloss: "a shine made by insects" },
   { id: 'l_cysteine', aliases: ['e920'],
-    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL, gloss: "a dough softener that's sometimes made from feathers" },
   { id: 'isinglass', aliases: ['fish-derived fining agent'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'lard_tallow', aliases: ['lard', 'tallow', 'animal fat', 'shortening (unspecified)', 'dripping'],
@@ -65,11 +65,11 @@ export const TAG_LIST = [
   { id: 'pepsin_lipase', aliases: ['pepsin', 'lipase (animal)'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'vitamin_d3_lanolin', aliases: ['vitamin d3', 'cholecalciferol'],
-    category: ['vegan'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
+    category: ['vegan'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL, gloss: "vitamin D that usually comes from sheep's wool" },
   { id: 'omega_3_fish', aliases: ['omega-3', 'fish oil (fortified)'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'bone_char_sugar', aliases: ['natural charcoal-filtered sugar', 'bone char sugar'],
-    category: ['vegan'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
+    category: ['vegan'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL, gloss: "sugar that may have been filtered through cattle bone" },
 
   // ── Eggless ──────────────────────────────────────────────────────────
   // tier: ALLERGY (profiling audit, 2026-07-24 — was RELIGIOUS). Egg is a
@@ -86,7 +86,7 @@ export const TAG_LIST = [
   { id: 'egg', aliases: ['egg white', 'egg yolk', 'albumin', 'ovalbumin', 'meringue'],
     category: ['eggless', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'lysozyme', aliases: ['e1105'],
-    category: ['eggless', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
+    category: ['eggless', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL, gloss: "made from egg white" },
   { id: 'egg_lecithin', aliases: ['lecithin (egg)'],
     category: ['eggless', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'egg_binders', aliases: ['globulin', 'livetin', 'vitellin'],
@@ -100,7 +100,7 @@ export const TAG_LIST = [
   { id: 'honey', aliases: ['honey powder', 'mel'],
     category: ['vegan', 'jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'beeswax', aliases: ['e901'],
-    category: ['vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+    category: ['vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL, gloss: "a wax made by bees" },
   { id: 'whey_casein', aliases: ['whey', 'casein', 'caseinate', 'non-dairy creamer (casein)'],
     category: ['vegan', 'dairy_free'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
 
@@ -186,7 +186,7 @@ export const TAG_LIST = [
   // Previously 'nong'-only, inherited by jain/baps via extends; now tagged
   // directly onto both, same treatment as onion/garlic above.
   { id: 'natural_flavors_opaque', aliases: ['natural flavors', 'spices (unspecified)'],
-    category: ['jain', 'baps'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
+    category: ['jain', 'baps'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT, gloss: "could be from anything — the label won't say" },
   { id: 'allium_family', aliases: ['chives', 'leeks', 'shallots', 'scallions'],
     category: ['jain', 'baps'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
 
@@ -210,7 +210,7 @@ export const TAG_LIST = [
   { id: 'pork', aliases: ['bacon', 'bacon bits', 'pork gelatin', 'ham'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'emulsifier_471_472', aliases: ['e471', 'e472', 'mono- and diglycerides', 'mono and diglycerides', 'monoglycerides', 'diglycerides'],
-    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL, gloss: "a fat that's sometimes from animals" },
   // The "flavor enhancer" numbers (2026-08-10) — often printed together as
   // "621, 627, 631, 635" on Indian snack labels, one line covering all three.
   // OpenFoodFacts' own taxonomy marks E627/E631/E635 vegetarian:maybe,
@@ -222,7 +222,7 @@ export const TAG_LIST = [
   // them vegan/vegetarian:yes with no ambiguity, so they are a neutral
   // footnote fact below, not a vegetarian question.
   { id: 'ribonucleotides', aliases: ['e627', 'disodium guanylate', 'e631', 'disodium inosinate', 'e635', "disodium 5'-ribonucleotide", 'ribonucleotides', 'ins 627', 'ins 631', 'ins 635'],
-    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL, gloss: "a flavour booster that's sometimes made from fish or meat" },
   { id: 'animal_shortening', aliases: ['shortening (animal)'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'alcohol', aliases: ['ethanol', 'vanilla extract', 'wine vinegar', 'mirin', 'rum flavoring', 'beer batter'],

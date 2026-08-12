@@ -8,7 +8,8 @@
 // ============================================
 import { describe, it, expect } from 'vitest';
 import {
-  isSurprisingAllergen, relevantAllergens, HEADS_UP_ALLERGENS, EXPECTED,
+  isSurprisingAllergen, relevantAskCategories, askCategoryFor,
+  ASKABLE_CATEGORIES, EXPECTED,
 } from '../src/allergen-relevance.js';
 
 describe('isSurprisingAllergen — fails toward showing', () => {
@@ -26,7 +27,6 @@ describe('isSurprisingAllergen — fails toward showing', () => {
   });
 
   it('shows when the category is known but says nothing about THIS allergen', () => {
-    // Sesame in peanut butter is still news.
     expect(isSurprisingAllergen('sesame', ['en:peanut-butters'])).toBe(true);
   });
 
@@ -36,15 +36,15 @@ describe('isSurprisingAllergen — fails toward showing', () => {
 });
 
 describe('isSurprisingAllergen — suppresses the genuinely obvious', () => {
-  it('peanut in peanut butter is not news', () => {
+  it('peanut in peanut butter is not worth an ask', () => {
     expect(isSurprisingAllergen('peanut', ['en:peanut-butters'])).toBe(false);
   });
 
-  it('tree nut in a packet of cashews is not news', () => {
+  it('tree nut in a packet of cashews is not worth an ask', () => {
     expect(isSurprisingAllergen('tree_nut', ['en:cashew-nuts'])).toBe(false);
   });
 
-  it('soy in soy sauce is not news', () => {
+  it('soy in soy sauce is not worth an ask', () => {
     expect(isSurprisingAllergen('soy', ['en:soy-sauces'])).toBe(false);
   });
 
@@ -57,34 +57,40 @@ describe('isSurprisingAllergen — suppresses the genuinely obvious', () => {
   });
 });
 
-describe('scope — only the five anaphylactic allergens reach this line', () => {
-  // The gate that actually does the work. Milk and wheat are in ~50% of Indian
-  // packaged food; a line naming them fires every other scan and becomes
-  // wallpaper, which is what makes the peanut case unsafe.
-  it('milk never produces a heads-up, however the category reads', () => {
-    expect(isSurprisingAllergen('milk_solids', ['en:crisps'])).toBe(false);
-    expect(isSurprisingAllergen('milk_solids', [])).toBe(false);
-    expect(isSurprisingAllergen('whey_casein', [])).toBe(false);
-    expect(isSurprisingAllergen('lactose', [])).toBe(false);
+describe('scope — every askable allergy category, milk and gluten included', () => {
+  // The line is a QUESTION, not a standing warning. Milk is in ~54% of Indian
+  // packaged food, but ask-ledger retires each category after a decline or two
+  // soft passes, so one user sees it a handful of times ever. A first-time
+  // question is not wallpaper; a permanent warning would be.
+  it('dairy is in scope — all four dairy tags ask ONE question', () => {
+    for (const t of ['milk_solids', 'whey_casein', 'lactose', 'ghee_butter_cream']) {
+      expect(askCategoryFor(t), t).toBe('dairy_free');
+      expect(isSurprisingAllergen(t, ['en:crisps']), t).toBe(true);
+    }
   });
 
-  it('gluten grains never produce a heads-up', () => {
-    expect(isSurprisingAllergen('wheat', [])).toBe(false);
-    expect(isSurprisingAllergen('barley', [])).toBe(false);
+  it('gluten is in scope, and both grains ask ONE question', () => {
+    expect(askCategoryFor('wheat')).toBe('gluten_free');
+    expect(askCategoryFor('barley')).toBe('gluten_free');
+    expect(isSurprisingAllergen('wheat', ['en:crisps'])).toBe(true);
+  });
+
+  it('every askable category fires given no product category', () => {
+    const one = { peanut: 'peanut', tree_nut: 'tree_nut', sesame: 'sesame', soy: 'soy',
+                  milk_solids: 'dairy_free', wheat: 'gluten_free', egg: 'eggless' };
+    for (const [tag, cat] of Object.entries(one)) {
+      expect(isSurprisingAllergen(tag, []), tag).toBe(true);
+      expect(askCategoryFor(tag), tag).toBe(cat);
+    }
   });
 
   it('a non-allergen tag never produces one', () => {
     expect(isSurprisingAllergen('gelatin', [])).toBe(false);
     expect(isSurprisingAllergen('onion', [])).toBe(false);
+    expect(askCategoryFor('gelatin')).toBeNull();
   });
 
-  it('every one of the five DOES, given no category', () => {
-    for (const t of ['peanut', 'tree_nut', 'sesame', 'soy', 'shellfish']) {
-      expect(isSurprisingAllergen(t, []), t).toBe(true);
-    }
-  });
-
-  it('the unspecified-nut advisory is in scope — it stands in for two groups', () => {
+  it('the unspecified-nut advisory resolves to a real ask', () => {
     expect(isSurprisingAllergen('nuts_unspecified', [])).toBe(true);
   });
 });
@@ -105,34 +111,49 @@ describe('tag id handling', () => {
   });
 });
 
-describe('relevantAllergens', () => {
-  it('filters an evaluator allergens array, preserving order', () => {
+describe('relevantAskCategories', () => {
+  it('returns ask CATEGORIES, in first-seen order', () => {
     const allergens = [
       { name: 'milk solids', tag: 'milk_solids' },
       { name: 'roasted peanuts', tag: 'peanut' },
       { name: 'sesame seeds', tag: 'sesame' },
     ];
-    expect(relevantAllergens(allergens, ['en:snacks']).map((a) => a.tag))
-      .toEqual(['peanut', 'sesame']);
+    expect(relevantAskCategories(allergens, ['en:snacks']))
+      .toEqual(['dairy_free', 'peanut', 'sesame']);
+  });
+
+  it('DEDUPES four dairy ingredients into one question', () => {
+    // The guardrail this protects: "repeat asks for the same ingredient above
+    // 0 = fail". Keyed on the tag, this would be three separate asks.
+    const allergens = [
+      { name: 'milk solids', tag: 'milk_solids' },
+      { name: 'whey', tag: 'whey_casein' },
+      { name: 'lactose', tag: 'lactose' },
+    ];
+    expect(relevantAskCategories(allergens, [])).toEqual(['dairy_free']);
+  });
+
+  it('drops what the product category makes obvious', () => {
+    const allergens = [{ tag: 'milk_solids' }, { tag: 'peanut' }];
+    expect(relevantAskCategories(allergens, ['en:cheeses'])).toEqual(['peanut']);
   });
 
   it('returns [] for a non-array, rather than throwing', () => {
-    expect(relevantAllergens(null, [])).toEqual([]);
-    expect(relevantAllergens(undefined, [])).toEqual([]);
+    expect(relevantAskCategories(null, [])).toEqual([]);
+    expect(relevantAskCategories(undefined, [])).toEqual([]);
   });
 
   it('tolerates null entries in the array', () => {
-    expect(relevantAllergens([null, { tag: 'peanut' }], [])).toHaveLength(1);
+    expect(relevantAskCategories([null, { tag: 'peanut' }], [])).toEqual(['peanut']);
   });
 });
 
 describe('table integrity', () => {
-  it('every EXPECTED value names only in-scope allergens', () => {
-    // An entry for milk or wheat would be dead weight — those never reach the
-    // gate — and would imply the scope set says something it does not.
+  it('every EXPECTED value names a real askable category', () => {
+    // A typo here silently suppresses nothing, which is the quiet kind of bug.
     for (const [cat, tags] of Object.entries(EXPECTED)) {
       for (const t of tags) {
-        expect(HEADS_UP_ALLERGENS.has(t), `${cat} -> ${t}`).toBe(true);
+        expect(ASKABLE_CATEGORIES.has(t), `${cat} -> ${t}`).toBe(true);
       }
     }
   });

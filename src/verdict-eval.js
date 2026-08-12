@@ -210,9 +210,13 @@ function evaluateDisclosure(taggedIngredients, opts = {}) {
 
   let vegCall;
   if (vegViolator) {
-    vegCall = { verdict: 'not_safe', deciding: { name: vegViolator.name, detail: tagDetail(vegViolator.tag) } };
+    // `tag` carried (2026-08-12) so the renderer can reach the ambiguity gloss.
+    // Disclosure mode is a user with NO profile — the audience most likely to
+    // be reading "gelatin" for the first time and least served by the bare
+    // "(animal-derived)", which only restates what the ❌ already implied.
+    vegCall = { verdict: 'not_safe', deciding: { name: vegViolator.name, tag: vegViolator.tag, detail: tagDetail(vegViolator.tag) } };
   } else if (vegUncertain) {
-    vegCall = { verdict: 'uncertain', deciding: { name: vegUncertain.name, detail: tagDetail(vegUncertain.tag) } };
+    vegCall = { verdict: 'uncertain', deciding: { name: vegUncertain.name, tag: vegUncertain.tag, detail: tagDetail(vegUncertain.tag) } };
   } else if (opts.weakSource) {
     // Same asymmetry as verdict mode: web copy can prove presence, never
     // absence, so a clean read off a non-label source cannot claim
@@ -341,8 +345,15 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
   }
 
   if (hardHits.length) {
+    // `source` carried through (2026-08-12) so the renderer can tell a
+    // dictionary MATCH from a model GUESS. Without it the message says
+    // "Contains X" about something Claude believed it read on a blurry label —
+    // asserting a fact we do not have. Matters most on the path §3.2.2 just
+    // created, where an unconfirmed allergen now DECIDES the verdict: the call
+    // is right, but the sentence under it must not claim more than we know.
     const violations = hardHits.map((h) => ({
-      name: h.ing.name, tag: h.ing.tag, detail: tagDetail(h.ing.tag), violates: h.restriction.label,
+      name: h.ing.name, tag: h.ing.tag, detail: tagDetail(h.ing.tag),
+      violates: h.restriction.label, source: h.ing.source || null,
     }));
     return {
       mode: 'verdict', verdict: 'not_safe', profileLabel: profile.profileLabel, profileParts: profile.profileParts,

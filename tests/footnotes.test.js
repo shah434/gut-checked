@@ -188,7 +188,7 @@ describe('the footnote line inside a real message', () => {
     );
     const msg = renderVerdict({ ...evald, productName: 'Gummies' });
     expect(msg).toContain('❌ Gummies');
-    expect(msg).toContain('🚫 Contains: Gelatin (animal-derived).');
+    expect(msg).toContain('🚫 Contains: Gelatin — made from animal bones and skin.');
     expect(msg.indexOf('🚫 Contains:')).toBeLessThan(msg.indexOf('🧾 Worth knowing:'));
   });
 

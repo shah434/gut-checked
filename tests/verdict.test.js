@@ -1055,3 +1055,69 @@ describe('receiptLine / why — never claim an unpicked diet either', () => {
     expect(msg).toContain('Nothing here matches your Vegan restrictions.');
   });
 });
+
+// ============================================
+// "Contains" vs "Might have", and the ambiguity glosses (§3.2.2, §4)
+// ============================================
+describe('the deciding line does not claim more than we know', () => {
+  const base = {
+    mode: 'verdict', verdict: 'not_safe', productName: 'Test',
+    profileLabel: 'Peanut allergy', profileParts: [{ label: 'Peanut allergy', kind: 'avoid' }],
+  };
+  const viol = (over) => ({ name: 'x', tag: null, detail: null, violates: 'Peanut allergy', ...over });
+
+  it('a DICTIONARY match says "Contains" — the alias was on the label', () => {
+    const v = viol({ name: 'peanut oil', tag: 'peanut', source: 'dictionary' });
+    const msg = renderVerdict({ ...base, deciding: v, violations: [v] });
+    expect(msg).toContain('🚫 Contains: peanut oil.');
+  });
+
+  it('a MODEL guess says "Might have" — the dictionary never confirmed it', () => {
+    // §3.2.2 made an unconfirmed allergen DECIDE the verdict. The ❌ is right
+    // (unsure means skip) but "Contains groundnut extract" asserts a fact we
+    // do not have, and the one user who checks the packet and finds none
+    // stops trusting the app.
+    const v = viol({ name: 'groundnut extract', tag: 'peanut', source: 'model' });
+    const msg = renderVerdict({ ...base, deciding: v, violations: [v] });
+    expect(msg).toContain('🚫 Might have: groundnut extract.');
+    expect(msg).not.toContain('Contains');
+  });
+
+  it('one guess among several hedges the whole line', () => {
+    const msg = renderVerdict({
+      ...base,
+      violations: [
+        viol({ name: 'peanut oil', tag: 'peanut', source: 'dictionary' }),
+        viol({ name: 'mystery paste', tag: 'sesame', source: 'model' }),
+      ],
+    });
+    expect(msg).toContain('🚫 Might have ingredients like:');
+  });
+
+  it('a missing source stays confident — old cached entries must not all hedge', () => {
+    const v = viol({ name: 'peanut oil', tag: 'peanut' });
+    expect(renderVerdict({ ...base, deciding: v, violations: [v] })).toContain('🚫 Contains:');
+  });
+
+  it('the gloss replaces the bare detail — it says what the reader did not know', () => {
+    // "gelatin (animal-derived)" restates what ❌ already implied.
+    const v = viol({ name: 'gelatin', tag: 'gelatin', detail: 'animal-derived', violates: 'Vegetarian', source: 'dictionary' });
+    const msg = renderVerdict({ ...base, deciding: v, violations: [v] });
+    expect(msg).toContain('gelatin — made from animal bones and skin');
+    expect(msg).not.toContain('(animal-derived)');
+  });
+
+  it('falls back to detail for the ~76 tags with no gloss', () => {
+    const v = viol({ name: 'lard', tag: 'lard', detail: 'animal-derived', violates: 'Vegetarian', source: 'dictionary' });
+    const msg = renderVerdict({ ...base, deciding: v, violations: [v] });
+    expect(msg).toContain('lard (animal-derived)');
+  });
+
+  it('reaches disclosure mode too — the audience most likely to need it', () => {
+    const msg = renderVerdict({
+      mode: 'disclosure', productName: 'Gummy Bears',
+      vegCall: { verdict: 'not_safe', deciding: { name: 'gelatin', tag: 'gelatin', detail: 'animal-derived' } },
+    });
+    expect(msg).toContain('🚫 Contains: gelatin — made from animal bones and skin.');
+  });
+});

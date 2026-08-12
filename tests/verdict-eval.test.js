@@ -21,7 +21,9 @@ describe('evaluateVerdict — disclosure mode (no diet)', () => {
       null
     );
     expect(out.mode).toBe('disclosure');
-    expect(out.vegCall).toEqual({ verdict: 'not_safe', deciding: { name: 'gelatin', detail: 'animal-derived' } });
+    // `tag` carried so the renderer can reach the gloss — disclosure mode is
+    // the audience least served by a bare "(animal-derived)".
+    expect(out.vegCall).toEqual({ verdict: 'not_safe', deciding: { name: 'gelatin', tag: 'gelatin', detail: 'animal-derived' } });
     expect(out.notable).toContainEqual({ category: 'gluten_free', name: 'maida' });
     expect(out.profileLabel).toBeNull();
   });
@@ -75,7 +77,9 @@ describe('evaluateVerdict — verdict mode', () => {
       profile('Vegan', [restriction('vegan', 'Vegan', veganTags)])
     );
     expect(out.verdict).toBe('not_safe');
-    expect(out.deciding).toEqual({ name: 'gelatin', tag: 'gelatin', detail: 'animal-derived', violates: 'Vegan' });
+    // `source` carried through so the renderer can say "Might have" for a
+    // model guess instead of asserting "Contains" (2026-08-12).
+    expect(out.deciding).toEqual({ name: 'gelatin', tag: 'gelatin', detail: 'animal-derived', violates: 'Vegan', source: 'dictionary' });
   });
 
   it('milk violates a Vegan profile', () => {
@@ -311,7 +315,9 @@ describe('evaluate → renderVerdict pipeline', () => {
     const msg = renderVerdict({ ...evald, productName: 'Gummy Bears', hint: 'Reply "why" for details' });
     expect(msg.split('\n')[0]).toBe('❌ Gummy Bears');
     expect(msg).toContain('_Not suitable for your Vegan diet_');
-    expect(msg).toContain('🚫 Contains: gelatin (animal-derived).');
+    // The gloss replaces the bare detail: "animal-derived" restates what ❌
+    // already implied, the gloss says the thing the reader didn't know.
+    expect(msg).toContain('🚫 Contains: gelatin — made from animal bones and skin.');
   });
 
   it('fresh user + gelatin+wheat renders the disclosure message (F2 acceptance)', () => {
@@ -322,7 +328,9 @@ describe('evaluate → renderVerdict pipeline', () => {
     const msg = renderVerdict({ ...evald, productName: 'Mystery Snack' });
     expect(msg.split('\n')[0]).toBe('❌ Mystery Snack');
     expect(msg).toContain('_Not vegetarian_');
-    expect(msg).toContain('🚫 Contains: gelatin (animal-derived).');
+    // The gloss replaces the bare detail: "animal-derived" restates what ❌
+    // already implied, the gloss says the thing the reader didn't know.
+    expect(msg).toContain('🚫 Contains: gelatin — made from animal bones and skin.');
     expect(msg).toContain('🔍 Also found: maida.');
   });
 });

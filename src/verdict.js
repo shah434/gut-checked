@@ -12,7 +12,7 @@
 // orderNotable), but the renderer itself never re-derives a verdict.
 // ============================================
 
-import { findTagByAlias, TIERS } from './watchlist.js';
+import { findTagByAlias, TIERS, TAGS } from './watchlist.js';
 
 // Five sanctioned symbols. No decorative emoji anywhere in a verdict (P1-21).
 //
@@ -442,6 +442,42 @@ function avoidTerm(label) {
   return avoidPhrase(label).replace(/^no /, '');
 }
 
+// "Contains" vs "Might have" (PRD-verdict-message.md §3.2.2, step 8).
+//
+// A dictionary match is a fact: the alias was on the label. A MODEL tag is
+// Claude's reading of a blurry panel, and the dictionary did not confirm it.
+// Saying "Contains groundnut extract" about a guess asserts something we do
+// not know.
+//
+// This matters more since an unconfirmed allergen started DECIDING the verdict
+// (§3.2.2): the ❌ is right — unsure means skip — but the sentence under it has
+// to be honest about which kind of certainty it rests on, or the one user who
+// checks the packet finds no groundnut and stops trusting the app.
+//
+// Only the deciding line hedges. "Might have" on every ingredient would make
+// the whole message sound unsure.
+function containsVerb(violations) {
+  const anyGuess = (violations || []).some((x) => x && x.source === 'model');
+  return anyGuess ? 'Might have' : 'Contains';
+}
+
+// The plain-English gloss for a tag, when the dictionary has one (§4).
+//
+// Preferred over `detail` because it says more with the same space: "gelatin
+// (animal-derived)" tells a reader the category they already inferred from ❌,
+// while "gelatin — made from animal bones and skin" tells them the thing they
+// did not know. `detail` stays as the fallback for the ~76 tags with no gloss.
+function glossFor(tag) {
+  return (tag && TAGS[tag] && TAGS[tag].gloss) || null;
+}
+
+// One violation, rendered. Gloss wins over detail; neither is required.
+function violationPhrase(d) {
+  const gloss = glossFor(d.tag);
+  if (gloss) return `${d.name} — ${gloss}`;
+  return d.detail ? `${d.name} (${d.detail})` : d.name;
+}
+
 export function renderVerdict(v) {
   const body = [];
   if (v.mode === 'disclosure') {
@@ -477,7 +513,7 @@ export function renderVerdict(v) {
 
     const named = (d) => (d.detail ? `${d.name} (${d.detail})` : d.name);
     if (v.vegCall?.verdict === 'not_safe' && v.vegCall.deciding) {
-      body.push('', `🚫 Contains: ${named(v.vegCall.deciding)}.`);
+      body.push('', `🚫 Contains: ${violationPhrase(v.vegCall.deciding)}.`);
     } else if (v.vegCall?.weakSource) {
       body.push('', "❓ Why: I read this from the web, not the ingredients label.", "Snap the barcode and I'll check the real one 🙏🏾");
     } else if (v.vegCall?.verdict === 'uncertain' && v.vegCall.deciding) {
@@ -555,11 +591,12 @@ export function renderVerdict(v) {
     const violatedLabel = v.deciding?.violates || violations[0]?.violates || null;
     body.push(`❌ ${v.productName || 'This'}`);
     if (violatedLabel) body.push('', violationLine(v, violatedLabel));
+    const verb = containsVerb(violations);
     if (violations.length === 1) {
-      body.push('', `🚫 Contains: ${named(violations[0])}.`);
+      body.push('', `🚫 ${verb}: ${violationPhrase(violations[0])}.`);
     } else if (violations.length > 1) {
-      const shown = violations.slice(0, 2).map((viol) => `• ${named(viol)}`);
-      body.push('', '🚫 Contains ingredients like:', ...shown);
+      const shown = violations.slice(0, 2).map((viol) => `• ${violationPhrase(viol)}`);
+      body.push('', `🚫 ${verb} ingredients like:`, ...shown);
       // "details" (aliased to "why" in commands.js) is where the full
       // breakdown lives — only pointed at when there's genuinely more to see.
       if (violations.length > 2) body.push('• Type "details" to see the rest.');

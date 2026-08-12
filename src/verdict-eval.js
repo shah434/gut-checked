@@ -27,6 +27,23 @@
 
 import { TAGS, TIERS, VEG_STATUS } from './watchlist.js';
 import { ALLERGY_PRIORITY } from './ask-queue.js';
+import { CATEGORY_RULE_PREFIX } from './profile-edit.js';
+
+// A restriction's `category` back to the rule id profile-edit.js writes and
+// reads (rule_added_at, rule_first_hit_baseline): a personal tag rule is
+// `tag:${id}` on the restriction but the BARE tag id as a rule id; a
+// confirmed category is the bare category id on the restriction but
+// `category:${id}` as a rule id. Two different prefix conventions meeting at
+// this one seam — see profiles.js's effectiveRestrictions (the `tag:` side)
+// and profile-edit.js's categoryRuleId (the `category:` side).
+//
+// Returns null for a restriction with no id to give (there is none today,
+// but a defensive null is cheaper than a crash if one is ever added).
+function ruleIdForRestriction(restriction) {
+  const cat = restriction?.category;
+  if (typeof cat !== 'string' || !cat) return null;
+  return cat.startsWith('tag:') ? cat.slice(4) : `${CATEGORY_RULE_PREFIX}${cat}`;
+}
 
 // Categories a disclosure-mode scan surfaces, and how each notable line reads.
 // Order itself is applied by verdict.js orderNotable(); this only maps a hit
@@ -354,6 +371,11 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
     const violations = hardHits.map((h) => ({
       name: h.ing.name, tag: h.ing.tag, detail: tagDetail(h.ing.tag),
       violates: h.restriction.label, source: h.ing.source || null,
+      // `ruleId` (2026-08-12) — which personal rule or confirmed category
+      // this violation traces to, in profile-edit.js's own id shape. Lets
+      // rebuild-food.js check rule_first_hit_baseline without re-deriving
+      // the tag:/category: seam a second time.
+      ruleId: ruleIdForRestriction(h.restriction),
     }));
     return {
       mode: 'verdict', verdict: 'not_safe', profileLabel: profile.profileLabel, profileParts: profile.profileParts,

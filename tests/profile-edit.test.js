@@ -12,6 +12,7 @@ import {
   planFlag, planUnflag, planAddRules, isRestricted, canUnflag, readRestrictedRules,
   parseRuleId, categoryRuleId, ruleLabel, promoteToCategoryRule,
   ruleAddedAt, readRuleDates, RULE_DATES_FIELD, flaggableRestrictions,
+  readFirstHitBaseline, takeFirstHit, FIRST_HIT_FIELD,
 } from '../src/profile-edit.js';
 import { effectiveRestrictions } from '../src/profiles.js';
 import { evaluateVerdict } from '../src/verdict-eval.js';
@@ -478,6 +479,114 @@ describe('rule_added_at', () => {
     expect(readRuleDates({})).toEqual({});
     expect(readRuleDates({ [RULE_DATES_FIELD]: null })).toEqual({});
     expect(readRuleDates({ [RULE_DATES_FIELD]: ['nope'] })).toEqual({});
+  });
+});
+
+// ============================================
+// rule_first_hit_baseline (migration 023) — PRD-verdict-message.md §3.2:
+// "the second scan must feel different." The FIRST verdict a rule actually
+// catches something on, and only that one, names the rule. Telling that scan
+// apart from the twentieth needs a baseline (flag_hits at confirm time) to
+// compare against — same shape and same absent-column safety as rule_added_at
+// above, so most of these tests mirror that block's structure on purpose.
+// ============================================
+describe('rule_first_hit_baseline', () => {
+  const migrated = () => ({
+    base_diet: 'eggetarian', confirmed_profiles: [],
+    restricted_ingredients: [], ingredient_overrides: [],
+    // 'lactose' rather than 'egg' for the bare-tag case below: egg is one of
+    // the peanut/tree_nut/sesame/soy/shellfish-style ids that IS also its own
+    // CATEGORIES key, so promoteToCategoryRule turns it into 'category:egg'
+    // before it ever reaches planFirstHitBaseline. lactose has no such entry.
+    flag_hits: { peanut: 3, lactose: 1 },
+    [FIRST_HIT_FIELD]: {},
+  });
+  const unmigrated = () => ({
+    base_diet: 'eggetarian', confirmed_profiles: [],
+    restricted_ingredients: [], ingredient_overrides: [], flag_hits: { peanut: 3 },
+  });
+
+  it('arms a category rule with TODAY\'s appearance count, not zero', () => {
+    // peanut has already shown up 3 times before the user ever flagged it —
+    // a baseline of 0 would make flag_hits' own historical count read as a
+    // brand-new hit on the very next scan.
+    const plan = planAddRules(migrated(), ['peanut']);
+    expect(plan.added).toEqual([categoryRuleId('peanut')]);
+    expect(plan.fields[FIRST_HIT_FIELD][categoryRuleId('peanut')]).toBe(3);
+  });
+
+  it('arms a bare tag rule off flag_hits directly', () => {
+    const plan = planAddRules(migrated(), ['lactose']);
+    expect(plan.added).toEqual(['lactose']);
+    expect(plan.fields[FIRST_HIT_FIELD].lactose).toBe(1);
+  });
+
+  it('writes NOTHING when the column is absent, and still writes the rule', () => {
+    const plan = planAddRules(unmigrated(), ['peanut']);
+    expect(FIRST_HIT_FIELD in plan.fields).toBe(false);
+    expect(plan.added).toEqual([categoryRuleId('peanut')]);
+  });
+
+  it('keeps the FIRST baseline when a rule is re-confirmed', () => {
+    const user = { ...migrated(), confirmed_profiles: ['peanut'],
+      flag_hits: { peanut: 9 }, [FIRST_HIT_FIELD]: { 'category:peanut': 3 } };
+    const plan = planAddRules(user, [categoryRuleId('peanut'), 'lactose']);
+    expect(plan.fields[FIRST_HIT_FIELD]['category:peanut']).toBe(3);
+  });
+
+  it('forgets the baseline of a rule that was removed', () => {
+    const user = { ...migrated(), confirmed_profiles: ['peanut'],
+      [FIRST_HIT_FIELD]: { 'category:peanut': 3 } };
+    const plan = planUnflag(user, [categoryRuleId('peanut')]);
+    expect(plan.removed).toEqual([categoryRuleId('peanut')]);
+    expect(plan.fields[FIRST_HIT_FIELD]).toEqual({});
+  });
+
+  it('readFirstHitBaseline tolerates a missing or malformed column', () => {
+    expect(readFirstHitBaseline({})).toEqual({});
+    expect(readFirstHitBaseline({ [FIRST_HIT_FIELD]: null })).toEqual({});
+    expect(readFirstHitBaseline({ [FIRST_HIT_FIELD]: ['nope'] })).toEqual({});
+  });
+
+  describe('takeFirstHit — the consuming half', () => {
+    it('qualifies once flag_hits has grown past the baseline', () => {
+      const user = { [FIRST_HIT_FIELD]: { egg: 1 } };
+      const out = takeFirstHit(user, { egg: 2 }, ['egg']);
+      expect(out.ruleId).toBe('egg');
+      expect(out.fields[FIRST_HIT_FIELD]).toEqual({});
+    });
+
+    it('does not qualify on the SAME scan that armed it — appearances must exceed, not equal', () => {
+      // The scan that prompts "flag egg?" already incremented flag_hits before
+      // the rule exists; the rule then arms at that exact count. The NEXT
+      // scan is the first one that can exceed it.
+      const user = { [FIRST_HIT_FIELD]: { egg: 1 } };
+      expect(takeFirstHit(user, { egg: 1 }, ['egg']).ruleId).toBeNull();
+    });
+
+    it('does not qualify for a rule with no armed baseline — never armed or already consumed', () => {
+      expect(takeFirstHit({ [FIRST_HIT_FIELD]: {} }, { egg: 5 }, ['egg']).ruleId).toBeNull();
+    });
+
+    it('sums discriminators for a category rule, same definition category-ask.js uses', () => {
+      const user = { [FIRST_HIT_FIELD]: { 'category:peanut': 3 } };
+      const out = takeFirstHit(user, { peanut: 4 }, ['category:peanut']);
+      expect(out.ruleId).toBe('category:peanut');
+    });
+
+    it('is a no-op patch when the column is absent — never invents the field', () => {
+      const out = takeFirstHit({}, { egg: 9 }, ['egg']);
+      expect(out).toEqual({ ruleId: null, fields: {} });
+    });
+
+    it('ignores a falsy candidate rather than matching it against an absent key', () => {
+      // The live bug this guards: an unset firstHitRuleId and an unset
+      // violation.ruleId are BOTH undefined, and `undefined === undefined`
+      // is true — the exact shape that made every plain violation carry the
+      // clause until this was caught.
+      const user = { [FIRST_HIT_FIELD]: { undefined: 5 } };
+      expect(takeFirstHit(user, { egg: 9 }, [undefined, null]).ruleId).toBeNull();
+    });
   });
 });
 

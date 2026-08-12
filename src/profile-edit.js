@@ -35,6 +35,7 @@ import {
   ALLERGY_ONLY_CATEGORIES,
 } from './profiles.js';
 import { CATEGORIES, TAGS, TIERS, allTriggersForCategory } from './watchlist.js';
+import { appearancesForCategory } from './category-ask.js';
 
 // ── Reading ─────────────────────────────────────────────────────────────────
 
@@ -81,6 +82,87 @@ function planDateStamp(user, ruleIds, now) {
   // and overwriting would make an old allergy look like it was declared today.
   for (const id of ruleIds) if (!dates[id]) dates[id] = now;
   return { [RULE_DATES_FIELD]: dates };
+}
+
+// ── First-hit baseline (migration 023) ───────────────────────────────────────
+// PRD-verdict-message.md §3.2: "the second scan must feel different" — the
+// FIRST verdict that a rule actually catches something on, and only that one,
+// names the rule ("Has egg — and you said no egg."). Telling that scan apart
+// from the twentieth needs a baseline to compare against.
+//
+// `flag_hits` (migration 009) already counts, per tag, how many scans have
+// contained it — it exists for the ask-ledger backoff clock and keeps
+// incrementing regardless of whether anything is restricted. So the baseline
+// is simply "what flag_hits read the moment this rule was confirmed"; a later
+// scan whose flag_hits has grown past that number is the first one this rule
+// could actually have decided.
+//
+// This module only ARMS the baseline. Consuming it — deciding a scan qualifies,
+// then deleting the entry so it can never fire twice — is rebuild-food.js's
+// job: that is the one place holding both the freshly-evaluated verdict and
+// the write-back, the same split flag_hits itself uses.
+export const FIRST_HIT_FIELD = 'rule_first_hit_baseline';
+
+export function readFirstHitBaseline(user) {
+  const raw = user?.[FIRST_HIT_FIELD];
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+}
+
+// Appearances so far for a rule id — flag_hits directly for a tag rule, the
+// summed discriminator count for a category rule. Reuses category-ask.js's
+// OWN definition (appearancesForCategory) rather than re-deriving it, because
+// the ask-ledger backoff clock is measured against that exact function and
+// the two must never drift apart from each other.
+function appearancesForRule(user, ruleId) {
+  const { kind, id } = parseRuleId(ruleId);
+  const flagHits = (user?.flag_hits && typeof user.flag_hits === 'object') ? user.flag_hits : {};
+  return kind === 'category' ? appearancesForCategory(id, flagHits) : (flagHits[id] || 0);
+}
+
+// The fields patch that arms `ruleIds` with today's appearance count — or {}
+// when the column isn't in this environment's schema yet (same gate as
+// planDateStamp, same reasoning: an ungated write on a pre-migration
+// environment would fail the WHOLE update and silently drop the rule itself).
+//
+// First-armed wins, same as planDateStamp's first-added-wins: re-confirming
+// an already-active rule must not reset a baseline that has already been
+// consumed, or the rule's next completely unrelated scan would read as its
+// first hit again.
+function planFirstHitBaseline(user, ruleIds) {
+  if (user?.[FIRST_HIT_FIELD] === undefined || !ruleIds.length) return {};
+  const baseline = { ...readFirstHitBaseline(user) };
+  for (const id of ruleIds) if (!(id in baseline)) baseline[id] = appearancesForRule(user, id);
+  return { [FIRST_HIT_FIELD]: baseline };
+}
+
+// The consuming half — called from rebuild-food.js, the one place holding
+// both a freshly-evaluated verdict and THIS SCAN's updated flag_hits (not yet
+// persisted onto `user`, which is why it's a separate argument rather than
+// read off `user.flag_hits`).
+//
+// `candidateRuleIds` are the violation ruleIds THIS scan actually produced —
+// in practice always a single-item array, since verdict.js only renders the
+// clause on a single-violation ❌ (see renderVerdict). Returns the first one
+// that is both armed and has genuinely crossed its baseline, plus the fields
+// patch that deletes it — so a caller who writes that patch back can never
+// show the line for the same rule twice, and a caller who DOESN'T write it
+// back (a dry run, a duplicate send) leaves the baseline untouched rather
+// than losing the "first hit" moment.
+export function takeFirstHit(user, currentFlagHits, candidateRuleIds) {
+  if (user?.[FIRST_HIT_FIELD] === undefined) return { ruleId: null, fields: {} };
+  const baseline = readFirstHitBaseline(user);
+  const flagHits = (currentFlagHits && typeof currentFlagHits === 'object') ? currentFlagHits : {};
+  for (const ruleId of (candidateRuleIds || [])) {
+    if (!ruleId || !(ruleId in baseline)) continue;
+    const { kind, id } = parseRuleId(ruleId);
+    const now = kind === 'category' ? appearancesForCategory(id, flagHits) : (flagHits[id] || 0);
+    if (now > baseline[ruleId]) {
+      const next = { ...baseline };
+      delete next[ruleId];
+      return { ruleId, fields: { [FIRST_HIT_FIELD]: next } };
+    }
+  }
+  return { ruleId: null, fields: {} };
 }
 
 // When this rule was added, as an ISO string, or null if unknown. Prefers the
@@ -319,6 +401,7 @@ export function planFlag(user, tags, source = 'conversational_edit') {
       restricted_ingredients: rules,
       ingredient_overrides: overrides,
       ...planDateStamp(user, flagged, now),
+      ...planFirstHitBaseline(user, flagged),
     },
     flagged,
     alreadyFlagged,
@@ -341,6 +424,7 @@ export function planConfirmCategory(user, categoryIds) {
   const fields = {
     confirmed_profiles: [...confirmed, ...added],
     ...planDateStamp(user, added.map(categoryRuleId), new Date().toISOString()),
+    ...planFirstHitBaseline(user, added.map(categoryRuleId)),
   };
   // Re-confirming clears any stale 'allow' on the tags this category covers,
   // same rule planFlag applies per tag — declaring an allergy has to beat an
@@ -435,6 +519,7 @@ export function planResetRules(user) {
     ingredient_overrides: [],
   };
   if (user?.[RULE_DATES_FIELD] !== undefined) fields[RULE_DATES_FIELD] = {};
+  if (user?.[FIRST_HIT_FIELD] !== undefined) fields[FIRST_HIT_FIELD] = {};
   return { fields };
 }
 
@@ -567,6 +652,15 @@ export function planUnflag(user, ruleIds, { source = 'conversational_edit' } = {
     const dates = { ...readRuleDates(user) };
     for (const id of goneRules) delete dates[id];
     fields[RULE_DATES_FIELD] = dates;
+  }
+  // Same reasoning, same shape: forget the baseline of a rule that's actually
+  // gone, so planFirstHitBaseline's first-armed-wins re-arms cleanly (against
+  // TODAY's appearance count) if it's ever re-added, instead of silently
+  // keeping a baseline captured while the rule was off.
+  if (user?.[FIRST_HIT_FIELD] !== undefined && goneRules.length) {
+    const baseline = { ...readFirstHitBaseline(user) };
+    for (const id of goneRules) delete baseline[id];
+    fields[FIRST_HIT_FIELD] = baseline;
   }
 
   return { fields, removed, stillFlagged, refused };

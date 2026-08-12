@@ -27,6 +27,7 @@ import { parseIngredientsJson, parseProductNameLine, retagAgainstWatchlist,
 import { splitIngredientText } from './ingredient-split.js';
 import { findTagByExactAlias } from './watchlist.js';
 import { evaluateVerdict } from './verdict-eval.js';
+import { takeFirstHit } from './profile-edit.js';
 import { renderVerdict, renderPreparedFoodVerdict, verdictButtons } from './verdict.js';
 import { normalizeOff, normalizeUsda, evaluateClaims, btwNutritionLine } from './nutrition-claims.js';
 import { suggestSwap, verifiedSwap } from './swap-suggestions.js';
@@ -1245,6 +1246,16 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     const updatedFlagHits = incremented ? incrementFlagHits(user, taggedIngredients) : (user.flag_hits || {});
     const currentScanTags = taggedIngredients.map((t) => t?.tag).filter(Boolean);
 
+    // "and you said no egg" (§3.2, migration 023) — the first verdict a rule
+    // actually catches something on, and only that one, names the rule.
+    // Scoped to a single-violation ❌ (verdict.js's renderVerdict enforces the
+    // same scope; passing more than one candidate here would just mean the
+    // first one that qualifies wins, which never happens since there's only
+    // ever one candidate in practice).
+    const firstHit = (evald.verdict === 'not_safe' && evald.violations?.length === 1)
+      ? takeFirstHit(user, updatedFlagHits, [evald.violations[0].ruleId])
+      : { ruleId: null, fields: {} };
+
     // The ask ledger (ask-ledger.js) decides whether an otherwise-eligible
     // ask has already had its chances. withLegacyDeclines folds in the
     // declined_asks array every existing user still carries, so a decline
@@ -1323,7 +1334,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     const verdictMsg = imageIntro + renderVerdict({
       ...evald, productName, claims: productClaims, btw: btwLine,
       swap: swapOfferActive ? swapSuggestion : null,
-      askRiding: !!ask,
+      askRiding: !!ask, firstHitRuleId: firstHit.ruleId,
       // No footer hint when an ask is riding this same message
       // (2026-07-27, live): the hint landed BETWEEN the verdict body and
       // the question, so the message read as three unrelated endings
@@ -1462,6 +1473,11 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // threshold counts. Both are deferred; neither blocks the reply.
     if (incremented) ctx.waitUntil(updateUser(phone, { flag_hits: updatedFlagHits }, env));
     ctx.waitUntil(saveLedger(updateUser, phone, ledger, env));
+    // Consume the first-hit baseline this same scan just spent (§3.2) — a
+    // separate write, same reasoning as flag_hits above: bundling it with a
+    // PATCH naming a column absent on this environment would fail the whole
+    // update. Only fires when takeFirstHit actually found something to delete.
+    if (firstHit.ruleId) ctx.waitUntil(updateUser(phone, firstHit.fields, env));
 
 
     return true;

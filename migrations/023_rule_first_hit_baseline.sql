@@ -1,0 +1,27 @@
+-- 023_rule_first_hit_baseline.sql — the appearance count at the moment a
+-- rule was added, so the app can tell "the first time this rule actually
+-- caught something" apart from every later scan.
+--
+-- Run in BOTH Supabase SQL editors (prod AND staging have separate projects).
+--
+-- Backs PRD-verdict-message.md §3.2's "the second scan must feel different":
+-- the FIRST verdict that hits a rule after it was set names the rule —
+-- "Has egg — and you said no egg." — and never again. Telling "first hit"
+-- apart from "the twentieth time this month" needs a baseline to compare
+-- against, and `flag_hits` (migration 009) already counts tag appearances
+-- across every scan, so the baseline is just "what flag_hits read when the
+-- rule was confirmed."
+--
+-- One map, keyed by RULE ID — same convention as rule_added_at (018): a bare
+-- tag id ('egg') or a prefixed category id ('category:gluten_free'). Values
+-- are integers. An entry is CONSUMED (deleted) the first time its rule
+-- actually decides a verdict, so presence in this map means "armed, not yet
+-- shown" and absence means either "never armed" (legacy rule, predates this
+-- column) or "already shown once" — both of which correctly suppress the
+-- line, which is the safe default in both directions.
+--
+-- Additive and safe to run twice. The app tolerates this column being absent
+-- (planFirstHitBaseline gates on it, same pattern as planDateStamp) — it
+-- simply never shows the line — so deploy order does not matter.
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS rule_first_hit_baseline JSONB DEFAULT '{}'::jsonb;

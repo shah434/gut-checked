@@ -79,7 +79,7 @@ describe('evaluateVerdict — verdict mode', () => {
     expect(out.verdict).toBe('not_safe');
     // `source` carried through so the renderer can say "Might have" for a
     // model guess instead of asserting "Contains" (2026-08-12).
-    expect(out.deciding).toEqual({ name: 'gelatin', tag: 'gelatin', detail: 'animal-derived', violates: 'Vegan', source: 'dictionary' });
+    expect(out.deciding).toEqual({ name: 'gelatin', tag: 'gelatin', detail: 'animal-derived', violates: 'Vegan', source: 'dictionary', ruleId: 'category:vegan' });
   });
 
   it('milk violates a Vegan profile', () => {
@@ -370,5 +370,38 @@ describe('explainIngredients (P1-25 "why" breakdown)', () => {
   it('null profile (disclosure mode) never marks anything as violating', () => {
     const out = explainIngredients([ing('gelatin', 'gelatin')], null);
     expect(out[0].violates).toBeNull();
+  });
+});
+
+// ── ruleId on each violation (migration 023) ─────────────────────────────────
+// The seam that lets rebuild-food.js check rule_first_hit_baseline without
+// re-deriving profiles.js's tag:/category: convention a second time. Two
+// different prefixes meet here: a restriction's OWN `category` field uses
+// `tag:x` for a personal tag rule and the bare category id for a confirmed
+// category — profile-edit.js's rule ids use the opposite shape, a bare tag id
+// and a `category:`-prefixed id. This is the one place that translates.
+describe('violations carry a ruleId (migration 023)', () => {
+  it('a personal TAG rule (restriction.category = "tag:x") becomes the bare id', () => {
+    const out = evaluateVerdict(
+      [ing('lactose', 'lactose')],
+      profile('Lactose', [restriction('tag:lactose', 'lactose', ['lactose'])])
+    );
+    expect(out.deciding.ruleId).toBe('lactose');
+  });
+
+  it('a confirmed CATEGORY (restriction.category = bare id) gets the category: prefix', () => {
+    const out = evaluateVerdict(
+      [ing('peanut oil', 'peanut')],
+      profile('Peanut allergy', [restriction('peanut', 'Peanut allergy', ['peanut'])])
+    );
+    expect(out.deciding.ruleId).toBe('category:peanut');
+  });
+
+  it('every named violation carries its own ruleId, not just `deciding`', () => {
+    const out = evaluateVerdict(
+      [ing('egg', 'egg'), ing('gelatin', 'gelatin')],
+      profile('Vegan', [restriction('vegan', 'Vegan', ['egg', 'gelatin'])])
+    );
+    expect(out.violations.map((v) => v.ruleId)).toEqual(['category:vegan', 'category:vegan']);
   });
 });

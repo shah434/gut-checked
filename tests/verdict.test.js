@@ -929,3 +929,85 @@ describe('the nutrient section (§7.1)', () => {
     expect(msg).not.toContain('teaspoon');
   });
 });
+
+// ── "and you said no egg" (§3.2, migration 023, 2026-08-12) ─────────────────
+//
+// Scoped to the SINGLE-violation ❌: the multi-violation tail already exists
+// to keep a crowded ❌ from turning into a list, and naming the rule on only
+// ONE of several would make that item look like it mattered more than the
+// others named right beside it. renderVerdict only ever sees a `ruleId` the
+// caller (rebuild-food.js) has already decided qualifies THIS scan — the
+// render layer's whole job here is composing the sentence, never deciding
+// whether it fires.
+describe('the "and you said no X" first-hit clause (§3.2)', () => {
+  const base = { mode: 'verdict', profileLabel: 'Vegetarian', noDietSet: false };
+  const viol = (over = {}) => ({ name: 'egg', tag: 'egg', detail: null, violates: 'Egg allergy', source: 'dictionary', ...over });
+
+  it('appends the clause when the violation matches firstHitRuleId', () => {
+    const v = viol({ ruleId: 'egg' });
+    const msg = renderVerdict({ ...base, verdict: 'not_safe', productName: 'X',
+      violations: [v], firstHitRuleId: 'egg' });
+    expect(msg).toContain('Has egg — and you said no egg.');
+  });
+
+  it('stays silent when firstHitRuleId is unset — the common case, most scans', () => {
+    const v = viol({ ruleId: 'egg' });
+    const msg = renderVerdict({ ...base, verdict: 'not_safe', productName: 'X', violations: [v] });
+    expect(msg).toContain('Has egg.');
+    expect(msg).not.toContain('and you said');
+  });
+
+  it('never matches when BOTH sides are simply unset (undefined === undefined)', () => {
+    // The actual live bug found building this: a violation with no ruleId and
+    // no firstHitRuleId passed in are both `undefined`, and `undefined ===
+    // undefined` is true — which fired the clause on every single ❌ with no
+    // gloss until this guard was added.
+    const v = viol();
+    delete v.ruleId;
+    const msg = renderVerdict({ ...base, verdict: 'not_safe', productName: 'X', violations: [v] });
+    expect(msg).not.toContain('and you said');
+  });
+
+  it('does not fire when the id names a DIFFERENT rule than the one that decided this scan', () => {
+    const v = viol({ ruleId: 'egg' });
+    const msg = renderVerdict({ ...base, verdict: 'not_safe', productName: 'X',
+      violations: [v], firstHitRuleId: 'peanut' });
+    expect(msg).not.toContain('and you said');
+  });
+
+  it('never fires with more than one violation named', () => {
+    const a = viol({ name: 'egg', tag: 'egg', ruleId: 'egg' });
+    const b = { name: 'lard', tag: 'lard', detail: 'animal-derived', violates: 'Vegetarian', source: 'dictionary', ruleId: 'lard' };
+    const msg = renderVerdict({ ...base, verdict: 'not_safe', productName: 'X',
+      violations: [a, b], firstHitRuleId: 'egg' });
+    expect(msg).not.toContain('and you said');
+  });
+
+  it('phrases a declared allergy as "flagged", never "said no" — that reads backwards', () => {
+    // "and you said no peanut allergy" parses as its own opposite. This is a
+    // rendering-layer decision, not a copy nitpick: verdict.js owns wording,
+    // verdict-eval.js only owns judgment.
+    const v = { name: 'peanut oil', tag: 'peanut', detail: null, violates: 'Peanut allergy',
+      source: 'dictionary', ruleId: 'category:peanut' };
+    const msg = renderVerdict({ ...base, verdict: 'not_safe', productName: 'X',
+      violations: [v], firstHitRuleId: 'category:peanut' });
+    expect(msg).toContain('and you flagged a peanut allergy.');
+    expect(msg).not.toContain('said no peanut allergy');
+  });
+
+  it('gets the article right on a vowel-led allergy label', () => {
+    const v = { name: 'egg solids', tag: 'egg', detail: null, violates: 'Egg allergy',
+      source: 'dictionary', ruleId: 'category:egg' };
+    const msg = renderVerdict({ ...base, verdict: 'not_safe', productName: 'X',
+      violations: [v], firstHitRuleId: 'category:egg' });
+    expect(msg).toContain('and you flagged an egg allergy.');
+  });
+
+  it('strips "-free" for a diet category rather than saying "said no gluten-free"', () => {
+    const v = { name: 'wheat flour', tag: 'wheat', detail: null, violates: 'Gluten-free',
+      source: 'dictionary', ruleId: 'category:gluten_free' };
+    const msg = renderVerdict({ ...base, verdict: 'not_safe', productName: 'X',
+      violations: [v], firstHitRuleId: 'category:gluten_free' });
+    expect(msg).toContain('and you said no gluten.');
+  });
+});

@@ -12,8 +12,9 @@
 // orderNotable), but the renderer itself never re-derives a verdict.
 // ============================================
 
-import { findTagByAlias, TIERS, TAGS } from './watchlist.js';
+import { findTagByAlias, TIERS, TAGS, CATEGORIES } from './watchlist.js';
 import { ADD_PICK_TOKEN } from './rule-add.js';
+import { ruleLabel, CATEGORY_RULE_PREFIX } from './profile-edit.js';
 
 // Five sanctioned symbols. No decorative emoji anywhere in a verdict (P1-21).
 //
@@ -648,6 +649,34 @@ function violationPhrase(d) {
   return d.detail ? `${d.name} (${d.detail})` : d.name;
 }
 
+// "and you said no egg" (§3.2, migration 023) — the clause naming the rule.
+// NOT ruleLabel() verbatim: ruleLabel returns the PICKER's own words
+// ("Peanut allergy", "Gluten-free"), and "no" doesn't compose with either —
+// "and you said no peanut allergy" reads as its own opposite (like they said
+// they DON'T have the allergy), and "and you said no gluten-free" is simply
+// not a sentence. Three shapes, by what kind of rule id this is:
+function firstHitClause(ruleId) {
+  if (!ruleId) return '';
+  if (ruleId.startsWith(CATEGORY_RULE_PREFIX)) {
+    const catId = ruleId.slice(CATEGORY_RULE_PREFIX.length);
+    const label = CATEGORIES[catId]?.label || catId.replace(/_/g, ' ');
+    // Declared allergy — "Peanut allergy" → "you flagged a peanut allergy"
+    // ("Egg allergy" → "an egg allergy" — same article() the footnote aside
+    // uses, reused here for the same reason).
+    if (/\b(allergy|sensitivity)$/i.test(label)) {
+      const lower = label.toLowerCase();
+      return ` — and you flagged ${article(lower)} ${lower}`;
+    }
+    // A "-free" diet category — "Gluten-free" → "you said no gluten".
+    if (/-free$/i.test(label)) {
+      return ` — and you said no ${label.replace(/-free$/i, '').toLowerCase()}`;
+    }
+    return ` — and you said no ${label.toLowerCase()}`;
+  }
+  // A bare personal tag rule — "egg" → "you said no egg".
+  return ` — and you said no ${ruleLabel(ruleId).toLowerCase()}`;
+}
+
 
 // ── Buttons (PRD-verdict-message.md §3.7) ───────────────────────────────────
 //
@@ -863,7 +892,20 @@ export function renderVerdict(v) {
     body.push(nameLine, CALL.not_safe);
     const verb = containsVerb(violations) === 'Contains' ? 'Has' : 'Might have';
     if (violations.length === 1) {
-      body.push('', `${verb} ${violationPhrase(violations[0])}.`);
+      // "and you said no egg" (§3.2, migration 023) — the FIRST verdict a
+      // rule actually catches something on, and only that one, names the
+      // rule. `firstHitRuleId` is the caller's (rebuild-food.js) call: it
+      // compares rule_first_hit_baseline against this scan's updated
+      // flag_hits and passes through at most one qualifying id, already
+      // consumed (deleted from the stored map) so it can never fire twice.
+      // Scoped to the single-violation case on purpose — the two-line tail
+      // below already exists to keep a multi-violation ❌ from turning into a
+      // list, and grafting a second clause onto ONE of several named things
+      // would make it look like this one mattered more than the others.
+      const named = (v.firstHitRuleId && violations[0].ruleId === v.firstHitRuleId)
+        ? firstHitClause(v.firstHitRuleId)
+        : '';
+      body.push('', `${verb} ${violationPhrase(violations[0])}${named}.`);
     } else if (violations.length > 1) {
       // Two named inline, then an honest tail. §3.4: with no gloss the tail
       // attaches to the sentence; with one it gets its own, because a gloss

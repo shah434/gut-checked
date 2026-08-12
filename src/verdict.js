@@ -755,7 +755,16 @@ function reasoningLine(evald) {
 // everyone, and only that user telling us they don't have that allergy removes
 // it. This only decides which marker wins when BOTH apply.
 function ingredientLine(ing) {
-  if (ing.violates) return `❌ ${ing.name} — ${ing.violates}${ing.source === 'model' ? " (Claude's read)" : ''}`;
+  if (ing.violates) {
+    // A violation that is ALSO a shared-facility line keeps saying so. The
+    // marker changes (❌, because it broke their rule); the explanation does
+    // not, because "may contain peanuts" and "contains peanuts" are different
+    // risks and an allergic reader is exactly the person who needs to know
+    // which one this is. Dropping it would trade one kind of wrong marker for
+    // a missing fact.
+    const why = ing.alwaysWarn ? `${ing.violates} (shared facility)` : ing.violates;
+    return `❌ ${ing.name} — ${why}${ing.source === 'model' ? " (Claude's read)" : ''}`;
+  }
   if (ing.overridden) return `✅ ${ing.name} — you said this is fine`;
   if (ing.alwaysWarn) return `⚠️ ${ing.name} — shared-facility warning, always shown`;
   return `· ${ing.name}`;

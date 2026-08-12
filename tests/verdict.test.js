@@ -417,7 +417,7 @@ describe('renderWhyExplanation (P1-25)', () => {
   // rendered as boilerplate: a DECLARED peanut allergy against "may contain
   // peanuts" is a hard ❌ from the evaluator, but this list called it a
   // "shared-facility warning, always shown" — routine, everybody gets this.
-  it('a declared allergy beats the shared-facility marker: ❌, not ⚠️', () => {
+  it('a declared allergy beats the shared-facility marker: ❌, but keeps the reason', () => {
     const evald = {
       mode: 'verdict', verdict: 'not_safe', profileLabel: 'Peanut allergy',
       deciding: { name: 'may contain peanuts', detail: null, violates: 'Peanut allergy' },
@@ -426,7 +426,10 @@ describe('renderWhyExplanation (P1-25)', () => {
       { name: 'may contain peanuts', tag: 'cross_contamination:peanut', violates: 'Peanut allergy', overridden: false, alwaysWarn: true, source: 'dictionary' },
     ];
     const msg = renderWhyExplanation({ evald, explained, productName: null, profileLabel: 'Peanut allergy' });
-    expect(msg).toContain('❌ may contain peanuts — Peanut allergy');
+    expect(msg).toContain('❌ may contain peanuts — Peanut allergy (shared facility)');
+    // The marker changes; the shared-facility fact must NOT be lost with it —
+    // "may contain" and "contains" are different risks.
+    expect(msg).toContain('shared facility');
     expect(msg).not.toContain('always shown');
   });
 

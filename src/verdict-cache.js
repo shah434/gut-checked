@@ -86,7 +86,12 @@ function profileFingerprint(profile) {
 // rule and would otherwise keep answering the SAME wrong way for up to 90 days,
 // defeating the entire fix on exactly the products it exists to protect. Every
 // entry gets recomputed once; cheap, and correct beats fast here.
-const CACHE_SCHEMA_VERSION = 'v6';
+// v6 → v7 (2026-08-12): an ambiguity landing on a declared allergy now returns
+// a hard ❌ instead of ❓ (verdict-eval.js, isAllergyRestriction). Every cached
+// ❓ for a peanut/tree_nut/sesame/soy/shellfish user is wrong under the new rule
+// and would otherwise keep serving "your call" for up to 90 days — on exactly
+// the scans this change exists to protect. Same reasoning as v5 → v6.
+const CACHE_SCHEMA_VERSION = 'v7';
 
 export async function buildCacheKey(productName, taggedIngredients, profile) {
   const identity = await sha256Hex(productIdentity(productName, taggedIngredients));

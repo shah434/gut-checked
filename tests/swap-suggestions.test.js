@@ -5,7 +5,7 @@
 // ============================================
 import { describe, it, expect, beforeEach } from 'vitest';
 import { suggestSwap, pickReason, genericSwap, verifiedSwap, SWAP_SEED } from '../src/swap-suggestions.js';
-import { renderSwapSuggestion, renderSwapOffer, renderVerdict } from '../src/verdict.js';
+import { renderSwapSuggestion, renderSwapOffer, renderVerdict, verdictButtons } from '../src/verdict.js';
 import { evaluateVerdict } from '../src/verdict-eval.js';
 
 const sugarClaim = [{ nutrient: 'sugars', value: 40, threshold: 21, text: 'high in sugar (40g per 100g)' }];
@@ -161,52 +161,22 @@ describe('suggestSwap', () => {
   });
 });
 
-describe('the swap line inside a real message', () => {
-  const ing = (name, tag) => ({ name, tag, confidence: 1, source: 'dictionary' });
 
-  it('returns null when there is nothing to say', () => {
-    expect(renderSwapSuggestion(null)).toBeNull();
-    expect(renderSwapSuggestion({})).toBeNull();
-  });
 
-  it('uses its own glyph, distinct from every verdict symbol and the other lines', () => {
-    const line = renderSwapSuggestion({ text: 'x', tier: 'generic' });
-    for (const sym of ['✅', '❌', '⚠️', '❓', '🚫', '📊', '🧾']) expect(line).not.toContain(sym);
-    expect(line).toContain('🔄');
-  });
-
-  it('sits BELOW the footnote — least certain line goes last', () => {
-    const evald = evaluateVerdict([ing('Palm Oil', 'palm_oil')], null);
-    const swap = suggestSwap({ productClaims: [], footnotes: evald.footnotes });
-    const msg = renderVerdict({ ...evald, productName: 'Biscuits', swap });
-    expect(msg.indexOf('🧾 Worth knowing:')).toBeLessThan(msg.indexOf('🔄'));
-  });
-
-  it('is absent when no swap field is passed at all (stale cache path)', () => {
-    const msg = renderVerdict({ mode: 'verdict', verdict: 'safe', productName: 'X', profileLabel: 'Vegetarian' });
+describe('the swap offer became a button (§3.7)', () => {
+  it('no swap LINE in the verdict — the same offer twice, once a button exists', () => {
+    const msg = renderVerdict({
+      mode: 'verdict', verdict: 'not_safe', productName: 'X', profileLabel: 'Vegetarian',
+      violations: [{ name: 'gelatin', tag: 'gelatin', violates: 'Vegetarian', source: 'dictionary' }],
+      swap: { text: 'Look for a gelatin-free one.' },
+    });
+    expect(msg).not.toContain('swap');
     expect(msg).not.toContain('🔄');
   });
-});
 
-describe('renderSwapOffer — the verdict shows an offer, not the swap itself (2026-08-11)', () => {
-  it('asks rather than states — no product, brand, or measured fact leaks into the verdict', () => {
-    const verified = verifiedSwap('Coke Zero Sugar', 'sugars', 10.99, 0, true);
-    const line = renderSwapOffer(verified);
-    expect(line).toContain('🔄');
-    expect(line).toMatch(/reply/i);
-    expect(line).not.toContain('Coke Zero Sugar');
-    expect(line).not.toMatch(/sugar/i);
-  });
-
-  it('returns null on empty/missing input, same as renderSwapSuggestion', () => {
-    expect(renderSwapOffer(null)).toBeNull();
-    expect(renderSwapOffer({})).toBeNull();
-  });
-
-  it('the verdict carries the OFFER text, not the full swap line', () => {
-    const swap = genericSwap({ kind: 'nutrient', nutrient: 'sodium' });
-    const msg = renderVerdict({ mode: 'verdict', verdict: 'safe', productName: 'X', profileLabel: 'Vegetarian', swap });
-    expect(msg).toContain('Want a swap suggestion?');
-    expect(msg).not.toContain(swap.text);
+  it('the button carries it, with an id that already resolves', () => {
+    // worker.js:629 — the swap_offer pending accepts /^swap$/i.
+    const b = verdictButtons({ verdict: 'not_safe', swap: { text: 'x' } });
+    expect(b.map((x) => x.id)).toContain('swap');
   });
 });

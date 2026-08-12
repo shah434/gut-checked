@@ -429,19 +429,23 @@ function renderCheckedAs(v) {
 // diet they never picked, and routing it through the avoid branch renders
 // "_You avoid vegetarian_". Both were checked against the real renderer
 // before this third branch was added.
-function violationLine(v, violatedLabel) {
-  const parts = Array.isArray(v.profileParts) ? v.profileParts : null;
-  if (!parts || !parts.length) return `_Not suitable for your ${violatedLabel} diet_`;
-  const match = parts.find((p) => p.label === violatedLabel);
-  if (match?.kind === 'avoid') return `_You avoid ${avoidTerm(violatedLabel)}_`;
-  if (match?.kind === 'default') return `_Not ${violatedLabel.toLowerCase()}_`;
-  return `_Not suitable for your ${violatedLabel} diet_`;
-}
+// violationLine() and avoidTerm() were REMOVED here (2026-08-12).
+//
+// They rendered the italic diet line — "_Not suitable for your Vegetarian
+// diet_" / "_You avoid garlic_" / "_Not vegetarian_" — which §3.2.1 took off
+// the verdict: it restated the user's own setting on the most-read line in
+// the product, §2's central complaint.
+//
+// The two fixes they carried are NOT lost, and that mattered more than the
+// code itself:
+//   - never call a personal rule a diet ("_Suitable for your garlic diet_",
+//     found live 2026-07-27) — now enforced by reasoningLine's `chosen` filter
+//     and by checkedAsPart, both of which read profileParts.kind rather than
+//     guessing from list order.
+//   - never state an ASSUMED base diet as the user's own (2026-07-28) — the
+//     same two render kind:'default' as "(assumed)".
+// Their tests moved to renderWhyExplanation, with the behaviour.
 
-// "Peanut allergy" → "peanut"; shares avoidPhrase's rules without its "no".
-function avoidTerm(label) {
-  return avoidPhrase(label).replace(/^no /, '');
-}
 
 // ── Product name (PRD-verdict-message.md §3.6) ──────────────────────────────
 // Line 1 is the name alone and it is the first thing in the notification
@@ -931,6 +935,16 @@ function rankIngredient(ing) {
   return 3;
 }
 
+// The profile-visibility surface (§3.2.1, §7.1), moved here from the verdict.
+// Same logic, new home: on the verdict line it restated the user's own
+// settings; here it answers the question they just tapped, and it is where
+// someone notices "no onion" is wrong.
+function checkedAgainstSection(v) {
+  const line = renderCheckedAs(v);
+  if (!line) return null;
+  return ['*What I checked against*', line.replace(/^🔍 Checked as:\s*/, '')];
+}
+
 export function renderWhyExplanation({ evald, explained, productName, profileLabel, profileParts = evald?.profileParts || null }) {
   const lines = [reasoningLine(evald)];
   if (explained.length) {
@@ -942,11 +956,21 @@ export function renderWhyExplanation({ evald, explained, productName, profileLab
     lines.push('Full ingredient list:');
     for (const ing of ordered) lines.push(ingredientLine(ing));
   }
-  return assemble([
-    lines.join('\n'),
-    '',
-    receiptLine(productName, profileLabel, profileParts),
-  ]);
+  // This section REPLACES the old receipt footer here — both said
+  // "Vegetarian · no peanut", one as a section and one as a trailing line, on
+  // a screen whose whole job is to be scannable. receiptLine stays for
+  // renderPreparedFoodVerdict, which has no sections and no other surface.
+  const checked = checkedAgainstSection({ ...evald, profileLabel, profileParts });
+  if (checked) { lines.push(''); lines.push(...checked); }
+
+  // Footnotes land here now (§3.5). They left the verdict because they are
+  // trivia — true, unactionable, and they fired even on a ❌ the reader had
+  // already been told to put down. This screen is where someone asked for
+  // everything, so this is where "everything" belongs.
+  const foot = renderFootnotes(evald?.footnotes);
+  if (foot) { lines.push(''); lines.push(foot); }
+
+  return assemble([lines.join('\n')]);
 }
 
 // ── Prepared-food photos (P1-29a) ────────────────────────────────────────────

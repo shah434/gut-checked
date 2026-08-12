@@ -11,7 +11,7 @@
 // ============================================
 import { describe, it, expect } from 'vitest';
 import { evaluateVerdict } from '../src/verdict-eval.js';
-import { renderVerdict, renderFootnotes } from '../src/verdict.js';
+import { renderVerdict, renderWhyExplanation, renderFootnotes } from '../src/verdict.js';
 import { TAG_LIST, TAGS, TIERS } from '../src/watchlist.js';
 
 const ing = (name, tag, source = 'dictionary', confidence = 1) => ({ name, tag, confidence, source, conflict: false });
@@ -167,54 +167,60 @@ describe('renderFootnotes', () => {
   });
 });
 
-describe('the footnote line inside a real message', () => {
-  it('appears on a ✅ verdict, below everything actionable', () => {
+describe('the footnote moved out of the verdict and into Explain more', () => {
+  // §3.5: the footnote is trivia — true, unactionable, and it fired even on a
+  // ❌ the reader had already been told to put down. The verdict keeps only
+  // what answers "should I buy this"; Explain more is where someone asked for
+  // everything, so that is where everything goes.
+  const why = (evald, name) => renderWhyExplanation({
+    evald, explained: [], productName: name,
+    profileLabel: evald.profileLabel || null, profileParts: evald.profileParts || null,
+  });
+
+  it('is absent from a ✅ verdict, and present under Explain more', () => {
     const evald = evaluateVerdict(
       [ing('Sugar', null), ing('Red 40', 'dye_red_40')],
       profile('Vegetarian', [restriction('vegetarian', 'Vegetarian', ['gelatin'])])
     );
-    const msg = renderVerdict({ ...evald, productName: 'Fruit Snacks' });
-    expect(msg).toContain('✅ Fruit Snacks');
-    expect(msg).toContain('🧾 Worth knowing: Red 40 (color additive)');
-    // Below the "Checked as:" receipt, which is the last thing that explains
-    // the verdict itself.
-    expect(msg.indexOf('🧾 Worth knowing:')).toBeGreaterThan(msg.indexOf('Checked as:'));
+    expect(renderVerdict({ ...evald, productName: 'Fruit Snacks' }))
+      .toBe("Fruit Snacks\n✅ You're good");
+    expect(why(evald, 'Fruit Snacks')).toContain('🧾 Worth knowing: Red 40 (color additive)');
   });
 
-  it('never displaces the ❌ or its reason on a not-safe verdict', () => {
+  it('never displaces the ❌ or its reason', () => {
     const evald = evaluateVerdict(
       [ing('Gelatin', 'gelatin'), ing('Red 40', 'dye_red_40')],
       profile('Vegetarian', [restriction('vegetarian', 'Vegetarian', ['gelatin'])])
     );
     const msg = renderVerdict({ ...evald, productName: 'Gummies' });
-    expect(msg).toContain('❌ Gummies');
-    expect(msg).toContain('🚫 Contains: Gelatin — made from animal bones and skin.');
-    expect(msg.indexOf('🚫 Contains:')).toBeLessThan(msg.indexOf('🧾 Worth knowing:'));
+    expect(msg).toContain('Gummies\n❌ Better skip this');
+    expect(msg).toContain('Has Gelatin — made from animal bones and skin.');
+    expect(msg).not.toContain('Worth knowing');
   });
 
-  it('in disclosure mode, yields the last word to the allergy self-check', () => {
+  it('sits last under Explain more, below the reasoning and the rules', () => {
     const evald = evaluateVerdict(
-      [ing('Gelatin', 'gelatin'), ing('Peanuts', 'peanut'), ing('Red 40', 'dye_red_40')],
-      null
+      [ing('Gelatin', 'gelatin'), ing('Red 40', 'dye_red_40')],
+      profile('Vegetarian', [restriction('vegetarian', 'Vegetarian', ['gelatin'])])
     );
-    const msg = renderVerdict({ ...evald, productName: 'Gummies' });
-    expect(msg).toContain('🧾 Worth knowing: Red 40 (color additive)');
-    expect(msg.indexOf('🧾 Worth knowing:')).toBeLessThan(msg.indexOf('double-check the printed label'));
+    const msg = why(evald, 'Gummies');
+    expect(msg.indexOf('🧾 Worth knowing:')).toBeGreaterThan(msg.indexOf('*What I checked against*'));
   });
 
   it('is absent entirely when the label has no footnote ingredient', () => {
     const evald = evaluateVerdict([ing('Sugar', null), ing('Salt', null)], null);
-    expect(renderVerdict({ ...evald, productName: 'Salted Sugar' })).not.toContain('Worth knowing');
+    expect(why(evald, 'Salted Sugar')).not.toContain('Worth knowing');
   });
 
   it('renders fine for a caller that passes no footnotes at all', () => {
-    // A stale cached verdict object, or the "why" snapshot path — both predate
-    // this field and must still render rather than throw.
+    // A stale cached verdict, or the "why" snapshot path — both predate this
+    // field and must still render rather than throw.
     const msg = renderVerdict({ mode: 'verdict', verdict: 'safe', productName: 'Old Cache', profileLabel: 'Vegetarian' });
-    expect(msg).toContain('✅ Old Cache');
+    expect(msg).toContain("Old Cache\n✅ You're good");
     expect(msg).not.toContain('Worth knowing');
   });
 });
+
 
 // ============================================
 // The disclosure-mode veg call, found on staging 2026-08-09.

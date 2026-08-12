@@ -187,28 +187,20 @@ describe('renderClaims', () => {
   });
 });
 
-describe('the claims line inside a real message', () => {
-  const ing = (name) => ({ name, tag: null, confidence: null });
-
-  it('sits above the footnote and below the checked-as line', () => {
-    const evald = evaluateVerdict([ing('sugar')], null);
-    const claims = evaluateClaims(normalizeOff({ sugars_100g: 41.18 }));
-    const msg = renderVerdict({ ...evald, productName: 'Oreo', claims, footnotes: [{ name: 'palm oil', tag: 'palm_oil', group: null }] });
-    expect(msg.indexOf('📊 By the numbers:')).toBeGreaterThan(msg.indexOf('Checked as:'));
-    expect(msg.indexOf('📊 By the numbers:')).toBeLessThan(msg.indexOf('🧾 Worth knowing:'));
-  });
-
-  it('is absent when the product had no high claims', () => {
-    const evald = evaluateVerdict([ing('oats')], null);
-    const msg = renderVerdict({ ...evald, productName: 'Oats', claims: [] });
-    expect(msg).not.toContain('By the numbers');
-  });
-
-  it('renders fine for a caller that passes no claims field (stale cache path)', () => {
-    const msg = renderVerdict({ mode: 'verdict', verdict: 'safe', productName: 'X', profileLabel: 'Vegetarian' });
-    expect(msg).not.toContain('By the numbers');
+describe('the claims line left the verdict (§6)', () => {
+  it('the verdict carries the Btw, aside instead of the 📊 panel', () => {
+    // Two bars, two questions: HIGH means "high", which most packaged food
+    // clears and which belongs in Explain more. The verdict gets one line and
+    // only when the sentence is literally true.
+    const msg = renderVerdict({
+      mode: 'verdict', verdict: 'safe', productName: 'Cereal', profileLabel: 'Vegetarian',
+      claims: evaluateClaims({ sugars: 24 }), btw: 'over half of this is sugar.',
+    });
+    expect(msg).not.toContain('📊');
+    expect(msg).toContain('Btw, over half of this is sugar.');
   });
 });
+
 
 // ============================================
 // isConcentrate — the "as sold" qualifier (2026-08-10).

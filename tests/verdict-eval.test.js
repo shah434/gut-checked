@@ -313,11 +313,10 @@ describe('evaluate → renderVerdict pipeline', () => {
       profile('Vegan', [restriction('vegan', 'Vegan', ['gelatin'])])
     );
     const msg = renderVerdict({ ...evald, productName: 'Gummy Bears', hint: 'Reply "why" for details' });
-    expect(msg.split('\n')[0]).toBe('❌ Gummy Bears');
-    expect(msg).toContain('_Not suitable for your Vegan diet_');
+    expect(msg.split('\n').slice(0,2).join('\n')).toBe('Gummy Bears\n❌ Better skip this');
     // The gloss replaces the bare detail: "animal-derived" restates what ❌
     // already implied, the gloss says the thing the reader didn't know.
-    expect(msg).toContain('🚫 Contains: gelatin — made from animal bones and skin.');
+    expect(msg).toContain('Has gelatin — made from animal bones and skin.');
   });
 
   it('fresh user + gelatin+wheat renders the disclosure message (F2 acceptance)', () => {
@@ -330,6 +329,8 @@ describe('evaluate → renderVerdict pipeline', () => {
     expect(msg).toContain('_Not vegetarian_');
     // The gloss replaces the bare detail: "animal-derived" restates what ❌
     // already implied, the gloss says the thing the reader didn't know.
+    // Disclosure mode still carries the old anatomy — see the note in
+    // renderVerdict; only verdict mode was rewritten in this pass.
     expect(msg).toContain('🚫 Contains: gelatin — made from animal bones and skin.');
     expect(msg).toContain('🔍 Also found: maida.');
   });

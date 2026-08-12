@@ -51,6 +51,30 @@ const TITHI_CLAIM_PATTERNS = [
 const SCAN_FAILED_RETRY =
   `Couldn't read that one clearly 🙏🏾\n\nTry a sharper photo of the *ingredients list* — or just type the product name and I'll look it up instead.`;
 
+// Scan acknowledgement (PRD-verdict-message.md §3.8.1).
+//
+// A scan is a vision call plus a lookup plus an evaluation — several seconds
+// during which we sent NOTHING. WhatsApp gives no spinner, no typing indicator
+// we control, and no signal beyond two grey ticks, so for that whole window the
+// user cannot tell "working" from "broken". This is the single most-hit moment
+// in the product and it had no design at all.
+//
+// Rules, all of which matter:
+//   - Fires on RECEIPT, before any work starts. Sending it after the lookup
+//     would defeat its only purpose.
+//   - Fire-and-forget via ctx.waitUntil, so it never adds latency to the reply
+//     it is covering, and a WhatsApp hiccup here can never fail a scan.
+//   - Exactly once per scan, and only for images. A typed question answers in
+//     well under a second and needs no cover.
+//   - No time estimate. "Just a few seconds" is a promise the p95 breaks.
+//
+// The 8-second follow-up in §3.8.1 is deliberately NOT built here. It needs a
+// timer racing the main work, and a cancellation miss would double-message the
+// user on the hot path — a worse failure than the silence it fixes. The ack
+// already answers "did that send?", which is the question people actually have.
+// Revisit if staging shows a fat tail.
+const SCAN_ACK = `Got it — reading the label…`;
+
 // "Is this healthy?" deflection (P1-29d): the nutrition-panel engine is CUT
 // from the product, permanently, not deferred (BUSINESS_PLAN §3). Matched
 // against typed text or an image caption — never against Claude's own prose,
@@ -397,6 +421,13 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   let preExtractedIngredients = null;
 
   if (messageType === 'image') {
+    // Cover the silence before any work begins — see SCAN_ACK. Deliberately
+    // not awaited: this must not sit in front of the verdict it is covering,
+    // and a send failure here is cosmetic, so it must never fail the scan.
+    const ackTask = sendMessage(phone, SCAN_ACK, env)
+      .catch((err) => console.log(`[image] ack_failed err=${err.message}`));
+    if (ctx) ctx.waitUntil(ackTask);
+
     try {
       const { base64, mimeType } = await imagePromise;
       console.log(`[perf] image_ready=${Date.now() - t0}ms`);

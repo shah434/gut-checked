@@ -352,7 +352,7 @@ Every user hits these, and the earlier draft designed none of them. They were
 listed in the test plan (§10.3) and nowhere else — the test list was longer than
 the design.
 
-#### 3.8.1 Waiting
+#### 3.8.1 Waiting — ✅ BUILT
 
 A scan is a lookup plus an evaluation. WhatsApp gives no spinner, no typing
 indicator we control, and no delivery signal beyond two grey ticks. For those
@@ -367,40 +367,45 @@ Got it — reading the label…
 Rules: fire on receipt, never after; never mention how long; never send a second
 one. It is a read receipt with manners, not a progress bar.
 
-**If the work exceeds ~8 seconds**, one more line, once:
+**The 8-second follow-up is deliberately NOT built.** It needs a timer racing
+the main work, and a cancellation miss would double-message someone on the hot
+path — a worse failure than the silence it fixes. The ack already answers the
+question people actually have, which is "did that send?", not "how long will
+this take?". Revisit only if staging shows a fat tail.
 
-```
-Still going — this one's taking a minute.
-```
+**Ordering risk to watch on staging.** The ack is fire-and-forget while the scan
+runs, so in principle a very fast scan could deliver the verdict first and leave
+`Got it — reading the label…` arriving after it. In practice every scan pays for
+a vision call before anything else, so the ack (one POST) wins by seconds. Worth
+one deliberate look on a cached product, which is the fastest path there is.
 
-Below 8 seconds this second line is worse than silence, because it draws
-attention to a wait the user hadn't noticed.
+#### 3.8.2 Couldn't read it — ✅ MOSTLY ALREADY BUILT
 
-#### 3.8.2 Couldn't read it
+**Correction to an earlier draft of this PRD, which said "the earlier draft
+designed none of them."** The code did. `rebuild-food.js` already branches five
+ways and each one already hands the user a cheaper next action:
 
-Four different failures, four different next actions. Collapsing them into one
-"sorry, try again" is what makes an app feel broken rather than honest.
+| Situation | Existing copy |
+|---|---|
+| Product known, no ingredient list | `I found *X* but couldn't get its ingredient list` → asks for the **barcode**, the cheaper ask |
+| Barcode already tried, still nothing | → asks for the back label |
+| Ingredient panel present but illegible | `That's the ingredient panel, but it's too blurry for me to read` |
+| Barcode seen, no product match | `I can see a barcode but couldn't match it to a product` |
+| Nothing identifiable | `I couldn't make out the product` |
 
-| What happened | Message | Button |
-|---|---|---|
-| Photo unreadable | `*📷 That one's too blurry to read.*` <br> `Try again with the ingredients list filling the frame.` | — |
-| Not food | `*📷 I don't think that's a food label.*` <br> `Send me the ingredients list on the back of a packet.` | — |
-| Two packets in frame | `*📷 I can see more than one packet.*` <br> `One at a time works best.` | — |
-| Found online, no label read | `*📷 I couldn't read the label.*` <br> `I found this online, but that's not the same as the packet. Send me a photo of the ingredients and I'll check properly.` | `Explain more` |
+That is better than this PRD credited, and it is already instrumented —
+`verdict: 'unresolved'` rows exist precisely so the failure rate is visible.
 
-The last one is the only one that has anything to explain, because it's the only
-one where we have data. The other three have nothing behind them, so a button
-would open an empty room.
+**Genuinely missing, and left for step 8:** "that's not a food label" and "there
+are two packets in frame." `identify.js` has a `kind` enum
+(`ingredient_panel | product_front | barcode | prepared_food | unclear`), so a
+non-food photo lands in `unclear` and gets the generic line. Splitting it needs
+a vision-prompt change, not a copy change, so it does not belong in a copy step.
+Two-packets is not detected at all and needs a new enum value.
 
-**Every one of these says what to do next.** The earlier draft's version told the
-user to take a photo and then offered `Explain more` — the one action requested
-was the one action with no button. Where the next step is "send a photo," there
-is nothing to tap: the camera is WhatsApp's, not ours. The sentence is the CTA,
-so it must be specific — *the ingredients list*, *the back of the packet*, *one
-at a time* — never "try again."
-
-**Never apologise.** "Sorry, I couldn't process that" spends a line on our
-feelings. State the problem, state the fix.
+The remaining gap is **tone**: the existing copy uses 🙏🏾 and "Couldn't read that
+one clearly," which is fine but is not the §4 voice. Align it in step 8 with the
+rest of the renderer rather than editing the same strings twice.
 
 ### 3.9 Cold start
 
@@ -1108,8 +1113,9 @@ about ninety seconds to find by running it.
    Ships dark. Nothing changes for users.
 5. **Glosses into the watchlist** (§4) — data only, unread until the renderer
    uses them.
-6. **Waiting + failure states** (§3.8) — independent of the renderer, no cache
-   involvement, and they improve the current message immediately. Ship early.
+6. ~~**Waiting + failure states** (§3.8)~~ — ✅ **DONE**. Ack built; the four
+   read-failure messages turned out to already exist and are better than this
+   PRD credited (§3.8.2). Tone alignment folded into step 8.
 7. **Cold start** (§3.9) — the highest-value change. Independent of the renderer.
 8. **Renderer rewrite** — the visible change. Everything above must be in first.
 9. **Call-site wiring** in `rebuild-food.js`.

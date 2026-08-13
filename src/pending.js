@@ -49,7 +49,7 @@ const ALLOWED_NEEDS = new Set(['city', 'city_pick', 'fast_pick', 'tithi_followup
 // Build the JSON string to store in users.pending_action.
 // Returns null if the input is structurally invalid — callers should treat a
 // null return as "don't set a pending record" rather than storing garbage.
-export function serializePending({ need, intent, choices, reminder, categoryId, tag, text, auto, swap }) {
+export function serializePending({ need, intent, choices, reminder, categoryId, tag, text, auto, swap, folded }) {
   if (!ALLOWED_NEEDS.has(need)) {
     console.log(`[pending] refuse_serialize bad_need=${need}`);
     return null;
@@ -119,6 +119,13 @@ export function serializePending({ need, intent, choices, reminder, categoryId, 
   if (need === 'category_pick') {
     record.categoryId = categoryId;
     record.choices = choices;
+    // Marks that THIS ask's own question ("want me to start checking labels
+    // against that automatically?") was folded into the verdict's "Heads
+    // up:" line rather than sent as its own sentence (verdict.js,
+    // 2026-08-12) — so a later free-text reply gets interpreted against the
+    // question the user actually saw, not the standalone wording
+    // buildCategoryAsk would otherwise reconstruct (pending-registry.js).
+    if (folded) record.folded = true;
   }
   if (need === 'variance_pick') record.tag = tag;
   if (need === 'jain_customize_pick') record.choices = choices;
@@ -218,6 +225,7 @@ export function readPending(storedValue) {
   if (parsed.need === 'category_pick') {
     clean.categoryId = parsed.categoryId;
     clean.choices = parsed.choices;
+    if (parsed.folded === true) clean.folded = true;
   }
   if (parsed.need === 'variance_pick') clean.tag = parsed.tag;
   if (parsed.need === 'jain_customize_pick') clean.choices = parsed.choices;

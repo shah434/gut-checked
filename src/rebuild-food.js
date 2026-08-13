@@ -3,7 +3,9 @@
 
 import { formatEventsForClaude, getCalendarCached } from './calendar.js';
 import { callClaude, CLAUDE_UNAVAILABLE } from './claude.js';
-import { sendMessage, sendList, sendButtons } from './whatsapp.js';
+import { sendMessage, sendList, sendButtons, sendCtaUrl } from './whatsapp.js';
+import { buildSelectModel } from './select-form.js';
+import { createSession } from './select-session.js';
 import { updateUser } from './database.js';
 import { buildSystemPrompt, buildHistoryMessages, buildHistoryUpdate, stripTags } from './utils.js';
 import { searchProductIngredients } from './search.js';
@@ -212,7 +214,10 @@ async function sendVerdictWithOptionalDietAsk({ phone, verdictMsg, user, intent,
 // why this needs no new routing and no pending record of its own.
 const SET_DIET_BUTTON = [{ id: 'Set my diet', title: 'Set my diet' }];
 
-async function sendVerdictWithAsk({ phone, verdictMsg, ask, env, offerDietButton = false, buttons = [] }) {
+async function sendVerdictWithAsk({
+  phone, verdictMsg, ask, env, offerDietButton = false, buttons = [], foldAskIntoHeadsUp = false,
+  selectCta = null,
+}) {
   if (!ask) {
     if (offerDietButton) {
       // sendButtons degrades to plain text on any failure, so the verdict
@@ -237,16 +242,18 @@ async function sendVerdictWithAsk({ phone, verdictMsg, ask, env, offerDietButton
     return false;
   }
 
-  const merged = `${verdictMsg}\n\n${ask.body}`;
+  // The Heads-up line already asked the question inline (verdict.js) —
+  // don't repeat it as the category ask's own sentence right below it.
+  const merged = foldAskIntoHeadsUp ? verdictMsg : `${verdictMsg}\n\n${ask.body}`;
   if (merged.length <= MERGED_BODY_LIMIT) {
-    await sendAskBody(phone, merged, ask, env);
+    await sendAskBody(phone, merged, ask, env, selectCta);
     return true;
   }
   // Too long to merge — the OLD two-message shape. A verdict with several
   // bullets, a promoted allergy line and a long product name genuinely
   // reaches the cap, and a blind truncation would cut the verdict itself.
   await sendMessage(phone, verdictMsg, env);
-  await sendAskBody(phone, ask.body, ask, env);
+  await sendAskBody(phone, ask.body, ask, env, selectCta);
   return true;
 }
 
@@ -255,7 +262,22 @@ async function sendVerdictWithAsk({ phone, verdictMsg, ask, env, offerDietButton
 // interactive send must degrade to the text the user was ACTUALLY going to
 // see, not to the ask's standalone wording (the same trap buildCategoryReask
 // documents).
-async function sendAskBody(phone, body, ask, env) {
+//
+// selectCta (PRD-select-form.md §10) — set only when ask.kind ===
+// 'rule_add_offer' AND a select session was successfully created for this
+// scan (see handleRebuildFood). Sends the "Flag and customize" link instead
+// of the old Pick-them/Not-now buttons; on send failure it falls back to
+// those SAME buttons, unchanged — the truncated one-tap-at-a-time picker they
+// open is still fully wired, so the CTA failing costs nothing (§10.1: "the
+// user must never be left with a question they cannot answer").
+async function sendAskBody(phone, body, ask, env, selectCta = null) {
+  if (selectCta && ask.kind === 'rule_add_offer') {
+    await sendCtaUrl(
+      phone, body, 'Flag and customize', selectCta.url, env,
+      () => sendButtons(phone, body, ask.buttons, env)
+    );
+    return;
+  }
   if (ask.buttons) {
     await sendButtons(phone, body, ask.buttons, env);
     return;
@@ -1286,10 +1308,42 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       currentScanTags, taggedIngredients, ledger, intent,
     });
 
+    // The select-form CTA (PRD-select-form.md §10) — replaces the add loop's
+    // buttons at the SAME threshold (kind === 'rule_add_offer' is next-ask.js's
+    // own 2+ flaggable rung) rather than introducing a new one. next-ask.js
+    // stays pure (no I/O) — this is a POST-PROCESSING step that only runs for
+    // the one ask kind that needs a link, right before the send.
+    //
+    // env.SELECT_FORM_ORIGIN unset (e.g. staging before it's configured) or
+    // createSession failing (a Supabase hiccup) both leave selectCta null,
+    // which sendAskBody treats identically to "not built" — the existing
+    // Pick-them/Not-now buttons go out instead, same as before this feature
+    // existed. Never blocks the verdict on this.
+    let selectCta = null;
+    if (ask?.kind === 'rule_add_offer' && env.SELECT_FORM_ORIGIN) {
+      try {
+        const model = buildSelectModel(user, { mode: 'scan', taggedIngredients });
+        const token = await createSession(phone, 'scan', model, env);
+        if (token) selectCta = { url: `https://${env.SELECT_FORM_ORIGIN}/select?token=${token}` };
+      } catch (err) {
+        console.log(`[select-form] cta_build_error err=${err.message}`);
+      }
+    }
+
     // Whatever the ask is about, the verdict's own typed "flag X" CTA stands
     // down for it — the same question in two modalities, two seconds apart,
     // is the duplicate this field exists to prevent.
     const askingAboutTags = new Set(ask?.coversTags || []);
+
+    // True exactly when verdict.js's "Heads up:" line should fold this ask's
+    // own question into itself — decided once, in next-ask.js's
+    // categoryDescriptor (ask.folded), and reused here rather than
+    // recomputed, so this and the pending record's `folded` flag (read back
+    // by pending-registry.js when interpreting a free-text reply) can never
+    // disagree. When true, the category ask's own sentence ("I've noticed a
+    // few things...") would just repeat a question the Heads-up line already
+    // asked, so it's dropped from the merged send below (2026-08-12).
+    const foldAskIntoHeadsUp = ask?.kind === 'category_pick' && !!ask.folded;
 
     // The "Set my diet" button (2026-07-28) — only when nothing else is
     // claiming this message's one interactive slot, and only for someone who
@@ -1363,6 +1417,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       // block stands down rather than showing a shorter, contradicting list.
       askEnumerates: ask?.kind === 'rule_add_offer',
       askingAboutTags,
+      combineAskWithHeadsUp: foldAskIntoHeadsUp,
     });
 
     // The KV `log:image:*` blob was DELETED here (perf review 2026-08-11). It
@@ -1418,6 +1473,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     });
     const askFiredThisTurn = await sendVerdictWithAsk({
       phone, verdictMsg: bodyToSend, ask, env, offerDietButton, buttons: verdictRow,
+      foldAskIntoHeadsUp, selectCta,
     });
     if (askFiredThisTurn) {
       ledger = recordShown(ledger, ask.key, ask.appearances);

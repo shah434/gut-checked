@@ -904,6 +904,19 @@ export function renderVerdict(v) {
   //   went. A second symbol two lines down reads as a second verdict.
   const nameLine = displayName(v.productName) || 'This';
 
+  // Has any line ABOVE the "Heads up:" line already named something in this
+  // product? That — and only that — is what earns the word "also" down there
+  // (2026-08-12). It used to be inferred from "is an ask riding this
+  // message", which is a different question with a different answer: a
+  // tradition ask covering onion/garlic is not an antecedent for a Heads-up
+  // line about gluten, and the result was a live "Heads up: also has gluten."
+  // sitting under a bare ✅ with nothing before it to be 'also' to.
+  //
+  // Tracked as a flag set at the push sites rather than re-derived from the
+  // verdict state, so a branch that stops naming an ingredient can never
+  // leave the word stranded again.
+  let namedIngredientAbove = false;
+
   if (v.verdict === 'not_safe') {
     const violations = (v.violations && v.violations.length) ? v.violations : (v.deciding ? [v.deciding] : []);
     body.push(nameLine, CALL.not_safe);
@@ -934,12 +947,15 @@ export function renderVerdict(v) {
       else if (more) body.push('', `${verb} ${shown.join(' and ')}, and more.`);
       else body.push('', `${verb} ${shown.join(' and ')}.`);
     }
+    // Only when a reason line actually went out — a ❌ with an empty
+    // `violations` AND no `deciding` names nothing, and must not claim it did.
+    if (violations.length) namedIngredientAbove = true;
   } else if (v.verdict === 'uncertain') {
     body.push(nameLine, CALL.uncertain);
     // §4's glosses put the reason IN the message, which is what retired the
     // separate "Why?" button — so this line has to carry its weight.
     const reason = uncertainReason(v.uncertain);
-    if (reason) body.push('', reason);
+    if (reason) { body.push('', reason); namedIngredientAbove = true; }
   } else {
     // ✅ names no diet. "✅ Vegetarian" for a user who told us they are
     // vegetarian spends the most valuable line on the least surprising fact
@@ -974,7 +990,10 @@ export function renderVerdict(v) {
   // again after §3.5 cut its own line for firing on a ❌.
   if (v.verdict === 'safe') {
     const aside = asideLine(v);
-    if (aside) body.push('', `Btw, ${aside}`);
+    // The aside names something too ("this has Palm Oil", "over half of this
+    // is sugar"), so it is a valid antecedent for the "also" below — this is
+    // why the Red Baron message read correctly while the bare ✅ did not.
+    if (aside) { body.push('', `Btw, ${aside}`); namedIngredientAbove = true; }
   }
 
   // ── Heads up: the allergen line (§3.3) ───────────────────────────────────
@@ -1045,15 +1064,33 @@ export function renderVerdict(v) {
     const asking = v.askingAboutTags instanceof Set
       ? v.askingAboutTags
       : new Set(v.askingAboutTags || []);
-    // The question is suppressed on ❌ and whenever an interactive ask is
-    // already covering it in this same turn.
-    const askable = v.verdict !== 'not_safe' && !asking.size;
+    // The question is suppressed on ❌. When a DIFFERENT ask is riding this
+    // same turn but covers different tags (e.g. a vegetarian picker while
+    // this line is about gluten), it stays suppressed — "want me to flag
+    // these" would refer to the wrong thing. But when next-ask.js already
+    // decided this ask's tags overlap what's named right here
+    // (v.combineAskWithHeadsUp, 2026-08-12) — a category ask offering to flag
+    // the exact allergen(s) just listed — the question folds into this line
+    // instead of repeating itself as its own sentence a breath later
+    // (rebuild-food.js drops that ask's standalone body in this case). The
+    // decision is made once, in next-ask.js, and threaded through here rather
+    // than recomputed — so the pending record's `folded` flag (read back by
+    // pending-registry.js when interpreting a free-text reply) can never
+    // disagree with what this line actually renders.
+    const ridingSameTags = !!v.combineAskWithHeadsUp;
+    const askable = v.verdict !== 'not_safe' && (!asking.size || ridingSameTags);
+    // "also" iff a line ABOVE actually named something (see
+    // `namedIngredientAbove`). Not "iff an ask is riding" — an ask about
+    // different tags is not an antecedent, and that mismatch is what produced
+    // the stranded "Heads up: also has gluten." under a bare ✅.
+    const useAlso = namedIngredientAbove;
     const phrases = [];
-    if (direct.length) phrases.push(`${askable ? 'has' : 'also has'} ${directPhrase}`);
+    if (direct.length) phrases.push(`${useAlso ? 'also has' : 'has'} ${directPhrase}`);
     if (advisory.length) phrases.push(joinList(advisory));
     const said = phrases.join(', and ');
+    const question = ridingSameTags ? 'Want me to flag these for future?' : 'Want me to remember that?';
     body.push('', askable
-      ? `Heads up: ${said}. Want me to remember that?`
+      ? `Heads up: ${said}. ${question}`
       : `Heads up: ${said}.`);
   }
 

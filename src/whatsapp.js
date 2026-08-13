@@ -174,6 +174,45 @@ export async function sendFlow(to, flowId, headerText, bodyText, ctaLabel, scree
   }
 }
 
+// Send a single URL button (the select form's CTA — PRD-select-form.md
+// §10.3; e.g. "Flag and customize" after a scan, "Edit my settings" from
+// "my profile"). `url` carries the one-time token (§9); WhatsApp
+// caps display_text at 20 chars, same limit as a reply button's title.
+// Same fallback discipline as sendFlow/sendButtons/sendList: on any send
+// failure, call the caller-supplied `fallback()` — here that's always the
+// truncated list picker (§10.1: "the user must never be left with a question
+// they cannot answer"), never a generic text rendering of a URL button.
+export async function sendCtaUrl(to, bodyText, displayText, url, env, fallback) {
+  const res = await fetch(
+    `${WA_BASE}/${env.PHONE_NUMBER_ID}/messages`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${env.WHATSAPP_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        to,
+        type: 'interactive',
+        interactive: {
+          type: 'cta_url',
+          body: { text: bodyText },
+          action: {
+            name: 'cta_url',
+            parameters: { display_text: displayText.slice(0, 20), url },
+          },
+        },
+      })
+    }
+  );
+  if (!res.ok) {
+    const errBody = await res.text();
+    console.log(`[whatsapp] sendCtaUrl_error status=${res.status} to=${await hashPhone(to)} body=${errBody.slice(0, 200)} — falling back`);
+    if (fallback) await fallback();
+  }
+}
+
 // Native "share location" request — renders a Send Location button that opens
 // WhatsApp's location UI directly. The share arrives as a normal 'location'
 // message (already fully handled by the pin path). On failure, falls back to

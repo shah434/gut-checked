@@ -11,6 +11,12 @@ crons = ["0 0 * * *", "*/15 * * * *"]
 [vars]
 # Public link appended to label-scan verdicts (see verdictFooter).
 BOT_WA_LINK = "www.isitjain.us"
+# The select form's own origin (PRD-select-form.md §10) — used to build the
+# /select?token=... link sent as the form's CTA. Must be THIS worker's own
+# host, unlike BOT_WA_LINK: the session row the link opens lives behind
+# whichever worker created it, so staging and prod need their own value here
+# (see [env.staging.vars] below) rather than sharing one.
+SELECT_FORM_ORIGIN = "asksamta-ingredient.greenbitenyc.workers.dev"
 
 [[kv_namespaces]]
 binding = "KV"
@@ -30,6 +36,9 @@ name = "asksamta-ingredient-staging"
 # verdicts back to the public bot, even when testing from staging.
 [env.staging.vars]
 BOT_WA_LINK = "www.isitjain.us"
+# Staging's OWN origin, deliberately not prod's — see the comment on
+# SELECT_FORM_ORIGIN above.
+SELECT_FORM_ORIGIN = "asksamta-ingredient-staging.greenbitenyc.workers.dev"
 
 [[env.staging.kv_namespaces]]
 binding = "KV"

@@ -5,7 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   renderVerdict, receiptLine, orderNotable, renderWhyExplanation, renderPreparedFoodVerdict,
-  verdictButtons, displayName,
+  verdictButtons, displayName, renderNoIngredientsFallback,
   SYMBOL, ALLERGY_SELFCHECK, ALLERGY_SELFCHECK_CALM, DISCLOSURE_ORDER,
 } from '../src/verdict.js';
 
@@ -1027,5 +1027,49 @@ describe('the "and you said no X" first-hit clause (§3.2)', () => {
     const msg = renderVerdict({ ...base, verdict: 'not_safe', productName: 'X',
       violations: [v], firstHitRuleId: 'category:gluten_free' });
     expect(msg).toContain('and you said no gluten.');
+  });
+});
+
+// ── The FatSecret last-resort fallback (2026-08-12) ──────────────────────────
+// Live bug: a rice product's ingredient list couldn't be resolved by barcode
+// (misread digits failed checksum) or by name (OFF/USDA both missed), and the
+// dead-end apology gave up with nothing else offered. FatSecret's allergen/
+// vegan FLAGS — never ingredient text, which FatSecret's API does not expose
+// at any tier — are worth adding as a bonus when available. Never a
+// replacement: the apology and the "send the back label" offer both survive
+// every case, because a database flag is weaker than reading the actual
+// packet.
+describe('renderNoIngredientsFallback', () => {
+  it('is byte-for-byte the original apology when there is nothing to add', () => {
+    expect(renderNoIngredientsFallback('Success Jasmine Rice', null)).toBe(
+      "I found *Success Jasmine Rice* but couldn't get a reliable ingredient list for it 🙏🏾\n\n"
+      + "Send a photo of the back label and I'll read it directly."
+    );
+  });
+
+  it('adds a vegan clause plus the allergen-free bonus, but keeps the send-the-back offer', () => {
+    const msg = renderNoIngredientsFallback('Success Jasmine Rice',
+      { vegan: true, vegetarian: true, flaggedAllergens: [] });
+    expect(msg).toContain("FatSecret's database marks it as vegan, with no major allergens listed.");
+    expect(msg).toContain("send a photo of the back label and I'll read it directly.");
+  });
+
+  it('names flagged allergens alongside a diet flag', () => {
+    const msg = renderNoIngredientsFallback('X', { vegan: false, vegetarian: true, flaggedAllergens: ['soy'] });
+    expect(msg).toContain("marks it as vegetarian, but flags soy.");
+  });
+
+  it('names allergens with no diet flag at all', () => {
+    const msg = renderNoIngredientsFallback('X', { vegan: false, vegetarian: false, flaggedAllergens: ['peanut', 'tree nuts'] });
+    expect(msg).toContain("FatSecret's database flags peanut and tree nuts in it.");
+  });
+
+  it('falls back to the plain apology when FatSecret has nothing POSITIVE to say', () => {
+    // Not vegan, not vegetarian, no allergens flagged — could mean anything
+    // (unknown data, or a genuinely unremarkable product); asserting either
+    // way would be a claim the data doesn't support.
+    const msg = renderNoIngredientsFallback('X', { vegan: false, vegetarian: false, flaggedAllergens: [] });
+    expect(msg).not.toContain('FatSecret');
+    expect(msg).toContain("Send a photo of the back label and I'll read it directly.");
   });
 });

@@ -1426,3 +1426,48 @@ export function renderPreparedFoodVerdict({ dishName, typicalConcerns, productNa
     footer.length ? footer.join('\n') : '',
   ]);
 }
+
+// ── The "couldn't get an ingredient list" dead end, with an optional
+// FatSecret bonus (2026-08-12) ───────────────────────────────────────────────
+//
+// The apology itself is unchanged from what shipped before FatSecret: OFF
+// missed, USDA missed, the barcode (if any) failed its checksum, Brave's
+// snippets didn't extract into anything usable. `flags` is null on the
+// common path (FatSecret also missed, or the caller never even tried it —
+// see rebuild-food.js's hasConfirmedAllergy gate), and the message is
+// byte-for-byte what it always was.
+//
+// When FatSecret DOES have the product, its allergen/vegan flags are a
+// bonus, not a replacement — the apology and the "send the back label" offer
+// both stay, because a database flag is a weaker fact than reading the
+// packet and must never read as a substitute for it.
+const NO_INGREDIENTS_SEND_BACK = "Send a photo of the back label and I'll read it directly.";
+
+function fatsecretClause(flags) {
+  if (!flags) return null;
+  const diet = flags.vegan ? 'vegan' : (flags.vegetarian ? 'vegetarian' : null);
+  const allergens = flags.flaggedAllergens || [];
+  const allergenPhrase = allergens.length
+    ? (allergens.length === 1 ? allergens[0]
+      : `${allergens.slice(0, -1).join(', ')} and ${allergens[allergens.length - 1]}`)
+    : null;
+
+  // Nothing POSITIVE to say either way — same asymmetry the fields
+  // themselves already apply (parseAttributes drops 0/-1, never turns
+  // "not flagged" into a claim). Let the apology stand alone rather than
+  // print an empty sentence.
+  if (!diet && !allergenPhrase) return null;
+
+  if (diet && allergenPhrase) return `FatSecret's database marks it as ${diet}, but flags ${allergenPhrase}.`;
+  if (diet) return `FatSecret's database marks it as ${diet}, with no major allergens listed.`;
+  return `FatSecret's database flags ${allergenPhrase} in it.`;
+}
+
+export function renderNoIngredientsFallback(productName, flags = null) {
+  const apology = `I found *${productName}* but couldn't get a reliable ingredient list for it 🙏🏾`;
+  const clause = fatsecretClause(flags);
+  const tail = clause
+    ? `${clause} That's not the same as reading your packet — ${NO_INGREDIENTS_SEND_BACK.charAt(0).toLowerCase()}${NO_INGREDIENTS_SEND_BACK.slice(1)}`
+    : NO_INGREDIENTS_SEND_BACK;
+  return `${apology}\n\n${tail}`;
+}

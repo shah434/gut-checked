@@ -28,7 +28,8 @@ import { splitIngredientText } from './ingredient-split.js';
 import { findTagByExactAlias } from './watchlist.js';
 import { evaluateVerdict } from './verdict-eval.js';
 import { takeFirstHit } from './profile-edit.js';
-import { renderVerdict, renderPreparedFoodVerdict, verdictButtons } from './verdict.js';
+import { renderVerdict, renderPreparedFoodVerdict, verdictButtons, renderNoIngredientsFallback } from './verdict.js';
+import { lookupFatsecretFlags } from './fatsecret-lookup.js';
 import { normalizeOff, normalizeUsda, evaluateClaims, btwNutritionLine } from './nutrition-claims.js';
 import { suggestSwap, verifiedSwap } from './swap-suggestions.js';
 import { pickSwapCategory, readCachedCandidates, warmCategoryCache, chooseSaferCandidate, candidateLabel } from './swap-discovery.js';
@@ -919,10 +920,18 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
 
         if (!extracted.ingredients.length) {
           console.log(`[image] branch=B no_reliable_ingredients product="${productName}" latency=${Date.now() - t0}ms`);
-          await sendMessage(phone,
-            `I found *${productName}* but couldn't get a reliable ingredient list for it 🙏🏾\n\n` +
-            `Send a photo of the back label and I'll read it directly.`,
-            env);
+          // The FatSecret last-resort (2026-08-12): nothing else in the chain
+          // answered, so if FatSecret's database has this exact product, its
+          // allergen/vegan FLAGS are worth adding as a bonus — never a
+          // replacement, see renderNoIngredientsFallback. NEVER attempted for
+          // a declared allergy: FatSecret's own judgment call on a food is
+          // not this app's standard, and a false "no allergens" for someone
+          // who told us they're allergic is the one failure this app is
+          // built to never produce. Also requires a name to search on.
+          const flags = (productName && !hasConfirmedAllergy(user))
+            ? await lookupFatsecretFlags(productName, env)
+            : null;
+          await sendMessage(phone, renderNoIngredientsFallback(productName, flags), env);
           return true;
         }
 

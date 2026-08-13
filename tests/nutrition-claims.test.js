@@ -363,3 +363,40 @@ describe('btwNutritionLine (§6)', () => {
     expect(btwNutritionLine({ sugars: 24 })).toBeNull();
   });
 });
+
+describe('btwNutritionLine — high sugar + low fiber, BOTH required (2026-08-14)', () => {
+  it('fires on the ORDINARY claim bars — 24g sugar alone (via the first test above) says nothing, but paired with low fiber it does', () => {
+    expect(btwNutritionLine({ sugars: 24, fiber: 1 })).toBe('this is mostly sugar with little fiber to slow it down.');
+  });
+
+  it('stays silent on high sugar alone — fiber must also be low', () => {
+    expect(btwNutritionLine({ sugars: 24, fiber: 8 })).toBeNull();
+  });
+
+  it('stays silent on low fiber alone — sugar must also be high', () => {
+    expect(btwNutritionLine({ sugars: 5, fiber: 1 })).toBeNull();
+  });
+
+  it('holds the exact ordinary bars — 21g sugar, 3g fiber', () => {
+    expect(btwNutritionLine({ sugars: 21, fiber: 2.9 })).toBeNull(); // sugar must be OVER 21, not at it
+    expect(btwNutritionLine({ sugars: 21.1, fiber: 2.9 })).toBe('this is mostly sugar with little fiber to slow it down.');
+    expect(btwNutritionLine({ sugars: 21.1, fiber: 3.0 })).toBeNull(); // fiber must be UNDER 3
+  });
+
+  it('is the LOWEST priority — any of the three existing checks wins first', () => {
+    // 55g sugar clears the ~50%-share bar, so the existing sugar check
+    // fires before this one is even reached.
+    expect(btwNutritionLine({ sugars: 55, fiber: 1 })).toBe('over half of this is sugar.');
+    // A genuinely salty product wins over the sugar+fiber combo too.
+    expect(btwNutritionLine({ sugars: 24, fiber: 1, sodium: 3.0 }))
+      .toBe(`100g of this is more than a day's salt.`);
+  });
+
+  it('is skipped for drinks, same scoping as the fiber claim itself', () => {
+    expect(btwNutritionLine({ sugars: 24, fiber: 1 }, { isLiquid: true })).toBeNull();
+  });
+
+  it('survives missing fiber data — never a claim on absent data', () => {
+    expect(btwNutritionLine({ sugars: 24 })).toBeNull();
+  });
+});

@@ -405,5 +405,30 @@ export function btwNutritionLine(nutriments, opts = {}) {
     for (const band of SALT_BANDS) if (salt >= band.min) return band.line;
   }
 
+  // High sugar AND low fiber together (2026-08-14) — checked LAST, only when
+  // nothing above already filled this message's one FYI slot: "if relevant,
+  // and we need one." Reuses the SAME "high sugar, low fiber" definition the
+  // rest of the app already uses (evaluateClaims' own HIGH_SOLID.sugars /
+  // LOW_FIBER_SOLID bars) rather than a third set of numbers.
+  //
+  // CALIBRATION CAVEAT, stated plainly because this file has a real history
+  // here: an earlier version of this whole function was rejected after
+  // backtesting fired on 29.4% of 599 real products against a 15%
+  // guardrail (see this function's own header). The three checks above were
+  // recalibrated against that same sample and fire rarely (sugar 3.2%,
+  // satfat 0.8%, salt 7.0%). This new check reuses the ORDINARY claim bars
+  // (21g sugar, not the ~50%-share bar sugar uses above), which are far more
+  // common individually — it has NOT been run against a real sample the way
+  // the others have. Requiring BOTH conditions together should make it
+  // rarer than either alone, but that is reasoning, not a measurement — the
+  // firing rate on real traffic should be checked once there's data, the
+  // same discipline already applied to everything above it.
+  if (!opts.isLiquid) {
+    const fiber = num(n.fiber);
+    if (sugars != null && sugars > HIGH_SOLID.sugars && fiber != null && fiber < LOW_FIBER_SOLID) {
+      return 'this is mostly sugar with little fiber to slow it down.';
+    }
+  }
+
   return null;
 }

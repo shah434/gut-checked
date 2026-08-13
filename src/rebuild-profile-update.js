@@ -6,19 +6,20 @@
 // proactively via the self-serve picker below.
 
 import { serializePending } from './pending.js';
-import { sendMessage, sendList, sendFlow } from './whatsapp.js';
+import { sendMessage, sendList } from './whatsapp.js';
 import { updateUser } from './database.js';
 import { DIET_PICKLIST, DIET_REPICK_BODY } from './onboarding.js';
 import { buildOverlayCustomizePicker } from './variance-ask.js';
-import { hasCustomizableVariancePoints, buildCustomizeFlowData } from './flow-customize.js';
 
 export function profileUpdateClaims(user, intent, text) {
   return intent.journey === 'profile_update';
 }
 
-// The original tap-one-toggle-repeat picker (list message + pending_action)
-// — kept as the send path for anyone without FLOW_CUSTOMIZE_ID set, and as
-// the fallback when a Flow send itself fails (sendFlow's fallback param).
+// The tap-one-toggle-repeat picker for a typed "change my diet"/"change my
+// strictness" (Jain/BAPS only — see handleProfileUpdate below). The select
+// form (PRD-select-form.md) is the richer surface for this now, reached via
+// a scan or "my profile" — this stays as the answer to the TYPED phrase,
+// which has no link to send from.
 async function sendListCustomizePicker(phone, user, env) {
   const { body, buttonLabel, rows, tags } = buildOverlayCustomizePicker(user);
   const rec = serializePending({ need: 'jain_customize_pick', intent: { journey: 'food', params: {} }, choices: tags });
@@ -45,25 +46,6 @@ export async function handleProfileUpdate(phone, text, user, intent, env) {
   // underlying ingredient_overrides data, different entry point).
   if (intent.params.ask_level) {
     if (isJain || isBaps) {
-      // Customize Flow (Phase 2): a proper checkbox screen, set several
-      // ingredients at once, instead of the list picker's tap-one-toggle-
-      // repeat. Only usable once the Flow is published in Meta's WhatsApp
-      // Manager and its id is set as env.FLOW_CUSTOMIZE_ID (flows/customize.json
-      // is the asset to publish there) — until then, or if there's nothing
-      // to customize, falls straight back to the existing list picker.
-      // No pending_action needed for the Flow path: unlike the list picker
-      // (which needs a stored pending to interpret a bare numbered reply),
-      // the flow submission arrives self-contained with everything selected.
-      if (env.FLOW_CUSTOMIZE_ID && hasCustomizableVariancePoints(user)) {
-        const flowData = buildCustomizeFlowData(user);
-        await sendFlow(
-          phone, env.FLOW_CUSTOMIZE_ID,
-          'Customize your profile', 'Tap below to set which of these are OK for you.', 'Customize', 'CUSTOMIZE',
-          flowData, env,
-          () => sendListCustomizePicker(phone, user, env)
-        );
-        return true;
-      }
       await sendListCustomizePicker(phone, user, env);
       return true;
     }

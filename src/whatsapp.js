@@ -125,54 +125,11 @@ export async function sendList(to, bodyText, buttonLabel, rows, env, fallbackTex
   }
 }
 
-// Send a WhatsApp Flow (Customize Flow, Phase 2) — a native multi-select
-// checkbox screen, richer than sendList's tap-one-row-at-a-time UI for the
-// same underlying data. Requires the Flow to already exist as a PUBLISHED
-// asset in Meta's WhatsApp Manager (flowId references that asset —
-// flows/customize.json is the JSON to paste in there to create it; this
-// function has no way to create the asset itself). initialData pre-fills
-// the flow's first screen — static data, no data-exchange endpoint needed
-// for a single-screen flow. Falls back to the caller-supplied `fallback()`
-// on any send failure — mirrors sendButtons/sendList's fallback discipline,
-// but the fallback is caller-supplied rather than a generic text rendering,
-// since there's no sensible generic "flow as text" degradation.
-export async function sendFlow(to, flowId, headerText, bodyText, ctaLabel, screenId, initialData, env, fallback) {
-  const res = await fetch(
-    `${WA_BASE}/${env.PHONE_NUMBER_ID}/messages`,
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${env.WHATSAPP_TOKEN}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        messaging_product: 'whatsapp',
-        to,
-        type: 'interactive',
-        interactive: {
-          type: 'flow',
-          header: { type: 'text', text: headerText },
-          body: { text: bodyText },
-          action: {
-            name: 'flow',
-            parameters: {
-              flow_message_version: '3',
-              flow_id: flowId,
-              flow_cta: ctaLabel,
-              flow_action: 'navigate',
-              flow_action_payload: { screen: screenId, data: initialData },
-            },
-          },
-        },
-      })
-    }
-  );
-  if (!res.ok) {
-    const errBody = await res.text();
-    console.log(`[whatsapp] sendFlow_error status=${res.status} to=${await hashPhone(to)} body=${errBody.slice(0, 200)} — falling back`);
-    if (fallback) await fallback();
-  }
-}
+// sendFlow (WhatsApp Flow / "Customize Flow") was DELETED 2026-08-13 with
+// flows/customize.json and src/flow-customize.js — built, wired, never
+// switched on (it needs Meta business verification this account doesn't
+// have), superseded by the select form (PRD-select-form.md, sendCtaUrl
+// below), now proven live on staging and prod.
 
 // Send a single URL button (the select form's CTA — PRD-select-form.md
 // §10.3; e.g. "Flag and customize" after a scan, "Edit my settings" from

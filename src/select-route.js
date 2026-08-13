@@ -120,19 +120,23 @@ export async function handleSelectApi(req, env, ctx) {
   }
 
   // §7.8 — the SERVER sends the WhatsApp confirmation, the moment the save
-  // is committed, never gated on the user tapping anything else. sendMessage
-  // (whatsapp.js) already swallows its own failures and only logs — there is
-  // no signal here to distinguish "sent" from "silently failed", so this is
-  // best-effort like every other send in the app, awaited so a fast Worker
-  // shutdown can't drop it.
+  // is committed, never gated on the user tapping anything else. The profile
+  // change stands either way (it is saved; unwinding it would be worse) —
+  // sendMessage's own true/false return only decides which receipt the
+  // SAVED SCREEN shows, never whether the write itself succeeded.
   const confirmation = buildConfirmationMessage(plan);
   const waText = [confirmation.headline, ...confirmation.lines].join('\n\n');
-  await sendMessage(phone, waText, env);
+  const messageSent = await sendMessage(phone, waText, env);
 
   return jsonResponse({
     ok: true,
-    headline: confirmation.headline,
-    confirmationLines: confirmation.lines,
+    // §7.8's exact fallback receipt when the save landed but the WhatsApp
+    // message didn't — the page becomes the confirmation instead of relying
+    // on a message that never arrived.
+    headline: messageSent ? confirmation.headline : '✅ Saved.',
+    confirmationLines: messageSent
+      ? confirmation.lines
+      : ["I couldn't message you just now — your settings are updated.", 'Send Samta any message to pick up where you left off.'],
     // wa.me/<number> — the CORRECT documented format (a bare wa.me with no
     // number is what broke this, §7.8). env.SELECT_FORM_WA_NUMBER is THIS
     // environment's own bot number, same per-environment reasoning as

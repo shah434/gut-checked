@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import { TAGS, TIERS } from '../src/watchlist.js';
 import {
-  flaggableFromScan, buildAddOffer, buildAddPicker, matchAddReply,
+  flaggableFromScan, buildAddOffer, buildFormOfferBody, buildAddPicker, matchAddReply,
   ruleIdForTag, humanList, ADD_DONE_ROW_ID, ADD_PICK_TOKEN, ADD_NOT_NOW_TOKEN, tagPhrase } from '../src/rule-add.js';
 
 const ing = (name, tag) => ({ name, tag, confidence: 1, source: 'dictionary' });
@@ -251,6 +251,37 @@ describe('buildAddOffer — no repetition with the verdict above it', () => {
   it('treats a non-overlapping alreadyNamed as no overlap at all', () => {
     const offer = buildAddOffer(['onion', 'garlic'], { alreadyNamed: ['peanut'] });
     expect(offer.body).toContain('onion and garlic');
+  });
+});
+
+// The select-form CTA's own wording (PRD-select-form.md §10, §10.1) — found
+// live (2026-08-14) still sending buildAddOffer's "Also spotted... Flag any
+// for future scans?" text under the "Flag and customize" link, when the spec
+// calls for "Heads up: ... Want me to flag these from now on?" instead.
+describe('buildFormOfferBody — the select-form CTA\'s own wording', () => {
+  it('plain case: "Heads up: has X, Y and Z. Want me to flag these from now on?"', () => {
+    expect(buildFormOfferBody(['wheat', 'milk_solids', 'soy']))
+      .toBe('Heads up: has wheat, milk solids and soy. Want me to flag these from now on?');
+  });
+
+  it('overlap with the verdict\'s own line drops the enumeration, same rule as buildAddOffer', () => {
+    expect(buildFormOfferBody(['wheat', 'soy'], { alreadyNamed: ['wheat'] }))
+      .toBe('Want me to flag these from now on?');
+  });
+
+  it('§10.1 — onion/garlic fold into their own clause, not repeated in the main list', () => {
+    const body = buildFormOfferBody(['wheat', 'milk_solids', 'garlic', 'soy', 'onion'], { includeTradition: true });
+    expect(body).toBe(
+      'Heads up: has wheat, milk solids and soy, plus onion and garlic that some traditions avoid. Want me to flag these from now on?'
+    );
+    // Named once each, not duplicated between the main list and the clause.
+    expect(body.match(/onion/g)).toHaveLength(1);
+    expect(body.match(/garlic/g)).toHaveLength(1);
+  });
+
+  it('§10.1 with nothing else flaggable: the clause stands alone', () => {
+    expect(buildFormOfferBody(['onion', 'garlic'], { includeTradition: true }))
+      .toBe('Heads up: has onion and garlic that some traditions avoid. Want me to flag these from now on?');
   });
 });
 

@@ -169,29 +169,63 @@ export function computePlan(user, sanitized) {
 
 // ── §7.5/§7.6.1 — one confirm dialog, not two ───────────────────────────────
 
+function removedRuleName(ruleId) {
+  return ruleLabel(ruleId).replace(/^./, (c) => c.toUpperCase());
+}
+
+function stopSkippingLine(dietFrom) {
+  const overlay = overlayCatFor(dietFrom);
+  const points = overlay ? (CATEGORIES[overlay]?.variancePoints || []) : [];
+  return points.length ? `I'll stop skipping ${namesJoined(points.map(shortName))}.` : null;
+}
+
+// Three DISTINCT shapes, not one generic template stitched together — §7.5,
+// §7.6 and §7.6.1 each specify their own opening line, their own list style,
+// and their own yes-label, and they genuinely differ: the removal-only
+// dialog names the count and joins with "·" ("Peanut allergy · Sesame
+// allergy"); the combined one folds the count into ONE opening sentence with
+// the diet switch and joins removed names with "and" instead. The combined
+// case also drops "Your allergy rules aren't affected" entirely — that line
+// is only true when nothing else is being removed, and asserting it while
+// also removing an allergy rule would be actively wrong.
 export function buildConfirmDialog(user, plan) {
   if (!plan.confirmNeeded) return null;
-  const lines = [];
-  if (plan.dietIsSwitch) {
-    const overlay = overlayCatFor(plan.dietFrom);
-    const points = overlay ? (CATEGORIES[overlay]?.variancePoints || []) : [];
-    const stopSkipping = points.length
-      ? `I'll stop skipping ${namesJoined(points.map(shortName))}.`
-      : null;
-    lines.push(`You're switching from ${plan.dietFrom} to ${plan.dietTo}.`);
+  const removedCount = plan.removed.length;
+  const isSwitch = plan.dietIsSwitch;
+
+  // §7.6.1 — both at once, one dialog.
+  if (isSwitch && removedCount > 0) {
+    const lines = [
+      `You're switching from ${plan.dietFrom} to ${plan.dietTo},\nand turning off ${removedCount} rule${removedCount === 1 ? '' : 's'}.`,
+    ];
+    const stopSkipping = stopSkippingLine(plan.dietFrom);
+    if (stopSkipping) lines.push(stopSkipping);
+    const names = namesJoined(plan.removed.map(removedRuleName));
+    lines.push(`I'll stop flagging ${names}.`);
+    return { body: lines.join('\n\n'), yesLabel: 'Yes, save it' };
+  }
+
+  // §7.5 — a diet switch, nothing removed.
+  if (isSwitch) {
+    const lines = [`You're switching from ${plan.dietFrom} to ${plan.dietTo}.`];
+    const stopSkipping = stopSkippingLine(plan.dietFrom);
     if (stopSkipping) lines.push(stopSkipping);
     lines.push("Your allergy rules aren't affected.");
+    return { body: lines.join('\n\n'), yesLabel: 'Yes, switch' };
   }
-  const removedCount = plan.removed.length;
+
+  // §7.6 — removal(s), no diet switch.
   if (removedCount === 1) {
-    lines.push(`You're turning off ${ruleLabel(plan.removed[0]).replace(/^./, (c) => c.toUpperCase())}.`);
-    lines.push("I'll stop flagging it on every scan.");
-  } else if (removedCount >= 2) {
-    const named = plan.removed.map((r) => ruleLabel(r).replace(/^./, (c) => c.toUpperCase())).join(' · ');
-    lines.push(`You're turning off ${removedCount} rules:\n${named}`);
-    lines.push("I'll stop flagging these on every scan.");
+    return {
+      body: `You're turning off ${removedRuleName(plan.removed[0])}.\n\nI'll stop flagging it on every scan.`,
+      yesLabel: 'Yes, turn it off',
+    };
   }
-  return { body: lines.join('\n\n'), yesLabel: 'Yes, save it' };
+  const named = plan.removed.map(removedRuleName).join(' · ');
+  return {
+    body: `You're turning off ${removedCount} rules:\n${named}\n\nI'll stop flagging these on every scan.`,
+    yesLabel: 'Yes, turn them off',
+  };
 }
 
 // ── §7.4 — never say Saved unless it saved ──────────────────────────────────
@@ -282,18 +316,29 @@ function namesJoined(names) {
 // and each carries its own "(comes with X)" bracket.
 function buildWatchLine(plan) {
   const addedNames = plan.added.map(shortName);
-  const survivors = [...plan.stillFlagged, ...plan.refused]
-    .filter((s) => s.heldBy)
-    .map((s) => `${shortName(s.rule)} (comes with ${s.heldBy})`);
-  if (!addedNames.length && !survivors.length) return null;
+  const survivorEntries = [...plan.stillFlagged, ...plan.refused].filter((s) => s.heldBy);
+  if (!addedNames.length && !survivorEntries.length) return null;
 
-  const addedPart = addedNames.length
-    ? addedNames.length > 3
-      ? `${namesJoined(addedNames.slice(0, 3))} and ${addedNames.length - 3} more`
-      : namesJoined(addedNames)
-    : null;
+  // Survived-only gets its OWN sentence (§7.9's "survived only" example) —
+  // "I'll keep watching for shellfish — it comes with Vegetarian." — not the
+  // "From now on..." bracket style, which is for when something was ALSO
+  // just added. A dash reads naturally for one survivor; several fall back
+  // to the bracket form, since "it comes with" doesn't pluralize across
+  // different reasons.
+  if (!addedNames.length) {
+    if (survivorEntries.length === 1) {
+      const [s] = survivorEntries;
+      return `I'll keep watching for ${shortName(s.rule)} — it comes with ${s.heldBy}.`;
+    }
+    const bracketed = survivorEntries.map((s) => `${shortName(s.rule)} (comes with ${s.heldBy})`);
+    return `I'll keep watching for ${namesJoined(bracketed)}.`;
+  }
 
-  const parts = [addedPart, ...survivors].filter(Boolean);
+  const addedPart = addedNames.length > 3
+    ? `${namesJoined(addedNames.slice(0, 3))} and ${addedNames.length - 3} more`
+    : namesJoined(addedNames);
+  const survivorParts = survivorEntries.map((s) => `${shortName(s.rule)} (comes with ${s.heldBy})`);
+  const parts = [addedPart, ...survivorParts];
   return `From now on I'll watch for ${namesJoined(parts)}.`;
 }
 
@@ -309,14 +354,18 @@ function buildStoppedLine(plan) {
   return `I've stopped watching for ${shown}.`;
 }
 
-// Line 3: the diet, and what it means in practice.
+// Line 3: the diet, and what it means in practice. Unlike lines 1 and 2, §7.9
+// gives this line no cap at all — "never what stayed the same (except the
+// diet line, which is the one thing a user re-reads)" — so every still-
+// avoided variance point is named, never silently sliced (the app's own
+// stated convention: a truncation that doesn't say so is a bug, not a cap).
 function buildDietLine(plan) {
   if (!plan.dietChanged || plan.dietTo === 'Skip for now') return null;
   const overlay = overlayCatFor(plan.dietTo);
   if (overlay) {
     const points = CATEGORIES[overlay]?.variancePoints || [];
     const avoided = points.filter((id) => plan.variance.avoided.includes(id) || !plan.variance.allowed.includes(id));
-    const named = avoided.length ? namesJoined(avoided.slice(0, 3).map(shortName)) : null;
+    const named = avoided.length ? namesJoined(avoided.map(shortName)) : null;
     return named
       ? `You're ${plan.dietTo} now, so I'll skip ${named} too.`
       : `You're ${plan.dietTo} now.`;

@@ -7,10 +7,15 @@ import { LOCATION_SHARE_INVITE } from './prompts.js';
 
 const WA_BASE = `https://graph.facebook.com/v22.0`;
 
+// Returns true/false. Every existing caller ignores the return value (fire-
+// and-forget, same as before) — the select form (PRD-select-form.md §7.8) is
+// the first caller that needs to know whether the confirmation actually
+// went out, so its saved screen can show the "I couldn't message you" receipt
+// instead of silently claiming success.
 export async function sendMessage(to, text, env) {
   if (!text || !text.trim()) {
     console.log(`[whatsapp] refused_empty_send to=${await hashPhone(to)}`);
-    return;
+    return false;
   }
   const res = await fetch(
     `${WA_BASE}/${env.PHONE_NUMBER_ID}/messages`,
@@ -32,6 +37,7 @@ export async function sendMessage(to, text, env) {
     const errBody = await res.text();
     console.log(`[whatsapp] sendMessage_error status=${res.status} to=${await hashPhone(to)} body=${errBody.slice(0, 200)}`);
   }
+  return res.ok;
 }
 
 // Send up to 3 tappable reply buttons. buttons: [{ id, title }] — id must be

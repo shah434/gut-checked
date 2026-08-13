@@ -89,19 +89,24 @@ describe('computePlan — the diff (§7.1)', () => {
     expect(plan.fields.confirmed_profiles).toBeUndefined();
   });
 
-  it('a genuine diet switch needs a confirm and states both ends', () => {
+  it('a genuine diet switch needs a confirm and states both ends (§7.5 — "Yes, switch")', () => {
     const user = { confirmed_profiles: ['vegetarian'] };
     const plan = computePlan(user, sanitizePayload(user, heldIds(user), { screen1Checked: [], diet: 'Jain' }));
     expect(plan.confirmNeeded).toBe(true);
     expect(plan.dietIsSwitch).toBe(true);
     const dialog = buildConfirmDialog(user, plan);
     expect(dialog.body).toContain('Vegetarian to Jain');
+    expect(dialog.body).toContain("Your allergy rules aren't affected.");
+    expect(dialog.yesLabel).toBe('Yes, switch');
   });
 
-  it('removing a single allergy-tier rule needs a confirm; removing a single non-allergy one does not', () => {
+  it('removing a single allergy-tier rule needs a confirm (§7.6 — "Yes, turn it off"); removing a single non-allergy one does not', () => {
     const allergyUser = { confirmed_profiles: ['vegetarian', 'peanut'] };
     const allergyPlan = computePlan(allergyUser, sanitizePayload(allergyUser, heldIds(allergyUser), { screen1Checked: [] }));
     expect(allergyPlan.confirmNeeded).toBe(true);
+    const dialog = buildConfirmDialog(allergyUser, allergyPlan);
+    expect(dialog.body).toBe("You're turning off Peanut allergy.\n\nI'll stop flagging it on every scan.");
+    expect(dialog.yesLabel).toBe('Yes, turn it off');
 
     const traditionUser = { confirmed_profiles: ['vegetarian'], restricted_ingredients: [{ tag: 'onion' }] };
     const traditionPlan = computePlan(traditionUser, sanitizePayload(traditionUser, heldIds(traditionUser), { screen1Checked: [] }));
@@ -109,7 +114,7 @@ describe('computePlan — the diff (§7.1)', () => {
     expect(traditionPlan.confirmNeeded).toBe(false);
   });
 
-  it('removing two non-allergy rules still needs a confirm (2+ threshold)', () => {
+  it('removing two non-allergy rules still needs a confirm (2+ threshold), §7.6 — "Yes, turn them off", names joined with "·"', () => {
     const user = {
       confirmed_profiles: ['vegetarian'],
       restricted_ingredients: [{ tag: 'onion' }, { tag: 'honey' }],
@@ -117,6 +122,21 @@ describe('computePlan — the diff (§7.1)', () => {
     const plan = computePlan(user, sanitizePayload(user, heldIds(user), { screen1Checked: [] }));
     expect(plan.removed.length).toBe(2);
     expect(plan.confirmNeeded).toBe(true);
+    const dialog = buildConfirmDialog(user, plan);
+    expect(dialog.body).toBe("You're turning off 2 rules:\nOnion · Honey\n\nI'll stop flagging these on every scan.");
+    expect(dialog.yesLabel).toBe('Yes, turn them off');
+  });
+
+  it('§7.6.1 — a diet switch AND a removal in one submit gets ONE combined dialog, "Yes, save it", no "allergy rules unaffected" line', () => {
+    const user = { confirmed_profiles: ['vegetarian', 'peanut'] };
+    const plan = computePlan(user, sanitizePayload(user, heldIds(user), { screen1Checked: [], diet: 'Jain' }));
+    expect(plan.dietIsSwitch).toBe(true);
+    expect(plan.removed).toEqual(['category:peanut']);
+    const dialog = buildConfirmDialog(user, plan);
+    expect(dialog.body).toContain("You're switching from Vegetarian to Jain,\nand turning off 1 rule.");
+    expect(dialog.body).toContain("I'll stop flagging Peanut allergy.");
+    expect(dialog.body).not.toContain("Your allergy rules aren't affected");
+    expect(dialog.yesLabel).toBe('Yes, save it');
   });
 
   it('a stale screen-3 submission for a tradition that no longer matches the diet pick is dropped', () => {
@@ -149,11 +169,18 @@ describe('buildConfirmationMessage (§7.9)', () => {
     expect(msg.lines).toEqual([]);
   });
 
-  it('a survivor (stillFlagged) is named, with its reason, and is never trimmed by the 3-cap', () => {
+  it('a survivor (stillFlagged), nothing added: the "survived only" sentence (§7.9), not the bracket style', () => {
     const user = { confirmed_profiles: ['vegan', 'dairy_free'] };
     const plan = computePlan(user, sanitizePayload(user, heldIds(user), { screen1Checked: [] }));
     const msg = buildConfirmationMessage(plan);
-    expect(msg.lines[0]).toMatch(/dairy \(comes with Vegan\)/);
+    expect(msg.lines[0]).toBe("I'll keep watching for dairy — it comes with Vegan.");
+  });
+
+  it('added AND a survivor together: bracket style on the shared "From now on" line', () => {
+    const user = { confirmed_profiles: ['vegan', 'dairy_free'] };
+    const plan = computePlan(user, sanitizePayload(user, heldIds(user), { screen1Checked: ['category:peanut'] }));
+    const msg = buildConfirmationMessage(plan);
+    expect(msg.lines[0]).toBe("From now on I'll watch for peanut and dairy (comes with Vegan).");
   });
 
   it('newly added caps at 3 named then "and N more"', () => {

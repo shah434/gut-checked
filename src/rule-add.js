@@ -211,6 +211,36 @@ export function buildAddOffer(tags, { alreadyNamed = [] } = {}) {
   };
 }
 
+// The select-form CTA's own wording (PRD-select-form.md §10, §10.1) — a
+// DIFFERENT sentence from buildAddOffer above, which leads into the old
+// Pick-them/Not-now buttons and keeps its own wording unchanged for that
+// fallback path. This one leads into the "Flag and customize" link, and
+// reads as one sentence a single tap answers — "Heads up:", matching every
+// other allergen notice in the app, not "Also spotted".
+//
+// `includeTradition` folds in the allium clause (§10.1: "Onion/garlic are
+// named, not gestured at... never a named tradition"). The caller
+// (rebuild-food.js) owns the decision of WHEN to pass it true —
+// scanSuggestsTradition tripped AND the user has no tradition set yet — since
+// that needs `user` and the full taggedIngredients list, neither of which
+// this module has. When true, onion/garlic are pulled OUT of the main list
+// into their own clause rather than named twice.
+export function buildFormOfferBody(tags, { alreadyNamed = [], includeTradition = false } = {}) {
+  const named = new Set(alreadyNamed || []);
+  const overlaps = tags.some((t) => named.has(t));
+  if (overlaps) return 'Want me to flag these from now on?';
+
+  if (!includeTradition) {
+    return `Heads up: has ${humanList(tags)}. Want me to flag these from now on?`;
+  }
+  const alliumClause = 'onion and garlic that some traditions avoid';
+  const mainTags = tags.filter((t) => t !== 'onion' && t !== 'garlic');
+  const said = mainTags.length
+    ? `has ${humanList(mainTags)}, plus ${alliumClause}`
+    : `has ${alliumClause}`;
+  return `Heads up: ${said}. Want me to flag these from now on?`;
+}
+
 // -- The picker, re-sent after every pick ---------------------------------
 // `justFlagged` makes the loop's second and later rungs read as continuing
 // rather than restarting — without it, the same "Want any of these flagged?"

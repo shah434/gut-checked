@@ -16,6 +16,8 @@ import { DIET_PICKLIST, getCapabilitiesMenu, getWelcomeMessage } from './onboard
 import { incrementFlagHits } from './category-ask.js';
 import { loadLedger, recordScan, recordShown, saveLedger, canAsk, dietClock, DIET_ASK_KEY } from './ask-ledger.js';
 import { nextAsk } from './next-ask.js';
+import { buildFormOfferBody } from './rule-add.js';
+import { scanSuggestsTradition, traditionAskEligible } from './tradition-ask.js';
 import { effectiveRestrictions, hasConfirmedAllergy, hasConfirmedDiet } from './profiles.js';
 import { dietGapLine } from './diet-counterfactual.js';
 // INGREDIENTS_JSON_INSTRUCTION is no longer used here — both image branches
@@ -242,9 +244,15 @@ async function sendVerdictWithAsk({
     return false;
   }
 
+  // selectCta.body carries the "Heads up: ..." wording (§10, §10.1) when the
+  // select-form CTA is what's actually going out — a different sentence from
+  // ask.body's "Also spotted... Flag any for future scans?", which stays
+  // exactly as it is for the old Pick-them/Not-now buttons fallback.
+  const askBody = selectCta?.body || ask.body;
+
   // The Heads-up line already asked the question inline (verdict.js) —
   // don't repeat it as the category ask's own sentence right below it.
-  const merged = foldAskIntoHeadsUp ? verdictMsg : `${verdictMsg}\n\n${ask.body}`;
+  const merged = foldAskIntoHeadsUp ? verdictMsg : `${verdictMsg}\n\n${askBody}`;
   if (merged.length <= MERGED_BODY_LIMIT) {
     await sendAskBody(phone, merged, ask, env, selectCta);
     return true;
@@ -253,7 +261,7 @@ async function sendVerdictWithAsk({
   // bullets, a promoted allergy line and a long product name genuinely
   // reaches the cap, and a blind truncation would cut the verdict itself.
   await sendMessage(phone, verdictMsg, env);
-  await sendAskBody(phone, ask.body, ask, env, selectCta);
+  await sendAskBody(phone, askBody, ask, env, selectCta);
   return true;
 }
 
@@ -1324,7 +1332,25 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       try {
         const model = buildSelectModel(user, { mode: 'scan', taggedIngredients });
         const token = await createSession(phone, 'scan', model, env);
-        if (token) selectCta = { url: `https://${env.SELECT_FORM_ORIGIN}/select?token=${token}` };
+        if (token) {
+          // §10.1 — the tradition clause rides the same sentence, only when
+          // no tradition is set yet AND the scan's OWN label-based trigger
+          // fires (both alliums + a root/rare marker) — the same gate
+          // next-ask.js's own tradition_pick rung uses, so this and that
+          // question can never disagree about whether a tradition is "open".
+          const includeTradition = traditionAskEligible(user) && scanSuggestsTradition(taggedIngredients);
+          // Same alreadyNamed input next-ask.js passed to buildAddOffer for
+          // this same ask (evald.allergens) — the verdict's own allergen
+          // line has already stood down for rule_add_offer, so in practice
+          // this rarely fires, but the collapsing rule must match exactly or
+          // the two wordings could disagree about whether something was
+          // "already said".
+          const alreadyNamed = (evald?.allergens || []).map((a) => a.tag).filter(Boolean);
+          selectCta = {
+            url: `https://${env.SELECT_FORM_ORIGIN}/select?token=${token}`,
+            body: buildFormOfferBody(ask.coversTags, { alreadyNamed, includeTradition }),
+          };
+        }
       } catch (err) {
         console.log(`[select-form] cta_build_error err=${err.message}`);
       }

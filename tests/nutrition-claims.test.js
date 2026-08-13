@@ -166,6 +166,40 @@ describe('evaluateClaims — fiber (2026-08-14), the LOW claim', () => {
   });
 });
 
+describe('evaluateClaims — high sugar WITH real fiber (2026-08-14)', () => {
+  it('adds the fiber-context line alongside the sugar warning, not instead of it', () => {
+    const n = normalizeOff({ sugars_100g: 25, fiber_100g: 8 });
+    expect(claims(n)).toEqual(['sugars', 'fiber_context']);
+    expect(evaluateClaims(n)[1].text).toBe('has real fiber too — that slows how fast sugar hits');
+  });
+
+  it('never fires standalone — fiber alone earns no praise (the "never reassure" rule)', () => {
+    // High fiber, but sugar is NOT high — no sugar claim to ride, so silence.
+    expect(claims(normalizeOff({ sugars_100g: 1, fiber_100g: 10 }))).toEqual([]);
+  });
+
+  it('never fires for saturated fat or sodium — fiber only offsets SUGAR, not fat or salt', () => {
+    expect(claims(normalizeOff({ 'saturated-fat_100g': 15, fiber_100g: 8 }))).toEqual(['satfat']);
+    expect(claims(normalizeOff({ sodium_100g: 1, fiber_100g: 8 }))).toEqual(['sodium']);
+  });
+
+  it('a high-sugar product with LOW fiber gets the fiber warning, never both', () => {
+    const n = normalizeOff({ sugars_100g: 30, fiber_100g: 0.5 });
+    expect(claims(n)).toEqual(['sugars', 'fiber']);
+    expect(claims(n)).not.toContain('fiber_context');
+  });
+
+  it('is skipped for drinks, same as the low-fiber claim', () => {
+    const n = normalizeOff({ sugars_100g: 15, fiber_100g: 5 });
+    expect(evaluateClaims(n, { isLiquid: true }).map((c) => c.nutrient)).toEqual(['sugars']);
+  });
+
+  it('never claims the product is "fine" or tells the reader not to worry', () => {
+    const text = evaluateClaims(normalizeOff({ sugars_100g: 25, fiber_100g: 8 }))[1].text;
+    expect(text).not.toMatch(/fine|okay|don'?t worry|offsets|healthy/i);
+  });
+});
+
 // ── The rendered line and its placement in a real message ────────────────────
 import { renderClaims, renderVerdict } from '../src/verdict.js';
 import { evaluateVerdict } from '../src/verdict-eval.js';

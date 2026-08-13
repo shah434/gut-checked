@@ -193,6 +193,13 @@ const LABEL = {
   fiber: (v) => (v < 1 ? 'almost no fiber' : 'not much fiber'),
 };
 
+// The one line that rides an existing sugar warning rather than standing on
+// its own — see the "High sugar, but real fiber too" comment in
+// evaluateClaims for the full reasoning. States what fiber DOES, not a
+// verdict on the product: never "this is fine" or "don't worry", the same
+// discipline SATFAT_GLOSS in verdict.js already applies to saturated fat.
+const FIBER_CONTEXT_TEXT = 'has real fiber too — that slows how fast sugar hits';
+
 // "as sold, before diluting" (2026-08-10) — found testing against a real
 // Rooh Afza record. A concentrate's nutrition figure is measured on the
 // syrup/powder itself, not on the diluted drink someone actually consumes,
@@ -293,6 +300,22 @@ export function evaluateClaims(nutriments, opts = {}) {
     const v = n.fiber;
     if (v != null && v < LOW_FIBER_SOLID) {
       out.push({ nutrient: 'fiber', value: v, threshold: LOW_FIBER_SOLID, text: LABEL.fiber(v, LOW_FIBER_SOLID, unit, qualifier) });
+    }
+  }
+
+  // High sugar, but real fiber too (2026-08-14) — states the mechanism as a
+  // fact about the FOOD, same posture as satfat's own gloss elsewhere
+  // ("that's the kind in ghee..."), never a verdict on the product ("this is
+  // fine", "don't worry"). Deliberately NOT a standalone claim: fiber alone
+  // earns no praise anywhere in this file (the "never reassure" rule), so
+  // this only ever rides an EXISTING sugar warning as added context on it,
+  // never appears on its own, and is gated on sugar specifically — fiber
+  // slows sugar absorption; it does nothing comparable for saturated fat or
+  // sodium, so pairing it with either of those would be a fabricated claim.
+  if (!opts.isLiquid && out.some((c) => c.nutrient === 'sugars')) {
+    const v = n.fiber;
+    if (v != null && v >= LOW_FIBER_SOLID) {
+      out.push({ nutrient: 'fiber_context', value: v, threshold: LOW_FIBER_SOLID, text: FIBER_CONTEXT_TEXT });
     }
   }
   return out;

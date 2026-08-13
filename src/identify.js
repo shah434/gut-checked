@@ -159,7 +159,23 @@ export const SCAN_TOOL = {
           'purpose — omit the field rather than construct a name from the ingredient list or ' +
           'the product category. Omitting is always correct when unsure; a wrong name here ' +
           'both misleads the person reading the verdict and sends the lookup after the wrong ' +
-          'product entirely.',
+          'product entirely. ' +
+          // Hardened 2026-08-14 from a live miss: a Culture Pop can's product_name
+          // came back "Organic Juice Blend" — the opening words of its OWN
+          // ingredients list ("Organic juice blend from concentrate (white grape,
+          // orange...)"), not a name printed on the front. The rule above already
+          // said not to construct a name from the ingredient list; this failed
+          // anyway because the text LOOKED like packaging copy rather than an
+          // obvious ingredient. The test that actually catches it: check what the
+          // phrase is followed by. Text immediately followed by "from concentrate",
+          // an ingredient in parentheses, or a comma-separated list of foods is
+          // ingredient-list wording, wherever on the package it appears — never a
+          // product name, no matter how name-like it reads in isolation.
+          'A phrase that LOOKS like a name is still ingredient-list text, not a name, if what ' +
+          'follows it is "from concentrate", a parenthetical list of foods, or a comma-separated ' +
+          'list of foods — "Organic Juice Blend" followed by "from concentrate (white grape, ' +
+          'orange, lime...)" is the ingredients list, not the product name, even though it reads ' +
+          'like one on its own.',
       },
       variant: {
         type: 'string',

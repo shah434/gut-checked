@@ -475,7 +475,17 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
       await sendMessage(phone, `Nothing recent to explain — scan a label and ask "why" right after 🙏🏾`, env);
       return true;
     }
-    const evald = evaluateVerdict(snapshot.taggedIngredients, snapshot.profile);
+    // claims/btw come from the SNAPSHOT, not recomputed — evaluateVerdict
+    // only ever produces the safety verdict, it has no notion of sugar/salt/
+    // fat/fiber at all. Without these two fields, renderWhyExplanation's own
+    // nutrition section (nutrientSection) gates on evald.btw and silently
+    // never renders — found live, 2026-08-14: "why" only ever answered the
+    // safety question, never the nutrition one, because this snapshot never
+    // carried them until now (rebuild-food.js's writeWhySnapshot call).
+    const evald = {
+      ...evaluateVerdict(snapshot.taggedIngredients, snapshot.profile),
+      claims: snapshot.claims, btw: snapshot.btw,
+    };
     const explained = explainIngredients(snapshot.taggedIngredients, snapshot.profile);
     // `why` and `details` are aliases again — there is one answer now. The
     // full ingredient list was briefly its own ask and is cut: nobody needs

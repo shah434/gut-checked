@@ -1464,8 +1464,15 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // "why"/"details" explains what was shown, not a fresh verdict against a
     // profile the user may have since changed. Guarded against out-of-order
     // writes — see writeWhySnapshot above.
+    // claims/btw ride along too (2026-08-14) — without them, "why"/"Explain
+    // more" could only ever answer the SAFETY question (why flagged or not);
+    // the nutrition section of renderWhyExplanation (teaspoons, day's-salt,
+    // fiber) gates on evald.btw being present, and it never was, because this
+    // snapshot never carried it. Same numbers already computed above for
+    // THIS scan's own verdict — not recomputed, so "why" can never show a
+    // different sugar/fiber reading than the scan the person is asking about.
     ctx.waitUntil(writeWhySnapshot(env, phone, t0, {
-      productName, taggedIngredients,
+      productName, taggedIngredients, claims: productClaims, btw: btwLine,
       profile: { hasProfile: profile.hasProfile, profileLabel: profile.profileLabel, restrictions: profile.restrictions, overrides: profile.overrides },
     }));
 

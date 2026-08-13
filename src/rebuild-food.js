@@ -607,6 +607,26 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         barcodePresent = !!scan.barcode;
         lookupSource = 'label';
         console.log(`[image] branch=A ingredients=${scan.ingredients.length} upc=${scannedUpc || 'none'} latency=${Date.now() - t0}ms`);
+
+        // Name-only cross-check (2026-08-14): the ingredient list above stays
+        // photo-sourced no matter what — this only fills in the NAME, and only
+        // when the vision read looks like a fragment (e.g. "slightly sweet",
+        // a tagline off the front of the box) rather than an actual product
+        // name. A decoded barcode already paid for a lookup (speculativeLookup,
+        // fired alongside the vision call), so reusing it here costs nothing.
+        // Never touches ingredients/verdict, so a wrong OFF match here is
+        // cosmetic, not a safety issue — unlike branch B, no name-match gate.
+        if (scannedUpc && (!productName || productName.trim().split(/\s+/).length < 3)) {
+          const offForName = (speculativeLookup && speculativeUpc === scannedUpc)
+            ? await speculativeLookup
+            : await lookupByUpc(scannedUpc, env);
+          const betterName = offForName && displayProductName(offForName);
+          if (betterName && betterName !== productName) {
+            console.log(`[image] branch=A name_upgraded from="${productName || ''}" to="${betterName}" upc=${scannedUpc}`);
+            productName = betterName;
+            productBrand = productBrand || offForName.brands || null;
+          }
+        }
       } else {
         // Branch B: no readable ingredient list. Resolve them from an external
         // source, ranked by identity strength — a barcode is exact, a name is

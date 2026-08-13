@@ -163,6 +163,43 @@ describe('chooseSaferCandidate', () => {
   });
 });
 
+describe('chooseSaferCandidate — fiber runs the OPPOSITE direction (2026-08-14)', () => {
+  const fiberBase = {
+    nutrient: 'fiber', scannedValue: 2, scannedUpc: '999', profile: null,
+    scannedBrand: 'Somebrand',
+  };
+
+  it('picks the HIGHEST genuinely-better candidate, not the lowest', () => {
+    const out = chooseSaferCandidate({
+      ...fiberBase,
+      candidates: [cand({ code: 'a', fiber: 4 }), cand({ code: 'b', fiber: 6 })],
+    });
+    expect(out.code).toBe('b');
+  });
+
+  it('rejects a candidate with LESS fiber than what was scanned', () => {
+    expect(chooseSaferCandidate({ ...fiberBase, candidates: [cand({ fiber: 1 })] })).toBeNull();
+  });
+
+  it('rejects a gain too small to be worth a line (under the 25%-equivalent floor)', () => {
+    // 2 / MIN_IMPROVEMENT(0.75) = 2.67 — 2.5 falls just short.
+    expect(chooseSaferCandidate({ ...fiberBase, candidates: [cand({ fiber: 2.5 })] })).toBeNull();
+  });
+
+  it('when the scanned product has ~no fiber, the floor is the real "source of fibre" bar (3g), not zero', () => {
+    const noFiberBase = { ...fiberBase, scannedValue: 0 };
+    expect(chooseSaferCandidate({ ...noFiberBase, candidates: [cand({ fiber: 1 })] })).toBeNull();
+    expect(chooseSaferCandidate({ ...noFiberBase, candidates: [cand({ fiber: 4 })] }).fiber).toBe(4);
+  });
+
+  it('still refuses missing data and a different brand, same as every other nutrient', () => {
+    expect(chooseSaferCandidate({ ...fiberBase, candidates: [cand({ fiber: null })] })).toBeNull();
+    expect(chooseSaferCandidate({
+      ...fiberBase, candidates: [cand({ fiber: 8, brands: 'Great Value' })],
+    })).toBeNull();
+  });
+});
+
 describe('candidateLabel', () => {
   // The candidate is always the same brand as the product just scanned, so
   // the brand adds nothing. Prefixing it produced "Coca-Cola Coke Zero Sugar"

@@ -35,7 +35,7 @@
 import { splitIngredientText } from './ingredient-split.js';
 import { retagAgainstWatchlist } from './ingredient-tagging.js';
 import { evaluateVerdict } from './verdict-eval.js';
-import { normalizeOff } from './nutrition-claims.js';
+import { normalizeOff, LOW_FIBER_SOLID } from './nutrition-claims.js';
 import { fetchWithTimeout } from './utils.js';
 
 const OFF_SEARCH = 'https://world.openfoodfacts.org/api/v2/search';
@@ -103,7 +103,7 @@ function normalizeCandidate(p) {
     code: String(code),
     name,
     brands: (p?.brands || '').split(',')[0].trim() || null,
-    sugars: n.sugars, sodium: n.sodium, satfat: n.satfat,
+    sugars: n.sugars, sodium: n.sodium, satfat: n.satfat, fiber: n.fiber,
     text,
   };
 }
@@ -201,7 +201,17 @@ export function chooseSaferCandidate({
   scannedIngredientCount = 0, scannedBrand = null,
 }) {
   if (!Array.isArray(candidates) || scannedValue == null) return null;
-  const target = scannedValue * MIN_IMPROVEMENT;
+  // Fiber runs the OPPOSITE direction from sugar/sodium/satfat — a genuine
+  // improvement is MORE, not less, so the target, the comparison and the
+  // sort all flip. When the scanned product has ~none to begin with
+  // (scannedValue <= 0, common on refined snacks), dividing by it would blow
+  // up — the floor becomes LOW_FIBER_SOLID (nutrition-claims.js's own
+  // "source of fibre" bar) instead, so a candidate has to clear a real,
+  // citable bar rather than "more than nothing".
+  const higherIsBetter = nutrient === 'fiber';
+  const target = higherIsBetter
+    ? (scannedValue > 0 ? scannedValue / MIN_IMPROVEMENT : LOW_FIBER_SOLID)
+    : scannedValue * MIN_IMPROVEMENT;
 
   const better = candidates
     .filter((c) => c.code !== scannedUpc)
@@ -222,8 +232,8 @@ export function chooseSaferCandidate({
     .filter((c) => sameBrand(c.brands, scannedBrand))
     // Missing data is not a low value — an unmeasured record must never win.
     .filter((c) => typeof c[nutrient] === 'number' && c[nutrient] >= 0)
-    .filter((c) => c[nutrient] <= target)
-    .sort((a, b) => a[nutrient] - b[nutrient]);
+    .filter((c) => (higherIsBetter ? c[nutrient] >= target : c[nutrient] <= target))
+    .sort((a, b) => (higherIsBetter ? b[nutrient] - a[nutrient] : a[nutrient] - b[nutrient]));
 
   for (const c of better) {
     if (!isComparable(c.text, scannedIngredientCount)) continue;

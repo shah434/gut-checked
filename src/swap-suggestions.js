@@ -35,7 +35,14 @@
 // main reason this version is defensible where the previous one was not.
 // ============================================
 
-const NUTRIENT_REASONS = new Set(['sugars', 'sodium', 'satfat']);
+// fiber joined 2026-08-14 — the same "high sugar, low fiber" signal is now a
+// claim (nutrition-claims.js) and belongs here for the same reason sugar
+// does: something worth acting on. It is the closest honest stand-in this
+// app has for "how refined is this" without reaching for glycemic index,
+// which OpenFoodFacts carries only as a crowd-tagged marketing LABEL, not a
+// measured value — the wrong kind of fact for a feature whose credibility
+// rests entirely on "we checked this".
+const NUTRIENT_REASONS = new Set(['sugars', 'sodium', 'satfat', 'fiber']);
 
 // Wording rules, learned from the rest of this codebase: state a fact and a
 // thing to look for, never a health claim and never an instruction. "Worth
@@ -49,6 +56,7 @@ const GENERIC_TEXT = {
   sugars: 'Many brands make a no-added-sugar version — worth a look on the same shelf.',
   sodium: 'Look for "reduced sodium" or "no salt added" on the same shelf.',
   satfat: 'A version made with liquid oil instead of palm or hydrogenated fat will usually be lower.',
+  fiber: 'A version made with whole grains or added fiber will usually be higher — worth a look on the same shelf.',
   palm_oil: 'Sunflower, rice bran and groundnut oil are the usual alternatives if you want to avoid it.',
 };
 
@@ -104,6 +112,25 @@ function matchSeed(reason, upc) {
 // whether their store carries it, none of which we know.
 export function verifiedSwap(candidateName, nutrient, fromValue, toValue, hasDiet = false) {
   if (!candidateName || typeof fromValue !== 'number' || typeof toValue !== 'number') return null;
+  // The diet clause is a CLAIM, and it is only true for a user who has one.
+  // Saying "fits your diet too" to someone who never set a diet states
+  // something we did not check and they did not ask for.
+  const tail = hasDiet ? ', and fits your diet too' : '';
+
+  // Fiber runs the OPPOSITE direction from the other three — a genuine swap
+  // here has MORE, not less, so both the arithmetic and the wording flip.
+  if (nutrient === 'fiber') {
+    if (!(toValue > fromValue)) return null;
+    // fromValue <= 0 (no fiber at all, common on refined snacks) would
+    // divide by zero — that case is still a real, statable fact on its own.
+    if (fromValue <= 0) {
+      return { text: `${candidateName} has fiber — this one doesn't${tail}.`, tier: 'verified' };
+    }
+    const gain = Math.round((toValue / fromValue - 1) * 100);
+    if (!Number.isFinite(gain) || gain < 1) return null;
+    return { text: `${candidateName} has about ${gain}% more fiber${tail}.`, tier: 'verified' };
+  }
+
   const cut = Math.round((1 - toValue / fromValue) * 100);
   if (!Number.isFinite(cut) || cut < 1) return null;
   const what = { sugars: 'sugar', sodium: 'sodium', satfat: 'saturated fat' }[nutrient];
@@ -111,10 +138,6 @@ export function verifiedSwap(candidateName, nutrient, fromValue, toValue, hasDie
   // "no sugar at all" rather than "100% less sugar", which reads like a
   // rounding artefact even when it is exactly true (Coke Zero really is 0g).
   const amount = cut >= 99 ? `no ${what} at all` : `about ${cut}% less ${what}`;
-  // The diet clause is a CLAIM, and it is only true for a user who has one.
-  // Saying "fits your diet too" to someone who never set a diet states
-  // something we did not check and they did not ask for.
-  const tail = hasDiet ? ', and fits your diet too' : '';
   return { text: `${candidateName} has ${amount}${tail}.`, tier: 'verified' };
 }
 

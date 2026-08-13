@@ -47,13 +47,35 @@
 // Sodium is stored as sodium (not salt); the FSA/FSSAI salt figures are
 // converted (salt / 2.5). Total carbohydrate is deliberately NOT a claim: a
 // high-carb whole food like oats is not a concern, and flagging it would be the
-// "become a calorie app" line the pivot ruled out. Refined carbs are an
-// ingredient-and-fibre question, handled separately.
+// "become a calorie app" line the pivot ruled out. Refined carbs are the
+// fibre claim just below instead.
 const HIGH_SOLID = {
   sugars: 21,     // FSSAI INR (stricter than FSA 22.5)
   sodium: 0.45,   // FSSAI INR 450 mg (stricter than FSA 600 mg)
   satfat: 5.0,    // FSA and FSSAI agree
 };
+
+// "Source of fibre" per EU Regulation 1924/2006 Annex — at least 3g fibre
+// per 100g (or 1.5g/100kcal, which we can't compute without energy data, so
+// the per-100g figure is the one used). BELOW this is the claim: a product
+// this file would otherwise call refined carbs with no way to say so, since
+// total carbohydrate itself is deliberately not a claim (above).
+//
+// This LOOKS like the "low/healthy" claim the file's own header rules out —
+// it is not the same thing. That rule exists to stop FALSE REASSURANCE: a
+// bad-data zero silently read as "safely low sodium" would tell someone
+// something is fine when it might not be. "Low in fibre" reassures no one —
+// it is a CAUTION, the same risk shape as the three HIGH claims above, not
+// the "certified fine" shape the header warns against. Missing data still
+// produces silence, never a claim either way (see evaluateClaims below).
+//
+// Solid only. A drink having no fibre is the norm, not a finding — flagging
+// it on every single beverage would be constant, uninformative noise, so
+// evaluateClaims skips this check entirely for isLiquid.
+// Exported so swap-discovery.js's fiber comparison uses this exact same
+// number for its "no fiber to begin with" floor, rather than a second
+// hand-typed 3 that could drift from this one.
+export const LOW_FIBER_SOLID = 3;
 
 // Drinks are judged on HALF the solid cutoff, per FSA methodology — a serving
 // of drink is far larger than 100 g of a solid, so the same absolute figure is
@@ -95,6 +117,7 @@ const LABEL = {
   sugars: (v, u, q) => `high in sugar (${round(v)}g per ${u}${q})`,
   sodium: (v, u, q) => `high in sodium (${round(saltFromSodium(v))}g salt per ${u}${q})`,
   satfat: (v, u, q) => `high in saturated fat (${round(v)}g per ${u}${q})`,
+  fiber: (v, u, q) => `low in fiber (${round(v)}g per ${u}${q})`,
 };
 
 // "as sold, before diluting" (2026-08-10) — found testing against a real
@@ -192,6 +215,15 @@ export function evaluateClaims(nutriments, opts = {}) {
     if (v == null) continue;
     if (v > HIGH[nutrient]) {
       out.push({ nutrient, value: v, threshold: HIGH[nutrient], text: LABEL[nutrient](v, unit, qualifier) });
+    }
+  }
+  // Fiber is a LOW claim (see LOW_FIBER_SOLID above for why this doesn't
+  // break the file's "never low/healthy" rule) and solid-only — skipped for
+  // liquids, where near-zero fiber is the norm, not a finding.
+  if (!opts.isLiquid) {
+    const v = n.fiber;
+    if (v != null && v < LOW_FIBER_SOLID) {
+      out.push({ nutrient: 'fiber', value: v, threshold: LOW_FIBER_SOLID, text: LABEL.fiber(v, unit, qualifier) });
     }
   }
   return out;

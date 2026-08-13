@@ -133,6 +133,38 @@ describe('evaluateClaims — HIGH only, order fixed, garbage-proof', () => {
   });
 });
 
+describe('evaluateClaims — fiber (2026-08-14), the LOW claim', () => {
+  it('flags a refined snack with no fiber', () => {
+    const n = normalizeOff({ sugars_100g: 30, fiber_100g: 0.5 });
+    expect(claims(n)).toEqual(['sugars', 'fiber']);
+  });
+
+  it('does NOT flag plain oats — real fiber content clears the "source of fibre" bar', () => {
+    // Same fixture the "high-carb whole food" test above uses: fiber_100g 10
+    // is well above the 3g EU "source of fibre" bar.
+    expect(claims(normalizeOff({ sugars_100g: 1, fiber_100g: 10 }))).toEqual([]);
+  });
+
+  it('holds the exact 3g cutoff', () => {
+    expect(claims(normalizeOff({ fiber_100g: 2.9 }))).toEqual(['fiber']);
+    expect(claims(normalizeOff({ fiber_100g: 3.0 }))).toEqual([]);
+  });
+
+  it('is silent on missing fiber data, never a false claim', () => {
+    expect(claims(normalizeOff({ sugars_100g: 1 }))).toEqual([]);
+  });
+
+  it('is skipped entirely for drinks — near-zero fiber is the norm there, not a finding', () => {
+    const n = normalizeOff({ fiber_100g: 0 });
+    expect(evaluateClaims(n, { isLiquid: true })).toEqual([]);
+  });
+
+  it('renders as a caution, not a reassurance', () => {
+    const [c] = evaluateClaims(normalizeOff({ fiber_100g: 1 }));
+    expect(c.text).toBe('low in fiber (1g per 100g)');
+  });
+});
+
 // ── The rendered line and its placement in a real message ────────────────────
 import { renderClaims, renderVerdict } from '../src/verdict.js';
 import { evaluateVerdict } from '../src/verdict-eval.js';

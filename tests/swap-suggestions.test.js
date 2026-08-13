@@ -28,7 +28,11 @@ describe('pickReason', () => {
 
   it('returns null when there is nothing actionable', () => {
     expect(pickReason([], [])).toBeNull();
-    expect(pickReason([{ nutrient: 'fiber' }], [{ tag: 'gelatin' }])).toBeNull();
+    expect(pickReason([{ nutrient: 'protein' }], [{ tag: 'gelatin' }])).toBeNull();
+  });
+
+  it('fiber is actionable too (2026-08-14) — the refined-carb signal', () => {
+    expect(pickReason([{ nutrient: 'fiber' }], [])).toEqual({ kind: 'nutrient', nutrient: 'fiber' });
   });
 });
 
@@ -104,9 +108,34 @@ describe('verifiedSwap — the only tier that names a product', () => {
 
   it('returns null rather than a meaningless line', () => {
     expect(verifiedSwap(null, 'sodium', 1, 0.5)).toBeNull();
-    expect(verifiedSwap('X', 'fiber', 1, 0.5)).toBeNull();      // not a tracked nutrient
+    expect(verifiedSwap('X', 'fiber', 1, 0.5)).toBeNull();       // LESS fiber is not an improvement
     expect(verifiedSwap('X', 'sodium', 1, 1)).toBeNull();        // 0% is not an improvement
     expect(verifiedSwap('X', 'sodium', 0, 0)).toBeNull();        // no division by zero
+  });
+});
+
+describe('verifiedSwap — fiber runs the OPPOSITE direction (2026-08-14)', () => {
+  it('states the gain, not a "less" sentence', () => {
+    expect(verifiedSwap('Kind Bar', 'fiber', 2, 5, false)).toEqual({
+      text: 'Kind Bar has about 150% more fiber.',
+      tier: 'verified',
+    });
+  });
+
+  it('handles the common case of starting from ~none without dividing by zero', () => {
+    expect(verifiedSwap('Kind Bar', 'fiber', 0, 4, false)).toEqual({
+      text: "Kind Bar has fiber — this one doesn't.",
+      tier: 'verified',
+    });
+  });
+
+  it('a candidate with LESS or equal fiber is not a swap', () => {
+    expect(verifiedSwap('X', 'fiber', 5, 5, false)).toBeNull();
+    expect(verifiedSwap('X', 'fiber', 5, 2, false)).toBeNull();
+  });
+
+  it('still respects the diet clause rule', () => {
+    expect(verifiedSwap('Kind Bar', 'fiber', 2, 5, true).text).toBe('Kind Bar has about 150% more fiber, and fits your diet too.');
   });
 });
 

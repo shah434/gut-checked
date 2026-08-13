@@ -133,14 +133,5 @@ export async function handleSelectApi(req, env, ctx) {
     ok: true,
     headline: confirmation.headline,
     confirmationLines: confirmation.lines,
-    // Deliberately NOT env.BOT_WA_LINK (found live, 2026-08-13): that var is
-    // pinned to the PROD number on purpose, for a DIFFERENT job — leading a
-    // FORWARDED verdict back to the real bot even when the forwarder is on
-    // staging. Reused here it sent a staging tester back to prod's chat,
-    // which is a different number than the one that just replied. A bare
-    // wa.me with no number just opens WhatsApp itself, landing on whichever
-    // chat (staging or prod) the person actually came from — always right,
-    // never a guess.
-    waLink: 'https://wa.me',
   });
 }

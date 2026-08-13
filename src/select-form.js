@@ -551,15 +551,20 @@ export function renderSelectPage(model, token) {
     var lines = (data.confirmationLines || []).map(function (l) { return h('p', {}, [l]); });
     app.appendChild(h('h1', {}, [data.headline || '\\u2705 Saved.']));
     lines.forEach(function (l) { app.appendChild(l); });
-    // Plain text, not a wa.me/whatsapp:// link (found live, 2026-08-14):
-    // WhatsApp registers wa.me as a Universal Link and intercepts taps on it
-    // system-wide, even from other apps — a bare https://wa.me with no
-    // number confused its own in-app router into "This link cannot be
-    // opened," shown inside WhatsApp itself rather than falling back to the
-    // browser. The confirmation message is already sent server-side (§7.8)
-    // regardless of this text, so there is nothing load-bearing to guess a
-    // URL scheme for.
-    app.appendChild(h('p', { class: 'subhead' }, ['You can close this and go back to WhatsApp.']));
+    // wa.me/<number> (found live, 2026-08-14 — the bare https://wa.me tried
+    // first confused WhatsApp's own Universal Link router into "This link
+    // cannot be opened", shown inside WhatsApp itself rather than falling
+    // back to the browser). data.waLink now carries the real per-environment
+    // number, built server-side (select-route.js) from
+    // env.SELECT_FORM_WA_NUMBER — never guessed client-side. If the server
+    // omitted it (var unset on some environment), fall back to plain text
+    // rather than a link that might not work: the confirmation message is
+    // already sent server-side (§7.8) regardless of this button.
+    if (data.waLink) {
+      app.appendChild(h('a', { class: 'btn', style: 'text-align:center;text-decoration:none;display:block', href: data.waLink }, ['Head back to WhatsApp']));
+    } else {
+      app.appendChild(h('p', { class: 'subhead' }, ['You can close this and go back to WhatsApp.']));
+    }
   }
 
   rerender();

@@ -17,6 +17,13 @@ BOT_WA_LINK = "www.isitjain.us"
 # whichever worker created it, so staging and prod need their own value here
 # (see [env.staging.vars] below) rather than sharing one.
 SELECT_FORM_ORIGIN = "asksamta-ingredient.greenbitenyc.workers.dev"
+# THIS environment's bot number, digits only (no +, spaces or punctuation) —
+# the wa.me/<number> link on the select form's saved screen (§7.8). Same
+# per-environment reasoning as SELECT_FORM_ORIGIN: a bare wa.me with no
+# number confuses WhatsApp's own Universal Link router ("This link cannot be
+# opened", found live 2026-08-14), and the PROD number would be wrong here
+# for the same reason BOT_WA_LINK is deliberately NOT reused for this.
+SELECT_FORM_WA_NUMBER = "19387770555"
 
 [[kv_namespaces]]
 binding = "KV"
@@ -39,6 +46,8 @@ BOT_WA_LINK = "www.isitjain.us"
 # Staging's OWN origin, deliberately not prod's — see the comment on
 # SELECT_FORM_ORIGIN above.
 SELECT_FORM_ORIGIN = "asksamta-ingredient-staging.greenbitenyc.workers.dev"
+# Staging's OWN number — see the comment on SELECT_FORM_WA_NUMBER above.
+SELECT_FORM_WA_NUMBER = "15551677091"
 
 [[env.staging.kv_namespaces]]
 binding = "KV"

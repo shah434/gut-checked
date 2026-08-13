@@ -133,5 +133,12 @@ export async function handleSelectApi(req, env, ctx) {
     ok: true,
     headline: confirmation.headline,
     confirmationLines: confirmation.lines,
+    // wa.me/<number> — the CORRECT documented format (a bare wa.me with no
+    // number is what broke this, §7.8). env.SELECT_FORM_WA_NUMBER is THIS
+    // environment's own bot number, same per-environment reasoning as
+    // SELECT_FORM_ORIGIN — never env.BOT_WA_LINK, which is deliberately
+    // pinned to prod for a different job. Omitted (no button) if the var
+    // isn't set, rather than guessing.
+    ...(env.SELECT_FORM_WA_NUMBER ? { waLink: `https://wa.me/${env.SELECT_FORM_WA_NUMBER}` } : {}),
   });
 }

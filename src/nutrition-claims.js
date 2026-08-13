@@ -426,7 +426,7 @@ export function btwNutritionLine(nutriments, opts = {}) {
   if (!opts.isLiquid) {
     const fiber = num(n.fiber);
     if (sugars != null && sugars > HIGH_SOLID.sugars && fiber != null && fiber < LOW_FIBER_SOLID) {
-      return 'this is mostly sugar with little fiber to slow it down.';
+      return 'this is mostly sugar with little fiber, so it hits your body fast.';
     }
   }
 

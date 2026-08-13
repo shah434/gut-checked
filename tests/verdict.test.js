@@ -966,7 +966,7 @@ describe('the sugar+fiber section — must have BOTH (2026-08-14)', () => {
   it('flags an ORDINARY high-sugar, low-fiber product — no Btw needed', () => {
     const msg = why(claimsFor(32, 1.2));
     expect(msg).toContain('*The sugar*');
-    expect(msg).toContain('High in sugar (about 8 teaspoons per 100g), and not much fiber to slow it down.');
+    expect(msg).toContain('High in sugar (about 8 teaspoons per 100g), and not much fiber, so it hits your body fast.');
   });
 
   it('stays SILENT on high sugar alone — fiber must also be low', () => {
@@ -983,7 +983,7 @@ describe('the sugar+fiber section — must have BOTH (2026-08-14)', () => {
     // 55g sugar clears BOTH the ordinary claim bar and the much higher Btw
     // bar — the combined message should win, not the bar-multiple one.
     const msg = why(claimsFor(55, 1.2), 'over half of this is sugar.');
-    expect(msg).toContain('and not much fiber to slow it down.');
+    expect(msg).toContain('and not much fiber, so it hits your body fast.');
     expect(msg).not.toContain('This has about');
   });
 

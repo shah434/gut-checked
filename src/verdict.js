@@ -1340,7 +1340,7 @@ function nutrientSection(evald) {
   const fiberClaim = claims.find((c) => c?.nutrient === 'fiber');
   if (sugarClaim && fiberClaim) {
     const lead = sugarClaim.text.charAt(0).toUpperCase() + sugarClaim.text.slice(1);
-    return ['*The sugar*', `${lead}, and ${fiberClaim.text} to slow it down.`];
+    return ['*The sugar*', `${lead}, and ${fiberClaim.text}, so it hits your body fast.`];
   }
 
   if (!evald?.btw) return null;

@@ -8,6 +8,7 @@ import {
   verdictButtons, displayName, renderNoIngredientsFallback,
   SYMBOL, ALLERGY_SELFCHECK, ALLERGY_SELFCHECK_CALM, DISCLOSURE_ORDER,
 } from '../src/verdict.js';
+import * as nc from '../src/nutrition-claims.js';
 
 describe('receiptLine', () => {
   it('names the profile when set', () => {
@@ -945,6 +946,50 @@ describe('the nutrient section (§7.1)', () => {
     const msg = why(null, []);
     expect(msg).not.toContain('*The sugar*');
     expect(msg).not.toContain('teaspoon');
+  });
+});
+
+// High sugar AND low fiber, BOTH required (2026-08-14) — flagged independent
+// of the Btw aside, which needs a much higher, rarer bar (~50%+ sugar) than
+// the ordinary claim threshold (21g). Real evaluateClaims() output is used
+// here rather than hand-built fixtures, since the code reads claim.text
+// directly (unlike the bar-comparison paragraph above, which only reads
+// value/threshold).
+describe('the sugar+fiber section — must have BOTH (2026-08-14)', () => {
+  const claimsFor = (sugars, fiber) => nc.evaluateClaims(nc.normalizeOff({ sugars_100g: sugars, fiber_100g: fiber }));
+  const why = (claims, btw = null) => renderWhyExplanation({
+    evald: { mode: 'verdict', verdict: 'safe', btw, claims,
+             profileParts: [{ kind: 'identity', label: 'Vegetarian' }] },
+    explained: [], productName: 'Test Product',
+  });
+
+  it('flags an ORDINARY high-sugar, low-fiber product — no Btw needed', () => {
+    const msg = why(claimsFor(32, 1.2));
+    expect(msg).toContain('*The sugar*');
+    expect(msg).toContain('High in sugar (about 8 teaspoons per 100g), and not much fiber to slow it down.');
+  });
+
+  it('stays SILENT on high sugar alone — fiber must also be low', () => {
+    const msg = why(claimsFor(32, 8)); // real fiber present
+    expect(msg).not.toContain('*The sugar*');
+  });
+
+  it('stays SILENT on low fiber alone — sugar must also be high', () => {
+    const msg = why(claimsFor(5, 1.2)); // sugar not high
+    expect(msg).not.toContain('*The sugar*');
+  });
+
+  it('takes priority over the Btw-based paragraph when both are present', () => {
+    // 55g sugar clears BOTH the ordinary claim bar and the much higher Btw
+    // bar — the combined message should win, not the bar-multiple one.
+    const msg = why(claimsFor(55, 1.2), 'over half of this is sugar.');
+    expect(msg).toContain('and not much fiber to slow it down.');
+    expect(msg).not.toContain('This has about');
+  });
+
+  it('never says the product is fine — only the two facts and the mechanism', () => {
+    const msg = why(claimsFor(32, 1.2));
+    expect(msg).not.toMatch(/fine|okay|don'?t worry|healthy/i);
   });
 });
 

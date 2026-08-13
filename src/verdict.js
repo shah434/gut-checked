@@ -1326,6 +1326,23 @@ const SATFAT_GLOSS =
   "That's saturated fat — the kind in ghee, coconut oil and palm oil, which is what most Indian snacks are fried in.";
 
 function nutrientSection(evald) {
+  // High sugar AND low fiber, BOTH required (2026-08-14) — flagged
+  // independent of the Btw aside below, which only fires on a much higher,
+  // rarer bar (~50%+ sugar by weight). This combination matters on its own
+  // terms: fiber is what would normally slow sugar absorption, and its
+  // absence is worth saying even on a product whose sugar alone doesn't
+  // clear that higher bar. Sugar-specific on purpose — fiber doesn't
+  // meaningfully offset saturated fat or sodium, so this never fires for
+  // those (same scope as nutrition-claims.js's FIBER_CONTEXT_TEXT, the
+  // positive-pairing mirror of this).
+  const claims = evald?.claims || [];
+  const sugarClaim = claims.find((c) => c?.nutrient === 'sugars');
+  const fiberClaim = claims.find((c) => c?.nutrient === 'fiber');
+  if (sugarClaim && fiberClaim) {
+    const lead = sugarClaim.text.charAt(0).toUpperCase() + sugarClaim.text.slice(1);
+    return ['*The sugar*', `${lead}, and ${fiberClaim.text} to slow it down.`];
+  }
+
   if (!evald?.btw) return null;
 
   // The SENTENCE decides which nutrient this section is about, and the claim

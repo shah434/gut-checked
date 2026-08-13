@@ -1428,22 +1428,29 @@ export function renderPreparedFoodVerdict({ dishName, typicalConcerns, productNa
 }
 
 // ── The "couldn't get an ingredient list" dead end, with an optional
-// FatSecret bonus (2026-08-12) ───────────────────────────────────────────────
+// second-source bonus (2026-08-12) ──────────────────────────────────────────
 //
-// The apology itself is unchanged from what shipped before FatSecret: OFF
-// missed, USDA missed, the barcode (if any) failed its checksum, Brave's
-// snippets didn't extract into anything usable. `flags` is null on the
-// common path (FatSecret also missed, or the caller never even tried it —
-// see rebuild-food.js's hasConfirmedAllergy gate), and the message is
+// The apology itself is unchanged from before this existed: OFF missed, USDA
+// missed, the barcode (if any) failed its checksum, Brave's snippets didn't
+// extract into anything usable. `flags` is null on the common path (the
+// second source also missed, or the caller never even tried it — see
+// rebuild-food.js's hasConfirmedAllergy gate), and the message is
 // byte-for-byte what it always was.
 //
-// When FatSecret DOES have the product, its allergen/vegan flags are a
-// bonus, not a replacement — the apology and the "send the back label" offer
-// both stay, because a database flag is a weaker fact than reading the
-// packet and must never read as a substitute for it.
-const NO_INGREDIENTS_SEND_BACK = "Send a photo of the back label and I'll read it directly.";
+// The source is deliberately UNNAMED. Naming a specific vendor ("FatSecret's
+// database") reads as jargon to someone just trying to find out if a rice bag
+// is safe to eat — same "simple English" bar the rest of this app's copy is
+// held to — and it invites a false sense of authority a low-confidence flag
+// hasn't earned. "Somewhere else" says exactly as much as the reader needs:
+// this isn't the packet.
+//
+// When a flag IS available, it is a bonus, not a replacement — the apology
+// and the "send the back label" offer both stay, because a database flag is
+// a weaker fact than reading the packet and must never read as a substitute
+// for it.
+const NO_INGREDIENTS_SEND_BACK = "Send a photo of the back label and I'll check it directly.";
 
-function fatsecretClause(flags) {
+function secondSourceClause(flags) {
   if (!flags) return null;
   const diet = flags.vegan ? 'vegan' : (flags.vegetarian ? 'vegetarian' : null);
   const allergens = flags.flaggedAllergens || [];
@@ -1458,16 +1465,16 @@ function fatsecretClause(flags) {
   // print an empty sentence.
   if (!diet && !allergenPhrase) return null;
 
-  if (diet && allergenPhrase) return `FatSecret's database marks it as ${diet}, but flags ${allergenPhrase}.`;
-  if (diet) return `FatSecret's database marks it as ${diet}, with no major allergens listed.`;
-  return `FatSecret's database flags ${allergenPhrase} in it.`;
+  if (diet && allergenPhrase) return `Somewhere else, it looks ${diet}, but lists ${allergenPhrase}.`;
+  if (diet) return `Somewhere else, it looks ${diet}, with no major allergens listed.`;
+  return `Somewhere else, it lists ${allergenPhrase}.`;
 }
 
 export function renderNoIngredientsFallback(productName, flags = null) {
   const apology = `I found *${productName}* but couldn't get a reliable ingredient list for it 🙏🏾`;
-  const clause = fatsecretClause(flags);
+  const clause = secondSourceClause(flags);
   const tail = clause
-    ? `${clause} That's not the same as reading your packet — ${NO_INGREDIENTS_SEND_BACK.charAt(0).toLowerCase()}${NO_INGREDIENTS_SEND_BACK.slice(1)}`
+    ? `${clause} That's not the same as your actual packet, though — ${NO_INGREDIENTS_SEND_BACK.charAt(0).toLowerCase()}${NO_INGREDIENTS_SEND_BACK.slice(1)}`
     : NO_INGREDIENTS_SEND_BACK;
   return `${apology}\n\n${tail}`;
 }

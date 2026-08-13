@@ -348,25 +348,15 @@ export function footnoteAside(footnotes) {
   return `this has ${head} — ${inside}.`;
 }
 
-// ── Claims vs reality (2026-08-10, use case #2) ──────────────────────────────
-// The retention line: after the safety verdict, one line naming what the front
-// of the pack won't. Fed by nutrition-claims.js, which emits only HIGH claims
-// off structured OFF/USDA nutriment data — never a "low/healthy" claim, so this
-// line can only ever ADD a concern, never reassure.
-//
-// 📊 is a new, non-verdict glyph on purpose. The five verdict symbols
-// (✅❌⚠️❓🚫) are reserved for the safety call; reusing one here would make a
-// nutrition fact read as a safety verdict, which it is not. 🧾 belongs to the
-// ingredient footnote. This is the third and last non-verdict marker.
-//
-// FIRST-PASS COPY. The lead word and glyph are deliberately tunable — this is
-// new user-facing content, not the parked layout redesign, but the exact
-// wording deserves a look on a real screen before it settles.
-export function renderClaims(claims) {
-  const list = claims || [];
-  if (!list.length) return null;
-  return `📊 By the numbers: ${list.map((c) => c.text).join(' · ')}`;
-}
+// renderClaims (the short "📊 By the numbers" line) was DELETED 2026-08-14 —
+// built 2026-08-10, never actually called from anywhere live (worker.js,
+// commands.js, rebuild-food.js all confirmed clean by grep). Confusing to
+// keep around: it was fully documented and tested, which made it look like
+// shipped behavior, and it was mistaken for live output more than once.
+// Nutrition claims now reach the user exclusively through nutrientSection,
+// the deeper "why"/"Explain more" explanation below — see the why-snapshot
+// fix in rebuild-food.js/commands.js that made THAT path actually
+// reachable, which is the real fix this dead code was standing in for.
 
 // ── Swap suggestion (2026-08-10) ────────────────────────────────────────────
 // One line of what-to-look-for, when the scan flagged something worth acting
@@ -1315,11 +1305,10 @@ const NUTRIENT_HEADER = { sugars: '*The sugar*', sodium: '*The salt*', satfat: '
 // salt has a kitchen unit and a widely-known daily number that is more useful
 // than any bar, fat has neither and leans entirely on the multiple.
 //
-// teaspoons/plainMultiple moved to nutrition-claims.js (2026-08-14) so the
-// SHORT "📊 By the numbers" line (renderClaims) and this deep explanation say
-// the same thing about the same product, from one implementation — they used
-// to disagree: this section said "about three times that" while the short
-// line separately printed the raw gram figure.
+// teaspoons/plainMultiple live in nutrition-claims.js (moved there
+// 2026-08-14) so this explanation and any other future renderer share one
+// implementation of "say this number in a unit a person can act on",
+// rather than each hand-rolling its own.
 
 // Saturated fat is the one nutrient whose NAME needs explaining. The aside
 // says "a third of this is fat" and the bar below it says "saturated fat" —

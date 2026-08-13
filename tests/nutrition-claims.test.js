@@ -201,7 +201,7 @@ describe('evaluateClaims — high sugar WITH real fiber (2026-08-14)', () => {
 });
 
 // ── The rendered line and its placement in a real message ────────────────────
-import { renderClaims, renderVerdict } from '../src/verdict.js';
+import { renderVerdict } from '../src/verdict.js';
 import { evaluateVerdict } from '../src/verdict-eval.js';
 
 describe('evaluateClaims — DRINK thresholds (per 100ml, half the solid cutoff)', () => {
@@ -234,25 +234,6 @@ describe('evaluateClaims — DRINK thresholds (per 100ml, half the solid cutoff)
     expect(evaluateClaims(normalizeOff({ sugars_100g: 10.4 }), L)).toEqual([]);
     expect(evaluateClaims(normalizeOff({ sugars_100g: 10.6 }), L).map((c) => c.nutrient)).toEqual(['sugars']);
     expect(evaluateClaims(normalizeOff({ sodium_100g: 0.3 }), L).map((c) => c.nutrient)).toEqual(['sodium']); // FSA drink 0.3 would be borderline; ours 0.225 flags it
-  });
-});
-
-describe('renderClaims', () => {
-  it('returns null when there is nothing to say', () => {
-    expect(renderClaims([])).toBeNull();
-    expect(renderClaims(null)).toBeNull();
-  });
-
-  it('joins claims with the same separator as the footnote line', () => {
-    const claims = evaluateClaims(normalizeOff({ sugars_100g: 41.18, 'saturated-fat_100g': 5.88 }));
-    // satfat 5.88 is only ~1.18x the 5g bar — below plainMultiple's 1.5x
-    // floor, so it renders plain rather than a multiple word.
-    expect(renderClaims(claims)).toBe('📊 By the numbers: high in sugar (about 10 teaspoons per 100g) · high in saturated fat');
-  });
-
-  it('uses a NON-verdict glyph — never a safety symbol', () => {
-    const line = renderClaims(evaluateClaims(normalizeOff({ sugars_100g: 30 })));
-    for (const sym of ['✅', '❌', '⚠️', '❓', '🚫']) expect(line).not.toContain(sym);
   });
 });
 

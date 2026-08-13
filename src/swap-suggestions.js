@@ -35,6 +35,8 @@
 // main reason this version is defensible where the previous one was not.
 // ============================================
 
+import { plainMultiple } from './nutrition-claims.js';
+
 // fiber joined 2026-08-14 — the same "high sugar, low fiber" signal is now a
 // claim (nutrition-claims.js) and belongs here for the same reason sugar
 // does: something worth acting on. It is the closest honest stand-in this
@@ -125,6 +127,15 @@ export function verifiedSwap(candidateName, nutrient, fromValue, toValue, hasDie
     // divide by zero — that case is still a real, statable fact on its own.
     if (fromValue <= 0) {
       return { text: `${candidateName} has fiber — this one doesn't${tail}.`, tier: 'verified' };
+    }
+    // Large gains read as a multiple ("about twice as much fiber"), not a
+    // big percentage ("about 400% more") — the same plainMultiple() idiom
+    // nutrition-claims.js already uses for saturated fat, reused rather than
+    // a second way of saying the same kind of thing. Only small gains, where
+    // a multiple would round to nothing useful, fall through to a percent.
+    const multiple = plainMultiple(toValue, fromValue);
+    if (multiple) {
+      return { text: `${candidateName} has ${multiple.replace(/\bthat\b/, 'as much fiber')}${tail}.`, tier: 'verified' };
     }
     const gain = Math.round((toValue / fromValue - 1) * 100);
     if (!Number.isFinite(gain) || gain < 1) return null;

@@ -107,17 +107,90 @@ const PLAUSIBLE = {
   satfat: [0, 100],
 };
 
-// How each high claim reads. Kept factual and specific — the number is the
-// point, and naming it is what makes the line trustworthy rather than preachy.
-// The unit tracks the threshold basis: per 100ml for a drink, per 100g for a
-// solid. Saying "per 100g" on a soda would be a small wrongness that a reader
-// who checks the label would catch, and this line's whole value is being
-// checkable.
+// ── Saying each number in a unit a person can act on, without doing math ────
+// (2026-08-14, moved from verdict.js's deep "why" explanation, which solved
+// this exact problem first — see the long comment further down this file at
+// nutrientSection's original home. Both places now share ONE implementation
+// instead of two that could quietly disagree about the same product: this
+// short line used to still print "32g per 100g" while the deep explanation,
+// two taps away, had already been rewritten to say "about 8 teaspoons".)
+//
+// Each nutrient gets its own unit, because what makes each understandable is
+// different: sugar has a kitchen measure, salt has a well-known daily number,
+// fat has neither and leans on "how many times the cutoff".
+
+// Sugar only. Salt doesn't get a teaspoon figure even though the conversion
+// is easy — its own line already states the quantity in the better unit, a
+// day's worth. Fat has no spoon measure anyone uses.
+const GRAMS_PER_TSP_SUGAR = 4;
+export function teaspoons(nutrient, grams) {
+  if (nutrient !== 'sugars') return null;
+  return Math.round(grams / GRAMS_PER_TSP_SUGAR);
+}
+
+const MULTIPLE_WORD = ['three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+
+// "about three times that" — words, not "2.8×"; a decimal multiplier is a
+// thing to decode, and needing no decoding is the whole point. Null below
+// 1.5x, where "about twice" would overstate.
+export function plainMultiple(value, threshold) {
+  if (!threshold || !(value > 0)) return null;
+  const n = value / threshold;
+  if (n < 1.5) return null;
+  if (n < 2.5) return 'about twice that';
+  const r = Math.round(n);
+  return r <= 10 ? `about ${MULTIPLE_WORD[r - 3]} times that` : 'many times that';
+}
+
+// Same "twice that"/"three times that" wording, standing on its own (no
+// preceding sentence for "that" to refer back to, unlike the deep
+// explanation's two-sentence form).
+function standaloneMultiple(value, threshold) {
+  const m = plainMultiple(value, threshold);
+  return m ? m.replace(/\bthat\b/, 'the high-bar amount') : null;
+}
+
+// Salt's own day-fraction words, WHO's 5g/day limit — the one number most
+// people have already heard, so it needs no bar to compare against. A
+// SEPARATE scale from SALT_BANDS below on purpose: SALT_BANDS is calibrated
+// to the much-higher Btw-line bar (starts at 2.25g salt); this claim fires
+// from the much lower HIGH_SOLID/HIGH_LIQUID threshold (as low as 1.125g
+// salt), so reusing SALT_BANDS' bands here would mean everything at the
+// claims level falls through the bottom and lowering it to fix that would
+// quietly shift the Btw line's own carefully backtested bands too.
+const SALT_DAY_G = 5;
+function saltDayWords(sodium) {
+  const frac = saltFromSodium(sodium) / SALT_DAY_G;
+  if (frac >= 2) return `about ${Math.round(frac)} days' worth of salt`;
+  if (frac >= 1) return `about a full day's salt`;
+  if (frac >= 0.66) return `about two-thirds of a day's salt`;
+  if (frac >= 0.5) return `about half a day's salt`;
+  if (frac >= 0.33) return `about a third of a day's salt`;
+  return `about a quarter of a day's salt`;
+}
+
+// How each claim reads. No raw grams and no "per 100g" math for the reader to
+// do — one unit per nutrient, chosen so the number needs no decoding (see the
+// long comment above). Still fully checkable against the label: a teaspoon
+// count, a day-fraction and a plain "high in X" are all things a reader can
+// hold up against the package, just not things that require knowing what
+// 100g of a biscuit looks like.
 const LABEL = {
-  sugars: (v, u, q) => `high in sugar (${round(v)}g per ${u}${q})`,
-  sodium: (v, u, q) => `high in sodium (${round(saltFromSodium(v))}g salt per ${u}${q})`,
-  satfat: (v, u, q) => `high in saturated fat (${round(v)}g per ${u}${q})`,
-  fiber: (v, u, q) => `low in fiber (${round(v)}g per ${u}${q})`,
+  sugars: (v, threshold, u, q) => {
+    const tsp = teaspoons('sugars', v);
+    return `high in sugar (about ${tsp} teaspoon${tsp === 1 ? '' : 's'} per ${u}${q})`;
+  },
+  sodium: (v, threshold, u, q) => `high in sodium (${saltDayWords(v)} in every ${u}${q})`,
+  satfat: (v, threshold) => {
+    const standalone = standaloneMultiple(v, threshold);
+    return standalone ? `high in saturated fat — ${standalone}` : 'high in saturated fat';
+  },
+  // Plain words, not grams — there's no established "kitchen unit" for
+  // fiber the way sugar has teaspoons, and inventing one (a fabricated
+  // "servings of vegetables" conversion) would be exactly the kind of made-up
+  // number this file has avoided everywhere else. A three-word caution is
+  // simple by construction.
+  fiber: (v) => (v < 1 ? 'almost no fiber' : 'not much fiber'),
 };
 
 // "as sold, before diluting" (2026-08-10) — found testing against a real
@@ -139,10 +212,6 @@ const LABEL = {
 // brand and language, and would be exactly the kind of unverified keyword
 // list this session has been correcting all along).
 const CONCENTRATE_QUALIFIER = ', as sold — diluted strength is lower';
-
-function round(n) {
-  return Math.round(n * 10) / 10;
-}
 
 // The FSA cutoff and most package copy talk in SALT, so the rendered figure
 // converts back — reporting "0.24g sodium" invites the reader to compare it to
@@ -214,7 +283,7 @@ export function evaluateClaims(nutriments, opts = {}) {
     const v = n[nutrient];
     if (v == null) continue;
     if (v > HIGH[nutrient]) {
-      out.push({ nutrient, value: v, threshold: HIGH[nutrient], text: LABEL[nutrient](v, unit, qualifier) });
+      out.push({ nutrient, value: v, threshold: HIGH[nutrient], text: LABEL[nutrient](v, HIGH[nutrient], unit, qualifier) });
     }
   }
   // Fiber is a LOW claim (see LOW_FIBER_SOLID above for why this doesn't
@@ -223,7 +292,7 @@ export function evaluateClaims(nutriments, opts = {}) {
   if (!opts.isLiquid) {
     const v = n.fiber;
     if (v != null && v < LOW_FIBER_SOLID) {
-      out.push({ nutrient: 'fiber', value: v, threshold: LOW_FIBER_SOLID, text: LABEL.fiber(v, unit, qualifier) });
+      out.push({ nutrient: 'fiber', value: v, threshold: LOW_FIBER_SOLID, text: LABEL.fiber(v, LOW_FIBER_SOLID, unit, qualifier) });
     }
   }
   return out;

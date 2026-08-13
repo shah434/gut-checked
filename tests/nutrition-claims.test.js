@@ -104,10 +104,11 @@ describe('evaluateClaims — HIGH only, order fixed, garbage-proof', () => {
     expect(claims(n)).toEqual(['sugars', 'sodium', 'satfat']);
   });
 
-  it('reports salt (not sodium) in the sugar/sodium copy, so it compares to package wording', () => {
+  it('reports salt (not sodium) as a share of a day\'s worth, not a raw gram figure (2026-08-14)', () => {
+    // 0.8 sodium × 2.5 = 2.0g salt; 2.0 / WHO's 5g/day ≈ 40% → "about a third" band.
     const [c] = evaluateClaims(normalizeOff({ sodium_100g: 0.8 }));
-    expect(c.text).toContain('salt');
-    expect(c.text).toContain('2g'); // 0.8 sodium × 2.5 = 2.0 g salt
+    expect(c.text).toBe(`high in sodium (about a third of a day's salt in every 100g)`);
+    expect(c.text).not.toContain('2g'); // no raw "2g salt" figure requiring math
   });
 
   it('flags the SOUTH-ASIAN margin FSA alone would miss (combined = stricter)', () => {
@@ -159,9 +160,9 @@ describe('evaluateClaims — fiber (2026-08-14), the LOW claim', () => {
     expect(evaluateClaims(n, { isLiquid: true })).toEqual([]);
   });
 
-  it('renders as a caution, not a reassurance', () => {
-    const [c] = evaluateClaims(normalizeOff({ fiber_100g: 1 }));
-    expect(c.text).toBe('low in fiber (1g per 100g)');
+  it('renders as a caution in plain words, not a raw gram figure', () => {
+    expect(evaluateClaims(normalizeOff({ fiber_100g: 1 }))[0].text).toBe('not much fiber');
+    expect(evaluateClaims(normalizeOff({ fiber_100g: 0.3 }))[0].text).toBe('almost no fiber');
   });
 });
 
@@ -210,7 +211,9 @@ describe('renderClaims', () => {
 
   it('joins claims with the same separator as the footnote line', () => {
     const claims = evaluateClaims(normalizeOff({ sugars_100g: 41.18, 'saturated-fat_100g': 5.88 }));
-    expect(renderClaims(claims)).toBe('📊 By the numbers: high in sugar (41.2g per 100g) · high in saturated fat (5.9g per 100g)');
+    // satfat 5.88 is only ~1.18x the 5g bar — below plainMultiple's 1.5x
+    // floor, so it renders plain rather than a multiple word.
+    expect(renderClaims(claims)).toBe('📊 By the numbers: high in sugar (about 10 teaspoons per 100g) · high in saturated fat');
   });
 
   it('uses a NON-verdict glyph — never a safety symbol', () => {
@@ -250,12 +253,12 @@ describe('the claims line left the verdict (§6)', () => {
 describe('evaluateClaims — concentrate qualifier', () => {
   it('adds the qualifier when isConcentrate is true', () => {
     const [c] = evaluateClaims(normalizeOff({ sugars_100g: 90 }), { isConcentrate: true });
-    expect(c.text).toBe('high in sugar (90g per 100g, as sold — diluted strength is lower)');
+    expect(c.text).toBe('high in sugar (about 23 teaspoons per 100g, as sold — diluted strength is lower)');
   });
 
   it('omits it entirely for an ordinary (non-concentrate) product', () => {
     const [c] = evaluateClaims(normalizeOff({ sugars_100g: 90 }), { isConcentrate: false });
-    expect(c.text).toBe('high in sugar (90g per 100g)');
+    expect(c.text).toBe('high in sugar (about 23 teaspoons per 100g)');
     expect(c.text).not.toContain('diluted');
   });
 
@@ -266,7 +269,7 @@ describe('evaluateClaims — concentrate qualifier', () => {
 
   it('composes correctly with isLiquid — a concentrate drink still says per 100ml', () => {
     const [c] = evaluateClaims(normalizeOff({ sugars_100g: 15 }), { isLiquid: true, isConcentrate: true });
-    expect(c.text).toBe('high in sugar (15g per 100ml, as sold — diluted strength is lower)');
+    expect(c.text).toBe('high in sugar (about 4 teaspoons per 100ml, as sold — diluted strength is lower)');
   });
 
   it('applies to every claim on the product, not just sugar', () => {

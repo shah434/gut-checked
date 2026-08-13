@@ -16,6 +16,7 @@ import { findTagByAlias, TIERS, TAGS, CATEGORIES } from './watchlist.js';
 import { ADD_PICK_TOKEN } from './rule-add.js';
 import { ruleLabel, CATEGORY_RULE_PREFIX } from './profile-edit.js';
 import { askCategoryFor } from './allergen-relevance.js';
+import { teaspoons, plainMultiple } from './nutrition-claims.js';
 
 // Five sanctioned symbols. No decorative emoji anywhere in a verdict (P1-21).
 //
@@ -1313,32 +1314,12 @@ const NUTRIENT_HEADER = { sugars: '*The sugar*', sodium: '*The salt*', satfat: '
 // makes each understandable is different: sugar has a kitchen unit and a bar,
 // salt has a kitchen unit and a widely-known daily number that is more useful
 // than any bar, fat has neither and leans entirely on the multiple.
-const GRAMS_PER_TSP_SUGAR = 4;
-
-// Sugar only. Salt DOESN'T get a teaspoon figure even though the conversion is
-// easy, because its aside already states the quantity in the better unit — a
-// day's worth — and the two disagreed at the edges: 6.75g of salt is "more
-// than a day's salt" and also "about 1 teaspoon", one sentence after another.
-// Fat has no spoon measure anyone uses. So one nutrient, one unit.
-function teaspoons(nutrient, grams) {
-  if (nutrient !== 'sugars') return null;
-  return Math.round(grams / GRAMS_PER_TSP_SUGAR);
-}
-
-const MULTIPLE_WORD = ['three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
-
-// "about three times that" — words, not "2.8×". The point of this line is that
-// it needs no decoding, and a decimal multiplier is a thing to decode. Null
-// below 1.5×, where "about twice" would overstate; in practice the aside only
-// fires well above the HIGH bar, so that branch is a guard, not a case.
-function plainMultiple(value, threshold) {
-  if (!threshold || !(value > 0)) return null;
-  const n = value / threshold;
-  if (n < 1.5) return null;
-  if (n < 2.5) return 'about twice that';
-  const r = Math.round(n);
-  return r <= 10 ? `about ${MULTIPLE_WORD[r - 3]} times that` : 'many times that';
-}
+//
+// teaspoons/plainMultiple moved to nutrition-claims.js (2026-08-14) so the
+// SHORT "📊 By the numbers" line (renderClaims) and this deep explanation say
+// the same thing about the same product, from one implementation — they used
+// to disagree: this section said "about three times that" while the short
+// line separately printed the raw gram figure.
 
 // Saturated fat is the one nutrient whose NAME needs explaining. The aside
 // says "a third of this is fat" and the bar below it says "saturated fat" —

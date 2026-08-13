@@ -115,9 +115,18 @@ describe('verifiedSwap — the only tier that names a product', () => {
 });
 
 describe('verifiedSwap — fiber runs the OPPOSITE direction (2026-08-14)', () => {
-  it('states the gain, not a "less" sentence', () => {
+  it('a small gain states the percent, not a "less" sentence', () => {
+    // 2 -> 2.8 is a 40% gain — below the 1.5x multiple floor, so it stays a percent.
+    expect(verifiedSwap('Kind Bar', 'fiber', 2, 2.8, false)).toEqual({
+      text: 'Kind Bar has about 40% more fiber.',
+      tier: 'verified',
+    });
+  });
+
+  it('a large gain reads as a multiple, not a big percentage (§ "cap how large it reads")', () => {
+    // 2 -> 5 is a 150% gain / 2.5x — plainMultiple's own "about N times" wording.
     expect(verifiedSwap('Kind Bar', 'fiber', 2, 5, false)).toEqual({
-      text: 'Kind Bar has about 150% more fiber.',
+      text: 'Kind Bar has about three times as much fiber.',
       tier: 'verified',
     });
   });
@@ -135,7 +144,7 @@ describe('verifiedSwap — fiber runs the OPPOSITE direction (2026-08-14)', () =
   });
 
   it('still respects the diet clause rule', () => {
-    expect(verifiedSwap('Kind Bar', 'fiber', 2, 5, true).text).toBe('Kind Bar has about 150% more fiber, and fits your diet too.');
+    expect(verifiedSwap('Kind Bar', 'fiber', 2, 5, true).text).toBe('Kind Bar has about three times as much fiber, and fits your diet too.');
   });
 });
 

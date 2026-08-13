@@ -28,6 +28,8 @@ import { handleCommand, isBareGreeting, isHelpRequest } from './src/commands.js'
 import { resolvePending, armDeleteConfirmation, EARLY_NEEDS, PROFILE_ASK_NEEDS } from './src/pending-registry.js';
 import { applyCustomizeFlowResponse } from './src/flow-customize.js';
 import { deriveAcquiredVia } from './src/acquisition.js';
+import { handleSelectPage, handleSelectApi } from './src/select-route.js';
+import { purgeExpiredSessions } from './src/select-session.js';
 // ────────────────────────────────────────────────────────────────────────────
 // Constants
 // ────────────────────────────────────────────────────────────────────────────
@@ -72,6 +74,18 @@ export default {
       return;
     }
 
+    // Every 15 min — purge select-form sessions past expires_at + 7 days
+    // (PRD-select-form.md §9.5). Independent of the reminder lock below: this
+    // has no read-modify-write hazard (a DELETE ... WHERE is naturally safe
+    // under overlapping runs), so it doesn't need one.
+    if (event.cron === '*/15 * * * *') {
+      try {
+        await purgeExpiredSessions(env);
+      } catch (err) {
+        console.log('[select-session] purge cron error:', err.message);
+      }
+    }
+
     // Every 15 min — dispatch due reminders. A short-lived KV lock ensures two
     // overlapping cron runs never double-process the same queue (the only true
     // concurrency hazard for the sent-flag read-modify-write).
@@ -91,9 +105,22 @@ export default {
   },
 
   async fetch(req, env, ctx) {
+    const url = new URL(req.url);
+
+    // The select form (PRD-select-form.md) — the ONE other HTTP surface this
+    // worker has ever had besides the WhatsApp webhook below. Routed on path
+    // before any webhook logic runs, since neither the webhook's GET
+    // (verify challenge) nor its POST (message body) ever target this path.
+    if (url.pathname === '/select') {
+      if (req.method !== 'GET') return new Response('Method not allowed', { status: 405 });
+      return handleSelectPage(req, url, env);
+    }
+    if (url.pathname === '/api/select') {
+      if (req.method !== 'POST') return new Response('Method not allowed', { status: 405 });
+      return handleSelectApi(req, env, ctx);
+    }
 
     if (req.method === 'GET') {
-      const url = new URL(req.url);
       const mode = url.searchParams.get('hub.mode');
       const token = url.searchParams.get('hub.verify_token');
       const challenge = url.searchParams.get('hub.challenge');

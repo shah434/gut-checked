@@ -289,6 +289,16 @@ export async function invalidateUserKV(phone, env) {
   }
 }
 
+// Returns { ok, row }. `row` is the PATCHed row Supabase sends back, or null
+// if the write failed OR matched no row — PostgREST returns 200 with an EMPTY
+// array when a filter matches nothing, so "ok" alone can't tell a real write
+// apart from a no-op (PRD-select-form.md §7.4). Every existing caller ignores
+// the return value, so this changed nothing about their behaviour; the select
+// form is the first caller that needs to know whether its write actually
+// landed, and it reads `row` rather than adding a second write path
+// (§7.2.1 — a second `updateUserVerified` would mean a second copy of the
+// MERGE_ONLY_FIELDS/KV logic below, which is the exact kind of drift this
+// file has already been rewritten once to stop).
 export async function updateUser(phone, fields, env) {
   // 1. Supabase first — source of truth
   const patchRes = await fetch(
@@ -299,13 +309,22 @@ export async function updateUser(phone, fields, env) {
         apikey: env.SUPABASE_KEY,
         Authorization: `Bearer ${env.SUPABASE_KEY}`,
         'Content-Type': 'application/json',
+        Prefer: 'return=representation',
       },
       body: JSON.stringify(fields)
     }
   );
+  let row = null;
   if (!patchRes.ok) {
     const errBody = await patchRes.text();
     console.log(`[db] updateUser_error status=${patchRes.status} fields=${JSON.stringify(Object.keys(fields))} body=${errBody.slice(0,200)}`);
+  } else {
+    try {
+      const data = await patchRes.json();
+      row = Array.isArray(data) && data[0] ? data[0] : null;
+    } catch (err) {
+      console.log(`[db] updateUser_parse_error err=${err.message}`);
+    }
   }
 
   // 2. KV update — invalidate by default (architect review #3), merge is the
@@ -352,4 +371,6 @@ export async function updateUser(phone, fields, env) {
   } catch (err) {
     console.log(`[cache] kv_update_error phone=${await hashPhone(phone)} err=${err.message}`);
   }
+
+  return { ok: !!row, row };
 }

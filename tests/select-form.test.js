@@ -1,0 +1,169 @@
+import { describe, it, expect } from 'vitest';
+import {
+  buildScreen1Rows, screen1Visible, buildScreen2Rows, screen2Visible,
+  buildScreen3Traditions, buildSelectModel, allowedScreen1Ids, currentDietRowId,
+  escapeHtml, embedJson,
+} from '../src/select-form.js';
+
+describe('buildScreen1Rows — the row list (§4.1)', () => {
+  it('includes a bare-tag rule the add loop would have written (whey_casein), not just the eight', () => {
+    const user = {
+      confirmed_profiles: ['vegetarian', 'peanut'],
+      restricted_ingredients: [{ tag: 'whey_casein' }],
+    };
+    const rows = buildScreen1Rows(user, { mode: 'profile_edit' });
+    const whey = rows.find((r) => r.id === 'whey_casein');
+    expect(whey).toBeTruthy();
+    expect(whey.checked).toBe(true);
+    // Still 10 total: the 8 categories + whey_casein aren't already counted twice.
+    expect(rows.length).toBe(9);
+  });
+
+  it('excludes a variance point of the CURRENT overlay (§4.1.1) — it belongs to screen 3, not screen 1', () => {
+    const user = { religious_overlay: 'jain', confirmed_profiles: ['vegetarian'] };
+    const rows = buildScreen1Rows(user, { mode: 'profile_edit' });
+    expect(rows.find((r) => r.id === 'potato')).toBeUndefined();
+    expect(rows.find((r) => r.id === 'honey')).toBeUndefined();
+  });
+
+  it('keeps a variance-shaped tag on screen 1 for a user who holds it WITHOUT that tradition', () => {
+    const user = { confirmed_profiles: ['vegetarian'], restricted_ingredients: [{ tag: 'onion' }] };
+    const rows = buildScreen1Rows(user, { mode: 'profile_edit' });
+    const onion = rows.find((r) => r.id === 'onion');
+    expect(onion).toBeTruthy();
+    expect(onion.checked).toBe(true);
+  });
+
+  it('scan mode highlights an unchecked ALLERGY-tier hit and never checks it (§4.3)', () => {
+    const user = { confirmed_profiles: ['vegetarian'] };
+    const rows = buildScreen1Rows(user, { mode: 'scan', taggedIngredients: [{ tag: 'whey_casein' }] });
+    const whey = rows.find((r) => r.id === 'whey_casein');
+    expect(whey.checked).toBe(false);
+    expect(whey.highlighted).toBe(true);
+  });
+
+  it('scan mode does NOT surface a tradition-tier hit on screen 1 (onion stays off this screen)', () => {
+    const user = { confirmed_profiles: ['vegetarian'] };
+    const rows = buildScreen1Rows(user, { mode: 'scan', taggedIngredients: [{ tag: 'onion' }] });
+    expect(rows.find((r) => r.id === 'onion')).toBeUndefined();
+  });
+
+  it('a rule that is both held and scan-matched renders as one row, checked AND highlighted (§4.2)', () => {
+    const user = { confirmed_profiles: ['vegetarian', 'peanut'] };
+    const rows = buildScreen1Rows(user, { mode: 'scan', taggedIngredients: [{ tag: 'peanut' }] });
+    const matches = rows.filter((r) => r.id === 'category:peanut');
+    expect(matches.length).toBe(1);
+    expect(matches[0].checked).toBe(true);
+    expect(matches[0].highlighted).toBe(true);
+  });
+});
+
+describe('screen1Visible (§4.0)', () => {
+  const user = { confirmed_profiles: ['vegetarian'] };
+
+  it('always true in profile-edit mode', () => {
+    expect(screen1Visible(user, 'profile_edit', [])).toBe(true);
+  });
+
+  it('scan mode: false when the scan is purely tradition ingredients', () => {
+    expect(screen1Visible(user, 'scan', [{ tag: 'onion' }, { tag: 'garlic' }])).toBe(false);
+  });
+
+  it('scan mode: true when something allergy-tier is genuinely offerable', () => {
+    expect(screen1Visible(user, 'scan', [{ tag: 'peanut' }])).toBe(true);
+  });
+
+  it('scan mode: an already-held allergen alone does not open the screen (nothing left to offer)', () => {
+    const holder = { confirmed_profiles: ['vegetarian', 'peanut'] };
+    expect(screen1Visible(holder, 'scan', [{ tag: 'peanut' }])).toBe(false);
+  });
+});
+
+describe('screen2 (§5)', () => {
+  it('"Skip for now" is offered only with no confirmed diet (§5.1)', () => {
+    const noDiet = buildScreen2Rows({ confirmed_profiles: [] });
+    expect(noDiet.some((r) => r.id === 'Skip for now')).toBe(true);
+
+    const withDiet = buildScreen2Rows({ confirmed_profiles: ['vegetarian'] });
+    expect(withDiet.some((r) => r.id === 'Skip for now')).toBe(false);
+  });
+
+  it('pre-selects the current diet, sourced from confirmed_profiles not base_diet', () => {
+    // base_diet deliberately absent/wrong-looking — confirmed_profiles is authoritative.
+    const user = { confirmed_profiles: ['vegetarian'] };
+    expect(currentDietRowId(user)).toBe('Vegetarian');
+    const rows = buildScreen2Rows(user);
+    expect(rows.find((r) => r.id === 'Vegetarian').checked).toBe(true);
+  });
+
+  it('visible in scan mode when no diet confirmed, even with no tradition signal', () => {
+    expect(screen2Visible({ confirmed_profiles: [] }, { mode: 'scan', taggedIngredients: [] })).toBe(true);
+  });
+
+  it('hidden in scan mode when diet is set and no tradition question is open', () => {
+    const user = { confirmed_profiles: ['vegetarian'] };
+    expect(screen2Visible(user, { mode: 'scan', taggedIngredients: [{ tag: 'peanut' }] })).toBe(false);
+  });
+
+  it('always visible in profile-edit mode', () => {
+    const user = { confirmed_profiles: ['vegetarian'] };
+    expect(screen2Visible(user, { mode: 'profile_edit', taggedIngredients: [] })).toBe(true);
+  });
+});
+
+describe('screen3 (§6.2) — checked state depends on how they arrived', () => {
+  it('a tradition the user does NOT currently hold starts all checked (fresh-pick default)', () => {
+    const user = { confirmed_profiles: ['vegetarian'] };
+    const t = buildScreen3Traditions(user);
+    expect(t.jain.rows.every((r) => r.checked)).toBe(true);
+    expect(t.baps.rows.every((r) => r.checked)).toBe(true);
+  });
+
+  it('a tradition the user DOES hold shows their real state — an allow override unchecks it', () => {
+    const user = {
+      religious_overlay: 'jain',
+      confirmed_profiles: ['vegetarian'],
+      ingredient_overrides: [{ tag: 'potato', action: 'allow' }],
+    };
+    const t = buildScreen3Traditions(user);
+    expect(t.jain.rows.find((r) => r.id === 'potato').checked).toBe(false);
+    expect(t.jain.rows.find((r) => r.id === 'honey').checked).toBe(true);
+    // The OTHER tradition is still the strict fresh-pick default for this user.
+    expect(t.baps.rows.every((r) => r.checked)).toBe(true);
+  });
+});
+
+describe('allowedScreen1Ids (§9) matches what buildScreen1Rows actually renders as eligible', () => {
+  it('a variance point of the current overlay is not in the allowlist', () => {
+    const user = { religious_overlay: 'jain', confirmed_profiles: ['vegetarian'] };
+    const allowed = allowedScreen1Ids(user);
+    expect(allowed.has('potato')).toBe(false);
+  });
+
+  it('a held bare-tag rule IS in the allowlist', () => {
+    const user = { confirmed_profiles: ['vegetarian'], restricted_ingredients: [{ tag: 'onion' }] };
+    expect(allowedScreen1Ids(user).has('onion')).toBe(true);
+  });
+});
+
+describe('buildSelectModel — the whole thing composes', () => {
+  it('scan mode with a purely-tradition scan skips screen 1 and opens on screen 2', () => {
+    const user = { confirmed_profiles: [] };
+    const model = buildSelectModel(user, { mode: 'scan', taggedIngredients: [{ tag: 'onion' }, { tag: 'garlic' }] });
+    expect(model.screen1.visible).toBe(false);
+    expect(model.screen2.visible).toBe(true);
+  });
+});
+
+describe('§9.2 escaping — two different jobs', () => {
+  it('escapeHtml neutralizes markup for display', () => {
+    expect(escapeHtml('<script>alert(1)</script>')).not.toContain('<script>');
+  });
+
+  it('embedJson defuses a literal </script> without breaking JSON validity', () => {
+    const model = { title: 'a</script><script>alert(1)</script>' };
+    const embedded = embedJson(model);
+    expect(embedded).not.toContain('</script>');
+    expect(JSON.parse(embedded)).toEqual(model);
+  });
+});

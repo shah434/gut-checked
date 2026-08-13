@@ -1,0 +1,336 @@
+// ============================================
+// select-apply.js — the hosted select-form's submit path
+// (PRD-select-form.md §7, §9, §9.4, §9.5).
+//
+// Split like everywhere else in this codebase: the plan* functions here are
+// PURE (user, sanitized payload) -> { fields, ...report } — same contract as
+// profile-edit.js's planAddRules/planUnflag, which this module is a caller
+// of, not a reimplementation of. The only I/O in this file is applySubmit,
+// which does the lease-then-commit dance (select-session.js) around ONE
+// updateUser call.
+// ============================================
+
+import { CATEGORIES, TAGS, TIERS } from './watchlist.js';
+import {
+  planAddRules, planUnflag, planVariance, ruleLabel, parseRuleId,
+} from './profile-edit.js';
+import { ALLERGY_ONLY_CATEGORIES, DIET_IDENTITY_KEYS, hasConfirmedDiet } from './profiles.js';
+import { allowedScreen1Ids, DIET_ROW_IDS, currentDietRowId, screen1EligibleIds } from './select-form.js';
+import { DIET_PICK_MAP } from './onboarding.js';
+import { readLedger, resetAsk } from './ask-ledger.js';
+import { ADD_ASK_KEY } from './rule-add.js';
+import { updateUser } from './database.js';
+import { leaseSession, releaseSession, commitSession } from './select-session.js';
+
+// row id ("Jain") -> { base_diet, religious_overlay, label } — built from
+// DIET_PICK_MAP (onboarding.js) rather than hand-written, so the select form
+// can never name a diet combination the WhatsApp picker doesn't also produce
+// (§7.1: "never a second implementation of 'apply a diet'").
+const DIET_LABEL_MAP = (() => {
+  const m = {};
+  for (const v of Object.values(DIET_PICK_MAP)) m[v.label] = v;
+  return m;
+})();
+
+// ── §9 — allowlisting ────────────────────────────────────────────────────────
+
+// `storedScreen1Ids` are the ids the CTA actually offered for this link (the
+// session's own snapshot row list) — unioned in because a legitimately
+// offered scan-suggested row (not yet a rule, so a fresh screen1EligibleIds
+// computation off the live user wouldn't include it) must still be
+// checkable. Everything else is dropped silently, never reported as an
+// error — the frontend is untrusted (§9).
+export function sanitizePayload(user, storedScreen1Ids, payload) {
+  const allowed1 = new Set([...allowedScreen1Ids(user), ...(Array.isArray(storedScreen1Ids) ? storedScreen1Ids : [])]);
+  const screen1Ids = Array.isArray(payload?.screen1Checked)
+    ? [...new Set(payload.screen1Checked.filter((id) => typeof id === 'string' && allowed1.has(id)))]
+    : [];
+
+  const dietId = (typeof payload?.diet === 'string' && DIET_ROW_IDS.has(payload.diet)) ? payload.diet : null;
+
+  let variance = null;
+  const v = payload?.variance;
+  if (v && (v.tradition === 'jain' || v.tradition === 'baps') && Array.isArray(v.ids)) {
+    const points = new Set(CATEGORIES[v.tradition]?.variancePoints || []);
+    variance = {
+      tradition: v.tradition,
+      ids: [...new Set(v.ids.filter((id) => typeof id === 'string' && points.has(id)))],
+    };
+  }
+
+  return { screen1Ids, dietId, variance };
+}
+
+// ── §7.1 — the diff ──────────────────────────────────────────────────────────
+
+function isAllergyTierRuleId(ruleId) {
+  const { kind, id } = parseRuleId(ruleId);
+  return kind === 'category' ? ALLERGY_ONLY_CATEGORIES.includes(id) : TAGS[id]?.tier === TIERS.ALLERGY;
+}
+
+// The diet fields a pick writes — mirrors resolveDietPick/
+// resolveDietPickFreeText's own field computation in pending-registry.js
+// (base_diet + religious_overlay + confirmed_profiles), since §7.1 requires
+// one implementation of "apply a diet". This is a second call site of the
+// SAME shape (DIET_LABEL_MAP, itself built from DIET_PICK_MAP) rather than a
+// shared function, because that logic sits inline in a much larger resolver
+// there — extracting it is a reasonable future cleanup, not required for
+// this to be correct today.
+function dietFieldsFor(user, pick) {
+  const existingConfirmed = Array.isArray(user.confirmed_profiles) ? user.confirmed_profiles : [];
+  const nonDietEntries = existingConfirmed.filter((c) => !DIET_IDENTITY_KEYS.includes(c));
+  const fields = { base_diet: pick.base_diet };
+  if (pick.religious_overlay) {
+    fields.religious_overlay = pick.religious_overlay;
+    fields.confirmed_profiles = nonDietEntries;
+  } else {
+    fields.religious_overlay = null;
+    fields.confirmed_profiles = [...new Set([...nonDietEntries, pick.base_diet])];
+  }
+  return fields;
+}
+
+function overlayCatFor(dietId) {
+  if (dietId === 'Jain') return 'jain';
+  if (dietId === 'Swaminarayan') return 'baps';
+  return null;
+}
+
+// PURE. Computes everything a submit would do, without writing anything.
+// Called once to decide whether a confirm is owed (§7.5/§7.6/§7.6.1) and,
+// once the caller has that answer, called again (or reused) to get the
+// actual `fields` to write.
+export function computePlan(user, sanitized) {
+  const { screen1Ids, dietId, variance } = sanitized;
+
+  // -- screen 1: checked-not-held -> add; held-now-unchecked -> remove (§7.1).
+  // `held` is exactly what screen 1 rendered as pre-checked (screen1EligibleIds
+  // .held) — the same set buildScreen1Rows used, so the diff can never see a
+  // different "currently held" picture than the page the user just filled in.
+  const held = screen1EligibleIds(user).held;
+  const heldNow = new Set(held);
+  const checkedSet = new Set(screen1Ids);
+  const toAdd = screen1Ids.filter((id) => !heldNow.has(id));
+  const toRemove = held.filter((id) => !checkedSet.has(id));
+
+  const addPlan = planAddRules(user, toAdd, 'select_form');
+  const afterAdd = { ...user, ...addPlan.fields };
+  const removePlan = planUnflag(afterAdd, toRemove, { source: 'select_form' });
+  const afterRemove = { ...afterAdd, ...removePlan.fields };
+
+  // -- diet: "Skip for now" and re-picking the SAME diet are both no-ops
+  // (§5.1, §7.5) — only a genuinely different named diet counts as a switch.
+  const currentDiet = currentDietRowId(user);
+  const pick = dietId && dietId !== 'Skip for now' ? DIET_LABEL_MAP[dietId] : null;
+  const dietChanging = !!pick && dietId !== currentDiet;
+  const dietFields = dietChanging ? dietFieldsFor(afterRemove, pick) : {};
+  const afterDiet = { ...afterRemove, ...dietFields };
+  const isSwitch = dietChanging && hasConfirmedDiet(user);
+
+  // -- variance (screen 3): only applied if it matches the overlay this
+  // submit actually resolves to (freshly picked, or already held) — a
+  // mismatched tradition (a stale screen 3 left open after the diet pick
+  // changed) is dropped rather than applied to the wrong overlay.
+  const expectedOverlay = dietChanging ? overlayCatFor(dietId) : overlayCatFor(currentDiet);
+  let variancePlan = { fields: {}, allowed: [], avoided: [], refused: [] };
+  if (variance && variance.tradition === expectedOverlay) {
+    const points = CATEGORIES[variance.tradition]?.variancePoints || [];
+    const checked = new Set(variance.ids);
+    const avoid = points.filter((id) => checked.has(id));
+    const allow = points.filter((id) => !checked.has(id));
+    variancePlan = planVariance(afterDiet, { allow, avoid }, 'select_form');
+  }
+
+  const fields = {
+    ...addPlan.fields,
+    ...removePlan.fields,
+    ...dietFields,
+    ...variancePlan.fields,
+  };
+
+  // Removal confirm (§7.6): 2+ rules, or any single allergy-tier one.
+  const removalNeedsConfirm = removePlan.removed.length >= 2
+    || removePlan.removed.some(isAllergyTierRuleId);
+
+  return {
+    fields,
+    added: addPlan.added,
+    removed: removePlan.removed,
+    stillFlagged: removePlan.stillFlagged,
+    refused: removePlan.refused,
+    dietChanged: dietChanging,
+    dietIsSwitch: isSwitch,
+    dietFrom: currentDiet,
+    dietTo: dietChanging ? dietId : null,
+    variance: { allowed: variancePlan.allowed, avoided: variancePlan.avoided },
+    confirmNeeded: isSwitch || removalNeedsConfirm,
+  };
+}
+
+// ── §7.5/§7.6.1 — one confirm dialog, not two ───────────────────────────────
+
+export function buildConfirmDialog(user, plan) {
+  if (!plan.confirmNeeded) return null;
+  const lines = [];
+  if (plan.dietIsSwitch) {
+    const overlay = overlayCatFor(plan.dietFrom);
+    const points = overlay ? (CATEGORIES[overlay]?.variancePoints || []) : [];
+    const stopSkipping = points.length
+      ? `I'll stop skipping ${namesJoined(points.map(shortName))}.`
+      : null;
+    lines.push(`You're switching from ${plan.dietFrom} to ${plan.dietTo}.`);
+    if (stopSkipping) lines.push(stopSkipping);
+    lines.push("Your allergy rules aren't affected.");
+  }
+  const removedCount = plan.removed.length;
+  if (removedCount === 1) {
+    lines.push(`You're turning off ${ruleLabel(plan.removed[0]).replace(/^./, (c) => c.toUpperCase())}.`);
+    lines.push("I'll stop flagging it on every scan.");
+  } else if (removedCount >= 2) {
+    const named = plan.removed.map((r) => ruleLabel(r).replace(/^./, (c) => c.toUpperCase())).join(' · ');
+    lines.push(`You're turning off ${removedCount} rules:\n${named}`);
+    lines.push("I'll stop flagging these on every scan.");
+  }
+  return { body: lines.join('\n\n'), yesLabel: 'Yes, save it' };
+}
+
+// ── §7.4 — never say Saved unless it saved ──────────────────────────────────
+
+// Order-independent deep equality. Needed because Postgres `jsonb` does NOT
+// preserve object key order on round-trip (unlike `json`, which is stored as
+// text) — the row PATCH returns can legitimately hand back an object with
+// the same keys/values in a different order, and a naive
+// JSON.stringify(a) === JSON.stringify(b) would call that a verification
+// FAILURE for every save touching an object field (ask_state, an overrides
+// entry, ...). Found live (2026-08-13): every submission includes ask_state,
+// so the naive version failed every single save.
+function deepEqual(a, b) {
+  if (a === b) return true;
+  if (typeof a !== typeof b || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) {
+    return a.length === b.length && a.every((v, i) => deepEqual(v, b[i]));
+  }
+  if (typeof a === 'object') {
+    const keysA = Object.keys(a);
+    const keysB = Object.keys(b);
+    return keysA.length === keysB.length && keysA.every((k) => deepEqual(a[k], b[k]));
+  }
+  return false;
+}
+
+// Not a re-read — just checks the row Supabase handed back on the same PATCH
+// actually contains what was sent.
+export function verifyWrittenRow(row, fields) {
+  if (!row) return false;
+  return Object.keys(fields).every((key) => deepEqual(row[key], fields[key]));
+}
+
+// ── §7.3 — lease, apply, commit ─────────────────────────────────────────────
+
+// Orchestrates the one write (§7.2): profile fields + the ask-ledger reset
+// (§10.0) ride in the SAME updateUser call. Returns { ok, row } — on ok:false
+// the caller must show the "couldn't save" error and leave the link usable
+// (release already happened here).
+export async function applySubmit(token, phone, user, fields, env) {
+  const leased = await leaseSession(token, env);
+  if (!leased) return { ok: false, reason: 'lease_failed' };
+
+  const ledger = readLedger(user);
+  const withAskState = { ...fields, ask_state: resetAsk(ledger, ADD_ASK_KEY) };
+
+  let result;
+  try {
+    result = await updateUser(phone, withAskState, env);
+  } catch (err) {
+    console.log(`[select-apply] write_error err=${err.message}`);
+    result = { ok: false, row: null };
+  }
+
+  if (!result?.ok || !verifyWrittenRow(result.row, withAskState)) {
+    await releaseSession(token, env);
+    return { ok: false, reason: 'write_not_verified' };
+  }
+
+  await commitSession(token, env);
+  return { ok: true, row: result.row };
+}
+
+// ── §7.9 — confirmation copy ─────────────────────────────────────────────────
+
+// "peanut", "dairy", "gluten" — the short food word, same convention as
+// profile-edit.js's flaggableRestrictions `short` helper: strip " allergy"/
+// "-free" off a category label, humanize a bare tag id. Copy-facing only;
+// never used for matching.
+function shortName(ruleId) {
+  const { kind, id } = parseRuleId(ruleId);
+  if (kind === 'category') {
+    const label = CATEGORIES[id]?.label || id;
+    return label.replace(/\s*allergy$/i, '').replace(/-free$/i, '').toLowerCase();
+  }
+  return id.replace(/_/g, ' ');
+}
+
+function namesJoined(names) {
+  if (names.length <= 1) return names.join('');
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
+// Line 1: what I'll watch for from now on — newly added AND anything that
+// survived removal, in ONE sentence (§7.9's "why 1 and 3 became one line").
+// Added is capped at 3 named then "and N more"; survivors are NEVER trimmed
+// and each carries its own "(comes with X)" bracket.
+function buildWatchLine(plan) {
+  const addedNames = plan.added.map(shortName);
+  const survivors = [...plan.stillFlagged, ...plan.refused]
+    .filter((s) => s.heldBy)
+    .map((s) => `${shortName(s.rule)} (comes with ${s.heldBy})`);
+  if (!addedNames.length && !survivors.length) return null;
+
+  const addedPart = addedNames.length
+    ? addedNames.length > 3
+      ? `${namesJoined(addedNames.slice(0, 3))} and ${addedNames.length - 3} more`
+      : namesJoined(addedNames)
+    : null;
+
+  const parts = [addedPart, ...survivors].filter(Boolean);
+  return `From now on I'll watch for ${namesJoined(parts)}.`;
+}
+
+// Line 2: what I've stopped watching for — capped at 3 named then "and a few
+// more" (a vaguer cap than line 1's, deliberately — this line exists for
+// completeness, not to be checked item by item).
+function buildStoppedLine(plan) {
+  const names = plan.removed.map(shortName);
+  if (!names.length) return null;
+  const shown = names.length > 3
+    ? `${namesJoined(names.slice(0, 3))} and a few more`
+    : namesJoined(names);
+  return `I've stopped watching for ${shown}.`;
+}
+
+// Line 3: the diet, and what it means in practice.
+function buildDietLine(plan) {
+  if (!plan.dietChanged || plan.dietTo === 'Skip for now') return null;
+  const overlay = overlayCatFor(plan.dietTo);
+  if (overlay) {
+    const points = CATEGORIES[overlay]?.variancePoints || [];
+    const avoided = points.filter((id) => plan.variance.avoided.includes(id) || !plan.variance.allowed.includes(id));
+    const named = avoided.length ? namesJoined(avoided.slice(0, 3).map(shortName)) : null;
+    return named
+      ? `You're ${plan.dietTo} now, so I'll skip ${named} too.`
+      : `You're ${plan.dietTo} now.`;
+  }
+  return `You're set as ${plan.dietTo} now.`;
+}
+
+// Returns { headline, lines } — lines is a plain array of strings, one per
+// paragraph, in the fixed order §7.9 specifies. Callers join with blank
+// lines for WhatsApp and with <p> tags for the saved screen.
+export function buildConfirmationMessage(plan) {
+  const lines = [buildWatchLine(plan), buildStoppedLine(plan), buildDietLine(plan)].filter(Boolean);
+  if (!lines.length) {
+    return { headline: 'Nothing to change — you’re all good 🙏🏾', lines: [] };
+  }
+  return { headline: 'All set 🙏🏾', lines };
+}

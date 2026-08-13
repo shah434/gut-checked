@@ -203,9 +203,20 @@ export function nextAsk({ user, profile, evald, flagHits, currentScanTags, tagge
   // tradition ask, lifestyle below it.
   const categoryDescriptor = (catId) => {
     const ask = buildCategoryAsk(catId);
+    const coversTags = CATEGORIES[catId]?.discriminators || [];
+    // True when this category's own tags are among the allergens the
+    // verdict's "Heads up:" line is naming this same turn — the case where
+    // verdict.js folds this ask's question into that line instead of
+    // sending it as its own sentence (2026-08-12). Decided once, here, and
+    // threaded through both the render (renderVerdict's
+    // combineAskWithHeadsUp) and the pending record (so a later free-text
+    // reply is interpreted against the question actually shown, not the
+    // standalone wording buildCategoryAsk reconstructs — pending-registry.js).
+    const folded = (evald?.allergens || []).some((a) => coversTags.includes(a.tag));
     const pending = serializePending({
       need: 'category_pick', intent, categoryId: catId,
       choices: ask.rows.map((r) => r.title),
+      folded,
     });
     if (!pending) return null;
     return {
@@ -215,7 +226,8 @@ export function nextAsk({ user, profile, evald, flagHits, currentScanTags, tagge
       // what makes a peanut ask cover both a direct "Peanuts" line and a
       // "may contain peanuts" caution (verdict-eval reports the latter under
       // its subject tag for exactly this comparison).
-      coversTags: CATEGORIES[catId]?.discriminators || [],
+      coversTags,
+      folded,
       body: ask.body, buttons: ask.buttons, rows: ask.rows,
       buttonLabel: ask.buttonLabel, fallbackSuffix: categoryFallbackSuffix(ask),
       pending, fields: {},

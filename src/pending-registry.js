@@ -1044,8 +1044,16 @@ async function resolveCategoryPickReply({ phone, trimmed, messageType, user, env
 
   if (!label && messageType === 'text' && trimmed) {
     const ask = buildCategoryAsk(pending.categoryId);
+    // When this ask's question was folded into the verdict's "Heads up:"
+    // line (pending.folded — set by next-ask.js when it decided that,
+    // rendered by verdict.js, 2026-08-12), buildCategoryAsk's own body is
+    // NOT what the user was shown — interpreting their reply against it
+    // would feed the LLM the wrong question. The folded phrasing itself
+    // (verdict.js) is reconstructed here rather than stored verbatim, since
+    // it's a fixed sentence with no per-scan variation worth persisting.
+    const question = pending.folded ? 'Want me to flag these for future?' : ask.body;
     const interp = await interpretPendingReply({
-      question: ask.body,
+      question,
       options: pending.choices.map((choice, i) => ({ id: String(i + 1), label: choice })),
       reply: trimmed,
     }, env);

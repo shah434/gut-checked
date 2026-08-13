@@ -9,7 +9,9 @@
 // ============================================
 
 import { readPending, serializePending } from './pending.js';
-import { sendMessage, sendButtons, sendList } from './whatsapp.js';
+import { sendMessage, sendButtons, sendList, sendCtaUrl } from './whatsapp.js';
+import { buildSelectModel } from './select-form.js';
+import { createSession } from './select-session.js';
 import { clearReminders, activeReminders, cancelSummary, listRemindersText } from './reminders.js';
 import { getCapabilitiesMenu, getWelcomeMessage, DIET_PICKLIST, DIET_REPICK_BODY, DIET_PICK_MAP } from './onboarding.js';
 import { getProfileViewText, buildRemovableRulesPicker, PROFILE_EDIT_BUTTONS } from './profile-view.js';
@@ -261,14 +263,34 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
   if (messageType === 'text' && RE_PROFILE_VIEW.test(text.trim())) {
     track('profile_view');
     await sendMessage(phone, getProfileViewText(user), env);
-    // Quick-edit buttons (P1-52 path 2) — the view is the edit surface's
-    // front door, so it must offer a TAP path, not just "type an edit".
-    // "Remove a rule" is only offered when there's actually something
-    // removable; a button that opens an empty list is worse than no button.
-    const buttons = buildRemovableRulesPicker(user).tags.length
-      ? PROFILE_EDIT_BUTTONS
-      : PROFILE_EDIT_BUTTONS.filter((b) => b.id !== 'profile_remove_rule');
-    await sendButtons(phone, 'Want to change something?', buttons, env);
+
+    // The select form (PRD-select-form.md §10, entry point 2) — one link
+    // that edits everything (allergies, diet, tradition), replacing the old
+    // two-button split. The old picker stays wired below as the FALLBACK
+    // only: no env.SELECT_FORM_ORIGIN configured, or session creation
+    // failed — never a second way to do the same job on a good day.
+    const legacyButtons = () => {
+      const buttons = buildRemovableRulesPicker(user).tags.length
+        ? PROFILE_EDIT_BUTTONS
+        : PROFILE_EDIT_BUTTONS.filter((b) => b.id !== 'profile_remove_rule');
+      return sendButtons(phone, 'Want to change something?', buttons, env);
+    };
+
+    if (env.SELECT_FORM_ORIGIN) {
+      let token = null;
+      try {
+        const model = buildSelectModel(user, { mode: 'profile_edit' });
+        token = await createSession(phone, 'profile_edit', model, env);
+      } catch (err) {
+        console.log(`[select-form] profile_edit_cta_error err=${err.message}`);
+      }
+      if (token) {
+        const url = `https://${env.SELECT_FORM_ORIGIN}/select?token=${token}`;
+        await sendCtaUrl(phone, 'Want to change something?', 'Edit my settings', url, env, legacyButtons);
+        return true;
+      }
+    }
+    await legacyButtons();
     return true;
   }
 

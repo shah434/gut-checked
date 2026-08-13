@@ -36,10 +36,6 @@ const OVERLAY_LABELS = {
   satvik: 'Satvik',
 };
 
-function humanizeTag(tag) {
-  return (tag || '').replace(/_/g, ' ');
-}
-
 // Display title for a rule id in a picker row or a nudge — a category keeps
 // its own already-capitalized label ("Gluten-free"), a tag gets humanized.
 // Replaces humanizeTagCapitalized, which only ever spoke tags.
@@ -140,11 +136,11 @@ Just scan a label, or say "change my diet" to pick one — and I'll remember it 
   // the generic rules list.
   const allergyRules = flagged
     .filter((r) => TAGS[r.tag]?.tier === TIERS.ALLERGY)
-    .map((r) => ({ text: humanizeTag(r.tag), date: formatDate(r.confirmed_at) }));
+    .map((r) => ({ text: ruleTitle(r.tag), date: formatDate(r.confirmed_at) }));
 
   const flaggedRules = flagged
     .filter((r) => TAGS[r.tag]?.tier !== TIERS.ALLERGY)
-    .map((r) => ({ text: humanizeTag(r.tag), date: formatDate(r.confirmed_at) }));
+    .map((r) => ({ text: ruleTitle(r.tag), date: formatDate(r.confirmed_at) }));
 
   // One combined section (2026-07-26 fix) — a separate "Your own rules"
   // heading right below the flagged list read as two competing lists of the

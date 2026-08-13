@@ -62,7 +62,10 @@ describe('getProfileViewText — personal rules (one combined "Allergy & ingredi
       restricted_ingredients: [{ tag: 'onion', source: 'category_ask', confirmed_at: '2026-07-20T10:00:00Z' }],
     };
     const text = getProfileViewText(user);
-    expect(text).toContain('• onion (Jul 20)');
+    // Capitalized via the shared ruleTitle (2026-08-14 fix) — this view used
+    // to hand-humanize with its own lowercase-only helper, so the same rule
+    // read as "Milk solids" on the select form and "milk solids" here.
+    expect(text).toContain('• Onion (Jul 20)');
     expect(text).not.toContain('onion — flagged');
     expect(text).not.toMatch(/you confirmed on a scan/);
   });
@@ -74,7 +77,7 @@ describe('getProfileViewText — personal rules (one combined "Allergy & ingredi
       restricted_ingredients: [{ tag: 'peanut', source: 'category_ask', confirmed_at: '2026-07-20T10:00:00Z' }],
     };
     const text = getProfileViewText(user);
-    expect(text).toContain('Allergy & ingredients flagged:\n• peanut (Jul 20)');
+    expect(text).toContain('Allergy & ingredients flagged:\n• Peanut (Jul 20)');
     expect(text).not.toContain('peanut allergy');
     expect(text).not.toContain('peanut — flagged');
   });
@@ -122,7 +125,7 @@ describe('getProfileViewText — personal rules (one combined "Allergy & ingredi
     };
     expect(() => getProfileViewText(user)).not.toThrow();
     const text = getProfileViewText(user);
-    expect(text).toContain('• onion');
+    expect(text).toContain('• Onion');
     expect(text).not.toContain('()');
   });
 
@@ -132,7 +135,7 @@ describe('getProfileViewText — personal rules (one combined "Allergy & ingredi
       confirmed_profiles: ['vegetarian'],
       restricted_ingredients: [{ tag: 'onion', source: 'something_new' }],
     };
-    expect(getProfileViewText(user)).toContain('• onion');
+    expect(getProfileViewText(user)).toContain('• Onion');
   });
 });
 

@@ -27,7 +27,9 @@
 // ============================================
 
 const FLAG_TEMPLATES = {
-  both: 'scan_action_flag',
+  // Named "flags" (plural), unlike its two siblings below — that's the
+  // actual name submitted for review, not a typo (2026-08-15).
+  both: 'scan_action_flags',
   swapOnly: 'scan_action_flag_swap',
   explainOnly: 'scan_action_flag_explain',
   neither: null,

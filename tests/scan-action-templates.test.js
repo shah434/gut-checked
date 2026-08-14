@@ -5,7 +5,7 @@ import {
 
 describe('pickActionTemplate — the 6 approved templates (2026-08-15 rework)', () => {
   it('flag + swap + explain → the 3-button template', () => {
-    expect(pickActionTemplate('flag', true, true)).toBe('scan_action_flag');
+    expect(pickActionTemplate('flag', true, true)).toBe('scan_action_flags');
   });
 
   it('flag + swap only → the swap-only template', () => {
@@ -37,7 +37,7 @@ describe('pickActionTemplate — the 6 approved templates (2026-08-15 rework)', 
   });
 
   it('an unrecognized actionKind falls back to the flag table rather than throwing', () => {
-    expect(pickActionTemplate('nonsense', true, true)).toBe('scan_action_flag');
+    expect(pickActionTemplate('nonsense', true, true)).toBe('scan_action_flags');
   });
 });
 

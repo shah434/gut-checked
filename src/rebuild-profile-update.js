@@ -8,7 +8,7 @@
 import { serializePending } from './pending.js';
 import { sendMessage, sendList } from './whatsapp.js';
 import { updateUser } from './database.js';
-import { DIET_PICKLIST, DIET_REPICK_BODY } from './onboarding.js';
+import { DIET_PICKLIST, DIET_REPICK_BODY, dietRowsFor, dietFallbackSuffix } from './onboarding.js';
 import { buildOverlayCustomizePicker } from './variance-ask.js';
 
 export function profileUpdateClaims(user, intent, text) {
@@ -62,7 +62,11 @@ export async function handleProfileUpdate(phone, text, user, intent, env) {
     const rec = serializePending({ need: 'diet_pick', intent: { journey: 'food', params: {} } });
     if (rec) {
       await updateUser(phone, { pending_action: rec }, env);
-      await sendList(phone, DIET_REPICK_BODY, DIET_PICKLIST.buttonLabel, DIET_PICKLIST.rows, env, DIET_PICKLIST.fallbackText);
+      // Same fix as commands.js's "change my diet" (2026-08-14) — one rule,
+      // in dietRowsFor: a user re-picking already HAS a diet, so "Skip for
+      // now" is not one of the answers.
+      await sendList(phone, DIET_REPICK_BODY, DIET_PICKLIST.buttonLabel, dietRowsFor(user), env,
+        DIET_REPICK_BODY + dietFallbackSuffix(user));
       return true;
     }
     return false;

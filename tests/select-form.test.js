@@ -4,6 +4,7 @@ import {
   buildScreen3Traditions, buildSelectModel, allowedScreen1Ids, currentDietRowId,
   escapeHtml, embedJson,
 } from '../src/select-form.js';
+import { dietRowsFor, dietFallbackSuffix } from '../src/onboarding.js';
 
 describe('buildScreen1Rows — the row list (§4.1)', () => {
   it('includes a bare-tag rule the add loop would have written (whey_casein), not just the eight', () => {
@@ -165,5 +166,57 @@ describe('§9.2 escaping — two different jobs', () => {
     const embedded = embedJson(model);
     expect(embedded).not.toContain('</script>');
     expect(JSON.parse(embedded)).toEqual(model);
+  });
+});
+
+// 2026-08-14 — the WhatsApp pickers and the form's screen 2 must offer the
+// SAME options for the same user. They didn't: the "Skip for now" rule lived
+// only in buildScreen2Rows, so "change my diet" on WhatsApp offered a row the
+// form's own rule (§5.1) calls a wrong tap. dietRowsFor owns it for both now.
+describe('the WhatsApp diet picker and the form offer the same rows', () => {
+  const NEW_USER = {};
+  const HAS_DIET = { base_diet: 'vegetarian', confirmed_profiles: ['vegetarian'] };
+  const HAS_TRADITION = {
+    base_diet: 'vegetarian', religious_overlay: 'jain', confirmed_profiles: ['vegetarian'],
+  };
+
+  for (const [label, user] of [
+    ['a brand-new user', NEW_USER],
+    ['a user with a diet', HAS_DIET],
+    ['a user with a tradition', HAS_TRADITION],
+  ]) {
+    it(`agrees for ${label}`, () => {
+      expect(dietRowsFor(user).map((r) => r.id))
+        .toEqual(buildScreen2Rows(user).map((r) => r.id));
+    });
+  }
+
+  it('offers "Skip for now" to a new user — it is a real answer for them', () => {
+    expect(dietRowsFor(NEW_USER).map((r) => r.id)).toContain('Skip for now');
+  });
+
+  it('withholds "Skip for now" from anyone re-picking, on BOTH surfaces', () => {
+    for (const user of [HAS_DIET, HAS_TRADITION]) {
+      expect(dietRowsFor(user).map((r) => r.id)).not.toContain('Skip for now');
+      expect(buildScreen2Rows(user).map((r) => r.id)).not.toContain('Skip for now');
+    }
+  });
+
+  it('never drops a real diet — only the skip row is ever filtered', () => {
+    for (const user of [NEW_USER, HAS_DIET, HAS_TRADITION]) {
+      for (const id of ['Vegetarian', 'Eggetarian', 'Vegan', 'Jain', 'Swaminarayan']) {
+        expect(dietRowsFor(user).map((r) => r.id)).toContain(id);
+      }
+    }
+  });
+
+  it('the text fallback matches the rows it accompanies', () => {
+    // A fallback naming an option the list did not offer is the same bug in
+    // the degraded path.
+    expect(dietFallbackSuffix(NEW_USER)).toContain('skip for now');
+    expect(dietFallbackSuffix(HAS_DIET)).not.toContain('skip for now');
+    for (const id of ['Vegetarian', 'Jain', 'Swaminarayan']) {
+      expect(dietFallbackSuffix(HAS_DIET)).toContain(id);
+    }
   });
 });

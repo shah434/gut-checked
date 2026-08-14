@@ -15,7 +15,7 @@ import { categoryRuleId, parseRuleId, isRestricted, promoteToCategoryRule } from
 import { removableRules, ruleTitle } from './profile-view.js';
 import { flaggableFromScan } from './rule-add.js';
 import { scanSuggestsTradition, traditionAskEligible } from './tradition-ask.js';
-import { DIET_PICKLIST } from './onboarding.js';
+import { DIET_PICKLIST, dietRowsFor } from './onboarding.js';
 
 const TRADITION_CATEGORY_IDS = ['jain', 'baps'];
 
@@ -128,10 +128,11 @@ export function currentDietRowId(user) {
 // means "don't ask", and showing it to someone switching an existing diet
 // invites the wrong tap (that outcome is already the diet they hold).
 export function buildScreen2Rows(user) {
-  const confirmed = hasConfirmedDiet(user);
-  const currentId = confirmed ? currentDietRowId(user) : null;
-  return DIET_PICKLIST.rows
-    .filter((r) => r.id !== 'Skip for now' || !confirmed)
+  const currentId = hasConfirmedDiet(user) ? currentDietRowId(user) : null;
+  // dietRowsFor owns the "Skip for now" rule now (onboarding.js) — it was
+  // duplicated here and NOT applied on either WhatsApp picker, which is how
+  // the two surfaces came to offer different options for the same question.
+  return dietRowsFor(user)
     .map((r) => ({ id: r.id, title: r.title, checked: r.id === currentId }));
 }
 

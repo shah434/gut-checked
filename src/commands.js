@@ -13,7 +13,7 @@ import { sendMessage, sendButtons, sendList, sendCtaUrl } from './whatsapp.js';
 import { buildSelectModel } from './select-form.js';
 import { createSession } from './select-session.js';
 import { clearReminders, activeReminders, cancelSummary, listRemindersText } from './reminders.js';
-import { getCapabilitiesMenu, getWelcomeMessage, DIET_PICKLIST, DIET_REPICK_BODY, DIET_PICK_MAP } from './onboarding.js';
+import { getCapabilitiesMenu, getWelcomeMessage, DIET_PICKLIST, DIET_REPICK_BODY, DIET_PICK_MAP, dietRowsFor, dietFallbackSuffix } from './onboarding.js';
 import { getProfileViewText, buildRemovableRulesPicker, PROFILE_EDIT_BUTTONS } from './profile-view.js';
 import { buildRecentScansText } from './scan-list.js';
 import { shouldTryProfileEdit } from './edit-parser.js';
@@ -324,7 +324,11 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
     const rec = serializePending({ need: 'diet_pick', intent: { journey: 'food', params: {} } });
     if (rec) {
       await updateUser(phone, { pending_action: rec }, env);
-      await sendList(phone, DIET_REPICK_BODY, DIET_PICKLIST.buttonLabel, DIET_PICKLIST.rows, env, DIET_PICKLIST.fallbackText);
+      // dietRowsFor, not DIET_PICKLIST.rows (2026-08-14): this user HAS a
+      // diet — they typed "change my diet" — so "Skip for now" is not an
+      // answer to the question, and the web form has always hidden it here.
+      await sendList(phone, DIET_REPICK_BODY, DIET_PICKLIST.buttonLabel, dietRowsFor(user), env,
+        DIET_REPICK_BODY + dietFallbackSuffix(user));
     }
     return true;
   }

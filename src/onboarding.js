@@ -1,3 +1,4 @@
+import { hasConfirmedDiet } from './profiles.js';
 // ============================================
 // onboarding.js — Welcome message + strictness question text
 // ============================================
@@ -125,6 +126,45 @@ export const DIET_PICKLIST = {
   fallbackText: DIET_PICKLIST_BODY
     + '\n\nVegetarian · Eggetarian · Vegan · Jain · Swaminarayan\n\nOr say "skip for now".',
 };
+
+// ── Which rows THIS user should see ─────────────────────────────────────────
+// One definition, used by every surface that offers the diet list: the two
+// WhatsApp pickers and the web form's screen 2.
+//
+// "Skip for now" means "don't ask me" — it is only an answer for someone who
+// has never picked. Offering it to someone CHANGING their diet invites a tap
+// whose outcome is the diet they already hold (PRD-select-form.md §5.1).
+//
+// The web form has always filtered it (select-form.js's buildScreen2Rows).
+// The two WhatsApp re-pick surfaces did NOT (commands.js's "change my diet",
+// rebuild-profile-update.js's profile journey), so the same question offered
+// different options depending on which surface you reached it through, and
+// the WhatsApp one offered a row the form's own rule calls a wrong tap.
+// Found 2026-08-14; this function is why it cannot drift again.
+//
+// A no-diet user gets DIET_PICKLIST.rows unchanged, so every first-run
+// surface behaves exactly as before.
+export const DIET_SKIP_ROW_ID = 'Skip for now';
+
+export function dietRowsFor(user) {
+  return hasConfirmedDiet(user)
+    ? DIET_PICKLIST.rows.filter((r) => r.id !== DIET_SKIP_ROW_ID)
+    : DIET_PICKLIST.rows;
+}
+
+// The plain-text tail a fallback send appends under `body`, matching whatever
+// dietRowsFor just offered. Names, never numbers (the ids are deliberately
+// gappy — see the block comment in DIET_PICKLIST), and the "skip" sentence
+// only where "skip" is actually on the menu.
+export function dietFallbackSuffix(user) {
+  const names = dietRowsFor(user)
+    .filter((r) => r.id !== DIET_SKIP_ROW_ID)
+    .map((r) => r.title)
+    .join(' · ');
+  return hasConfirmedDiet(user)
+    ? `\n\n${names}`
+    : `\n\n${names}\n\nOr say "skip for now".`;
+}
 
 // Re-pick body ("change my diet" from the profile view) — same rows, but a
 // returning user already HAS a diet, so the first-run disclosure framing

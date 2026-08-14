@@ -10,7 +10,7 @@
 // Fixtures are the real OFF/USDA records probed 2026-08-10.
 // ============================================
 import { describe, it, expect } from 'vitest';
-import { normalizeOff, normalizeUsda, evaluateClaims, btwNutritionLine } from '../src/nutrition-claims.js';
+import { normalizeOff, normalizeUsda, evaluateClaims, btwNutritionLine, visibleNutrient } from '../src/nutrition-claims.js';
 
 const claims = (n) => evaluateClaims(n).map((c) => c.nutrient);
 
@@ -398,5 +398,52 @@ describe('btwNutritionLine — high sugar + low fiber, BOTH required (2026-08-14
 
   it('survives missing fiber data — never a claim on absent data', () => {
     expect(btwNutritionLine({ sugars: 24 })).toBeNull();
+  });
+});
+
+// Live bug (2026-08-15): "Find a swap" recommended a lower-sugar alternative
+// on a scan whose verdict AND Explain More both said nothing about sugar —
+// evaluateClaims' own HIGH-bar sugar claim existed, but nothing crossed the
+// much higher bar that actually puts a nutrient on screen. visibleNutrient is
+// the ONE gate both the verdict's nutrient section and the swap pipeline now
+// share, so they can't drift apart again.
+describe('visibleNutrient — the one nutrient a scan actually shows the user', () => {
+  it('is null with no claims and no btw line — nothing to show, nothing to swap for', () => {
+    expect(visibleNutrient([], null)).toBeNull();
+  });
+
+  it('is null when a claim exists (the low HIGH bar) but btw never fired (the high, "surprising" bar)', () => {
+    // This is exactly the live bug: a sugar claim from evaluateClaims with no
+    // btw line, e.g. sugar over the ordinary 21g bar but under the ~50%-share
+    // Btw bar.
+    const claims = [{ nutrient: 'sugars', value: 25, threshold: 21, text: 'high in sugar (25g per 100g)' }];
+    expect(visibleNutrient(claims, null)).toBeNull();
+  });
+
+  it('is null for an UNRELATED claim on a verdict whose only problem is safety, not nutrition', () => {
+    // e.g. a peanut cross-contamination "Better skip this" with an incidental
+    // fiber claim that was never surfaced anywhere.
+    expect(visibleNutrient([{ nutrient: 'fiber', value: 1, threshold: 3, text: 'low in fiber' }], null)).toBeNull();
+  });
+
+  it('follows the btw line when one fired, regardless of claim order', () => {
+    const claims = [
+      { nutrient: 'fiber', value: 1 },
+      { nutrient: 'sugars', value: 55 },
+    ];
+    expect(visibleNutrient(claims, 'over half of this is sugar.')).toBe('sugars');
+  });
+
+  it('reads sodium and satfat out of the btw sentence too', () => {
+    expect(visibleNutrient([], `100g of this is more than a day's salt.`)).toBe('sodium');
+    expect(visibleNutrient([], 'a third of this is fat.')).toBe('satfat');
+  });
+
+  it('the sugar+fiber combo counts as visible even with no btw line at all', () => {
+    const claims = [
+      { nutrient: 'sugars', value: 25, text: 'high in sugar' },
+      { nutrient: 'fiber', value: 1, text: 'low in fiber' },
+    ];
+    expect(visibleNutrient(claims, null)).toBe('sugars');
   });
 });

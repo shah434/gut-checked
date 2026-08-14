@@ -11,9 +11,17 @@
 //
 // Scoped for this PR: single-category triggering only (no dynamic
 // "evidence supports two categories" re-ask from P1-41 — the static "Both"
-// row already covers the common case); Jain users are excluded (their
-// jain/nong axis is fully resolved by the legacy overlay, and allergy-tier
-// layering for Jain users is deferred to a follow-up PR).
+// row already covers the common case).
+//
+// Once a user has a confirmed religious overlay (Jain/Swaminarayan), every
+// LIFESTYLE category (vegetarian/eggless/vegan/dairy_free/gluten_free) is
+// excluded too, not just the overlay categories themselves (LIFESTYLE_CATS,
+// below) — their diet is already fully specified via the overlay, and
+// re-litigating it one axis at a time reads as not having listened
+// (2026-08-14, live bug: a confirmed Jain user was asked to opt into Vegan
+// tracking). Allergy-tier categories (peanut, tree_nut, sesame, soy,
+// shellfish) are NOT covered by this — a Jain user's allergy is still real
+// evidence worth asking about.
 // ============================================
 
 import { CATEGORIES, ancestorsOf } from './watchlist.js';
@@ -141,6 +149,18 @@ export function incrementFlagHits(user, taggedIngredients) {
 // threshold and baps's minConfirmed(1) threshold are independent checks.
 const RELIGIOUS_OVERLAY_CATS = ['jain', 'baps'];
 
+// LIFESTYLE_CATS: once a religious overlay is confirmed, none of these
+// should be offered either (2026-08-14, live bug — a confirmed Jain user got
+// asked "want me to always check for Vegan?" on top of the tradition they'd
+// already given). The module doc comment at the top of this file has always
+// claimed "Jain users are excluded" from the category ask entirely, but the
+// code only ever enforced that for RELIGIOUS_OVERLAY_CATS itself — the
+// lifestyle categories were never actually gated on the overlay, so the
+// claim was aspirational, not implemented. A user who picked Jain has
+// already told us their diet in full; re-litigating it one axis at a time
+// (vegan? dairy-free? gluten-free?) reads as not having listened.
+const LIFESTYLE_CATS = ['vegetarian', 'eggless', 'vegan', 'dairy_free', 'gluten_free'];
+
 // `ledger` (ask-ledger.js, 2026-07-27) replaces the declined_asks lookup that
 // used to be the only suppression here. The difference that matters: an
 // IGNORED ask now suppresses too, on an appearance-based backoff, where
@@ -185,7 +205,7 @@ export function findTriggeredCategory(user, flagHits, profile, currentScanTags, 
   for (const catId of pool) {
     if (declined.includes(catId)) continue;
     if (confirmedCats.has(catId)) continue;
-    if (overlayAlreadySet && RELIGIOUS_OVERLAY_CATS.includes(catId)) continue;
+    if (overlayAlreadySet && (RELIGIOUS_OVERLAY_CATS.includes(catId) || LIFESTYLE_CATS.includes(catId))) continue;
     const cat = CATEGORIES[catId];
     if (cat.discriminators.every((tag) => restrictedTags.has(tag))) continue;
     const hits = discriminatorHits(catId, flagHits);

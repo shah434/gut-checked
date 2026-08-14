@@ -34,7 +34,7 @@ import { evaluateVerdict } from './verdict-eval.js';
 import { takeFirstHit } from './profile-edit.js';
 import { renderVerdict, renderPreparedFoodVerdict, verdictButtons, renderNoIngredientsFallback, BUTTON, swapButtonApplies } from './verdict.js';
 import { lookupFatsecretFlags } from './fatsecret-lookup.js';
-import { normalizeOff, normalizeUsda, evaluateClaims, btwNutritionLine } from './nutrition-claims.js';
+import { normalizeOff, normalizeUsda, evaluateClaims, btwNutritionLine, visibleNutrient } from './nutrition-claims.js';
 import { suggestSwap, verifiedSwap } from './swap-suggestions.js';
 import { pickSwapCategory, readCachedCandidates, warmCategoryCache, chooseSaferCandidate, candidateLabel } from './swap-discovery.js';
 import { logScanHistory } from './scan-history.js';
@@ -367,12 +367,23 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       const taggedIngredients = [{ name: intent.params.food_text.trim(), tag: found.id, confidence: 1, source: 'dictionary' }];
       const evald = evaluateVerdict(taggedIngredients, profile);
       const verdictMsg = renderVerdict({ ...evald, productName: null });
-      await sendMessage(phone, verdictMsg, env);
 
-      ctx.waitUntil(writeWhySnapshot(env, phone, t0, {
+      // AWAITED, not ctx.waitUntil — and BEFORE the send. This snapshot is
+      // what "why"/"Explain more" reads back, and a fire-and-forget write
+      // gave no guarantee it existed by the time a fast tap arrived: on any
+      // write hiccup (or just losing the race to WhatsApp's round trip),
+      // "why" would silently answer from whatever snapshot was ALREADY in KV
+      // — an earlier, unrelated scan — with no error and no way to tell
+      // (live bug, 2026-08-15: a peanut-allergy user's ❌ verdict was
+      // followed by "why" saying "fits your rules"). The write is small and
+      // best-effort internally (try/catch, never throws), so awaiting it
+      // costs one KV round trip, not a new failure mode.
+      await writeWhySnapshot(env, phone, t0, {
         productName: null, taggedIngredients,
         profile: { hasProfile: profile.hasProfile, profileLabel: profile.profileLabel, restrictions: profile.restrictions, overrides: profile.overrides },
-      }));
+      });
+      await sendMessage(phone, verdictMsg, env);
+
       ctx.waitUntil(updateUser(phone, buildHistoryUpdate(user, text, verdictMsg), env));
       console.log(`[perf] known_ingredient_fast_path tag=${found.id} sent=${Date.now() - t0}ms TOTAL`);
       return true;
@@ -1250,6 +1261,32 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       console.log(`[claims] ${productClaims.map((c) => c.nutrient).join(',')} source=${lookupSource}`);
     }
 
+    // §6: the one-line aside. Hoisted up from where it used to sit (further
+    // below, computed only for rendering) so the swap pipeline immediately
+    // below can gate on the SAME thing the verdict actually shows —
+    // evaluateClaims' own "HIGH" bar (productClaims) is deliberately much
+    // easier to cross than this one (see btwNutritionLine's header), so
+    // reading productClaims[0] directly let a swap suggestion cite a nutrient
+    // the verdict never mentioned (see visibleNutrient's doc comment,
+    // nutrition-claims.js — found live 2026-08-15).
+    const btwLine = (productNutriments && labelIngredientCount !== 1)
+      ? btwNutritionLine(
+          String(lookupSource).startsWith('usda')
+            ? normalizeUsda(productNutriments)
+            : normalizeOff(productNutriments),
+          { isLiquid: productIsLiquid },
+        )
+      : null;
+
+    // The one nutrient (if any) this scan will actually show the user —
+    // whether via the Btw line above or the sugar+fiber combo Explain More
+    // renders on its own. Everything downstream that talks about a nutrient
+    // — swap discovery, the generic swap line — is scoped to this ONE
+    // nutrient, never the raw (looser) productClaims list, so a swap can
+    // never point at something silent everywhere else in the reply.
+    const swapNutrient = visibleNutrient(productClaims, btwLine);
+    const swapClaim = swapNutrient ? productClaims.find((c) => c?.nutrient === swapNutrient) || null : null;
+
     // -- Swap discovery (2026-08-11) ---------------------------------------
     // A named alternative, but ONLY from cache and ONLY if the real verdict
     // engine clears it for this user. A cache miss deliberately produces
@@ -1258,14 +1295,14 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // that worked, which cannot sit on a path someone is waiting on. The next
     // scan in that category is the one that benefits.
     let discoveredSwap = null;
-    const swapCategory = productClaims.length ? pickSwapCategory(productCategories) : null;
+    const swapCategory = swapClaim ? pickSwapCategory(productCategories) : null;
     if (swapCategory) {
       const cached = await readCachedCandidates(env, swapCategory);
       if (!cached) {
         warmCategoryCache(env, ctx, swapCategory);
         console.log(`[swap] cache_miss category=${swapCategory} warming`);
       } else {
-        const { nutrient, value } = productClaims[0];
+        const { nutrient, value } = swapClaim;
         const pick = chooseSaferCandidate({
           candidates: cached, nutrient, scannedValue: value, scannedUpc: upcUsed, profile,
           scannedIngredientCount: labelIngredientCount, scannedBrand: productBrand,
@@ -1278,9 +1315,11 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     }
 
     // One line of what-to-look-for. Falls back to category advice, which is
-    // pure and always available — see swap-suggestions.js.
+    // pure and always available — see swap-suggestions.js. Scoped to
+    // swapClaim (the visible nutrient only), not the full productClaims —
+    // see the comment above swapNutrient.
     const swapSuggestion = suggestSwap({
-      productClaims, footnotes: evald.footnotes, upc: upcUsed, discovered: discoveredSwap,
+      productClaims: swapClaim ? [swapClaim] : [], footnotes: evald.footnotes, upc: upcUsed, discovered: discoveredSwap,
     });
     if (swapSuggestion) console.log(`[swap] tier=${swapSuggestion.tier}`);
     // -- One-time "got allergies?" hint (profiling audit, 2026-07-24) ------
@@ -1481,19 +1520,9 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // askingAboutTags already does.
     const swapOfferActive = !!swapSuggestion && !ask && !offerDietButton;
 
-    // §6: the one-line aside. Derived from nutriments, which sit OUTSIDE the
-    // verdict cache (productClaims is computed per scan, not stored), so this
-    // needs no cache bump. Same suppressions as productClaims — a
-    // single-ingredient product saying "over half of this is sugar" about
-    // sugar is true and useless.
-    const btwLine = (productNutriments && labelIngredientCount !== 1)
-      ? btwNutritionLine(
-          String(lookupSource).startsWith('usda')
-            ? normalizeUsda(productNutriments)
-            : normalizeOff(productNutriments),
-          { isLiquid: productIsLiquid },
-        )
-      : null;
+    // btwLine (§6, the one-line aside) is now computed earlier, alongside
+    // productClaims — see the comment there for why (the swap pipeline needs
+    // it too, to know which nutrient it's allowed to talk about).
 
     // Explain more + Find a swap can both ride the variance ask's spare
     // button slots (2026-08-14) — but only when each is actually
@@ -1568,8 +1597,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     //
     // The "why" snapshot below is NOT the same thing and stays: it is read
     // back by the "why"/"details" command, so it is load-bearing rather than
-    // diagnostic. Still deferred — a user cannot physically type "why" faster
-    // than waitUntil drains, so it must not block time-to-verdict.
+    // diagnostic.
     //
     // "why" snapshot (P1-25): the profile used for THIS verdict, so a later
     // "why"/"details" explains what was shown, not a fresh verdict against a
@@ -1582,10 +1610,21 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // snapshot never carried it. Same numbers already computed above for
     // THIS scan's own verdict — not recomputed, so "why" can never show a
     // different sugar/fiber reading than the scan the person is asking about.
-    ctx.waitUntil(writeWhySnapshot(env, phone, t0, {
+    //
+    // AWAITED (2026-08-15), not ctx.waitUntil — same reasoning as the fast
+    // path above. This one is more likely to lose the race than that one:
+    // this send often carries an interactive button ("Explain more") that a
+    // user can tap within a second, and until this write actually lands,
+    // "why" answers from whatever snapshot predates THIS scan — silently, no
+    // error, and it can disagree with the verdict just shown (live bug: a
+    // peanut cross-contamination ❌ was followed by "why" saying "fits your
+    // rules"). The write is small and best-effort internally (try/catch,
+    // never throws), so awaiting it costs one KV round trip, not a new
+    // failure mode.
+    await writeWhySnapshot(env, phone, t0, {
       productName, taggedIngredients, claims: productClaims, btw: btwLine,
       profile: { hasProfile: profile.hasProfile, profileLabel: profile.profileLabel, restrictions: profile.restrictions, overrides: profile.overrides },
-    }));
+    });
 
     // Merges whichever ask won onto this same send (2026-07-27) — one
     // notification, not two. Still the first send of the turn (P1-28: the

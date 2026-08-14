@@ -16,7 +16,7 @@ import { findTagByAlias, TIERS, TAGS, CATEGORIES } from './watchlist.js';
 import { ADD_PICK_TOKEN } from './rule-add.js';
 import { ruleLabel, CATEGORY_RULE_PREFIX } from './profile-edit.js';
 import { askCategoryFor } from './allergen-relevance.js';
-import { teaspoons, plainMultiple } from './nutrition-claims.js';
+import { teaspoons, plainMultiple, visibleNutrient } from './nutrition-claims.js';
 
 // Five sanctioned symbols. No decorative emoji anywhere in a verdict (P1-21).
 //
@@ -1408,14 +1408,15 @@ function nutrientSection(evald) {
 
   if (!evald?.btw) return null;
 
-  // The SENTENCE decides which nutrient this section is about, and the claim
-  // is then looked up to match it. Reading `claims[0]` instead was wrong on
-  // any product that cleared two bars: a high-sugar, very-salty snack takes
-  // the salt aside (the sugar branch needs 50g) while claims[0] is sugar, so
-  // the section rendered "*The sugar*" under a line about salt.
-  const nutrient = /sugar/i.test(evald.btw) ? 'sugars'
-    : /salt/i.test(evald.btw) ? 'sodium'
-    : 'satfat';
+  // visibleNutrient (nutrition-claims.js) — shared with the swap pipeline
+  // (rebuild-food.js) so the two can never again disagree about which
+  // nutrient a scan actually surfaced. The sentence decides which nutrient
+  // this section is about, and the claim is then looked up to match it.
+  // Reading `claims[0]` instead was wrong on any product that cleared two
+  // bars: a high-sugar, very-salty snack takes the salt aside (the sugar
+  // branch needs 50g) while claims[0] is sugar, so the section rendered
+  // "*The sugar*" under a line about salt.
+  const nutrient = visibleNutrient(claims, evald.btw);
   const claim = (evald.claims || []).find((c) => c?.nutrient === nutrient) || null;
   const header = NUTRIENT_HEADER[nutrient] || '*The fat*';
 

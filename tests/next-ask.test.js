@@ -164,9 +164,14 @@ describe('the descriptor is sendable', () => {
     expect(ask.fallbackSuffix).toContain('Vegetarian');
   });
 
-  it('the variance ask is two buttons, no list', () => {
+  // ONE button now (2026-08-14), not two — this ask rides the verdict
+  // message, which may also carry Explain more/Swap, and WhatsApp caps a
+  // message at 3 buttons total. "Avoid it always" stays fully answerable
+  // typed; only the tap is gone.
+  it('the variance ask is one button ("It\'s fine for me"), no list', () => {
     const ask = call(jainUser(), verdictOn('potato'), { flagHits: { potato: 1 }, scanTags: ['potato'] });
-    expect(ask.buttons).toHaveLength(2);
+    expect(ask.buttons).toHaveLength(1);
+    expect(ask.buttons[0].id).toBe('fine');
     expect(ask.rows).toBe(null);
   });
 

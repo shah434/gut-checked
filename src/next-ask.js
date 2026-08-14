@@ -191,7 +191,16 @@ export function nextAsk({ user, profile, evald, flagHits, currentScanTags, tagge
           kind: 'variance_pick', key: tag,
           appearances: Number(flagHits?.[tag]) || 0,
           coversTags: [tag],
-          body: ask.body, buttons: ask.buttons,
+          body: ask.body,
+          // Only "It's fine for me" renders as a button (2026-08-14) — this
+          // ask rides the verdict message, which may also carry Explain
+          // more/Swap, and WhatsApp caps a message at 3 buttons total.
+          // "Avoid it always" stays fully answerable typed ("avoid", "no",
+          // "keep flagging it") — pending-registry.js's resolveVariancePick
+          // rebuilds the FULL 2-option set fresh from buildVarianceAsk(tag)
+          // for interpretation, independent of what actually rendered here,
+          // so nothing about resolving that reply changes.
+          buttons: ask.buttons.filter((b) => b.id === 'fine'),
           rows: null, buttonLabel: null, fallbackSuffix: '',
           pending, fields: {},
         };

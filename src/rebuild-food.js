@@ -3,9 +3,12 @@
 
 import { formatEventsForClaude, getCalendarCached } from './calendar.js';
 import { callClaude, CLAUDE_UNAVAILABLE } from './claude.js';
-import { sendMessage, sendList, sendButtons, sendCtaUrl } from './whatsapp.js';
+import { sendMessage, sendList, sendButtons, sendCtaUrl, sendTemplate } from './whatsapp.js';
 import { buildSelectModel } from './select-form.js';
 import { createSession } from './select-session.js';
+import {
+  pickActionTemplate, ACTION_TEMPLATE_BODY, ACTION_BUTTON_LABEL, TEMPLATE_LANGUAGE,
+} from './scan-action-templates.js';
 import { updateUser } from './database.js';
 import { buildSystemPrompt, buildHistoryMessages, buildHistoryUpdate, stripTags } from './utils.js';
 import { searchProductIngredients } from './search.js';
@@ -32,7 +35,7 @@ import { splitIngredientText } from './ingredient-split.js';
 import { findTagByExactAlias } from './watchlist.js';
 import { evaluateVerdict } from './verdict-eval.js';
 import { takeFirstHit } from './profile-edit.js';
-import { renderVerdict, renderPreparedFoodVerdict, verdictButtons, renderNoIngredientsFallback, BUTTON, swapButtonApplies } from './verdict.js';
+import { renderVerdict, renderPreparedFoodVerdict, verdictButtons, renderNoIngredientsFallback, BUTTON, swapButtonApplies, asideLine } from './verdict.js';
 import { lookupFatsecretFlags } from './fatsecret-lookup.js';
 import { normalizeOff, normalizeUsda, evaluateClaims, btwNutritionLine, visibleNutrient } from './nutrition-claims.js';
 import { suggestSwap, verifiedSwap } from './swap-suggestions.js';
@@ -244,48 +247,81 @@ async function sendVerdictWithAsk({
     return false;
   }
 
-  // selectCta.body carries the "Heads up: ..." wording (§10, §10.1) when the
-  // select-form CTA is what's actually going out — a different sentence from
-  // ask.body's "Also spotted... Flag any for future scans?", which stays
-  // exactly as it is for the old Pick-them/Not-now buttons fallback.
+  // selectCta.body carries the content-specific sentence (§10, §10.1) — the
+  // "Heads up: ..." wording for a flag action, or the tradition/diet ask's
+  // own body unchanged — which belongs in the CONTENT message. The generic
+  // follow-up below (sendActionFollowUp) never repeats it.
   const askBody = selectCta?.body || ask.body;
-
-  // The Heads-up line already asked the question inline (verdict.js) —
-  // don't repeat it as the category ask's own sentence right below it.
   const merged = foldAskIntoHeadsUp ? verdictMsg : `${verdictMsg}\n\n${askBody}`;
+
+  if (selectCta) {
+    // Two-message shape (2026-08-15 rework — see scan-action-templates.js's
+    // header for why): the content message carries NO buttons of its own —
+    // every button lives on the short, generic follow-up sent right after,
+    // via whichever pre-approved template matches what applies this turn.
+    if (merged.length <= MERGED_BODY_LIMIT) {
+      await sendMessage(phone, merged, env);
+    } else {
+      await sendMessage(phone, verdictMsg, env);
+      await sendMessage(phone, askBody, env);
+    }
+    await sendActionFollowUp(phone, selectCta, ask, env);
+    return true;
+  }
+
+  // No selectCta (env.SELECT_FORM_ORIGIN unset, or session creation
+  // failed) — the OLD single-message, native-button shape, unchanged.
   if (merged.length <= MERGED_BODY_LIMIT) {
-    await sendAskBody(phone, merged, ask, env, selectCta);
+    await sendAskBody(phone, merged, ask, env);
     return true;
   }
   // Too long to merge — the OLD two-message shape. A verdict with several
   // bullets, a promoted allergy line and a long product name genuinely
   // reaches the cap, and a blind truncation would cut the verdict itself.
   await sendMessage(phone, verdictMsg, env);
-  await sendAskBody(phone, askBody, ask, env, selectCta);
+  await sendAskBody(phone, askBody, ask, env);
   return true;
 }
 
-// Renders one ask against whatever body it ended up with (merged or alone).
-// fallbackText is rebuilt from THAT body rather than inherited: a failed
-// interactive send must degrade to the text the user was ACTUALLY going to
-// see, not to the ask's standalone wording (the same trap buildCategoryReask
-// documents).
+// The short, generic action follow-up (2026-08-15 rework). Picks whichever
+// of the 6 approved templates matches what applies THIS turn — a real swap?
+// something worth explaining? — via pickActionTemplate, which is a lookup
+// against values already known, never a guess. The two "neither applies"
+// cells need no template: a single URL button is already a valid free-form
+// message (sendCtaUrl).
 //
-// selectCta (PRD-select-form.md §10) — set only when ask.kind ===
-// 'rule_add_offer' AND a select session was successfully created for this
-// scan (see handleRebuildFood). Sends the "Flag and customize" link instead
-// of the old Pick-them/Not-now buttons; on send failure it falls back to
-// those SAME buttons, unchanged — the truncated one-tap-at-a-time picker they
-// open is still fully wired, so the CTA failing costs nothing (§10.1: "the
-// user must never be left with a question they cannot answer").
-async function sendAskBody(phone, body, ask, env, selectCta = null) {
-  if (selectCta && ask.kind === 'rule_add_offer') {
-    await sendCtaUrl(
-      phone, body, 'Flag and customize', selectCta.url, env,
-      () => sendButtons(phone, body, ask.buttons, env)
-    );
+// Falls all the way back to the OLD native ask (ask.buttons/ask.rows) if
+// every WhatsApp send fails, so the question is never left unanswerable
+// (§10.1: "the user must never be left with a question they cannot answer").
+async function sendActionFollowUp(phone, selectCta, ask, env) {
+  const { actionKind, hasSwap, hasExplain, url, token } = selectCta;
+  const buttonLabel = ACTION_BUTTON_LABEL[actionKind];
+  const templateName = pickActionTemplate(actionKind, hasSwap, hasExplain);
+  const nativeFallback = () => sendAskBody(phone, ask.body, ask, env);
+
+  if (!templateName) {
+    await sendCtaUrl(phone, ACTION_TEMPLATE_BODY[actionKind], buttonLabel, url, env, nativeFallback);
     return;
   }
+
+  const sent = await sendTemplate(phone, templateName, TEMPLATE_LANGUAGE, [], token, env);
+  if (!sent) {
+    // A template can fail for reasons a plain message never does — paused
+    // for quality, rejected wording, a typo in the name — so this is a
+    // real, expected fallback path, not just defensive padding.
+    console.log(`[select-form] template_send_failed name=${templateName} — falling back to bare link`);
+    await sendCtaUrl(phone, ACTION_TEMPLATE_BODY[actionKind], buttonLabel, url, env, nativeFallback);
+  }
+}
+
+// Renders one ask against whatever body it ended up with (merged or alone).
+// The ONLY caller left now that selectCta has its own two-message path
+// above (sendActionFollowUp) — this is the OLD single-message, native-
+// button shape: a diet picker list, a tradition ask's 3 buttons, or the add
+// loop's Pick-them/Not-now pair. Reached when selectCta is null (origin
+// unset, session creation failed) or as sendActionFollowUp's own last-resort
+// fallback.
+async function sendAskBody(phone, body, ask, env) {
   if (ask.buttons) {
     await sendButtons(phone, body, ask.buttons, env);
     return;
@@ -1430,39 +1466,65 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       currentScanTags, taggedIngredients, ledger, intent,
     });
 
-    // The select-form CTA (PRD-select-form.md §10) — replaces the add loop's
-    // buttons at the SAME threshold (kind === 'rule_add_offer' is next-ask.js's
-    // own 2+ flaggable rung) rather than introducing a new one. next-ask.js
-    // stays pure (no I/O) — this is a POST-PROCESSING step that only runs for
-    // the one ask kind that needs a link, right before the send.
+    // The select-form CTA (PRD-select-form.md §10, reworked 2026-08-15) —
+    // replaces the native pickers for THREE ask kinds, not just one:
+    //   - 'rule_add_offer' (2+ flaggable, or an allergen + a tradition
+    //     trigger) → "Flag and customize"
+    //   - 'tradition_pick' / 'diet_pick' (a tradition trigger with none set
+    //     yet, or no diet at all) → "Customize my diet"
+    // next-ask.js stays pure (no I/O) — this is a POST-PROCESSING step that
+    // only runs for the ask kinds that need a link, right before the send.
     //
     // env.SELECT_FORM_ORIGIN unset (e.g. staging before it's configured) or
     // createSession failing (a Supabase hiccup) both leave selectCta null,
-    // which sendAskBody treats identically to "not built" — the existing
-    // Pick-them/Not-now buttons go out instead, same as before this feature
+    // which the send path treats identically to "not built" — the existing
+    // native buttons/list go out instead, same as before this feature
     // existed. Never blocks the verdict on this.
+    const CTA_ASK_KINDS = new Set(['rule_add_offer', 'tradition_pick', 'diet_pick']);
     let selectCta = null;
-    if (ask?.kind === 'rule_add_offer' && env.SELECT_FORM_ORIGIN) {
+    if (ask && CTA_ASK_KINDS.has(ask.kind) && env.SELECT_FORM_ORIGIN) {
       try {
         const model = buildSelectModel(user, { mode: 'scan', taggedIngredients });
         const token = await createSession(phone, 'scan', model, env);
         if (token) {
-          // §10.1 — the tradition clause rides the same sentence, only when
-          // no tradition is set yet AND the scan's OWN label-based trigger
-          // fires (both alliums + a root/rare marker) — the same gate
-          // next-ask.js's own tradition_pick rung uses, so this and that
-          // question can never disagree about whether a tradition is "open".
-          const includeTradition = traditionAskEligible(user) && scanSuggestsTradition(taggedIngredients);
-          // Same alreadyNamed input next-ask.js passed to buildAddOffer for
-          // this same ask (evald.allergens) — the verdict's own allergen
-          // line has already stood down for rule_add_offer, so in practice
-          // this rarely fires, but the collapsing rule must match exactly or
-          // the two wordings could disagree about whether something was
-          // "already said".
-          const alreadyNamed = (evald?.allergens || []).map((a) => a.tag).filter(Boolean);
+          const actionKind = ask.kind === 'rule_add_offer' ? 'flag' : 'diet';
+          let body;
+          if (actionKind === 'flag') {
+            // §10.1 — the tradition clause rides the same sentence, only
+            // when no tradition is set yet AND the scan's OWN label-based
+            // trigger fires (both alliums + a root/rare marker) — the same
+            // gate next-ask.js's own tradition_pick rung uses, so this and
+            // that question can never disagree about whether a tradition is
+            // "open".
+            const includeTradition = traditionAskEligible(user) && scanSuggestsTradition(taggedIngredients);
+            // Same alreadyNamed input next-ask.js passed to buildAddOffer
+            // for this same ask (evald.allergens) — the verdict's own
+            // allergen line has already stood down for rule_add_offer, so
+            // in practice this rarely fires, but the collapsing rule must
+            // match exactly or the two wordings could disagree about
+            // whether something was "already said".
+            const alreadyNamed = (evald?.allergens || []).map((a) => a.tag).filter(Boolean);
+            body = buildFormOfferBody(ask.coversTags, { alreadyNamed, includeTradition });
+          } else {
+            // tradition_pick / diet_pick already carry the right content
+            // sentence (buildTraditionAsk / DIET_PICKLIST's own body) — no
+            // separate builder needed, unlike the flag case above.
+            body = ask.body;
+          }
+          // hasSwap/hasExplain (2026-08-15 template rework) — both fully
+          // known before any send, so picking the matching pre-approved
+          // template (scan-action-templates.js) is a lookup, not a guess.
+          // hasExplain mirrors EXACTLY what renderVerdict's own Btw line
+          // would show (asideLine, exported from verdict.js for this one
+          // caller) plus "there's a real reason on a non-safe verdict" — so
+          // this can never disagree with what the verdict message itself
+          // just said.
+          const hasSwap = !!swapSuggestion;
+          const hasExplain = !!asideLine({ btw: btwLine, footnotes: evald?.footnotes })
+            || evald?.verdict !== 'safe';
           selectCta = {
             url: `https://${env.SELECT_FORM_ORIGIN}/select?token=${token}`,
-            body: buildFormOfferBody(ask.coversTags, { alreadyNamed, includeTradition }),
+            token, body, actionKind, hasSwap, hasExplain,
           };
         }
       } catch (err) {

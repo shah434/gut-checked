@@ -1,0 +1,70 @@
+// ============================================
+// scan-action-templates.js — the 6 approved WhatsApp templates carrying the
+// select-form CTA's buttons (2026-08-15 rework of PRD-select-form.md §10).
+//
+// Earlier design embedded the verdict INSIDE the template, which meant every
+// verdict shape (safe/uncertain/not_safe) x swap x a Btw line needed its own
+// fixed-structure template — 24 combinations, exploding further any time the
+// copy changed anywhere in a verdict. This module exists because of the
+// actual fix: the verdict stays a plain, unrestricted message (unchanged),
+// and ONLY the short generic follow-up — the one thing that genuinely needs
+// a URL button next to quick-reply buttons, which WhatsApp only allows
+// inside an approved template — goes through Meta review. That follow-up
+// never repeats verdict content, so it doesn't need to vary by verdict shape
+// or Btw presence at all. What it DOES still need to vary by:
+//
+//   - the action button's label ("Flag and customize" vs "Customize my
+//     diet") — a template button's label is fixed at approval time, so this
+//     forces two families, never a shared one;
+//   - whether a swap exists and whether there's something worth explaining —
+//     both known server-side before ANY send, so picking the right
+//     pre-approved template is a lookup against values already computed,
+//     not new logic (see pickActionTemplate).
+//
+// The two "neither applies" cells need no template at all: a single URL
+// button is already a valid free-form message (sendCtaUrl, whatsapp.js) —
+// see pickActionTemplate's null return.
+// ============================================
+
+const FLAG_TEMPLATES = {
+  both: 'scan_action_flag',
+  swapOnly: 'scan_action_flag_swap',
+  explainOnly: 'scan_action_flag_explain',
+  neither: null,
+};
+
+const DIET_TEMPLATES = {
+  both: 'scan_action_diet',
+  swapOnly: 'scan_action_diet_swap',
+  explainOnly: 'scan_action_diet_explain',
+  neither: null,
+};
+
+// actionKind: 'flag' (2+ allergens, or an allergen + a tradition trigger —
+// next-ask.js's rule_add_offer) | 'diet' (a tradition trigger with no
+// tradition set yet, or no diet at all — tradition_pick / diet_pick).
+// Returns the approved template name, or null when neither swap nor explain
+// applies (use sendCtaUrl instead — see module header).
+export function pickActionTemplate(actionKind, hasSwap, hasExplain) {
+  const table = actionKind === 'diet' ? DIET_TEMPLATES : FLAG_TEMPLATES;
+  if (hasSwap && hasExplain) return table.both;
+  if (hasSwap) return table.swapOnly;
+  if (hasExplain) return table.explainOnly;
+  return table.neither;
+}
+
+// Deliberately generic — never repeats what the verdict message (sent first,
+// separately) already said. "Tap below" rather than a second question: the
+// verdict's own "Heads up: ... Want me to flag these from now on?" already
+// asked; this is a continuation, not a re-ask.
+export const ACTION_TEMPLATE_BODY = {
+  flag: 'Tap below when you’re ready 🙏🏾',
+  diet: 'Tap below to get set up 🙏🏾',
+};
+
+export const ACTION_BUTTON_LABEL = {
+  flag: 'Flag and customize',
+  diet: 'Customize my diet',
+};
+
+export const TEMPLATE_LANGUAGE = 'en_US';

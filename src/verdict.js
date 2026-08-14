@@ -823,7 +823,7 @@ function uncertainReason(u) {
 // sniffing the sentence for "sugar"/"salt", so a footnote sentence in that
 // field would silently render "🧾 ... (color additive)" under a *The fat*
 // header.
-function asideLine(v) {
+export function asideLine(v) {
   return v?.btw || footnoteAside(v?.footnotes);
 }
 

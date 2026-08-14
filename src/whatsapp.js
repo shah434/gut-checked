@@ -176,6 +176,68 @@ export async function sendCtaUrl(to, bodyText, displayText, url, env, fallback) 
   }
 }
 
+// Send an approved WhatsApp message TEMPLATE — the only way to combine a URL
+// button with quick-reply buttons in one message (a free-form `interactive`
+// message allows one or the other, never both — confirmed against Meta's own
+// docs while designing the button-priority rework, 2026-08-15).
+//
+// `bodyParams` — plain strings, one per {{n}} in the template's approved body,
+// IN ORDER. Meta rejects a param that is empty/whitespace-only or contains a
+// newline, so the caller must never pass a raw multi-line verdict field here
+// — flatten/truncate before calling.
+//
+// `urlButtonParam` — the single value that fills the {{1}} in the template's
+// URL button (the select-form token, unprefixed — the template itself already
+// has the base URL up to `?token=`). Omit (null) for a template with no URL
+// button. Quick-reply buttons with no variables need no entry here at all.
+//
+// Returns true/false like sendMessage — the caller decides what "the template
+// send failed" means for their flow (typically: fall back to the plain
+// interactive message this template exists to replace).
+export async function sendTemplate(to, name, languageCode, bodyParams, urlButtonParam, env) {
+  const components = [];
+  if (bodyParams?.length) {
+    components.push({
+      type: 'body',
+      parameters: bodyParams.map((text) => ({ type: 'text', text: String(text) })),
+    });
+  }
+  if (urlButtonParam != null) {
+    components.push({
+      type: 'button',
+      sub_type: 'url',
+      index: '0',
+      parameters: [{ type: 'text', text: String(urlButtonParam) }],
+    });
+  }
+  const res = await fetch(
+    `${WA_BASE}/${env.PHONE_NUMBER_ID}/messages`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${env.WHATSAPP_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        to,
+        type: 'template',
+        template: {
+          name,
+          language: { code: languageCode },
+          components,
+        },
+      })
+    }
+  );
+  if (!res.ok) {
+    const errBody = await res.text();
+    console.log(`[whatsapp] sendTemplate_error name=${name} status=${res.status} to=${await hashPhone(to)} body=${errBody.slice(0, 300)}`);
+    return false;
+  }
+  return true;
+}
+
 // Native "share location" request — renders a Send Location button that opens
 // WhatsApp's location UI directly. The share arrives as a normal 'location'
 // message (already fully handled by the pin path). On failure, falls back to

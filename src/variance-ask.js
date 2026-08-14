@@ -16,7 +16,7 @@
 // low-attention reply answers against the wrong implied question.
 // ============================================
 
-import { CATEGORIES } from './watchlist.js';
+import { CATEGORIES, TAGS } from './watchlist.js';
 import { overlayCategoryFor } from './profiles.js';
 import { canAsk } from './ask-ledger.js';
 
@@ -111,10 +111,25 @@ export function findVariancePointToAsk(evald, user, ledger = null) {
 // question the user just saw answered. This is really a DIFFERENT, forward-
 // looking question ("was that default right for you, going forward?"), so
 // it now says so explicitly instead of repeating the same shape of question.
+// "by default" was WRONG for an opt-in variance point (2026-08-14 finding).
+// leafy_veg/multi_seeded/ginger_turmeric_dried carry `category: []` — never
+// flagged automatically for anyone — so if one of them decided this verdict,
+// it is only because the user personally turned it on (through the form, or
+// a typed "flag spinach for me"). Telling them "I flagged this by default"
+// misstates why the flag exists. `category.length` distinguishes the two: a
+// real category-derived variance point (potato, honey, onion) has one, an
+// opt-in point does not.
+function isOptIn(tag) {
+  return (TAGS[tag]?.category || []).length === 0;
+}
+
 export function buildVarianceAsk(tag) {
   const label = VARIANCE_LABELS[tag] || tag;
+  const body = isOptIn(tag)
+    ? `I flagged ${label} above because you asked me to — still want that, or is ${label} actually fine to eat?`
+    : `I flagged ${label} above by default — is that right for you, or is ${label} actually fine to eat?`;
   return {
-    body: `I flagged ${label} above by default — is that right for you, or is ${label} actually fine to eat?`,
+    body,
     buttons: [
       { id: 'avoid', title: 'Avoid it always' },
       { id: 'fine', title: "It's fine for me" },

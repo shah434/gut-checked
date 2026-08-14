@@ -90,6 +90,26 @@ describe('buildVarianceAsk', () => {
     expect(ask.buttons.map((b) => b.title)).toEqual(['Avoid it always', "It's fine for me"]);
   });
 
+  // 2026-08-14 fix: "I flagged X above by default" is FALSE for an opt-in
+  // point (category: []) — it is never flagged automatically for anyone, only
+  // when the user personally turns it on. Reachable since leafy_veg/
+  // multi_seeded/ginger_turmeric_dried joined Jain's variancePoints this
+  // session (previously they couldn't decide a verdict AND be a variance
+  // point at the same time, so this ask never had to describe one).
+  it('says "by default" for a category-derived variance point (true)', () => {
+    for (const tag of ['potato', 'onion', 'garlic', 'honey', 'other_root_veg']) {
+      expect(buildVarianceAsk(tag).body, tag).toContain('by default');
+    }
+  });
+
+  it('says "because you asked me to" for an opt-in point, never "by default"', () => {
+    for (const tag of ['leafy_veg', 'multi_seeded', 'ginger_turmeric_dried']) {
+      const body = buildVarianceAsk(tag).body;
+      expect(body, tag).toContain('because you asked me to');
+      expect(body, tag).not.toContain('by default');
+    }
+  });
+
   it('every button title fits WhatsApp\'s 20-char cap', () => {
     for (const tag of ['potato', 'other_root_veg', 'honey', 'brinjal_figs', 'yeast_fermented', 'sprouted_pulses', 'onion', 'garlic']) {
       const ask = buildVarianceAsk(tag);

@@ -46,7 +46,7 @@
 // ============================================
 
 import { serializePending, readPending } from './pending.js';
-import { sendMessage, sendButtons, sendList } from './whatsapp.js';
+import { sendMessage, sendButtons, sendList, sendCtaUrl } from './whatsapp.js';
 import { updateUser, deleteUser } from './database.js';
 import { DIET_PICK_MAP, DIET_PICKLIST, DIET_CHAIN_BODY } from './onboarding.js';
 import { parseDietAndAllergiesLocally, resolveUnresolvedAllergyTerms } from './diet-allergy-parser.js';
@@ -63,7 +63,9 @@ import {
   flaggableRestrictions, planVariance, planResetRules, readOverrides,
   parseRuleId, isVariancePoint, isRestricted,
 } from './profile-edit.js';
-import { DIET_IDENTITY_KEYS, hasConfirmedDiet } from './profiles.js';
+import { DIET_IDENTITY_KEYS, hasConfirmedDiet, hasConfirmedAllergy } from './profiles.js';
+import { buildSelectModel } from './select-form.js';
+import { createSession } from './select-session.js';
 import { parseProfileEdit, shouldTryProfileEdit, isActionableEdit } from './edit-parser.js';
 import { logAsk } from './ask-events.js';
 import { loadLedger, recordOutcome, resetAsk, saveLedger, canAsk, recordShown, dietClock, DIET_ASK_KEY } from './ask-ledger.js';
@@ -93,6 +95,68 @@ import { deleteScanHistory } from './scan-history.js';
 // by the "delete me" keyword and the classified `account` journey; applyUnflag
 // by the direct conversational-unflag path in commands.js), so they're
 // exported, not private to a single handler.
+
+// -- After a diet pick: offer the allergy screen (2026-08-14) ---------------
+// A diet is half a profile. The moment someone has just answered the diet
+// question is the moment they are most likely to answer the other half, and
+// until now nothing followed the confirmation at all — the allergy side was
+// left to the contextual add offer, which only fires when a LABEL happens to
+// contain something flaggable.
+//
+// Deliberately NOT sent when:
+//   - the same message already named allergies ("vegetarian, allergic to
+//     peanuts"). They answered it before we asked; re-asking is the exact
+//     mistake DIET_CHAIN_BODY's comment documents.
+//   - the user already holds allergy rules. This is the "you have none yet"
+//     prompt; someone who has already done this does not need walking
+//     through it again, and can say "flag sesame" any time.
+//
+// No ledger key. It is a follow-up inside an exchange the user just engaged
+// with — the case canAsk's `followUp` flag exists to exempt — and it can only
+// fire on a diet pick, which is itself rare and deliberate. Adding a
+// suppression clock to something that can barely repeat buys nothing.
+//
+// profile_edit mode, so screen 1 (allergies) is always visible. Screen 2 is
+// too, carrying the diet they just picked as checked — a confirmation rather
+// than noise, and the way to correct a mistap. For Jain/Swaminarayan it also
+// opens screen 3, so the tradition they just chose can be fine-tuned in the
+// same visit.
+//
+// Same failure posture as rebuild-food.js's CTA: SELECT_FORM_ORIGIN unset or
+// createSession failing degrades to the typed instruction. This must never be
+// able to fail the diet pick that preceded it, so the whole thing is wrapped.
+const ALLERGY_OFFER_BODY =
+  "One more thing — anything you're allergic to?";
+const ALLERGY_OFFER_TYPED =
+  `${ALLERGY_OFFER_BODY}\n\nJust type it, like "allergic to peanuts and sesame" 🙏🏾`;
+
+export async function offerAllergyForm({ phone, user, env }) {
+  if (hasConfirmedAllergy(user)) return false;
+  try {
+    if (!env?.SELECT_FORM_ORIGIN) {
+      await sendMessage(phone, ALLERGY_OFFER_TYPED, env);
+      return true;
+    }
+    const model = buildSelectModel(user, { mode: 'profile_edit' });
+    const token = await createSession(phone, 'profile_edit', model, env);
+    if (!token) {
+      await sendMessage(phone, ALLERGY_OFFER_TYPED, env);
+      return true;
+    }
+    await sendCtaUrl(
+      phone,
+      `${ALLERGY_OFFER_BODY}\n\nPick from the list, or just type it — like "allergic to peanuts and sesame".`,
+      'Add allergies',
+      `https://${env.SELECT_FORM_ORIGIN}/select?token=${token}`,
+      env,
+      () => sendMessage(phone, ALLERGY_OFFER_TYPED, env),
+    );
+    return true;
+  } catch (err) {
+    console.log(`[select-form] allergy_offer_error err=${err.message}`);
+    return false;
+  }
+}
 
 export async function armDeleteConfirmation(phone, env) {
   const rec = serializePending({ need: 'delete_confirm', intent: { journey: 'food', params: {} } });
@@ -878,6 +942,14 @@ export async function resolveDietPickFreeText({ phone, trimmed, user, env, waitC
   }
   logAsk(env, waitCtx, phone, 'diet_pick', 'accepted');
 
+  // The other half of the profile (2026-08-14) — see offerAllergyForm. Only
+  // after a real DIET, and only when this same message did not already name
+  // allergies (namedRules), which is the case where they have just answered
+  // the question we would be about to ask.
+  if (diet && namedRules.length === 0) {
+    await offerAllergyForm({ phone, user, env });
+  }
+
   return true;
 }
 
@@ -941,7 +1013,11 @@ async function resolveDietPick({ phone, trimmed, messageType, user, env, ctx: wa
     fields.confirmed_profiles = [...new Set([...nonDietEntries, pick.base_diet])];
   }
   await updateUser(phone, fields, env);
-  user.pending_action = null;
+  // Merge the whole write, not just pending_action (2026-08-14):
+  // offerAllergyForm below builds the form model from this same object, and a
+  // stale confirmed_profiles here would render screen 2 showing the diet they
+  // just LEFT. The free-text path above has always done this.
+  Object.assign(user, fields);
 
   // Every pick is a template, not a cage — the confirmation teaches
   // customization in the same breath (BUSINESS_PLAN §4.5). Both Jain and
@@ -966,6 +1042,11 @@ async function resolveDietPick({ phone, trimmed, messageType, user, env, ctx: wa
   // This branch always resolves a real diet, so no `diet` gate is needed.
   await saveLedger(updateUser, phone, recordOutcome(loadLedger(user), DIET_ASK_KEY, 'accepted'), env);
   logAsk(env, waitCtx, phone, 'diet_pick', 'accepted');
+
+  // Same follow-up as the free-text path — a digit tap names a diet and
+  // nothing else, so there is never an allergy in this message to collide
+  // with.
+  await offerAllergyForm({ phone, user, env });
 
   return true;
 }

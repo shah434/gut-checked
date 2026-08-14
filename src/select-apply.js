@@ -17,7 +17,7 @@ import {
 import { ALLERGY_ONLY_CATEGORIES, DIET_IDENTITY_KEYS, hasConfirmedDiet } from './profiles.js';
 import { allowedScreen1Ids, DIET_ROW_IDS, currentDietRowId, screen1EligibleIds } from './select-form.js';
 import { DIET_PICK_MAP } from './onboarding.js';
-import { readLedger, resetAsk } from './ask-ledger.js';
+import { readLedger, resetAsk, loadLedger, recordOutcome } from './ask-ledger.js';
 import { ADD_ASK_KEY } from './rule-add.js';
 import { updateUser } from './database.js';
 import { leaseSession, releaseSession, commitSession } from './select-session.js';
@@ -135,20 +135,38 @@ export function computePlan(user, sanitized) {
   let variancePlan = { fields: {}, allowed: [], avoided: [], refused: [] };
   // The contextual per-scan variance ask (variance-ask.js's
   // findVariancePointToAsk) fires when a variance point decides a verdict and
-  // the user has never DECIDED it — no override, and not in declined_asks.
-  // Going through this form IS deciding it: a Jain user who opens "Customize
-  // Jain", sees onion checked and submits has confirmed onion should stay
-  // flagged. Recording that here is what stops the very next onion scan from
-  // asking "is onion actually fine to eat?" — the exact nag the mid-scan ask
-  // used to produce for a rule the user just reaffirmed (2026-08-14).
+  // the user has never DECIDED it. Going through this form IS deciding it: a
+  // Jain user who opens "Customize Jain", sees onion checked and submits has
+  // confirmed onion should stay flagged. Recording that here is what stops
+  // the very next onion scan from asking "is onion actually fine to eat?" —
+  // the exact nag the mid-scan ask used to produce for a rule the user just
+  // reaffirmed (2026-08-14).
   //
-  // Kept-checked points → into declined_asks (the same signal the "Avoid it
-  // always" button writes, folded into the ledger by loadLedger). Unchecked
-  // (allowed) points → pulled back OUT, since an allow is itself the decision
-  // and leaving a stale "declined" beside it would be contradictory. A user
-  // who picks Jain and never opens this form keeps an empty declined_asks, so
-  // the contextual ask still meets them — which is the case it is for.
-  let declinedFields = {};
+  // recordOutcome(..., 'accepted') — NOT declined_asks — is what actually
+  // does this, matching pending-registry.js's resolveVariancePick exactly
+  // (both its 'avoid' AND 'fine' branches record 'accepted': in this ledger's
+  // vocabulary that means "the question was answered", independent of which
+  // way). A first cut of this wrote declined_asks alone and shipped, then
+  // failed on the ACTUAL reported user: declined_asks is only a legacy
+  // migration source (ask-ledger.js's withLegacyDeclines), and its own guard
+  // — `if (asks[key]) continue` — skips folding it in whenever a real
+  // ask_state entry for that tag ALREADY exists. Anyone who had been asked
+  // about onion even once before opening this form (which is exactly who hits
+  // this path — the ask is what usually sends them here) already has that
+  // entry, so the write was silently ignored and the contextual ask returned
+  // once their appearance count cleared the backoff gap. Verified against the
+  // exact shape of the reported user (a pre-existing ask_state.asks.onion
+  // entry, no prior declined_asks) before and after this fix.
+  //
+  // 'accepted' also sidesteps a second problem 'declined' would have caused:
+  // recordOutcome arms the global cooldown for 'declined'/'soft' (an ask
+  // being IGNORED or refused means "not in a configuring mood right now"),
+  // but clears it for 'accepted' — correct here, since submitting this form
+  // is the single most engaged, configuring-mood action in the product, not
+  // a signal to go quiet on unrelated asks for the next two scans.
+  //
+  // Recorded for every point on the screen, checked or not — each one was a
+  // real, deliberate answer, not just the ones that changed from default.
   if (variance && variance.tradition === expectedOverlay) {
     const points = CATEGORIES[variance.tradition]?.variancePoints || [];
     const checked = new Set(variance.ids);
@@ -156,10 +174,9 @@ export function computePlan(user, sanitized) {
     const allow = points.filter((id) => !checked.has(id));
     variancePlan = planVariance(afterDiet, { allow, avoid }, 'select_form');
 
-    const priorDeclined = Array.isArray(user.declined_asks) ? user.declined_asks : [];
-    const allowSet = new Set(allow);
-    const nextDeclined = [...new Set([...priorDeclined, ...avoid])].filter((t) => !allowSet.has(t));
-    declinedFields = { declined_asks: nextDeclined };
+    let ledger = loadLedger(user);
+    for (const tag of points) ledger = recordOutcome(ledger, tag, 'accepted');
+    variancePlan = { ...variancePlan, fields: { ...variancePlan.fields, ask_state: ledger } };
   }
 
   const fields = {
@@ -167,7 +184,6 @@ export function computePlan(user, sanitized) {
     ...removePlan.fields,
     ...dietFields,
     ...variancePlan.fields,
-    ...declinedFields,
   };
 
   // Removal confirm (§7.6): 2+ rules, or any single allergy-tier one.
@@ -292,7 +308,15 @@ export async function applySubmit(token, phone, user, fields, env) {
   const leased = await leaseSession(token, env);
   if (!leased) return { ok: false, reason: 'lease_failed' };
 
-  const ledger = readLedger(user);
+  // Base the reset on fields.ask_state when computePlan already produced one
+  // (the variance-recordOutcome update above), not a fresh readLedger(user) —
+  // that would silently discard it, since this key is written unconditionally
+  // below and previously always won regardless of what computePlan set. Found
+  // and fixed in the same pass as the recordOutcome fix itself (2026-08-14):
+  // the two bugs compounded — even a working recordOutcome call in
+  // computePlan would have been thrown away right here before ever reaching
+  // the database.
+  const ledger = readLedger(fields.ask_state ? { ask_state: fields.ask_state } : user);
   const withAskState = { ...fields, ask_state: resetAsk(ledger, ADD_ASK_KEY) };
 
   let result;

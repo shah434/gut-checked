@@ -5,6 +5,9 @@ import {
   sanitizePayload, computePlan, buildConfirmDialog, buildConfirmationMessage,
   verifyWrittenRow,
 } from '../src/select-apply.js';
+import { findVariancePointToAsk } from '../src/variance-ask.js';
+import { loadLedger, readLedger, resetAsk } from '../src/ask-ledger.js';
+import { ADD_ASK_KEY } from '../src/rule-add.js';
 
 function heldIds(user, mode = 'profile_edit') {
   return buildScreen1Rows(user, { mode }).map((r) => r.id);
@@ -240,54 +243,131 @@ describe('verifyWrittenRow (§7.4)', () => {
 // 2026-08-14 — a Jain user who customizes the tradition form has DECIDED
 // those rules, so the mid-scan variance ask (variance-ask.js) must not then
 // nag "is onion actually fine to eat?" about a rule they just reaffirmed.
-// computePlan records the kept-checked points in declined_asks, the same
-// signal the "Avoid it always" button writes and loadLedger folds in.
-describe('computePlan — form submission records tradition decisions (declined_asks)', () => {
+//
+// A first cut of this recorded the decision in declined_asks. That shipped,
+// then failed on the actually-reported user, because declined_asks is only a
+// legacy migration source: ask-ledger.js's withLegacyDeclines skips folding
+// it in whenever ask_state.asks[tag] ALREADY EXISTS — which is true for
+// anyone who had been asked contextually even once (exactly who reaches this
+// form, since the ask is usually what sends them here). The real mechanism,
+// matching pending-registry.js's resolveVariancePick exactly, is
+// recordOutcome(ledger, tag, 'accepted') written to ask_state — 'accepted'
+// meaning "the question was answered", independent of which way.
+describe('computePlan — form submission records tradition decisions in ask_state', () => {
   const jain = () => ({
     base_diet: 'vegetarian', religious_overlay: 'jain', confirmed_profiles: ['vegetarian'],
-    declined_asks: [],
   });
 
-  it('keeping a variance point checked records it as decided', () => {
+  // The exact shape of the reported bug: a prior contextual ask already left
+  // an ask_state entry for onion (shown once, never answered) before the user
+  // ever opened the form. Enough flag_hits that the natural backoff gap would
+  // otherwise have re-armed the ask.
+  const jainAlreadyAskedAboutOnion = () => ({
+    ...jain(),
+    ask_state: {
+      scans: 20, all_scans: 20, cooldown_until: 0, stopped: false,
+      asks: { onion: { shown: 1, at_appearances: 0, at_scan: 1, soft: 0, outcome: null } },
+    },
+    flag_hits: { onion: 10 },
+  });
+
+  it('keeping a variance point checked suppresses the contextual ask for it — the reported case', () => {
+    const user = jainAlreadyAskedAboutOnion();
+    const allChecked = [...CATEGORIES.jain.variancePoints];
+    const payload = { screen1Checked: [], variance: { tradition: 'jain', ids: allChecked } };
+    const plan = computePlan(user, sanitizePayload(user, heldIds(user), payload));
+    const after = { ...user, ...plan.fields };
+    expect(findVariancePointToAsk({ deciding: { tag: 'onion' } }, after, loadLedger(after))).toBeNull();
+  });
+
+  it('unchecking (allowing) a point ALSO suppresses it, via an override rather than the ledger alone', () => {
+    const user = jainAlreadyAskedAboutOnion();
+    const kept = CATEGORIES.jain.variancePoints.filter((t) => t !== 'onion');
+    const payload = { screen1Checked: [], variance: { tradition: 'jain', ids: kept } };
+    const plan = computePlan(user, sanitizePayload(user, heldIds(user), payload));
+    const after = { ...user, ...plan.fields };
+    expect((after.ingredient_overrides || []).some((o) => o.tag === 'onion' && o.action === 'allow')).toBe(true);
+    expect(findVariancePointToAsk({ deciding: { tag: 'onion' } }, after, loadLedger(after))).toBeNull();
+  });
+
+  it('records the outcome as "accepted", not "declined" — declined would arm the global cooldown', () => {
+    // Submitting this form is an engaged, configuring-mood action; it must
+    // not read as "leave me alone" and pause unrelated asks for two scans the
+    // way an ignored/declined ask does.
     const allChecked = [...CATEGORIES.jain.variancePoints];
     const payload = { screen1Checked: [], variance: { tradition: 'jain', ids: allChecked } };
     const plan = computePlan(jain(), sanitizePayload(jain(), heldIds(jain()), payload));
-    expect(plan.fields.declined_asks).toEqual(expect.arrayContaining(['onion', 'garlic', 'potato']));
+    expect(plan.fields.ask_state.asks.onion.outcome).toBe('accepted');
+    expect(plan.fields.ask_state.cooldown_until).toBe(0);
   });
 
-  it('unchecking (allowing) a point keeps it OUT of declined_asks', () => {
-    const kept = CATEGORIES.jain.variancePoints.filter((t) => t !== 'onion');
-    const payload = { screen1Checked: [], variance: { tradition: 'jain', ids: kept } };
+  it('records every point on the screen, not just the ones that changed from default', () => {
+    const allChecked = [...CATEGORIES.jain.variancePoints];
+    const payload = { screen1Checked: [], variance: { tradition: 'jain', ids: allChecked } };
     const plan = computePlan(jain(), sanitizePayload(jain(), heldIds(jain()), payload));
-    expect(plan.fields.declined_asks).not.toContain('onion');
-    // ...and it is an allow override instead, which suppresses the ask its own way.
-    expect((plan.fields.ingredient_overrides || []).some((o) => o.tag === 'onion' && o.action === 'allow')).toBe(true);
+    for (const tag of CATEGORIES.jain.variancePoints) {
+      expect(plan.fields.ask_state.asks[tag]?.outcome, tag).toBe('accepted');
+    }
   });
 
-  it('re-checking a previously-allowed point moves it from allow back to decided', () => {
-    const allowedFirst = {
+  it('does not touch ask_state when there is no variance submission', () => {
+    const plan = computePlan(jain(), sanitizePayload(jain(), heldIds(jain()), { screen1Checked: [] }));
+    expect(plan.fields.ask_state).toBeUndefined();
+  });
+
+  it('preserves an unrelated ask already recorded in ask_state', () => {
+    const withPrior = {
       ...jain(),
-      ingredient_overrides: [{ tag: 'onion', action: 'allow', source: 'select_form' }],
-      declined_asks: [],
+      ask_state: {
+        scans: 5, all_scans: 5, cooldown_until: 0, stopped: false,
+        asks: { some_category: { shown: 1, at_appearances: 0, at_scan: 1, soft: 0, outcome: 'declined' } },
+      },
     };
     const allChecked = [...CATEGORIES.jain.variancePoints];
     const payload = { screen1Checked: [], variance: { tradition: 'jain', ids: allChecked } };
-    const plan = computePlan(allowedFirst, sanitizePayload(allowedFirst, heldIds(allowedFirst), payload));
-    expect(plan.fields.declined_asks).toContain('onion');
-    expect((plan.fields.ingredient_overrides || []).some((o) => o.tag === 'onion' && o.action === 'allow')).toBe(false);
+    const plan = computePlan(withPrior, sanitizePayload(withPrior, heldIds(withPrior), payload));
+    expect(plan.fields.ask_state.asks.some_category.outcome).toBe('declined');
+    expect(plan.fields.ask_state.asks.onion.outcome).toBe('accepted');
   });
+});
 
-  it('does not touch declined_asks when there is no variance submission', () => {
-    const plan = computePlan(jain(), sanitizePayload(jain(), heldIds(jain()), { screen1Checked: [] }));
-    expect(plan.fields.declined_asks).toBeUndefined();
-  });
-
-  it('preserves declined_asks the user already had for other asks', () => {
-    const withPrior = { ...jain(), declined_asks: ['some_category'] };
+// applySubmit's own ask_state write (an ADD_ASK_KEY reset) must COMPOSE with
+// computePlan's variance ledger update, not clobber it — a real bug found in
+// the same pass as the recordOutcome fix above. applySubmit itself is
+// network-dependent (leaseSession/updateUser/commitSession) and untested
+// here, per this file's convention — this pins the pure compose expression
+// it uses, taken verbatim from select-apply.js, so a future edit to either
+// side can't silently reintroduce the clobber.
+describe('applySubmit\'s ask_state compose — pins the fix for the clobber bug', () => {
+  it('keeps the variance outcome AND resets ADD_ASK_KEY in the same write', () => {
+    const user = {
+      base_diet: 'vegetarian', religious_overlay: 'jain', confirmed_profiles: ['vegetarian'],
+      ask_state: {
+        scans: 5, all_scans: 5, cooldown_until: 0, stopped: false,
+        asks: { [ADD_ASK_KEY]: { shown: 2, at_appearances: 0, at_scan: 3, soft: 0, outcome: null } },
+      },
+    };
     const allChecked = [...CATEGORIES.jain.variancePoints];
     const payload = { screen1Checked: [], variance: { tradition: 'jain', ids: allChecked } };
-    const plan = computePlan(withPrior, sanitizePayload(withPrior, heldIds(withPrior), payload));
-    expect(plan.fields.declined_asks).toContain('some_category');
-    expect(plan.fields.declined_asks).toContain('onion');
+    const plan = computePlan(user, sanitizePayload(user, heldIds(user), payload));
+
+    // Verbatim from applySubmit (select-apply.js).
+    const ledger = readLedger(plan.fields.ask_state ? { ask_state: plan.fields.ask_state } : user);
+    const withAskState = { ...plan.fields, ask_state: resetAsk(ledger, ADD_ASK_KEY) };
+
+    expect(withAskState.ask_state.asks.onion.outcome).toBe('accepted');
+    expect(withAskState.ask_state.asks[ADD_ASK_KEY]).toBeUndefined();
+  });
+
+  it('without the fix, the naive readLedger(user)-only compose would have lost the variance outcome', () => {
+    // Documents the bug this pins against, rather than just asserting the fix.
+    const user = { base_diet: 'vegetarian', religious_overlay: 'jain', confirmed_profiles: ['vegetarian'] };
+    const allChecked = [...CATEGORIES.jain.variancePoints];
+    const payload = { screen1Checked: [], variance: { tradition: 'jain', ids: allChecked } };
+    const plan = computePlan(user, sanitizePayload(user, heldIds(user), payload));
+
+    const naiveLedger = readLedger(user); // the pre-fix version: always from `user`, never `fields`
+    const naiveWithAskState = { ...plan.fields, ask_state: resetAsk(naiveLedger, ADD_ASK_KEY) };
+    expect(naiveWithAskState.ask_state.asks.onion).toBeUndefined();
   });
 });

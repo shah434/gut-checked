@@ -732,7 +732,23 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             // displayProductName, not the raw product_name: on a barcode-only photo
             // this string IS the verdict header, and OFF's product_name can be
             // a 70-character legal description (see off-lookup.js).
-            productName = productName || displayProductName(offResult);
+            //
+            // OFF WINS OVER THE VISION NAME (2026-08-14), where this was
+            // `productName || displayProductName(...)` and vision won. Same
+            // reasoning, same live can, as the branch-A cross-check above: a
+            // UPC is exact identity, so this name can be generic but not
+            // wrong, where the vision read can be — and was — specific and
+            // invented. The Culture Pop can, on the scan where its ingredient
+            // panel came out illegible, reported "Culture Pop Sparkling Juice
+            // Drink" from the front while THIS lookup was simultaneously
+            // returning the correct "culture pop soda"; the old precedence
+            // threw the right answer away.
+            //
+            // Deliberately AFTER the nameOk gate above, which still tests the
+            // VISION name — that gate's whole job is catching a barcode that
+            // decoded off a different product in the frame, and it can only do
+            // that by comparing against what the photo actually showed.
+            productName = displayProductName(offResult) || productName;
           } else {
             console.log(`[upc] miss upc=${barcode} reason=${offResult ? 'name_mismatch' : 'off_miss'}`);
             // -- Rank 3: USDA by barcode, only once OFF has declined --------
@@ -765,7 +781,10 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
               // Same split as OFF, same fix: USDA's `description` is FDA label
               // text, so barcode 0077948009068 is "CORN TORTILLA CHIPS, CORN"
               // while the bag says CALIDAD, which lives in brandName.
-              productName = productName || displayProductName(usdaResult);
+              //
+              // Also barcode-exact, so it takes the vision name for the same
+              // reason the OFF branch above does (2026-08-14).
+              productName = displayProductName(usdaResult) || productName;
             }
           }
         } else if (barcode) {
@@ -1005,7 +1024,15 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           return true;
         }
 
-        productName = extracted.productName || productName;
+        // The extraction model may offer its own name ("as given in the lookup
+        // results, if clearer than the query"). Useful when the query name was
+        // weak — but NOT when a barcode already answered, because the text it
+        // reads that name out of is the ingredients text, and this is the third
+        // place today that produced a name lifted straight off an ingredient
+        // list ("Organic Juice Blend" is the opening words of the very snippet
+        // handed to this call). A barcode-exact name outranks it, same rule as
+        // the two lookups above.
+        if (!upcUsed) productName = extracted.productName || productName;
         preExtractedIngredients = extracted.ingredients;
         response = '';
         console.log(`[image] branch=B ingredients=${extracted.ingredients.length} source=${upcUsed ? 'upc' : offNameUsed ? 'off_name' : 'brave'} latency=${Date.now() - t0}ms`);

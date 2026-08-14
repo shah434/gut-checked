@@ -432,3 +432,29 @@ export function btwNutritionLine(nutriments, opts = {}) {
 
   return null;
 }
+
+// The ONE nutrient (if any) THIS scan will actually show the user this turn —
+// via the Btw line, or the sugar+fiber combo section in Explain More
+// (verdict.js's nutrientSection, which renders on that combo even when btw
+// itself is null). Shared by nutrientSection and rebuild-food.js's swap
+// pipeline so a swap suggestion can never cite a claim the verdict and
+// Explain More both stayed silent on.
+//
+// `evaluateClaims`'s own HIGH bar is deliberately much easier to cross than
+// btwNutritionLine's "make the sentence literally true" bar (see that
+// function's header) — evaluateClaims exists to feed OTHER things (like this
+// combo check) at a looser threshold, not to be read as "what we told the
+// user" on its own. Found live 2026-08-15: "Find a swap" recommended a
+// lower-sugar alternative on a scan whose verdict AND Explain More both said
+// nothing about sugar at all — evaluateClaims had a sugar claim (low bar),
+// but nothing crossed the much higher bar that actually put it on screen.
+export function visibleNutrient(claims, btw) {
+  const list = claims || [];
+  const sugarClaim = list.find((c) => c?.nutrient === 'sugars');
+  const fiberClaim = list.find((c) => c?.nutrient === 'fiber');
+  if (sugarClaim && fiberClaim) return 'sugars';
+  if (!btw) return null;
+  if (/sugar/i.test(btw)) return 'sugars';
+  if (/salt/i.test(btw)) return 'sodium';
+  return 'satfat';
+}

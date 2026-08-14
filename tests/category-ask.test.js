@@ -101,6 +101,23 @@ describe('findTriggeredCategory', () => {
     expect(findTriggeredCategory(user, { peanut: 1 }, profile, ['peanut'])).toBe('peanut');
   });
 
+  // Live bug (2026-08-14): a confirmed Jain user got asked to opt into Vegan
+  // tracking on top of the tradition they'd already given — the overlay
+  // guard only ever covered RELIGIOUS_OVERLAY_CATS (jain/baps), never the
+  // lifestyle categories layered on top of it.
+  it('a Jain user is NOT asked about vegan (or any lifestyle category) — their diet is already fully specified', () => {
+    const user = { religious_overlay: 'jain' };
+    const profile = effectiveRestrictions(user);
+    expect(findTriggeredCategory(user, { milk_solids: 5, honey: 5 }, profile, ['honey'])).toBeNull();
+    expect(findTriggeredCategory(user, { wheat: 5 }, profile, ['wheat'])).toBeNull(); // gluten_free
+  });
+
+  it('a confirmed BAPS user is likewise not asked about lifestyle categories', () => {
+    const user = { religious_overlay: 'swaminarayan' };
+    const profile = effectiveRestrictions(user);
+    expect(findTriggeredCategory(user, { milk_solids: 5, honey: 5 }, profile, ['honey'])).toBeNull();
+  });
+
   it('allergy categories outrank lifestyle categories in the same turn', () => {
     const user = {};
     const profile = effectiveRestrictions(user);

@@ -162,19 +162,10 @@ describe('findVariancePointToAsk — ask ledger', () => {
     expect(findVariancePointToAsk(evald('potato'), user, ledger)).toBeNull();
   });
 
-  // Reversed 2026-08-14 (explicit product decision): this ask no longer uses
-  // the shared [0,3,8] backoff — it fires once, ever, and every other
-  // variance point is reachable through the "Customize Jain/Swaminarayan"
-  // form, which answers all 12/13 in one visit. This test asserted a re-ask
-  // at +3 appearances until then.
-  it('does NOT come back no matter how many further appearances — shown once, ever', () => {
+  it('comes back after enough further appearances', () => {
     const user = jainUser({ flag_hits: { potato: 4 } });
     const ledger = recordShown(readLedger(user), 'potato', 1);
-    expect(findVariancePointToAsk(evald('potato'), user, ledger)).toBeNull();
-
-    const userMany = jainUser({ flag_hits: { potato: 9999 } });
-    const ledgerMany = recordShown(readLedger(userMany), 'potato', 1);
-    expect(findVariancePointToAsk(evald('potato'), userMany, ledgerMany)).toBeNull();
+    expect(findVariancePointToAsk(evald('potato'), user, ledger)).toBe('potato');
   });
 
   it('never re-asks once answered either way', () => {

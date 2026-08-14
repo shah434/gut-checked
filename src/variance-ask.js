@@ -18,6 +18,7 @@
 
 import { CATEGORIES, TAGS } from './watchlist.js';
 import { overlayCategoryFor } from './profiles.js';
+import { canAsk } from './ask-ledger.js';
 
 // Human-readable phrasing for each variance-point tag — short, generic
 // concept names (not the specific ingredient text as scanned), matching
@@ -76,21 +77,19 @@ function isOverlayVariancePoint(tag, user) {
 // tagged ingredient. Returns null when there's nothing to ask (no
 // variance-point tag decided this verdict, or the user already has an
 // override or previously declined this exact tag).
+// `ledger` (ask-ledger.js, 2026-07-27) subsumes the declined_asks check —
+// and adds the case it never covered, an ask the user simply ignored. The
+// appearance count is flag_hits for this tag, i.e. how many scans have
+// actually contained it, which is the only honest clock for "have they had
+// enough chances to answer this". Passing null keeps the pre-ledger
+// behaviour for callers not yet migrated.
 //
-// ASK ONCE, EVER — not the [0,3,8] backoff every other ask in this app uses
-// (2026-08-14, explicit product decision). Every other variance point is
-// also reachable through the "Customize Jain/Swaminarayan" form, which is
-// the better answer to the same question — one visit sets all 12/13 at
-// once. Coming back to re-ask the same single ingredient across three
-// separate scans (the shared schedule's normal behaviour) just nags at
-// someone who has a perfectly good, more complete way to answer already.
-// Shown once, silence included, and it never comes back for that tag.
-//
-// `ledger` (ask-ledger.js, 2026-07-27) — the appearance-based canAsk this
-// used to call is gone for this ask type; `ledger.asks?.[tag]` existing AT
-// ALL (shown, answered either way, or recorded by the form) is now the
-// entire gate, alongside the two checks every ask still respects: the
-// global stop switch and the global cooldown before a FIRST showing.
+// Uses the shared [0,3,8] backoff (ask-ledger.js's canAsk), same as every
+// other ask in this app — a 2026-08-14 change to fire this once, ever, was
+// tried and reverted the same day. The form ("Customize Jain/Swaminarayan")
+// remains the faster way to settle every variance point at once; this
+// contextual ask is the fallback for someone who never opens it, and keeps
+// its normal re-ask schedule for that reason.
 export function findVariancePointToAsk(evald, user, ledger = null) {
   const tag = evald?.deciding?.tag;
   if (!isOverlayVariancePoint(tag, user)) return null;
@@ -99,9 +98,8 @@ export function findVariancePointToAsk(evald, user, ledger = null) {
   if (overrides.some((o) => o?.tag === tag)) return null; // already has an override, either direction
 
   if (ledger) {
-    if (ledger.stopped) return null;
-    if (ledger.asks?.[tag]) return null; // shown before, in any form — never again
-    if (ledger.scans < ledger.cooldown_until) return null; // still honour the cooldown on the FIRST showing
+    const appearances = Number(user?.flag_hits?.[tag]) || 0;
+    if (!canAsk(ledger, tag, appearances)) return null;
   } else {
     const declined = Array.isArray(user?.declined_asks) ? user.declined_asks : [];
     if (declined.includes(tag)) return null; // already said "avoid it always"

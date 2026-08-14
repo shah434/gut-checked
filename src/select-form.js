@@ -156,6 +156,36 @@ export function screen2Visible(user, { mode, taggedIngredients } = {}) {
 // they DO currently hold shows their actual state — an unchecked row is an
 // existing 'allow' override, not a rule the app is about to silently turn
 // back on.
+// Screen-3 row labels (2026-08-14). ruleTitle humanizes a tag id, which is
+// right where a rule is named in passing ("I'll stop flagging Potato") but
+// wrong on a form someone is reading to DECIDE: "Multi seeded" and "Other
+// root veg" do not tell you what is in them, and "Ginger turmeric dried"
+// hides the one distinction that matters — dried is permitted by default,
+// fresh is not (see the GINGER note in watchlist.js).
+//
+// Overrides only, and only for this screen. ruleTitle stays exactly as it is
+// for every other surface; a tag with no entry here falls through to it, so
+// adding a variance point can never leave a blank row.
+const SCREEN3_LABELS = {
+  onion: 'Onion',
+  garlic: 'Garlic',
+  potato: 'Potato',
+  leafy_veg: 'Leafy veg (spinach, methi, coriander, mint, cabbage, kale)',
+  brinjal_figs: 'Brinjal & figs',
+  other_root_veg: 'Root vegetables (carrot, beetroot, radish, yam, taro…)',
+  multi_seeded: 'Multi-seeded fruit (tomato, cucumber, okra, capsicum…)',
+  yeast_fermented: 'Yeast & fermented (vinegar, idli/dosa, soy sauce)',
+  sprouted_pulses: 'Sprouted pulses',
+  ginger_turmeric_dried: 'Ginger / turmeric powder (dried only)',
+  ginger_turmeric_fresh: 'Fresh ginger / turmeric root',
+  mushroom: 'Mushrooms / fungi',
+  honey: 'Honey',
+};
+
+export function screen3Label(tag) {
+  return SCREEN3_LABELS[tag] || ruleTitle(tag);
+}
+
 export function buildScreen3Traditions(user) {
   const currentOverlayCat = overlayCategoryFor(user);
   const out = {};
@@ -167,7 +197,7 @@ export function buildScreen3Traditions(user) {
       label: cat.label,
       rows: (cat.variancePoints || []).map((tag) => ({
         id: tag,
-        title: ruleTitle(tag),
+        title: screen3Label(tag),
         checked: isCurrent ? isRestricted(user, tag) : true,
       })),
     };

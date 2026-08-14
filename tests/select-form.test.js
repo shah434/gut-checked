@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   buildScreen1Rows, screen1Visible, buildScreen2Rows, screen2Visible,
   buildScreen3Traditions, buildSelectModel, allowedScreen1Ids, currentDietRowId,
-  escapeHtml, embedJson,
+  escapeHtml, embedJson, screen3Label,
 } from '../src/select-form.js';
 import { dietRowsFor, dietFallbackSuffix } from '../src/onboarding.js';
 
@@ -255,5 +255,69 @@ describe('hideDiet — the post-diet-pick allergy link', () => {
     // hideDiet is a render flag precisely so it needs no schema change.
     const m = buildSelectModel(VEG, { mode: 'profile_edit', hideDiet: true });
     expect(m.mode).toBe('profile_edit');
+  });
+});
+
+// 2026-08-14 — the Jain form's own option list.
+describe('screen 3 — the Jain option list', () => {
+  const rows = () => buildScreen3Traditions({}).jain.rows;
+
+  it('offers all 12 options, in the order the form displays them', () => {
+    expect(rows().map((r) => r.title)).toEqual([
+      'Onion',
+      'Garlic',
+      'Potato',
+      'Leafy veg (spinach, methi, coriander, mint, cabbage, kale)',
+      'Brinjal & figs',
+      'Root vegetables (carrot, beetroot, radish, yam, taro…)',
+      'Multi-seeded fruit (tomato, cucumber, okra, capsicum…)',
+      'Yeast & fermented (vinegar, idli/dosa, soy sauce)',
+      'Sprouted pulses',
+      'Ginger / turmeric powder (dried only)',
+      'Fresh ginger / turmeric root',
+      'Mushrooms / fungi',
+      'Honey',
+    ]);
+  });
+
+  it('never renders a raw tag id — every row reads as words', () => {
+    for (const r of rows()) {
+      expect(r.title, r.id).not.toMatch(/_/);
+    }
+  });
+
+  it('falls back to ruleTitle for a variance point with no label of its own', () => {
+    // A tag added to variancePoints without a SCREEN3_LABELS entry must still
+    // render something, never a blank row.
+    expect(screen3Label('sprouted_pulses')).toBeTruthy();
+    expect(screen3Label('not_a_real_tag')).toBeTruthy();
+  });
+
+  it('keeps dried and fresh ginger as separate, distinguishable rows', () => {
+    // The whole point of the split: dried is permitted by default, fresh is
+    // not, and a single row could not say that.
+    const titles = rows().map((r) => r.title);
+    expect(titles.filter((t) => /ginger/i.test(t))).toHaveLength(2);
+    expect(titles.some((t) => /dried only/i.test(t))).toBe(true);
+  });
+
+  it('a fresh Jain pick starts every option ticked (the strict default)', () => {
+    expect(rows().every((r) => r.checked)).toBe(true);
+  });
+
+  it("an existing Jain user's opt-in rows start UNticked — adding them changed nothing for them", () => {
+    const jain = {
+      base_diet: 'vegetarian', religious_overlay: 'jain', confirmed_profiles: ['vegetarian'],
+    };
+    const byId = Object.fromEntries(
+      buildScreen3Traditions(jain).jain.rows.map((r) => [r.id, r.checked])
+    );
+    expect(byId.leafy_veg).toBe(false);
+    expect(byId.multi_seeded).toBe(false);
+    expect(byId.ginger_turmeric_dried).toBe(false);
+    // ...while everything their tradition already flagged stays ticked.
+    expect(byId.potato).toBe(true);
+    expect(byId.onion).toBe(true);
+    expect(byId.ginger_turmeric_fresh).toBe(true);
   });
 });

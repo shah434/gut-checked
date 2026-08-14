@@ -9,7 +9,7 @@
 // ============================================
 import { describe, it, expect } from 'vitest';
 import {
-  planFlag, planUnflag, planAddRules, isRestricted, canUnflag, readRestrictedRules,
+  planFlag, planUnflag, planAddRules, planVariance, isRestricted, canUnflag, readRestrictedRules,
   parseRuleId, categoryRuleId, ruleLabel, promoteToCategoryRule,
   ruleAddedAt, readRuleDates, RULE_DATES_FIELD, flaggableRestrictions,
   readFirstHitBaseline, takeFirstHit, FIRST_HIT_FIELD,
@@ -636,5 +636,60 @@ describe('flaggableRestrictions', () => {
     expect(list).toContain('egg');   // gained its category 2026-07-27
     expect(list).toContain('fish');  // has no category — listed by tag name
     expect(list.length).toBeGreaterThanOrEqual(9);
+  });
+});
+
+// 2026-08-14 — the Jain form offers OPT-IN variance points (leafy_veg,
+// multi_seeded, ginger_turmeric_dried carry `category: []`). planVariance only
+// ever wrote 'allow' overrides, so ticking one cleared an override that did
+// not exist, no category rule existed to take effect, and the user was told a
+// rule had been turned on that had not been. These cover the write path.
+describe('planVariance — opt-in variance points need a real rule, not an override', () => {
+  const jain = () => ({
+    base_diet: 'vegetarian', religious_overlay: 'jain', confirmed_profiles: ['vegetarian'],
+    restricted_ingredients: [], ingredient_overrides: [],
+  });
+
+  it('ticking an opt-in point actually restricts it', () => {
+    const plan = planVariance(jain(), { avoid: ['leafy_veg'] }, 'select_form');
+    const after = { ...jain(), ...plan.fields };
+    expect(isRestricted(after, 'leafy_veg')).toBe(true);
+    expect(plan.avoided).toContain('leafy_veg');
+    // Written as a personal rule, since no category carries it.
+    expect(after.restricted_ingredients.map((r) => r.tag)).toContain('leafy_veg');
+  });
+
+  it('unticking an opt-in point deletes the rule rather than leaving a dangling override', () => {
+    const on = { ...jain(), ...planVariance(jain(), { avoid: ['multi_seeded'] }, 'select_form').fields };
+    expect(isRestricted(on, 'multi_seeded')).toBe(true);
+
+    const plan = planVariance(on, { allow: ['multi_seeded'] }, 'select_form');
+    const after = { ...on, ...plan.fields };
+    expect(isRestricted(after, 'multi_seeded')).toBe(false);
+    expect(after.restricted_ingredients.map((r) => r.tag)).not.toContain('multi_seeded');
+    // An 'allow' against a rule that never existed would fail canUnflag at
+    // read time and sit in the column unreachable by any picker.
+    expect(after.ingredient_overrides.map((o) => o.tag)).not.toContain('multi_seeded');
+    expect(plan.allowed).toContain('multi_seeded');
+  });
+
+  it('still uses overrides for a category-derived point, in the same submit', () => {
+    const plan = planVariance(jain(), { avoid: ['leafy_veg'], allow: ['potato'] }, 'select_form');
+    const after = { ...jain(), ...plan.fields };
+    expect(isRestricted(after, 'leafy_veg')).toBe(true);   // opt-in, via a rule
+    expect(isRestricted(after, 'potato')).toBe(false);     // category, via an override
+    expect(after.ingredient_overrides.map((o) => o.tag)).toContain('potato');
+    expect(after.restricted_ingredients.map((r) => r.tag)).not.toContain('potato');
+  });
+
+  it('is idempotent — ticking an already-on opt-in point writes no duplicate', () => {
+    const on = { ...jain(), ...planVariance(jain(), { avoid: ['leafy_veg'] }, 'select_form').fields };
+    const again = { ...on, ...planVariance(on, { avoid: ['leafy_veg'] }, 'select_form').fields };
+    expect(again.restricted_ingredients.filter((r) => r.tag === 'leafy_veg')).toHaveLength(1);
+  });
+
+  it('never invents a rule for a tag the watchlist does not know', () => {
+    const plan = planVariance(jain(), { avoid: ['not_a_real_tag'] }, 'select_form');
+    expect((plan.fields.restricted_ingredients || []).map((r) => r.tag)).not.toContain('not_a_real_tag');
   });
 });

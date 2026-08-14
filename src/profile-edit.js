@@ -482,28 +482,80 @@ export function planAddRules(user, ruleIds, source = 'conversational_edit') {
 // variance point for THIS user's current overlay can no longer be allowed by
 // tapping a stale picker row. effectiveRestrictions already drops such an
 // override at read time; refusing it here means it never gets stored either.
+// Is this variance point already restricted BY the user's overlay, so that
+// turning it on/off is purely a matter of overrides?
+//
+// False for an OPT-IN variance point (2026-08-14): leafy_veg, multi_seeded
+// and ginger_turmeric_dried carry `category: []` precisely so they flag for
+// nobody by default, which means they are in no category's trigger set and
+// there is no underlying rule for an override to lift or restore. Those need
+// a real personal rule instead — see planVariance.
+function coveredByOverlay(user, tag) {
+  const cat = overlayCategoryFor(user);
+  return !!cat && allTriggersForCategory(cat).includes(tag);
+}
+
 export function planVariance(user, { allow = [], avoid = [] } = {}, source = 'self_serve') {
   const now = new Date().toISOString();
   let overrides = readOverrides(user);
+  let rules = readRestrictedRules(user);
   const allowed = [];
   const avoided = [];
   const refused = [];
+  const added = [];
 
   for (const tag of new Set(avoid)) {
-    const had = overrides.some((o) => o.tag === tag && o.action === 'allow');
-    overrides = overrides.filter((o) => !(o.tag === tag && o.action === 'allow'));
-    if (had) avoided.push(tag);
-  }
-  for (const tag of new Set(allow)) {
-    if (!canUnflag(user, tag)) { refused.push(tag); continue; }
-    overrides = [
-      ...overrides.filter((o) => o.tag !== tag),
-      { tag, action: 'allow', source, confirmed_at: now },
-    ];
-    allowed.push(tag);
+    if (coveredByOverlay(user, tag)) {
+      // The overlay already restricts it; "avoid" just means stop allowing.
+      const had = overrides.some((o) => o.tag === tag && o.action === 'allow');
+      overrides = overrides.filter((o) => !(o.tag === tag && o.action === 'allow'));
+      if (had) avoided.push(tag);
+      continue;
+    }
+    // OPT-IN point: nothing underneath to un-allow, so ticking it has to
+    // WRITE the rule. Without this the tick was a silent no-op — the override
+    // was cleared, no category rule existed to take effect, and the user was
+    // told it had been turned on.
+    if (!TAGS[tag]) continue;
+    overrides = overrides.filter((o) => o.tag !== tag);
+    if (!rules.some((r) => r.tag === tag)) {
+      rules = [...rules, { tag, source, confirmed_at: now }];
+      added.push(tag);
+    }
+    avoided.push(tag);
   }
 
-  return { fields: { ingredient_overrides: overrides }, allowed, avoided, refused };
+  for (const tag of new Set(allow)) {
+    if (!canUnflag(user, tag)) { refused.push(tag); continue; }
+    if (coveredByOverlay(user, tag)) {
+      overrides = [
+        ...overrides.filter((o) => o.tag !== tag),
+        { tag, action: 'allow', source, confirmed_at: now },
+      ];
+      allowed.push(tag);
+      continue;
+    }
+    // OPT-IN point: unticking means DELETE the personal rule, not write an
+    // 'allow' against a rule that was never there. Leaving a dangling
+    // override would also fail effectiveRestrictions' canUnflag check at read
+    // time and sit in the column unreachable by any picker.
+    const had = rules.some((r) => r.tag === tag);
+    rules = rules.filter((r) => r.tag !== tag);
+    overrides = overrides.filter((o) => o.tag !== tag);
+    if (had) allowed.push(tag);
+  }
+
+  return {
+    fields: {
+      ingredient_overrides: overrides,
+      restricted_ingredients: rules,
+      ...planDateStamp(user, added, now),
+      ...planFirstHitBaseline(user, added),
+    },
+    allowed,
+    avoided,
+    refused,
+  };
 }
 
 // Wipe every personal rule — "reset my profile". The one write whose whole

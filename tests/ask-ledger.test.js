@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   readLedger, canAsk, recordShown, recordOutcome, recordScan,
   stopAsking, resumeAsking, withLegacyDeclines, resetAsk, loadLedger, dietClock, DIET_ASK_KEY, __test,
+  askShownCount, shouldOfferStop, STOP_ASKING_TOKEN, RESUME_ASKING_TOKEN,
 } from '../src/ask-ledger.js';
 
 const { MAX_SOFT, COOLDOWN_SCANS } = __test;
@@ -301,5 +302,81 @@ describe('recordScan — evidence clock vs diet clock', () => {
   it('backfills all_scans from scans for a ledger written before it existed', () => {
     const l = readLedger({ ask_state: { scans: 7, asks: {} } });
     expect(dietClock(l)).toBe(7);
+  });
+});
+
+// The global stop offer (2026-08-14) — stopAsking/resumeAsking existed with
+// nothing calling them; these cover the gate that decides when the button
+// riding a "no" is offered at all.
+describe('shouldOfferStop — the global off switch rides a REPEAT no, never first contact', () => {
+  const KEY = 'diet';
+
+  it('is silent on the first showing — one ask is not grounds for a terminal option', () => {
+    const l = recordShown(readLedger({}), KEY, 0);
+    expect(askShownCount(l, KEY)).toBe(1);
+    expect(shouldOfferStop(l, KEY)).toBe(false);
+  });
+
+  it('offers on the second showing (the +3 rung) and the third (the +8 rung)', () => {
+    let l = recordShown(readLedger({}), KEY, 0);
+    l = recordShown(l, KEY, 3);
+    expect(askShownCount(l, KEY)).toBe(2);
+    expect(shouldOfferStop(l, KEY)).toBe(true);
+
+    l = recordShown(l, KEY, 8);
+    expect(askShownCount(l, KEY)).toBe(3);
+    expect(shouldOfferStop(l, KEY)).toBe(true);
+  });
+
+  it('never offers for an ask that has not been shown at all', () => {
+    expect(shouldOfferStop(readLedger({}), KEY)).toBe(false);
+    expect(askShownCount(readLedger({}), KEY)).toBe(0);
+  });
+
+  it('does not re-offer to someone who already stopped', () => {
+    let l = recordShown(readLedger({}), KEY, 0);
+    l = recordShown(l, KEY, 3);
+    expect(shouldOfferStop(stopAsking(l), KEY)).toBe(false);
+  });
+
+  it('is per-ask — a repeat diet ask does not arm the offer on an untouched category', () => {
+    let l = recordShown(readLedger({}), KEY, 0);
+    l = recordShown(l, KEY, 3);
+    expect(shouldOfferStop(l, KEY)).toBe(true);
+    expect(shouldOfferStop(l, 'gluten_free')).toBe(false);
+  });
+
+  it('survives a corrupt ledger rather than throwing', () => {
+    expect(shouldOfferStop(null, KEY)).toBe(false);
+    expect(askShownCount(null, KEY)).toBe(0);
+    expect(askShownCount({ asks: { [KEY]: { shown: 'lots' } } }, KEY)).toBe(0);
+  });
+
+  it('threshold sits inside the backoff schedule it is described against', () => {
+    // If BACKOFF_APPEARANCES ever shrinks below the offer threshold, the
+    // button could only ever appear on a showing that can no longer happen.
+    expect(__test.STOP_OFFER_AFTER_SHOWINGS).toBeLessThanOrEqual(__test.BACKOFF_APPEARANCES.length);
+  });
+});
+
+describe('stop/resume tokens — the button id IS the typed phrase', () => {
+  it('stopAsking closes every ask, resumeAsking reopens them', () => {
+    const l = recordShown(readLedger({}), 'diet', 0);
+    expect(canAsk(stopAsking(l), 'anything')).toBe(false);
+    expect(canAsk(resumeAsking(stopAsking(l)), 'anything')).toBe(true);
+  });
+
+  it('resuming also clears a cooldown left behind by the no that preceded it', () => {
+    const stopped = { ...stopAsking(readLedger({})), scans: 1, cooldown_until: 9 };
+    expect(resumeAsking(stopped).cooldown_until).toBe(0);
+    expect(canAsk(resumeAsking(stopped), 'fresh')).toBe(true);
+  });
+
+  it('tokens are the literal phrases commands.js matches, so a tap and typing are one path', () => {
+    expect(STOP_ASKING_TOKEN).toBe('stop asking');
+    expect(RESUME_ASKING_TOKEN).toBe('start asking');
+    // WhatsApp caps a button title at 20 chars; the id has no such cap, but
+    // an id that cannot also be typed comfortably defeats the shared path.
+    expect(STOP_ASKING_TOKEN.length).toBeLessThanOrEqual(20);
   });
 });

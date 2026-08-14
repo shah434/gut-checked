@@ -270,6 +270,39 @@ export function resumeAsking(ledger) {
   return { ...(ledger || EMPTY()), stopped: false, cooldown_until: 0 };
 }
 
+// The button id IS the phrase, so a tap and a typed "stop asking" resolve
+// through one path (CLAUDE.md's rule for every option list in this app).
+// commands.js owns the handler for both.
+export const STOP_ASKING_TOKEN = 'stop asking';
+export const RESUME_ASKING_TOKEN = 'start asking';
+
+// How many times this ask has gone out, INCLUDING the showing the user is
+// replying to right now (recordShown ran before the send). So a reply to the
+// very first showing reads 1.
+export function askShownCount(ledger, key) {
+  return num(ledger?.asks?.[key]?.shown);
+}
+
+// Whether a "no" to this ask should carry the global stop offer (2026-08-14).
+//
+// Gated on this NOT being first contact. BACKOFF_APPEARANCES is [0, 3, 8], so
+// showing 1 is unprompted, showing 2 comes after a 3-appearance gap and
+// showing 3 after an 8-appearance gap — this fires on the latter two, the
+// ones where we have already come back to someone who did not engage.
+//
+// Offering it on showing 1 would put the most terminal answer in the app in
+// front of someone who has been asked once, which is the same mistake
+// `declined_asks` made and this module was written to undo. Withholding it
+// forever is the opposite mistake: `stopAsking` existed for a month with
+// nothing calling it, so the "real off switch" the comment above promises
+// was not reachable at all.
+const STOP_OFFER_AFTER_SHOWINGS = 2;
+
+export function shouldOfferStop(ledger, key) {
+  if (!ledger || ledger.stopped) return false;
+  return askShownCount(ledger, key) >= STOP_OFFER_AFTER_SHOWINGS;
+}
+
 // Migration shim: an existing user's `declined_asks` array predates this
 // module and still carries real, user-given declines that must keep
 // suppressing their asks. Folded in at READ time rather than by a backfill,
@@ -339,7 +372,7 @@ export function dietClock(ledger) {
   return Math.max(num(ledger?.all_scans), num(ledger?.scans));
 }
 
-export const __test = { BACKOFF_APPEARANCES, MAX_SOFT, COOLDOWN_SCANS };
+export const __test = { BACKOFF_APPEARANCES, MAX_SOFT, COOLDOWN_SCANS, STOP_OFFER_AFTER_SHOWINGS };
 
 // Persist the ledger ON ITS OWN, never bundled with anything else.
 //

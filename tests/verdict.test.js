@@ -98,11 +98,38 @@ describe('renderVerdict — the new anatomy (§3.1–3.3, 2026-08-12)', () => {
     expect(msg).toContain('And more.');
   });
 
-  it('the Btw, aside is ✅ only — a ❌ has been told to put it down', () => {
+  // Reversed 2026-08-14: the nutrition Btw now fires on ❌ too. "Btw, 100g of
+  // this is more than a day's salt" is category-teaching information the user
+  // carries to the next scan; withholding it wastes the scan they asked us to
+  // check. Live case: MAGGI Masala scanned ❌ for a Jain user and the salt
+  // line sat suppressed. ⚠️ stays excluded — an uncertain verdict is already
+  // asking one decision, and a second consideration muddies it.
+  it('the Btw, aside appears on both ✅ and ❌ (product Btw only, not the footnote)', () => {
     const btw = 'over half of this is sugar.';
     expect(renderVerdict({ ...base, verdict: 'safe', productName: 'X', btw }))
       .toContain('Btw, over half of this is sugar.');
     expect(renderVerdict({ ...base, verdict: 'not_safe', productName: 'X', btw,
+      violations: [viol('egg', 'egg')] })).toContain('Btw, over half of this is sugar.');
+  });
+
+  it('but stays OFF on ⚠️, where a second consideration muddies the one decision being asked', () => {
+    const btw = 'over half of this is sugar.';
+    expect(renderVerdict({ ...base, verdict: 'uncertain', productName: 'X', btw,
+      uncertain: { source: 'dictionary', category: 'vegan', tag: 'sugar' } }))
+      .not.toContain('Btw,');
+  });
+
+  // The footnote (palm_oil, red_40) is per-product trivia, not a pattern that
+  // transfers to the next scan the way "high in salt for this category" does.
+  // Kept ✅-only for the same reason §3.5 originally cut Red 40's own line
+  // from firing on a ❌.
+  it('the footnote aside (palm oil, Red 40) stays ✅-only — never surfaces on a ❌', () => {
+    const footnotes = [{ tag: 'palm_oil', name: 'Palm Oil' }];
+    // On ✅ with NO btw, footnote is the aside that fires.
+    expect(renderVerdict({ ...base, verdict: 'safe', productName: 'X', footnotes }))
+      .toContain('Btw,');
+    // On ❌ with no btw, no aside at all — the footnote does not leak in.
+    expect(renderVerdict({ ...base, verdict: 'not_safe', productName: 'X', footnotes,
       violations: [viol('egg', 'egg')] })).not.toContain('Btw,');
   });
 

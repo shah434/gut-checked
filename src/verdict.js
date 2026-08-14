@@ -974,17 +974,31 @@ export function renderVerdict(v) {
   // about one category, so the list still adds real information beside it —
   // that was the 2026-07-27 call (the CTA yields, the list stays) and it
   // stands. Only an ask that already enumerates a SUPERSET replaces it.
-  // §6: one aside, ✅ only. On a ❌ they have been told to put it down, so
-  // sugar content is not why; on a ⚠️ they are already being asked to decide
-  // one thing and a second consideration muddies it. The footnote inherits
-  // exactly this gate — which is what makes it safe to give Red 40 a surface
-  // again after §3.5 cut its own line for firing on a ❌.
-  if (v.verdict === 'safe') {
-    const aside = asideLine(v);
-    // The aside names something too ("this has Palm Oil", "over half of this
+  // §6 UPDATED 2026-08-14: the NUTRITION Btw (v.btw) now fires on ❌ too, per
+  // product call. "Btw, 100g of this is more than a day's salt" is category-
+  // teaching information the user carries to the next scan — noodle brands,
+  // instant meals more generally — and withholding it just because this scan
+  // came back ❌ wastes the check they asked for. Live example: MAGGI Masala
+  // scanned ❌ for a Jain user, and the salt line (which the data supports:
+  // sodium ~4.7 g/100g) sat quietly suppressed. Now it appears under the
+  // reason.
+  //
+  // FOOTNOTES (palm oil, Red 40) stay ✅-only. They are per-product ingredient
+  // trivia rather than a pattern that transfers, so on a ❌ they read as noise
+  // after the user has already been told to put it down — the same reasoning
+  // that cut Red 40's own line for firing on a ❌ in §3.5.
+  //
+  // ⚠️ excluded on purpose, unchanged: an uncertain verdict is already asking
+  // the user to decide one thing, and a second consideration would muddy it.
+  if (v.verdict === 'safe' || v.verdict === 'not_safe') {
+    // Nutrition Btw always; footnote only when a ✅ has no nutrition line to
+    // carry — same priority asideLine() enforces, but expressed here so the
+    // "footnote on ❌" case can't leak in via the shared helper.
+    const line = v?.btw || (v.verdict === 'safe' ? footnoteAside(v?.footnotes) : null);
+    // The line names something too ("this has Palm Oil", "over half of this
     // is sugar"), so it is a valid antecedent for the "also" below — this is
     // why the Red Baron message read correctly while the bare ✅ did not.
-    if (aside) { body.push('', `Btw, ${aside}`); namedIngredientAbove = true; }
+    if (line) { body.push('', `Btw, ${line}`); namedIngredientAbove = true; }
   }
 
   // ── Heads up: the allergen line (§3.3) ───────────────────────────────────

@@ -190,6 +190,29 @@ const FOOTNOTE_GROUP_LABEL = {
   flavor_enhancer: { one: 'flavor enhancer', many: 'flavor enhancers' },
 };
 
+// One plain fact appended after the group/name, for the two footnotes people
+// actually ask "so what is that" about (2026-08-14, live request). Everything
+// else in this tier stays name-only on purpose — see FOOTNOTE_ASIDE_ORDER's
+// comment: the tier forbids a health judgement, and most of these entries
+// (colors, preservatives, sweeteners) have no single fact that's true of the
+// whole group without becoming one. These two are different: BOTH clauses are
+// fixed facts about what the thing IS, true every time, never a verdict on
+// whether that's good or bad — the reader still decides that part.
+//
+// seed_oil: what the group name doesn't explain by itself to someone who has
+// never seen the term — it's a category of oils, not one thing.
+//
+// palm_oil: composition, not measurement. Palm oil runs ~50% saturated fat by
+// its nature — a fixed fact about the ingredient, unlike the per-scan
+// nutrition Btw line (nutrition-claims.js), which reads a specific product's
+// OFF/USDA record and is only as reliable as that one entry. "High in
+// saturated fat" here is always true; that per-product number sometimes
+// isn't, which is exactly why the two lines are built differently.
+const FOOTNOTE_FACT = {
+  seed_oil: 'pressed from seeds like sunflower, canola or corn',
+  palm_oil: 'high in saturated fat',
+};
+
 // One aside, so one group — "assuming that's the most important one" is the
 // whole design. This is the ranking that decides which.
 //
@@ -324,15 +347,29 @@ export function footnoteAside(footnotes) {
   // mistake. The tag's own footnoteLabel is not an invention — it is the
   // common name for the thing the alias already matched — so it renders with
   // the packet's wording kept alongside it.
+  // The fact clause only when there's ONE name being said — parallel to
+  // labelled's own single-name gate above. "this has palm oil and mustard
+  // oil, high in saturated fat" would misattribute the fact to a name it
+  // doesn't apply to; silence is correct there, not a fallback worth forcing.
+  const soloTag = key.startsWith('__solo:') ? key.slice('__solo:'.length) : null;
+  const factFor = (groupOrTag) => (names.length === 1 ? FOOTNOTE_FACT[groupOrTag] : null);
+
   if (!label) {
     const shownSolo = names.slice(0, ASIDE_NAMES);
     const lab = labelled.get(key);
+    const fact = factFor(soloTag);
     // Quoted, not bracketed: the packet's own wording routinely carries its
     // own brackets ("Edible Vegetable Oil (Palmolein)"), and "palm oil (listed
     // as Edible Vegetable Oil (Palmolein))" was the real output. Quotes also
     // do the honest work here — they mark the words as the LABEL's, not ours.
-    if (lab && shownSolo.length === 1) return `this has ${lab}, listed as "${shownSolo[0]}".`;
-    return `this has ${shownSolo.join(' and ')}.`;
+    if (lab && shownSolo.length === 1) {
+      return fact
+        ? `this has ${lab} — ${fact}, listed as "${shownSolo[0]}".`
+        : `this has ${lab}, listed as "${shownSolo[0]}".`;
+    }
+    return fact
+      ? `this has ${shownSolo.join(' and ')} — ${fact}.`
+      : `this has ${shownSolo.join(' and ')}.`;
   }
 
   const head = names.length > 1 ? label.many : `${article(label.one)} ${label.one}`;
@@ -341,11 +378,16 @@ export function footnoteAside(footnotes) {
   const inside = rest > 0
     ? `${shown.join(', ')} and ${rest} more`
     : shown.join(' and ');
+  const fact = factFor(key);
   // An em-dash, not brackets: real ingredient names carry their own brackets
   // ("Tartrazine (Yellow 5)" is how labels print it, and shortNotableName
   // keeps a short alias like that deliberately), so "(Red 40 and Tartrazine
-  // (Yellow 5))" was the actual output.
-  return `this has ${head} — ${inside}.`;
+  // (Yellow 5))" was the actual output. The fact clause reuses the same
+  // dash rather than a second one, so a solo seed-oil line reads as one
+  // sentence: "this has a seed oil — vegetable oil, pressed from seeds..."
+  return fact
+    ? `this has ${head} — ${inside}, ${fact}.`
+    : `this has ${head} — ${inside}.`;
 }
 
 // renderClaims (the short "📊 By the numbers" line) was DELETED 2026-08-14 —

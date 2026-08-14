@@ -70,14 +70,16 @@ You can also ask me to:
 // pivot's new (non-Jain) audience. Fires once per user, ever, right after
 // their first successful disclosure-mode verdict. Row ids are the typed
 // tokens the reply handler matches on (same convention as FAST_MENU_LIST).
-// Body copy names the mode boundary out loud (UX review): a first-time user
-// gets a DISCLOSURE (what's in it), not a verdict (what's safe for them),
-// because we don't know their diet yet — but nothing in the product ever
-// said so, and from their side the first scan read as a dodged question.
-// This connects the two causally, in the message that immediately follows
-// that first disclosure.
+// Body copy shortened 2026-08-14: it was a headline plus a three-line
+// paragraph teaching the typed form ("Tell me your diet and any allergies.
+// Just type it — like \"vegetarian, allergic to peanuts and sesame\" — or
+// pick below"), riding UNDER a verdict the user is still reading. The rows
+// below it already say what to do, and the typed path is discoverable without
+// a worked example, so this is now one line. The typed hint survives as four
+// words because that path genuinely carries allergies in the same breath
+// (diet-allergy-parser.js) and the rows cannot.
 const DIET_PICKLIST_BODY =
-  '💡 Want more personalized scans?\n\nTell me your diet and any allergies. Just type it — like "vegetarian, allergic to peanuts and sesame" — or pick below.';
+  '💡 Personalize your scans — pick your diet below, or just type it.';
 
 export const DIET_PICKLIST = {
   body: DIET_PICKLIST_BODY,
@@ -175,10 +177,9 @@ export const DIET_REPICK_BODY =
 // Chained body (2026-07-28) — the picker riding a confirmation the user just
 // earned by tapping something, rather than arriving unprompted on a scan.
 //
-// The scan-1 body ("Want more personalized scans? Tell me your diet and any
-// allergies") reads badly here for one specific reason: they have JUST told
-// us an allergy. Repeating the request for one is asking a question they
-// already answered.
+// The scan-1 body ("Personalize your scans — pick your diet below") reads
+// badly here for one specific reason: they have JUST told us an allergy, so
+// arriving with a fresh top-level prompt ignores what they just did.
 //
 // "One more and you're set" is the load-bearing half. Setup gets abandoned
 // when the end of it isn't visible, and this genuinely is the last thing —

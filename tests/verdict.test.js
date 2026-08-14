@@ -239,7 +239,7 @@ describe('renderVerdict — the new anatomy (§3.1–3.3, 2026-08-12)', () => {
   it('the footnote rides the Btw, aside on a ✅ — its own 🧾 line is gone', () => {
     const msg = renderVerdict({ ...base, verdict: 'safe', productName: 'X',
       footnotes: [{ name: 'Palm Oil', tag: 'palm_oil' }] });
-    expect(msg).toContain('Btw, this has Palm Oil.');
+    expect(msg).toContain('Btw, this has Palm Oil — high in saturated fat.');
     expect(msg).not.toContain('🧾');
     expect(msg).not.toContain('Worth knowing');
   });

@@ -35,10 +35,14 @@ describe('watchlist — the FOOTNOTE tier invariant', () => {
   it('every declared footnoteGroup has a label to render with', () => {
     // A group with no entry in FOOTNOTE_GROUP_LABEL renders as a bare name —
     // not a crash, but silently not what the author intended.
+    //
+    // seed_oil carries a trailing fact clause since 2026-08-14 (FOOTNOTE_FACT)
+    // — the pattern below accepts an optional ", <fact>" before the period so
+    // this stays a general shape check rather than special-casing one group.
     const grouped = TAG_LIST.filter((t) => t.tier === TIERS.FOOTNOTE && t.footnoteGroup);
     for (const t of grouped) {
       const line = footnoteAside([{ name: 'x', tag: t.id, group: t.footnoteGroup }]);
-      expect(line, t.id).toMatch(/^this has an? .+ — x\.$/);
+      expect(line, t.id).toMatch(/^this has an? .+ — x(, .+)?\.$/);
     }
   });
 
@@ -152,12 +156,12 @@ describe('footnoteAside — the clause, not the old 🧾 line', () => {
 
   it('renders an ungrouped tag as its bare name — no invented label', () => {
     expect(footnoteAside([{ name: 'Palm Oil', tag: 'palm_oil', group: null }]))
-      .toBe('this has Palm Oil.');
+      .toBe('this has Palm Oil — high in saturated fat.');
   });
 
   it('drops a sub-ingredient gloss, keeps a short alias', () => {
     expect(footnoteAside([{ name: 'Palm Oil (fully refined, bleached, deodorized)', tag: 'palm_oil', group: null }]))
-      .toBe('this has Palm Oil.');
+      .toBe('this has Palm Oil — high in saturated fat.');
   });
 
   it('names at most two, then counts the rest', () => {
@@ -181,7 +185,7 @@ describe('footnoteAside — the clause, not the old 🧾 line', () => {
     expect(footnoteAside([
       { name: 'BHA', tag: 'anti_bha', group: 'antioxidant' },
       { name: 'Palm Oil', tag: 'palm_oil', group: null },
-    ])).toBe('this has Palm Oil.');
+    ])).toBe('this has Palm Oil — high in saturated fat.');
   });
 
   it('softens a SHOUTED name but keeps a real additive code', () => {
@@ -189,7 +193,7 @@ describe('footnoteAside — the clause, not the old 🧾 line', () => {
     // The old 🧾 line got away with caps because it was openly a transcription;
     // inside a sentence they read as shouting.
     expect(footnoteAside([{ name: 'REFINED PALM OIL', tag: 'palm_oil', group: null }]))
-      .toBe('this has Refined Palm Oil.');
+      .toBe('this has Refined Palm Oil — high in saturated fat.');
     expect(footnoteAside([{ name: 'INS 471', tag: 'dye_red_40', group: 'color' }]))
       .toBe('this has a color additive — INS 471.');
     expect(footnoteAside([{ name: 'BHA', tag: 'anti_bha', group: 'antioxidant' }]))
@@ -213,14 +217,14 @@ describe('footnoteAside — the clause, not the old 🧾 line', () => {
     // "palm": the aside said "this has Edible Vegetable Oil", which is true
     // and tells the reader nothing.
     expect(footnoteAside([{ name: 'Edible Vegetable Oil', tag: 'palm_oil', group: null }]))
-      .toBe('this has palm oil, listed as "Edible Vegetable Oil".');
+      .toBe('this has palm oil — high in saturated fat, listed as "Edible Vegetable Oil".');
     expect(footnoteAside([{ name: 'Vanilla Extract', tag: 'alcohol', group: null }]))
       .toBe('this has alcohol, listed as "Vanilla Extract".');
   });
 
   it('does not stutter when the packet already said it', () => {
     expect(footnoteAside([{ name: 'Refined Palm Oil', tag: 'palm_oil', group: null }]))
-      .toBe('this has Refined Palm Oil.');
+      .toBe('this has Refined Palm Oil — high in saturated fat.');
   });
 
   it('drops a "name" that is just the group word, British spelling included', () => {
@@ -230,7 +234,7 @@ describe('footnoteAside — the clause, not the old 🧾 line', () => {
     expect(footnoteAside([
       { name: 'Colours', tag: 'dye_red_40', group: 'color' },
       { name: 'Palm Oil', tag: 'palm_oil', group: null },
-    ])).toBe('this has Palm Oil.');
+    ])).toBe('this has Palm Oil — high in saturated fat.');
     // But a class name that carries the actual code still says something.
     expect(footnoteAside([{ name: 'Preservative (INS 211)', tag: 'pres_benzoate', group: 'preservative' }]))
       .toBe('this has a preservative — Preservative (INS 211).');

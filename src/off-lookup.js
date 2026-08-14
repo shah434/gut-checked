@@ -97,10 +97,18 @@ const LEGAL_DESCRIPTION_LEN = 45;
 // rather than being re-cased by a rule it never needed. Tokens carrying a
 // digit or an ampersand are left alone — "M&M'S" and "7UP" are how those
 // brands are actually written, not shouting.
+// Contributors type a name in whatever case they feel like, and this string is
+// a verdict HEADER — "CULTURE POP SODA" shouts and "culture pop soda" reads as
+// a bug. Both are normalised to title case; a name that already MIXES cases is
+// left alone, because that mix is the brand's own styling ("iD Fresh", "Amul
+// Taaza") and re-casing it would be the wrong kind of tidy.
 function softenAllCaps(s) {
-  if (!s || /[a-z]/.test(s)) return s;
+  if (!s) return s;
+  const hasLower = /[a-z]/.test(s);
+  const hasUpper = /[A-Z]/.test(s);
+  if (hasLower && hasUpper) return s;
   return s.replace(/\S+/g, (word) =>
-    /[\d&]/.test(word) ? word : word.charAt(0) + word.slice(1).toLowerCase());
+    /[\d&]/.test(word) ? word : word.charAt(0).toUpperCase() + word.slice(1).toLowerCase());
 }
 
 export function displayProductName(result) {

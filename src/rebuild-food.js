@@ -609,14 +609,34 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         console.log(`[image] branch=A ingredients=${scan.ingredients.length} upc=${scannedUpc || 'none'} latency=${Date.now() - t0}ms`);
 
         // Name-only cross-check (2026-08-14): the ingredient list above stays
-        // photo-sourced no matter what — this only fills in the NAME, and only
-        // when the vision read looks like a fragment (e.g. "slightly sweet",
-        // a tagline off the front of the box) rather than an actual product
-        // name. A decoded barcode already paid for a lookup (speculativeLookup,
-        // fired alongside the vision call), so reusing it here costs nothing.
-        // Never touches ingredients/verdict, so a wrong OFF match here is
-        // cosmetic, not a safety issue — unlike branch B, no name-match gate.
-        if (scannedUpc && (!productName || productName.trim().split(/\s+/).length < 3)) {
+        // photo-sourced no matter what — this only fills in the NAME. A decoded
+        // barcode already paid for a lookup (speculativeLookup, fired alongside
+        // the vision call), so reusing it here costs nothing. Never touches
+        // ingredients/verdict, so a wrong OFF match here is cosmetic, not a
+        // safety issue — unlike branch B, no name-match gate.
+        //
+        // THE BARCODE WINS OUTRIGHT, whatever the vision call read (widened
+        // same day it shipped). This first gated on the vision name looking
+        // like a fragment (under 3 words), which assumed a long name is a
+        // trustworthy one. It is not: the same Culture Pop can, photographed
+        // from the back, produced "slightly sweet", "Culture Pop slightly
+        // sweet", "Organic Juice Blend" and "Culture Pop Organic Juice Blend"
+        // across four scans — the last two long enough to clear that gate, and
+        // every one of them wrong. The front label was never in frame; the
+        // model was filling the gap from ingredients and partial letters.
+        //
+        // A UPC is exact identity, so OFF's name for it can be GENERIC but
+        // cannot be WRONG — here "Culture Pop Soda", true but missing the
+        // Orange Mango & Lime the front says. The vision name can be, and was,
+        // specific and invented. This app's whole posture is that omitting
+        // beats guessing (see identify.js's schema), and a header naming a
+        // flavour the user is not holding is the guess that matters: it says
+        // we checked a different can than the one in their hand.
+        //
+        // The cost, stated honestly: when OFF's record is terser than a clean
+        // front-of-pack read, the header gets less specific than it could have
+        // been. Worth it — that case loses detail, the other case loses trust.
+        if (scannedUpc) {
           const offForName = (speculativeLookup && speculativeUpc === scannedUpc)
             ? await speculativeLookup
             : await lookupByUpc(scannedUpc, env);

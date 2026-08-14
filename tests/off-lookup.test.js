@@ -121,6 +121,32 @@ describe('displayProductName — what to call a product on a barcode-only scan',
     expect(displayProductName(null)).toBeNull();
   });
 
+  // 2026-08-14: this string became a verdict HEADER on label photos too (the
+  // branch-A barcode cross-check in rebuild-food.js), not just barcode-only
+  // scans, so contributor casing now shows up front and centre.
+  describe('casing — this is a header, not a database field', () => {
+    it('title-cases an all-lowercase record', () => {
+      // 0850017346000, the real record. Was rendering "culture pop soda".
+      expect(displayProductName({ productName: 'culture pop soda', brands: 'culture pop' }))
+        .toBe('Culture Pop Soda');
+    });
+
+    it('still softens an ALL-CAPS record', () => {
+      expect(displayProductName({ productName: 'CORN TORTILLA CHIPS', brands: 'CALIDAD' }))
+        .toBe('Calidad Corn Tortilla Chips');
+    });
+
+    it("leaves a brand's own mixed-case styling alone", () => {
+      expect(displayProductName({ productName: 'iD Fresh Idli Batter', brands: 'iD Fresh' }))
+        .toBe('iD Fresh Idli Batter');
+    });
+
+    it('does not mangle words carrying digits or ampersands', () => {
+      expect(displayProductName({ productName: 'cookies & cream 100g bar', brands: '88 acres' }))
+        .toBe('88 Acres Cookies & Cream 100g Bar');
+    });
+  });
+
   // USDA hands back FDA label text — same name/brand split as OFF, but the
   // field is `brand` (singular) and the text is ALL CAPS.
   describe('USDA records', () => {

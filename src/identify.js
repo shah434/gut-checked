@@ -175,15 +175,40 @@ export const SCAN_TOOL = {
           'follows it is "from concentrate", a parenthetical list of foods, or a comma-separated ' +
           'list of foods — "Organic Juice Blend" followed by "from concentrate (white grape, ' +
           'orange, lime...)" is the ingredients list, not the product name, even though it reads ' +
-          'like one on its own.',
+          'like one on its own. ' +
+          // Same live miss as `variant` below: back-of-can photo, front label
+          // out of frame, four scans of ONE can produced four different names.
+          // Reporting the brand alone is the correct answer there — it is the
+          // part that was actually legible, and the barcode fills in the rest.
+          'Report only the words you can actually READ. Never complete a partly visible name from ' +
+          'sideways, cut-off or curving-away text, and never add a flavour you inferred rather ' +
+          'than read. If only the brand is legible, report just the brand.',
       },
       variant: {
         type: 'string',
         description:
           'The flavour or variety words ON THEIR OWN, if the product has one — ' +
           '"Cookies & Cream", "Masala", "Dark Chocolate Sea Salt", "Unsweetened". ' +
-          'Omit only when the product genuinely has no flavour or variety designation. ' +
-          'This is used to reject a lookup that matches a different flavour of the same product.',
+          'This is used to reject a lookup that matches a different flavour of the same product. ' +
+          // Rewritten 2026-08-14 from a live miss. This previously read "Omit
+          // ONLY when the product genuinely has no flavour or variety
+          // designation" — which gave no permission to omit a flavour that
+          // EXISTS but is not readable, and so instructed the model to supply
+          // one regardless. A Culture Pop can photographed from the BACK (front
+          // label curving out of frame) was scanned four times and produced
+          // four different invented flavours: "slightly sweet", "Sparkling
+          // Ginger", "Spicy Turmeric", "Fire Tart Sparkling Guess". The real
+          // flavour was Orange Mango & Lime, printed on the front, never in
+          // frame. Two of those were assembled out of the INGREDIENTS (chili
+          // powder, mango) and the partial sideways letters of the wrapped
+          // front label.
+          'Omit this field whenever you cannot actually READ the flavour words off the package — ' +
+          'including when the front label is angled away, cut off, curving out of frame, or only ' +
+          'partly visible. A product that clearly HAS a flavour whose name you cannot read is an ' +
+          'omission, not a guess: never assemble a flavour out of partially visible letters, and ' +
+          'never infer one from the ingredients list (chili powder and mango in the ingredients do ' +
+          'not make the flavour "Spicy Mango"). An omitted flavour is handled correctly downstream; ' +
+          'an invented one names a DIFFERENT product than the one in the photo.',
       },
       brand: { type: 'string', description: 'Brand name as printed.' },
       // Description hardened 2026-08-10 against four failure modes observed on

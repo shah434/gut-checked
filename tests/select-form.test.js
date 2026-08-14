@@ -220,3 +220,40 @@ describe('the WhatsApp diet picker and the form offer the same rows', () => {
     }
   });
 });
+
+// 2026-08-14 — the link sent right after a diet pick (offerAllergyForm) opens
+// on allergies alone. Re-presenting the picker they used seconds ago is
+// redundant, and screen 3 follows screen 2 by construction.
+describe('hideDiet — the post-diet-pick allergy link', () => {
+  const VEG = { base_diet: 'vegetarian', confirmed_profiles: ['vegetarian'] };
+  const JAIN = {
+    base_diet: 'vegetarian', religious_overlay: 'jain', confirmed_profiles: ['vegetarian'],
+  };
+
+  it('shows allergies and hides the diet screen', () => {
+    for (const user of [VEG, JAIN]) {
+      const m = buildSelectModel(user, { mode: 'profile_edit', hideDiet: true });
+      expect(m.screen1.visible).toBe(true);
+      expect(m.screen2.visible).toBe(false);
+    }
+  });
+
+  it('still carries allergy rows to pick from — hiding the diet must not empty the form', () => {
+    const m = buildSelectModel(VEG, { mode: 'profile_edit', hideDiet: true });
+    expect(m.screen1.rows.length).toBeGreaterThan(0);
+  });
+
+  it('leaves the ordinary profile-edit link alone', () => {
+    // "my profile" must keep both screens — this flag is opt-in only.
+    const m = buildSelectModel(JAIN, { mode: 'profile_edit' });
+    expect(m.screen1.visible).toBe(true);
+    expect(m.screen2.visible).toBe(true);
+  });
+
+  it('keeps the session mode profile_edit, which is what the DB constrains', () => {
+    // migration 024: mode text not null check (mode in ('scan','profile_edit')).
+    // hideDiet is a render flag precisely so it needs no schema change.
+    const m = buildSelectModel(VEG, { mode: 'profile_edit', hideDiet: true });
+    expect(m.mode).toBe('profile_edit');
+  });
+});

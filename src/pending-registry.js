@@ -116,11 +116,12 @@ import { deleteScanHistory } from './scan-history.js';
 // fire on a diet pick, which is itself rare and deliberate. Adding a
 // suppression clock to something that can barely repeat buys nothing.
 //
-// profile_edit mode, so screen 1 (allergies) is always visible. Screen 2 is
-// too, carrying the diet they just picked as checked — a confirmation rather
-// than noise, and the way to correct a mistap. For Jain/Swaminarayan it also
-// opens screen 3, so the tradition they just chose can be fine-tuned in the
-// same visit.
+// profile_edit mode so screen 1 (allergies) is visible, with hideDiet so
+// screen 2 is NOT: they answered the diet question seconds ago, and showing
+// them the picker they just used is redundant. Screen 3 goes with it (see
+// buildSelectModel), which matches what a WhatsApp tradition pick already
+// does — strict default, customized through the contextual asks. So this
+// link opens on allergies and nothing else.
 //
 // Same failure posture as rebuild-food.js's CTA: SELECT_FORM_ORIGIN unset or
 // createSession failing degrades to the typed instruction. This must never be
@@ -137,7 +138,7 @@ export async function offerAllergyForm({ phone, user, env }) {
       await sendMessage(phone, ALLERGY_OFFER_TYPED, env);
       return true;
     }
-    const model = buildSelectModel(user, { mode: 'profile_edit' });
+    const model = buildSelectModel(user, { mode: 'profile_edit', hideDiet: true });
     const token = await createSession(phone, 'profile_edit', model, env);
     if (!token) {
       await sendMessage(phone, ALLERGY_OFFER_TYPED, env);

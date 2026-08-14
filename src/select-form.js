@@ -179,14 +179,35 @@ export function buildScreen3Traditions(user) {
 
 // mode: 'scan' | 'profile_edit' — decided by the caller and baked into the
 // stored session (select-session.js), never re-derived from the page itself.
-export function buildSelectModel(user, { mode, taggedIngredients = [] } = {}) {
+//
+// hideDiet (2026-08-14) — force screen 2 off for a link sent to someone who
+// has JUST answered the diet question (pending-registry.js's
+// offerAllergyForm). Re-presenting the picker they used seconds ago is
+// redundant, so that link opens on allergies alone.
+//
+// A flag rather than a third mode, deliberately: `mode` is a stored column
+// with a CHECK constraint (migration 024) and carries the session's SECURITY
+// context — §3.5's "scan context never leaks into profile-edit mode" — which
+// is genuinely profile_edit here. A new value there would mean a schema change
+// in both Supabase projects to alter which SCREEN renders, which is not what
+// that column is for.
+//
+// Screen 3 follows automatically: the client only seeds `state.diet` when
+// screen 2 is visible, and screen 3 is ordered on that value, so hiding the
+// diet hides the tradition detail with it. That matches what a WhatsApp
+// tradition pick already does — it applies the strict default and customizes
+// through the contextual asks, not through this form.
+export function buildSelectModel(user, { mode, taggedIngredients = [], hideDiet = false } = {}) {
   const screen1Rows = buildScreen1Rows(user, { mode, taggedIngredients });
   const screen2Rows = buildScreen2Rows(user);
   const traditions = buildScreen3Traditions(user);
   return {
     mode,
     screen1: { visible: screen1Visible(user, mode, taggedIngredients), rows: screen1Rows },
-    screen2: { visible: screen2Visible(user, { mode, taggedIngredients }), rows: screen2Rows },
+    screen2: {
+      visible: !hideDiet && screen2Visible(user, { mode, taggedIngredients }),
+      rows: screen2Rows,
+    },
     screen3: { traditions, initialOverlay: overlayCategoryFor(user) },
   };
 }

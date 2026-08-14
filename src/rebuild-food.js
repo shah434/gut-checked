@@ -873,28 +873,36 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         if (!snippets) {
           let ask;
           if (productName && !barcodePresent) {
-            // Ask for the BARCODE, not the ingredients panel (2026-08-10).
+            // ASK FOR THE INGREDIENTS FIRST, barcode second (2026-08-14).
             //
-            // This is the mono-brand dead end: the name gate needs a
-            // distinguishing word, and for a product that IS its brand
-            // ("Mountain Dew", "Sprite", "Parle-G") there isn't one, so every
-            // candidate is rejected and we land here knowing the product but
-            // holding nothing. Relaxing the gate was the obvious fix and the
-            // wrong one — a bare-brand record can be any variant, and two
-            // Lay's flavours differ by MILK.
+            // This previously led with the barcode, for a documented reason
+            // worth keeping visible: it is the cheaper ask ("point at the
+            // barcode" versus "photograph this dense small text legibly") and
+            // instrumented scans show barcodes decode reliably when the user
+            // actually aims at one. That is still true, and the barcode is
+            // still offered on the second line.
             //
-            // The barcode sidesteps the whole problem: lookupByUpc identifies
-            // by UPC and never consults this gate, so a mono-brand product
-            // resolves perfectly from one. It is also the CHEAPER ask —
-            // "point at the barcode" versus "photograph this dense small text
-            // legibly" — and the instrumented scans show barcodes decode
-            // reliably when the user actually aims at one.
-            ask = `I found *${productName}* but couldn't get its ingredient list 🙏🏾\n\nSnap the *barcode* — that's the quickest way for me to find it. A photo of the ingredients list works too.`;
+            // What outranks it: a barcode only buys another trip through the
+            // SAME lookup chain that just failed — the name gate, the variant
+            // gate, and a database that may simply not carry this product. An
+            // ingredients photo skips all of it and lands on branch A, which
+            // this file already calls the strongest source there is: the
+            // actual formulation of the actual package in their hand. When the
+            // chain has already failed once, "cheaper ask" matters less than
+            // "ask that cannot fail the same way twice".
+            //
+            // The mono-brand dead end this originally targeted still resolves
+            // fine: an ingredients photo needs no name gate at all, so a
+            // product that IS its brand ("Mountain Dew", "Parle-G") is answered
+            // directly rather than by re-identifying it. Relaxing the gate
+            // itself remains the wrong fix — two Lay's flavours differ by MILK.
+            ask = `I found *${productName}* but couldn't get its ingredient list 🙏🏾\n\nSend a photo of the *ingredients list* and I'll read it directly — or snap the *barcode* if that's easier.`;
           } else if (productName) {
             // A barcode WAS on the photo and still didn't resolve, so asking
             // for it again would send the user in a circle. The label is the
-            // only remaining route.
-            ask = `I found *${productName}* but couldn't get its ingredient list 🙏🏾\n\nSend a photo of the back label and I'll read it directly.`;
+            // only remaining route — and "ingredients list" names the thing to
+            // point at, where "back label" left them to work that out.
+            ask = `I found *${productName}* but couldn't get its ingredient list 🙏🏾\n\nSend a photo of the *ingredients list* on the back and I'll read it directly.`;
           } else if (scan.kind === 'ingredient_panel') {
             ask = `That's the ingredient panel, but it's too blurry for me to read 🙏🏾\n\nTry a closer shot of just the ingredients — or type the product name and I'll look it up.`;
           } else if (scan.barcode || scan.kind === 'barcode') {

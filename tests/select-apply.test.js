@@ -236,3 +236,58 @@ describe('verifyWrittenRow (§7.4)', () => {
     expect(verifyWrittenRow(returned, sent)).toBe(true);
   });
 });
+
+// 2026-08-14 — a Jain user who customizes the tradition form has DECIDED
+// those rules, so the mid-scan variance ask (variance-ask.js) must not then
+// nag "is onion actually fine to eat?" about a rule they just reaffirmed.
+// computePlan records the kept-checked points in declined_asks, the same
+// signal the "Avoid it always" button writes and loadLedger folds in.
+describe('computePlan — form submission records tradition decisions (declined_asks)', () => {
+  const jain = () => ({
+    base_diet: 'vegetarian', religious_overlay: 'jain', confirmed_profiles: ['vegetarian'],
+    declined_asks: [],
+  });
+
+  it('keeping a variance point checked records it as decided', () => {
+    const allChecked = [...CATEGORIES.jain.variancePoints];
+    const payload = { screen1Checked: [], variance: { tradition: 'jain', ids: allChecked } };
+    const plan = computePlan(jain(), sanitizePayload(jain(), heldIds(jain()), payload));
+    expect(plan.fields.declined_asks).toEqual(expect.arrayContaining(['onion', 'garlic', 'potato']));
+  });
+
+  it('unchecking (allowing) a point keeps it OUT of declined_asks', () => {
+    const kept = CATEGORIES.jain.variancePoints.filter((t) => t !== 'onion');
+    const payload = { screen1Checked: [], variance: { tradition: 'jain', ids: kept } };
+    const plan = computePlan(jain(), sanitizePayload(jain(), heldIds(jain()), payload));
+    expect(plan.fields.declined_asks).not.toContain('onion');
+    // ...and it is an allow override instead, which suppresses the ask its own way.
+    expect((plan.fields.ingredient_overrides || []).some((o) => o.tag === 'onion' && o.action === 'allow')).toBe(true);
+  });
+
+  it('re-checking a previously-allowed point moves it from allow back to decided', () => {
+    const allowedFirst = {
+      ...jain(),
+      ingredient_overrides: [{ tag: 'onion', action: 'allow', source: 'select_form' }],
+      declined_asks: [],
+    };
+    const allChecked = [...CATEGORIES.jain.variancePoints];
+    const payload = { screen1Checked: [], variance: { tradition: 'jain', ids: allChecked } };
+    const plan = computePlan(allowedFirst, sanitizePayload(allowedFirst, heldIds(allowedFirst), payload));
+    expect(plan.fields.declined_asks).toContain('onion');
+    expect((plan.fields.ingredient_overrides || []).some((o) => o.tag === 'onion' && o.action === 'allow')).toBe(false);
+  });
+
+  it('does not touch declined_asks when there is no variance submission', () => {
+    const plan = computePlan(jain(), sanitizePayload(jain(), heldIds(jain()), { screen1Checked: [] }));
+    expect(plan.fields.declined_asks).toBeUndefined();
+  });
+
+  it('preserves declined_asks the user already had for other asks', () => {
+    const withPrior = { ...jain(), declined_asks: ['some_category'] };
+    const allChecked = [...CATEGORIES.jain.variancePoints];
+    const payload = { screen1Checked: [], variance: { tradition: 'jain', ids: allChecked } };
+    const plan = computePlan(withPrior, sanitizePayload(withPrior, heldIds(withPrior), payload));
+    expect(plan.fields.declined_asks).toContain('some_category');
+    expect(plan.fields.declined_asks).toContain('onion');
+  });
+});

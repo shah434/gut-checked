@@ -133,12 +133,33 @@ export function computePlan(user, sanitized) {
   // changed) is dropped rather than applied to the wrong overlay.
   const expectedOverlay = dietChanging ? overlayCatFor(dietId) : overlayCatFor(currentDiet);
   let variancePlan = { fields: {}, allowed: [], avoided: [], refused: [] };
+  // The contextual per-scan variance ask (variance-ask.js's
+  // findVariancePointToAsk) fires when a variance point decides a verdict and
+  // the user has never DECIDED it — no override, and not in declined_asks.
+  // Going through this form IS deciding it: a Jain user who opens "Customize
+  // Jain", sees onion checked and submits has confirmed onion should stay
+  // flagged. Recording that here is what stops the very next onion scan from
+  // asking "is onion actually fine to eat?" — the exact nag the mid-scan ask
+  // used to produce for a rule the user just reaffirmed (2026-08-14).
+  //
+  // Kept-checked points → into declined_asks (the same signal the "Avoid it
+  // always" button writes, folded into the ledger by loadLedger). Unchecked
+  // (allowed) points → pulled back OUT, since an allow is itself the decision
+  // and leaving a stale "declined" beside it would be contradictory. A user
+  // who picks Jain and never opens this form keeps an empty declined_asks, so
+  // the contextual ask still meets them — which is the case it is for.
+  let declinedFields = {};
   if (variance && variance.tradition === expectedOverlay) {
     const points = CATEGORIES[variance.tradition]?.variancePoints || [];
     const checked = new Set(variance.ids);
     const avoid = points.filter((id) => checked.has(id));
     const allow = points.filter((id) => !checked.has(id));
     variancePlan = planVariance(afterDiet, { allow, avoid }, 'select_form');
+
+    const priorDeclined = Array.isArray(user.declined_asks) ? user.declined_asks : [];
+    const allowSet = new Set(allow);
+    const nextDeclined = [...new Set([...priorDeclined, ...avoid])].filter((t) => !allowSet.has(t));
+    declinedFields = { declined_asks: nextDeclined };
   }
 
   const fields = {
@@ -146,6 +167,7 @@ export function computePlan(user, sanitized) {
     ...removePlan.fields,
     ...dietFields,
     ...variancePlan.fields,
+    ...declinedFields,
   };
 
   // Removal confirm (§7.6): 2+ rules, or any single allergy-tier one.

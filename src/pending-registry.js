@@ -66,7 +66,7 @@ import {
 import { DIET_IDENTITY_KEYS, hasConfirmedDiet } from './profiles.js';
 import { parseProfileEdit, shouldTryProfileEdit, isActionableEdit } from './edit-parser.js';
 import { logAsk } from './ask-events.js';
-import { loadLedger, recordOutcome, resetAsk, saveLedger, canAsk, recordShown, dietClock, DIET_ASK_KEY, shouldOfferStop, STOP_ASKING_TOKEN } from './ask-ledger.js';
+import { loadLedger, recordOutcome, resetAsk, saveLedger, canAsk, recordShown, dietClock, DIET_ASK_KEY } from './ask-ledger.js';
 import {
   traditionAskEligible, buildTraditionAsk, resolveTraditionPick, traditionExtras,
   flagSuggestsTradition, TRADITION_ASK_KEY, TRADITION_DECLINED_TEXT,
@@ -93,39 +93,6 @@ import { deleteScanHistory } from './scan-history.js';
 // by the "delete me" keyword and the classified `account` journey; applyUnflag
 // by the direct conversational-unflag path in commands.js), so they're
 // exported, not private to a single handler.
-
-// Acknowledge a "no" to an ask, and — on a REPEAT ask only — offer the global
-// off switch alongside it (2026-08-14).
-//
-// The offer rides this acknowledgement rather than the ask itself, which is a
-// constraint as much as a preference: two ask types have no free button slot.
-// The add offer's form variant is a `cta_url`, which carries exactly one
-// button and spends it on "Flag and customize"; the tradition ask already
-// sits at WhatsApp's hard cap of three. Putting the stop button on the ask
-// would make it appear and disappear unpredictably, and disappear on the form
-// path — the one we most want reachable. These acknowledgements are plain
-// text today, so all three slots are free on every path.
-//
-// It is also simply the right moment: they have just said no, so "actually,
-// stop altogether" is the next thing they might mean, and nothing else in the
-// turn is competing for their attention.
-//
-// `ledger` is read BEFORE recordOutcome at every call site; shouldOfferStop
-// only looks at `shown`, which an outcome never changes, so either order
-// would work — passing the pre-outcome ledger just keeps the call sites from
-// having to sequence two things that don't depend on each other.
-async function sendNoAck(phone, text, ledger, key, env) {
-  if (!shouldOfferStop(ledger, key)) {
-    await sendMessage(phone, text, env);
-    return;
-  }
-  await sendButtons(
-    phone,
-    `${text}\n\nWant me to stop asking about your profile altogether?`,
-    [{ id: STOP_ASKING_TOKEN, title: 'Stop asking' }],
-    env
-  );
-}
 
 export async function armDeleteConfirmation(phone, env) {
   const rec = serializePending({ need: 'delete_confirm', intent: { journey: 'food', params: {} } });
@@ -924,15 +891,14 @@ async function resolveDietPick({ phone, trimmed, messageType, user, env, ctx: wa
   if (norm === '8' || /^skip/.test(norm)) {
     await updateUser(phone, { pending_action: null }, env);
     user.pending_action = null;
-    const ledger = loadLedger(user);
-    await sendNoAck(phone, "No worries — I'll keep learning as you scan 🙏🏾", ledger, DIET_ASK_KEY, env);
+    await sendMessage(phone, "No worries — I'll keep learning as you scan 🙏🏾", env);
     // 'soft', NOT 'declined' (2026-07-28). "Skip for now" is what the row
     // literally says, and `declined` is terminal — recording it there would
     // retire the diet question on one tap, which is the behaviour this whole
     // change exists to remove. Two skips still retire it (MAX_SOFT), so a
     // user who keeps saying no is still heard; they just have to say it
     // twice. The analytics event below keeps its own name.
-    await saveLedger(updateUser, phone, recordOutcome(ledger, DIET_ASK_KEY, 'soft'), env);
+    await saveLedger(updateUser, phone, recordOutcome(loadLedger(user), DIET_ASK_KEY, 'soft'), env);
     logAsk(env, waitCtx, phone, 'diet_pick', 'declined');
     return true;
   }
@@ -1143,11 +1109,9 @@ async function resolveCategoryPickReply({ phone, trimmed, messageType, user, env
     }, env);
     // Separate write, always — see saveLedger. Bundled, a missing ask_state
     // column would take the decline down with it.
-    const priorLedger = loadLedger(user);
     await saveLedger(updateUser, phone,
-      recordOutcome(priorLedger, pending.categoryId, 'declined'), env);
-    await sendNoAck(phone, `Got it — I'll leave that alone and just flag the specific ingredients 🙏🏾`,
-      priorLedger, pending.categoryId, env);
+      recordOutcome(loadLedger(user), pending.categoryId, 'declined'), env);
+    await sendMessage(phone, `Got it — I'll leave that alone and just flag the specific ingredients 🙏🏾`, env);
     logAsk(env, waitCtx, phone, 'category_pick', 'declined');
     return true;
   }
@@ -1410,12 +1374,11 @@ async function resolveRuleAddOffer({ phone, trimmed, messageType, user, env, ctx
     // as the only way to say it. The ledger retires the ask after two softs
     // and arms the short global cooldown, so the next scan doesn't turn round
     // and ask about something else.
-    const priorLedger = loadLedger(user);
-    const ledger = recordOutcome(priorLedger, ADD_ASK_KEY, 'soft');
+    const ledger = recordOutcome(loadLedger(user), ADD_ASK_KEY, 'soft');
     await updateUser(phone, { pending_action: null }, env);
     await saveLedger(updateUser, phone, ledger, env);
     user.pending_action = null;
-    await sendNoAck(phone, `No problem — I'll keep pointing things out as I find them 🙏🏾`, priorLedger, ADD_ASK_KEY, env);
+    await sendMessage(phone, `No problem — I'll keep pointing things out as I find them 🙏🏾`, env);
     logAsk(env, waitCtx, phone, 'rule_add_offer', 'declined');
     return true;
   }
@@ -1608,7 +1571,7 @@ async function resolveTraditionPickReply({ phone, trimmed, messageType, user, en
     // Names the exact phrases that work — verified against the diet parser in
     // tradition-ask.test.js, because an instruction that dead-ends is worse
     // than no instruction at all.
-    await sendNoAck(phone, TRADITION_DECLINED_TEXT, ledger, TRADITION_ASK_KEY, env);
+    await sendMessage(phone, TRADITION_DECLINED_TEXT, env);
     logAsk(env, waitCtx, phone, 'tradition_pick', 'declined');
     return true;
   }

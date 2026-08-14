@@ -22,7 +22,6 @@ import { updateUser } from './database.js';
 import { explainIngredients, evaluateVerdict } from './verdict-eval.js';
 import { renderWhyExplanation } from './verdict.js';
 import { overlayCategoryFor } from './profiles.js';
-import { loadLedger, saveLedger, stopAsking, resumeAsking } from './ask-ledger.js';
 import {
   armDeleteConfirmation, armResetConfirmation, applyConversationalEdit,
   applyDietStatement, armDietSwitchConfirmation,
@@ -378,40 +377,6 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
     // ONE list, whatever words the user used to ask for it — see
     // profile-view.js on why the allergy-scoped picker was deleted.
     await presentRemovableRulesPicker(phone, user, env, ctx);
-    return true;
-  }
-
-  // -- Global ask kill switch (2026-08-14) --------------------------------
-  // stopAsking()/resumeAsking() existed in ask-ledger.js for a month with
-  // NOTHING calling them — canAsk's very first line checks the flag they set,
-  // so the "real off switch" that module's comment promises was unreachable.
-  // This is the wire.
-  //
-  // Reached two ways, one path: the [Stop asking] button offered alongside a
-  // "no" on a REPEAT ask (pending-registry.js's sendNoAck), whose id IS this
-  // phrase, and the phrase typed directly. Matched before the profile-edit
-  // parser below, which would otherwise spend a Haiku call failing to read
-  // "stop asking" as an ingredient rule.
-  //
-  // Scoped to PROFILING questions only, which is what the ledger governs —
-  // verdicts, "why", reminders and every direct request keep working. The
-  // confirmation says so, because "stop" that silently disabled the product
-  // would be the wrong thing to have agreed to.
-  if (messageType === 'text' && /^(stop asking|don'?t ask me( again)?|no more questions)$/i.test(text.trim())) {
-    track('stop_asking');
-    await saveLedger(updateUser, phone, stopAsking(loadLedger(user)), env);
-    await sendMessage(
-      phone,
-      "Done — I'll stop asking about your profile 🙏🏾\n\nI'll still check every label against what you've already set, and you can tell me anything to flag whenever you like. Say *start asking* if you change your mind.",
-      env
-    );
-    return true;
-  }
-
-  if (messageType === 'text' && /^(start asking|ask me again|resume asking)$/i.test(text.trim())) {
-    track('resume_asking');
-    await saveLedger(updateUser, phone, resumeAsking(loadLedger(user)), env);
-    await sendMessage(phone, "Got it — I'll start asking again as you scan 🙏🏾", env);
     return true;
   }
 

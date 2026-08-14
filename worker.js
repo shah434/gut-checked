@@ -559,7 +559,7 @@ export default {
           trimmed.length < maxLen;
 
         // -- Profile-building ask replies (diet_pick/category_pick/variance_pick/
-        // jain_customize_pick) — pending-registry.js (architecture review: this
+        // ) — pending-registry.js (architecture review: this
         // used to be 4 hand-written inline blocks, ~190 lines, each re-deriving
         // its own norm/idx/tag parsing). Resolved HERE specifically (not
         // earlier, alongside EARLY_NEEDS) so a fresh classified intent like

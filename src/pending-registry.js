@@ -20,7 +20,7 @@
 // the update immediately without re-reading.
 //
 // SCOPE: the 9 needs whose resolution was genuinely fragmented across the
-// two files (diet_pick/category_pick/variance_pick/jain_customize_pick
+// two files (diet_pick/category_pick/variance_pick
 // were inline in worker.js; delete_confirm/reset_confirm/remove_confirm/
 // rule_remove_pick was inline in commands.js).
 //
@@ -42,7 +42,7 @@
 //   1. Early, before other keyword commands (delete_confirm, reset_confirm,
 //      rule_remove_pick, rule_remove_more).
 //   2. After journey-claim checks, where the profile-building asks resolved
-//      before (diet_pick, category_pick, variance_pick, jain_customize_pick).
+//      before (diet_pick, category_pick, variance_pick).
 // ============================================
 
 import { serializePending, readPending } from './pending.js';
@@ -51,7 +51,7 @@ import { updateUser, deleteUser } from './database.js';
 import { DIET_PICK_MAP, DIET_PICKLIST, DIET_CHAIN_BODY } from './onboarding.js';
 import { parseDietAndAllergiesLocally, resolveUnresolvedAllergyTerms } from './diet-allergy-parser.js';
 import { resolveCategoryPick, buildCategoryAsk, buildCategoryReask } from './category-ask.js';
-import { buildOverlayCustomizePicker, buildVarianceAsk, buildVarianceReask, varianceLabel, matchVarianceReply } from './variance-ask.js';
+import { buildVarianceAsk, buildVarianceReask, varianceLabel } from './variance-ask.js';
 import { interpretPendingReply } from './pending-interpreter.js';
 import { classifyYesNo } from './yes-no.js';
 import {
@@ -130,6 +130,35 @@ const ALLERGY_OFFER_BODY =
   "One more thing — anything you're allergic to?";
 const ALLERGY_OFFER_TYPED =
   `${ALLERGY_OFFER_BODY}\n\nJust type it, like "allergic to peanuts and sesame" 🙏🏾`;
+
+// Send the profile-edit form link. The one way to reach the full editor —
+// allergies, diet, and (for Jain/Swaminarayan) the tradition detail list.
+//
+// Extracted 2026-08-14 when the WhatsApp tradition picker was deleted. That
+// picker was a second, worse implementation of this screen: a 10-row cap on a
+// 13-option list, one toggle per tap, and its own parser for typed names. The
+// form shows every option at once with real labels. `fallback` runs when the
+// link cannot be built (origin unset, session write failed), so a bad day
+// degrades to plain text instead of a dead end.
+export async function sendProfileEditLink(phone, user, env, { body, displayText, fallback }) {
+  if (env?.SELECT_FORM_ORIGIN) {
+    try {
+      const model = buildSelectModel(user, { mode: 'profile_edit' });
+      const token = await createSession(phone, 'profile_edit', model, env);
+      if (token) {
+        await sendCtaUrl(
+          phone, body, displayText,
+          `https://${env.SELECT_FORM_ORIGIN}/select?token=${token}`, env, fallback,
+        );
+        return true;
+      }
+    } catch (err) {
+      console.log(`[select-form] profile_edit_link_error err=${err.message}`);
+    }
+  }
+  if (fallback) { await fallback(); return true; }
+  return false;
+}
 
 export async function offerAllergyForm({ phone, user, env }) {
   if (hasConfirmedAllergy(user)) return false;
@@ -1357,65 +1386,10 @@ async function resolveVariancePick({ phone, trimmed, messageType, user, env, ctx
   return true;
 }
 
-async function resolveJainCustomizePick({ phone, trimmed, user, env, pending, ctx: waitCtx }) {
-  // Multiple ingredients in one reply (2026-07-26, explicit request):
-  // WhatsApp's list UI has no native multi-select, so typing is the only way
-  // to toggle more than one without a round trip per ingredient.
-  //
-  // matchVarianceReply owns the parsing now (2026-07-27) — it takes NAMES
-  // ("potato, honey") as well as a tap, and still accepts bare digits for a
-  // picker armed before numbers were removed. The digit form it replaces
-  // scanned the whole reply for any 1-9 character, so a message that merely
-  // CONTAINED a digit could silently toggle an ingredient rule.
-  const tags = matchVarianceReply(trimmed, pending.choices);
-  if (!tags.length) return false;
+// resolveJainCustomizePick was DELETED 2026-08-14 with the picker it
+// answered (variance-ask.js). The form owns tradition customization now.
 
-  const existingAllowed = new Set(
-    readOverrides(user).filter((o) => o.action === 'allow').map((o) => o.tag)
-  );
-  // Each picked row TOGGLES, so split the batch by current state and hand both
-  // directions to planVariance in one call — it owns the merge, and applies
-  // canUnflag to the allow side (a refusal here means the row was stale).
-  const plan = planVariance(user, {
-    allow: tags.filter((t) => !existingAllowed.has(t)),
-    avoid: tags.filter((t) => existingAllowed.has(t)),
-  }, 'self_serve');
-  const updatedOverrides = plan.fields.ingredient_overrides;
-  const nowAllowed = plan.allowed;
-  const nowAvoided = plan.avoided;
-  // Mirrors the row's own action verbs ("Tap to allow"/"Tap to avoid") so
-  // the confirmation doesn't switch framing mid-flow — combines both
-  // directions into one line when a batch toggles some ingredients on and
-  // others off at the same time.
-  const parts = [];
-  if (nowAllowed.length) parts.push(`allow ${nowAllowed.map(varianceLabel).join(', ')}`);
-  if (nowAvoided.length) parts.push(`go back to avoiding ${nowAvoided.map(varianceLabel).join(', ')}`);
-  let confirmLine = parts.length
-    ? `Got it — I'll ${parts.join(', and ')} for you 🙏🏾`
-    : `Nothing changed there 🙏🏾`;
-  // Never confirm a toggle that didn't take.
-  if (plan.refused.length) {
-    confirmLine += `\n\nI'll keep flagging ${plan.refused.map(varianceLabel).join(', ')} — that's a core rule for your profile 🙏🏾`;
-  }
-  logProfileEdit(env, waitCtx, phone, 'self_serve', {
-    unflagged: plan.allowed, flagged: plan.avoided, refused: plan.refused,
-  });
-  // Spread the real user so overlayCategoryFor (inside
-  // buildOverlayCustomizePicker) can still resolve religious_overlay/
-  // community — only ingredient_overrides needs the just-toggled values.
-  const { body, buttonLabel, rows, tags: freshTags } = buildOverlayCustomizePicker({ ...user, ingredient_overrides: updatedOverrides });
-  const rec = serializePending({ need: 'jain_customize_pick', intent: pending.intent, choices: freshTags });
-  await updateUser(phone, {
-    ingredient_overrides: updatedOverrides,
-    pending_action: rec || null,
-  }, env);
-  user.pending_action = rec || null;
-  await sendMessage(phone, confirmLine, env);
-  if (rec) {
-    await sendList(phone, body, buttonLabel, rows, env, `${body}\n\n${rows.map((r) => `${r.id} — ${r.title} (${r.description})`).join('\n')}`);
-  }
-  return true;
-}
+
 
 // ── The ADD loop (rule-add.js, 2026-07-27) ─────────────────────────────────
 // Two needs: the unprompted OFFER that rides a scan, and the PICKER the user
@@ -1693,7 +1667,6 @@ const HANDLERS = {
   diet_pick: resolveDietPick,
   category_pick: resolveCategoryPickReply,
   variance_pick: resolveVariancePick,
-  jain_customize_pick: resolveJainCustomizePick,
   diet_switch_confirm: resolveDietSwitchConfirm,
   rule_remove_more: resolveRuleRemoveMore,
   rule_clear_confirm: resolveRuleClearConfirm,
@@ -1723,7 +1696,7 @@ export const EARLY_NEEDS = ['delete_confirm', 'reset_confirm', 'rule_remove_pick
 // EARLY_NEEDS and needed a 5-min TTL and an ownership guard to stop a stale
 // one swallowing real messages — putting these in the later group avoids
 // that class of problem rather than mitigating it.
-export const PROFILE_ASK_NEEDS = ['diet_pick', 'category_pick', 'variance_pick', 'jain_customize_pick', 'rule_add_offer', 'rule_add_pick', 'tradition_pick'];
+export const PROFILE_ASK_NEEDS = ['diet_pick', 'category_pick', 'variance_pick', 'rule_add_offer', 'rule_add_pick', 'tradition_pick'];
 
 // params: { phone, text, trimmed?, messageType, user, env, ctx, track, pending }
 // `trimmed` is optional — derived from `text` if omitted, so callers that

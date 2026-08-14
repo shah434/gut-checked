@@ -265,7 +265,7 @@ function rowCaveat(user, rule) {
 // Shared builder for both removal pickers. Returns `tags` alongside `rows` in
 // the SAME order so the caller stores it as pending.choices and the reply
 // resolves against THIS list, not a recomputed one (same discipline as
-// category_pick / jain_customize_pick).
+// category_pick).
 //
 // Row ids are the RULE IDS themselves, not row numbers (2026-07-27). A list
 // tap sends the row id back as text, so a rule-id row id makes the reply

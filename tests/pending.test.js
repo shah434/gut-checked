@@ -112,15 +112,20 @@ describe('pending — round trip', () => {
     expect(back.tag).toBe('potato');
   });
 
-  it('jain_customize_pick round-trips WITH choices (self-serve ingredient picker fast-follow)', () => {
-    const stored = serializePending({
+  // jain_customize_pick was DELETED 2026-08-14 with the WhatsApp picker it
+  // armed. Asserted as REFUSED rather than removed: a pending armed before
+  // the deploy is still sitting in a column for up to 30 minutes, and it must
+  // read as corrupt (start fresh) rather than resurrect a picker that no
+  // longer has a handler.
+  it('jain_customize_pick no longer serializes, so a stale one cannot re-arm', () => {
+    expect(serializePending({
       need: 'jain_customize_pick', intent: intent('food'),
       choices: ['potato', 'other_root_veg', 'onion'],
-    });
-    expect(stored).not.toBeNull();
-    const back = readPending(stored);
-    expect(back.need).toBe('jain_customize_pick');
-    expect(back.choices).toEqual(['potato', 'other_root_veg', 'onion']);
+    })).toBeNull();
+    expect(readPending(JSON.stringify({
+      need: 'jain_customize_pick', intent: intent('food'),
+      choices: ['potato'], created_at: new Date().toISOString(),
+    }))).toBeNull();
   });
 
   it('reset_confirm round-trips (P1-52b)', () => {
@@ -259,14 +264,6 @@ describe('pending — serialize refuses bad input', () => {
 
   it('variance_pick with a non-string tag → null', () => {
     expect(serializePending({ need: 'variance_pick', intent: intent('food'), tag: 123 })).toBeNull();
-  });
-
-  it('jain_customize_pick without choices → null', () => {
-    expect(serializePending({ need: 'jain_customize_pick', intent: intent('food') })).toBeNull();
-  });
-
-  it('jain_customize_pick with empty choices array → null', () => {
-    expect(serializePending({ need: 'jain_customize_pick', intent: intent('food'), choices: [] })).toBeNull();
   });
 
 });

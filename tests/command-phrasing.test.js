@@ -138,9 +138,13 @@ describe('no user-facing surface offers a strictness level', () => {
     expect(CORE_IDENTITY).toMatch(/never use the words "strict\/moderate\/flexible"/i);
   });
 
-  it('no overlay customize picker row is a level', async () => {
-    const { buildOverlayCustomizePicker } = await import('../src/variance-ask.js');
-    const { rows } = buildOverlayCustomizePicker({ religious_overlay: 'jain' });
-    for (const r of rows) expect(r.title).not.toMatch(LEVEL_WORDS);
+  // Re-pointed 2026-08-14: the WhatsApp customize picker was deleted, and the
+  // form's tradition screen is the surface that replaced it.
+  it('no tradition-customize row is a level', async () => {
+    const { buildScreen3Traditions } = await import('../src/select-form.js');
+    const t = buildScreen3Traditions({ religious_overlay: 'jain' });
+    for (const cat of Object.values(t)) {
+      for (const r of cat.rows) expect(r.title).not.toMatch(LEVEL_WORDS);
+    }
   });
 });

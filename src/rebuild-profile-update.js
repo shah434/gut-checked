@@ -9,24 +9,35 @@ import { serializePending } from './pending.js';
 import { sendMessage, sendList } from './whatsapp.js';
 import { updateUser } from './database.js';
 import { DIET_PICKLIST, DIET_REPICK_BODY, dietRowsFor, dietFallbackSuffix } from './onboarding.js';
-import { buildOverlayCustomizePicker } from './variance-ask.js';
+import { sendProfileEditLink } from './pending-registry.js';
 
 export function profileUpdateClaims(user, intent, text) {
   return intent.journey === 'profile_update';
 }
 
-// The tap-one-toggle-repeat picker for a typed "change my diet"/"change my
-// strictness" (Jain/BAPS only — see handleProfileUpdate below). The select
-// form (PRD-select-form.md) is the richer surface for this now, reached via
-// a scan or "my profile" — this stays as the answer to the TYPED phrase,
-// which has no link to send from.
-async function sendListCustomizePicker(phone, user, env) {
-  const { body, buttonLabel, rows, tags } = buildOverlayCustomizePicker(user);
-  const rec = serializePending({ need: 'jain_customize_pick', intent: { journey: 'food', params: {} }, choices: tags });
-  if (rec) {
-    await updateUser(phone, { pending_action: rec }, env);
-    await sendList(phone, body, buttonLabel, rows, env, `${body}\n\n${rows.map((r) => `• ${r.title} (${r.description})`).join('\n')}`);
-  }
+// A typed "change my diet"/"change my strictness" from a Jain/BAPS user now
+// opens the FORM (2026-08-14). It used to send a tap-one-toggle-repeat
+// WhatsApp list built by buildOverlayCustomizePicker, which is deleted: that
+// was a second, worse implementation of the form's own tradition screen — it
+// capped at 10 rows against a 13-option list, changed one thing per tap, and
+// carried its own parser for typed names.
+//
+// The form shows every option at once, with labels that say what is in each
+// ("Root vegetables (carrot, beetroot, radish, yam, taro…)"), and screen 3
+// opens automatically for a user whose diet is already Jain or Swaminarayan.
+//
+// The fallback is the plain instruction rather than the old picker: there is
+// deliberately no second way to do this now.
+async function sendCustomizeLink(phone, user, env) {
+  await sendProfileEditLink(phone, user, env, {
+    body: "Here's everything you can turn on or off 🙏🏾",
+    displayText: 'Customize my diet',
+    fallback: () => sendMessage(
+      phone,
+      `Tell me what to change and I'll do it — like "onion is fine for me" or "flag mushrooms" 🙏🏾`,
+      env,
+    ),
+  });
 }
 
 export async function handleProfileUpdate(phone, text, user, intent, env) {
@@ -46,7 +57,7 @@ export async function handleProfileUpdate(phone, text, user, intent, env) {
   // underlying ingredient_overrides data, different entry point).
   if (intent.params.ask_level) {
     if (isJain || isBaps) {
-      await sendListCustomizePicker(phone, user, env);
+      await sendCustomizeLink(phone, user, env);
       return true;
     }
     // No strictness concept applies to any other community — but "change my

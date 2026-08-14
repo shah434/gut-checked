@@ -2,12 +2,12 @@
 // variance-ask.test.js — pure-logic tests for the contextual overlay
 // variance-point override ask (P1-46; generalized from Jain-only to also
 // cover BAPS in the strictness-removal migration). findVariancePointToAsk/
-// buildOverlayCustomizePicker resolve which category's variance points
+// findVariancePointToAsk resolves which category's variance points
 // apply from the USER's own overlay (overlayCategoryFor) — so most tests
 // here pass a user with an explicit religious_overlay, not `{}`.
 // ============================================
 import { describe, it, expect } from 'vitest';
-import { findVariancePointToAsk, buildVarianceAsk, buildVarianceReask, buildOverlayCustomizePicker, matchVarianceReply, varianceLabel } from '../src/variance-ask.js';
+import { findVariancePointToAsk, buildVarianceAsk, buildVarianceReask, varianceLabel } from '../src/variance-ask.js';
 import { CATEGORIES } from '../src/watchlist.js';
 import { readLedger, recordShown, recordOutcome } from '../src/ask-ledger.js';
 
@@ -123,94 +123,7 @@ describe('buildVarianceReask', () => {
   });
 });
 
-describe('buildOverlayCustomizePicker — Jain', () => {
-  it('offers every Jain variance point by name, capping the ROWS at WhatsApp\'s limit', () => {
-    const { rows, tags } = buildOverlayCustomizePicker(jainUser());
-    // 13 as of 2026-08-14 (was 6). `tags` stays complete because it is the
-    // allowlist a TYPED reply matches against, and the body says the list is
-    // not everything -- sendList would otherwise slice the tail away silently.
-    expect(tags).toEqual(CATEGORIES.jain.variancePoints);
-    expect(rows.length).toBeLessThanOrEqual(10);
-    expect(rows.length).toBeLessThan(tags.length);
-    expect(rows.map((r) => r.id)).toEqual(tags.slice(0, rows.length));
-  });
 
-  it('says so when the list is capped, rather than dropping rows in silence', () => {
-    const { body } = buildOverlayCustomizePicker(jainUser());
-    expect(body).toMatch(/aren't listed/i);
-  });
-
-  // The fallback in varianceLabel is the raw tag id, so a new variance point
-  // added without a VARIANCE_LABELS entry would surface as
-  // "Ginger_turmeric_dried" to a user. Underscores are the tell.
-  it('gives every variance point a human label, never a raw tag id', () => {
-    for (const tag of CATEGORIES.jain.variancePoints) {
-      expect(varianceLabel(tag), tag).not.toMatch(/_/);
-    }
-  });
-
-  it('rows and tags share the same order — row i describes tags[i]', () => {
-    const { rows, tags } = buildOverlayCustomizePicker(bapsUser());
-    rows.forEach((row, i) => {
-      // A row id IS its tag (2026-07-27) — numbers are gone from every
-      // user-facing option list, so a tap and a typed name are one token.
-      expect(row.id).toBe(tags[i]);
-      expect(row.id).not.toMatch(/^\d+$/);
-    });
-    // BAPS, so the first row is stable regardless of Jain's ordering.
-    expect(tags[0]).toBe('onion');
-    expect(rows[0].title).toBe('Onion');
-  });
-
-  it('a tag with an allow override describes the ACTION tapping it takes (avoid), not just the passive state', () => {
-    // Regression: a description reading only "Currently: allowed for you"
-    // was misread live as confirming the state rather than describing what
-    // tapping does — a user tapped an "avoided (default)" row expecting it
-    // to REINFORCE avoiding it, and it flipped to allowed instead.
-    const user = jainUser({ ingredient_overrides: [{ tag: 'potato', action: 'allow' }] });
-    const { rows } = buildOverlayCustomizePicker(user);
-    const potatoRow = rows.find((r) => r.title === 'Potato');
-    expect(potatoRow.description).toMatch(/tap to avoid/i);
-    expect(potatoRow.description).toMatch(/currently allowed/i);
-  });
-
-  it('a tag with no override describes the action as allow, current state as avoided', () => {
-    const { rows } = buildOverlayCustomizePicker(jainUser());
-    const potatoRow = rows.find((r) => r.title === 'Potato');
-    expect(potatoRow.description).toMatch(/tap to allow/i);
-    expect(potatoRow.description).toMatch(/currently avoided/i);
-  });
-
-  it('handles a user with no overlay / no ingredient_overrides array without throwing (empty picker)', () => {
-    expect(() => buildOverlayCustomizePicker(null)).not.toThrow();
-    expect(() => buildOverlayCustomizePicker({})).not.toThrow();
-    expect(buildOverlayCustomizePicker({}).tags).toEqual([]);
-  });
-
-  it('every row title and description fit WhatsApp list-row limits (title <=24, description <=72)', () => {
-    const { rows } = buildOverlayCustomizePicker(jainUser());
-    for (const row of rows) {
-      expect(row.title.length).toBeLessThanOrEqual(24);
-      expect(row.description.length).toBeLessThanOrEqual(72);
-    }
-  });
-});
-
-describe('buildOverlayCustomizePicker — BAPS', () => {
-  it('lists exactly onion and garlic — the only BAPS variance points', () => {
-    const { rows, tags } = buildOverlayCustomizePicker(bapsUser());
-    expect(tags).toEqual(['onion', 'garlic']);
-    expect(rows).toHaveLength(2);
-    expect(rows.map((r) => r.title)).toEqual(['Onion', 'Garlic']);
-  });
-
-  it('reflects an allow override for onion but not garlic', () => {
-    const user = bapsUser({ ingredient_overrides: [{ tag: 'onion', action: 'allow' }] });
-    const { rows } = buildOverlayCustomizePicker(user);
-    expect(rows.find((r) => r.title === 'Onion').description).toMatch(/currently allowed/i);
-    expect(rows.find((r) => r.title === 'Garlic').description).toMatch(/currently avoided/i);
-  });
-});
 
 // ============================================
 // Ask-ledger integration (2026-07-27). Before this, only an explicit "Avoid
@@ -255,64 +168,9 @@ describe('findVariancePointToAsk — ask ledger', () => {
 });
 
 // ============================================
-// matchVarianceReply (2026-07-27) — the picker teaches NAMES now, not
+// (the customize picker and its parser were deleted 2026-08-14) — was:
 // "1, 3". The digit form it replaces scanned the whole reply for any 1-9
 // character, so a message that merely CONTAINED a digit could silently
 // toggle an ingredient rule.
 // ============================================
-describe('matchVarianceReply', () => {
-  const offered = ['potato', 'other_root_veg', 'honey', 'sprouted_pulses'];
 
-  it('resolves a tap (an exact row id)', () => {
-    expect(matchVarianceReply('potato', offered)).toEqual(['potato']);
-  });
-
-  it('resolves a typed label, including multi-word ones', () => {
-    expect(matchVarianceReply('root vegetables', offered)).toEqual(['other_root_veg']);
-    expect(matchVarianceReply('Sprouted Pulses', offered)).toEqual(['sprouted_pulses']);
-  });
-
-  it('resolves several names in one reply, comma- or and-separated', () => {
-    expect(matchVarianceReply('potato, honey', offered)).toEqual(['potato', 'honey']);
-    expect(matchVarianceReply('potato and honey', offered)).toEqual(['potato', 'honey']);
-  });
-
-  it('does not shatter a multi-word label on its internal space', () => {
-    expect(matchVarianceReply('potato, root vegetables', offered))
-      .toEqual(['potato', 'other_root_veg']);
-  });
-
-  it('still accepts legacy digits, space- or comma-separated', () => {
-    // A picker armed before numbers were removed lives 30 minutes.
-    expect(matchVarianceReply('1', offered)).toEqual(['potato']);
-    expect(matchVarianceReply('1 3', offered)).toEqual(['potato', 'honey']);
-    expect(matchVarianceReply('1, 3', offered)).toEqual(['potato', 'honey']);
-  });
-
-  it('drops an unmatched fragment rather than failing the whole batch', () => {
-    expect(matchVarianceReply('potato, zzzz, honey', offered)).toEqual(['potato', 'honey']);
-  });
-
-  it('drops an out-of-range digit but keeps the valid ones', () => {
-    expect(matchVarianceReply('1, 9', offered)).toEqual(['potato']);
-  });
-
-  it('dedupes a tag named twice', () => {
-    expect(matchVarianceReply('potato, potato', offered)).toEqual(['potato']);
-  });
-
-  it('returns nothing for an unrelated message', () => {
-    // The old digit scan would have toggled a rule off "I ate 2 rotis".
-    expect(matchVarianceReply('I ate 2 rotis today', offered)).toEqual([]);
-    expect(matchVarianceReply('', offered)).toEqual([]);
-    expect(matchVarianceReply('potato', [])).toEqual([]);
-  });
-});
-
-describe('buildOverlayCustomizePicker — no numbers anywhere', () => {
-  it('teaches typing NAMES, not digits', () => {
-    const { body } = buildOverlayCustomizePicker(jainUser());
-    expect(body).not.toMatch(/\d/);
-    expect(body).toContain('potato');
-  });
-});

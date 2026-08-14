@@ -35,16 +35,16 @@ const ALLOWED_JOURNEYS = new Set([
 
 // The fields a journey can be waiting on. Not imported from
 // pending-registry.js's REGISTERED_NEEDS (would be circular — that module
-// imports serializePending from here) — but 9 of these needs
+// imports serializePending from here) — but several of these needs
 // (delete_confirm, reset_confirm, rule_remove_pick,
-// diet_pick, category_pick, variance_pick,
-// jain_customize_pick) are exactly REGISTERED_NEEDS, and their actual
+// diet_pick, category_pick, variance_pick) are exactly REGISTERED_NEEDS,
+// and their actual
 // resolution logic lives there, not scattered inline. If you add a new
 // need with a real handler, register it there too.
 // (remove_confirm removed 2026-07-26 — allergy-tier unflagging no longer
 // gets an extra Yes/Cancel step; picking it from a removal list IS the
 // confirmation now.)
-const ALLOWED_NEEDS = new Set(['city', 'city_pick', 'fast_pick', 'tithi_followup', 'tithi_food_followup', 'food_followup', 'upvas_pick', 'delete_confirm', 'reminder_confirm', 'diet_pick', 'category_pick', 'variance_pick', 'jain_customize_pick', 'reset_confirm', 'rule_remove_pick', 'diet_switch_confirm', 'rule_remove_more', 'rule_clear_confirm', 'rule_add_offer', 'rule_add_pick', 'tradition_pick', 'swap_offer']);
+const ALLOWED_NEEDS = new Set(['city', 'city_pick', 'fast_pick', 'tithi_followup', 'tithi_food_followup', 'food_followup', 'upvas_pick', 'delete_confirm', 'reminder_confirm', 'diet_pick', 'category_pick', 'variance_pick', 'reset_confirm', 'rule_remove_pick', 'diet_switch_confirm', 'rule_remove_more', 'rule_clear_confirm', 'rule_add_offer', 'rule_add_pick', 'tradition_pick', 'swap_offer']);
 // ── Serialize ───────────────────────────────────────────────────────────────
 // Build the JSON string to store in users.pending_action.
 // Returns null if the input is structurally invalid — callers should treat a
@@ -74,10 +74,6 @@ export function serializePending({ need, intent, choices, reminder, categoryId, 
   }
   if (need === 'variance_pick' && (typeof tag !== 'string' || !tag)) {
     console.log(`[pending] refuse_serialize variance_pick_without_tag`);
-    return null;
-  }
-  if (need === 'jain_customize_pick' && !isValidTagChoices(choices)) {
-    console.log(`[pending] refuse_serialize jain_customize_pick_invalid`);
     return null;
   }
   if (need === 'rule_remove_pick' && !isValidTagChoices(choices)) {
@@ -128,7 +124,6 @@ export function serializePending({ need, intent, choices, reminder, categoryId, 
     if (folded) record.folded = true;
   }
   if (need === 'variance_pick') record.tag = tag;
-  if (need === 'jain_customize_pick') record.choices = choices;
   if (need === 'rule_remove_pick') record.choices = choices;
   if (need === 'rule_clear_confirm') record.choices = choices;
   if (need === 'rule_add_offer' || need === 'rule_add_pick') record.choices = choices;
@@ -192,10 +187,6 @@ export function readPending(storedValue) {
     console.log(`[pending] event=corrupt reason=variance_pick_without_tag`);
     return null;
   }
-  if (parsed.need === 'jain_customize_pick' && !isValidTagChoices(parsed.choices)) {
-    console.log(`[pending] event=corrupt reason=jain_customize_pick_invalid`);
-    return null;
-  }
   if ((parsed.need === 'rule_add_offer' || parsed.need === 'rule_add_pick')
       && !isValidTagChoices(parsed.choices)) {
     console.log(`[pending] event=corrupt reason=${parsed.need}_invalid`);
@@ -228,7 +219,6 @@ export function readPending(storedValue) {
     if (parsed.folded === true) clean.folded = true;
   }
   if (parsed.need === 'variance_pick') clean.tag = parsed.tag;
-  if (parsed.need === 'jain_customize_pick') clean.choices = parsed.choices;
   if (parsed.need === 'rule_remove_pick') clean.choices = parsed.choices;
   if (parsed.need === 'rule_add_offer' || parsed.need === 'rule_add_pick') clean.choices = parsed.choices;
   if (parsed.need === 'rule_clear_confirm') clean.choices = parsed.choices;
@@ -248,9 +238,8 @@ export function readPending(storedValue) {
     diet_pick:           24 * 60 * 60 * 1000,     // 24h — matches the WhatsApp session window
     category_pick:       24 * 60 * 60 * 1000,     // 24h — same convention as diet_pick
     variance_pick:       24 * 60 * 60 * 1000,     // 24h — same convention as diet_pick/category_pick
-    jain_customize_pick: 30 * 60 * 1000,          // 30 min — a settings-browse session, not a long-lived ask
     reset_confirm:       10 * 60 * 1000,          // 10 min — high stakes, mirrors delete_confirm
-    rule_remove_pick:    30 * 60 * 1000,           // 30 min — a settings-browse session, same as jain_customize_pick
+    rule_remove_pick:    30 * 60 * 1000,           // 30 min — a settings-browse session
     diet_switch_confirm: 10 * 60 * 1000,           // 10 min — a "yes" must be prompt, mirrors reset_confirm
     rule_remove_more: 10 * 60 * 1000,             // 10 min — a "yes/no" nudge, same convention as the other confirms
     // The ADD loop. The OFFER is unprompted — it rides a scan the user
@@ -309,9 +298,8 @@ function isValidCategoryPick({ categoryId, choices }) {
   return choices.every((c) => typeof c === 'string' && c);
 }
 
-// jain_customize_pick's choices are tag ids in row order (no categoryId —
-// it's a flat list across all of Jain's variance points, not one category's
-// picker rows).
+// A flat list of tag ids in row order (no categoryId, unlike a category
+// picker's choices).
 function isValidTagChoices(choices) {
   if (!Array.isArray(choices) || choices.length === 0) return false;
   return choices.every((c) => typeof c === 'string' && c);

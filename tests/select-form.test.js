@@ -321,3 +321,51 @@ describe('screen 3 — the Jain option list', () => {
     expect(byId.ginger_turmeric_fresh).toBe(true);
   });
 });
+
+// 2026-08-14 — the follow-up sent right after someone picks Jain/Swaminarayan
+// opens on the tradition list ALONE. Screen 3 is normally reachable only via a
+// visible screen 2 (the client seeds the diet from it), so this covers the
+// explicit opt-in that makes it openable on its own.
+describe('traditionOnly — the post-tradition-pick link', () => {
+  const jain = {
+    base_diet: 'vegetarian', religious_overlay: 'jain', confirmed_profiles: ['vegetarian'],
+  };
+  const baps = {
+    base_diet: 'vegetarian', religious_overlay: 'swaminarayan', confirmed_profiles: ['vegetarian'],
+  };
+
+  it('shows the tradition list and nothing else', () => {
+    const m = buildSelectModel(jain, { mode: 'profile_edit', traditionOnly: true });
+    expect(m.screen1.visible).toBe(false);   // no allergies — they didn't raise it
+    expect(m.screen2.visible).toBe(false);   // no diet picker they just used
+    expect(m.screen3.forced).toBe(true);
+    expect(m.screen3.traditions.jain.rows.length).toBe(13);
+  });
+
+  it('still carries the diet on screen 2 rows, which is what the client seeds from', () => {
+    // Screen 3 is ordered off state.diet; with screen 2 hidden, the checked
+    // row is the only thing that can supply it.
+    const m = buildSelectModel(jain, { mode: 'profile_edit', traditionOnly: true });
+    expect(m.screen2.rows.filter((r) => r.checked).map((r) => r.id)).toEqual(['Jain']);
+    expect(m.screen3.initialOverlay).toBe('jain');
+  });
+
+  it('works the same for Swaminarayan', () => {
+    const m = buildSelectModel(baps, { mode: 'profile_edit', traditionOnly: true });
+    expect(m.screen3.forced).toBe(true);
+    expect(m.screen2.rows.filter((r) => r.checked).map((r) => r.id)).toEqual(['Swaminarayan']);
+    expect(m.screen3.traditions.baps.rows.map((r) => r.title)).toEqual(['Onion', 'Garlic']);
+  });
+
+  it('leaves every other link untouched — the flag is opt-in only', () => {
+    const normal = buildSelectModel(jain, { mode: 'profile_edit' });
+    expect(normal.screen1.visible).toBe(true);
+    expect(normal.screen2.visible).toBe(true);
+    expect(normal.screen3.forced).toBe(false);
+
+    // ...including the allergy follow-up, which hides only the diet.
+    const allergy = buildSelectModel(jain, { mode: 'profile_edit', hideDiet: true });
+    expect(allergy.screen1.visible).toBe(true);
+    expect(allergy.screen3.forced).toBe(false);
+  });
+});

@@ -227,18 +227,34 @@ export function buildScreen3Traditions(user) {
 // diet hides the tradition detail with it. That matches what a WhatsApp
 // tradition pick already does — it applies the strict default and customizes
 // through the contextual asks, not through this form.
-export function buildSelectModel(user, { mode, taggedIngredients = [], hideDiet = false } = {}) {
+// traditionOnly (2026-08-14) — the follow-up sent right after someone picks
+// Jain or Swaminarayan: open on the tradition detail and NOTHING else. They
+// just answered the diet question, and allergies are a separate conversation
+// that would bury the thing this link exists for.
+//
+// `screen3.forced` is what makes screen 3 reachable with screen 2 hidden. The
+// client normally seeds the diet only from a VISIBLE screen 2, deliberately —
+// otherwise screen 3 would appear on any scan-mode visit by a user who simply
+// happens to be Jain. This flag is the explicit opt-in that gate was missing,
+// not a removal of it.
+export function buildSelectModel(
+  user,
+  { mode, taggedIngredients = [], hideDiet = false, traditionOnly = false } = {},
+) {
   const screen1Rows = buildScreen1Rows(user, { mode, taggedIngredients });
   const screen2Rows = buildScreen2Rows(user);
   const traditions = buildScreen3Traditions(user);
   return {
     mode,
-    screen1: { visible: screen1Visible(user, mode, taggedIngredients), rows: screen1Rows },
+    screen1: {
+      visible: !traditionOnly && screen1Visible(user, mode, taggedIngredients),
+      rows: screen1Rows,
+    },
     screen2: {
-      visible: !hideDiet && screen2Visible(user, { mode, taggedIngredients }),
+      visible: !hideDiet && !traditionOnly && screen2Visible(user, { mode, taggedIngredients }),
       rows: screen2Rows,
     },
-    screen3: { traditions, initialOverlay: overlayCategoryFor(user) },
+    screen3: { traditions, initialOverlay: overlayCategoryFor(user), forced: traditionOnly },
   };
 }
 
@@ -395,7 +411,9 @@ export function renderSelectPage(model, token) {
   // shown. If it isn't (a scan-mode user with a settled diet and no open
   // tradition question), there is no pick happening this visit, and screen 3
   // must not appear just because the stored diet happens to be Jain/BAPS.
-  if (model.screen2.visible) {
+  // ...or when screen 3 was opened deliberately (traditionOnly), where the
+  // stored diet IS the subject of the visit rather than an accident of it.
+  if (model.screen2.visible || model.screen3.forced) {
     model.screen2.rows.forEach(function (r) { if (r.checked) state.diet = r.id; });
   }
   ['jain', 'baps'].forEach(function (cat) {

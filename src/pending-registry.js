@@ -160,7 +160,51 @@ export async function sendProfileEditLink(phone, user, env, { body, displayText,
   return false;
 }
 
+// A tradition pick gets a DIFFERENT follow-up (2026-08-14): the tradition's
+// own option list, not allergies.
+//
+// Someone who just chose Jain has said something with a lot of detail behind
+// it — potato, ginger, leafy veg and nine others are all still open questions,
+// and they are the questions this person plainly has opinions about. Asking
+// about allergies first buries that behind a topic they did not raise.
+// Allergies are still one message away ("allergic to peanuts") and still get
+// offered by the contextual add loop on a scan.
+//
+// traditionOnly, so the link opens on screen 3 alone — no diet picker they
+// used seconds ago, no allergy screen.
+const TRADITION_EXAMPLES = {
+  jain: 'potato, ginger, leafy veg',
+  swaminarayan: 'onion and garlic',
+};
+
+async function offerTraditionForm({ phone, user, env, overlay }) {
+  const label = overlay === 'swaminarayan' ? 'Swaminarayan' : 'Jain';
+  const examples = TRADITION_EXAMPLES[overlay] || 'the ingredients you avoid';
+  const body = `You can go further and tell me exactly what you avoid — things like ${examples}.`;
+  const typed = `${body}\n\nOr just tell me, like "potato is fine for me" 🙏🏾`;
+  const fallback = () => sendMessage(phone, typed, env);
+  try {
+    if (!env?.SELECT_FORM_ORIGIN) { await fallback(); return true; }
+    const model = buildSelectModel(user, { mode: 'profile_edit', traditionOnly: true });
+    const token = await createSession(phone, 'profile_edit', model, env);
+    if (!token) { await fallback(); return true; }
+    await sendCtaUrl(
+      phone, body, `Customize ${label}`.slice(0, 20),
+      `https://${env.SELECT_FORM_ORIGIN}/select?token=${token}`, env, fallback,
+    );
+    return true;
+  } catch (err) {
+    console.log(`[select-form] tradition_offer_error err=${err.message}`);
+    return false;
+  }
+}
+
 export async function offerAllergyForm({ phone, user, env }) {
+  // A tradition was just picked -> customize the tradition instead.
+  const overlay = user?.religious_overlay;
+  if (overlay === 'jain' || overlay === 'swaminarayan') {
+    return offerTraditionForm({ phone, user, env, overlay });
+  }
   if (hasConfirmedAllergy(user)) return false;
   try {
     if (!env?.SELECT_FORM_ORIGIN) {

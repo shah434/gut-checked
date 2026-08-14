@@ -76,6 +76,16 @@ export function serializePending({ need, intent, choices, reminder, categoryId, 
     console.log(`[pending] refuse_serialize variance_pick_without_tag`);
     return null;
   }
+  // swap (2026-08-14) — OPTIONAL on variance_pick, unlike swap_offer's own
+  // required one. Most variance asks have no swap to offer at all (the
+  // ingredient deciding the verdict isn't always a nutrition claim), and the
+  // ask must still arm without one. When present, it must still be a real
+  // swap — the same isValidSwap check swap_offer uses, so a malformed value
+  // can't sit in the column looking valid and fail silently on reply.
+  if (need === 'variance_pick' && swap !== undefined && swap !== null && !isValidSwap(swap)) {
+    console.log(`[pending] refuse_serialize variance_pick_invalid_swap`);
+    return null;
+  }
   if (need === 'rule_remove_pick' && !isValidTagChoices(choices)) {
     console.log(`[pending] refuse_serialize rule_remove_pick_invalid`);
     return null;
@@ -123,7 +133,10 @@ export function serializePending({ need, intent, choices, reminder, categoryId, 
     // buildCategoryAsk would otherwise reconstruct (pending-registry.js).
     if (folded) record.folded = true;
   }
-  if (need === 'variance_pick') record.tag = tag;
+  if (need === 'variance_pick') {
+    record.tag = tag;
+    if (swap !== undefined && swap !== null) record.swap = swap;
+  }
   if (need === 'rule_remove_pick') record.choices = choices;
   if (need === 'rule_clear_confirm') record.choices = choices;
   if (need === 'rule_add_offer' || need === 'rule_add_pick') record.choices = choices;
@@ -187,6 +200,10 @@ export function readPending(storedValue) {
     console.log(`[pending] event=corrupt reason=variance_pick_without_tag`);
     return null;
   }
+  if (parsed.need === 'variance_pick' && parsed.swap !== undefined && !isValidSwap(parsed.swap)) {
+    console.log(`[pending] event=corrupt reason=variance_pick_invalid_swap`);
+    return null;
+  }
   if ((parsed.need === 'rule_add_offer' || parsed.need === 'rule_add_pick')
       && !isValidTagChoices(parsed.choices)) {
     console.log(`[pending] event=corrupt reason=${parsed.need}_invalid`);
@@ -218,7 +235,10 @@ export function readPending(storedValue) {
     clean.choices = parsed.choices;
     if (parsed.folded === true) clean.folded = true;
   }
-  if (parsed.need === 'variance_pick') clean.tag = parsed.tag;
+  if (parsed.need === 'variance_pick') {
+    clean.tag = parsed.tag;
+    if (parsed.swap !== undefined) clean.swap = parsed.swap;
+  }
   if (parsed.need === 'rule_remove_pick') clean.choices = parsed.choices;
   if (parsed.need === 'rule_add_offer' || parsed.need === 'rule_add_pick') clean.choices = parsed.choices;
   if (parsed.need === 'rule_clear_confirm') clean.choices = parsed.choices;

@@ -32,7 +32,7 @@ import { splitIngredientText } from './ingredient-split.js';
 import { findTagByExactAlias } from './watchlist.js';
 import { evaluateVerdict } from './verdict-eval.js';
 import { takeFirstHit } from './profile-edit.js';
-import { renderVerdict, renderPreparedFoodVerdict, verdictButtons, renderNoIngredientsFallback } from './verdict.js';
+import { renderVerdict, renderPreparedFoodVerdict, verdictButtons, renderNoIngredientsFallback, BUTTON, swapButtonApplies } from './verdict.js';
 import { lookupFatsecretFlags } from './fatsecret-lookup.js';
 import { normalizeOff, normalizeUsda, evaluateClaims, btwNutritionLine } from './nutrition-claims.js';
 import { suggestSwap, verifiedSwap } from './swap-suggestions.js';
@@ -1494,6 +1494,42 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           { isLiquid: productIsLiquid },
         )
       : null;
+
+    // Explain more + Find a swap can both ride the variance ask's spare
+    // button slots (2026-08-14) — but only when each is actually
+    // APPLICABLE, using the SAME gates the ordinary verdict buttons use,
+    // never unconditionally.
+    //
+    // Explain is safe to just append: "why" is a GLOBAL keyword
+    // (commands.js), resolved in worker.js BEFORE any pending is even
+    // consulted (handleCommand runs ahead of resolvePending
+    // (PROFILE_ASK_NEEDS)) — the tap works no matter what pending_action is
+    // armed underneath it. verdictButtons already pushes it unconditionally
+    // in the normal (non-riding) case, so "applicable" for Explain is simply
+    // "always" — no gate needed here either.
+    //
+    // Swap needs real plumbing: its tap sends the literal text "swap",
+    // answerable ONLY through a pending carrying the actual computed
+    // suggestion (not cheap to recompute from a bare keyword). pending_action
+    // is one column, already holding this variance_pick's own tag, so the
+    // pending next-ask.js built (pure, no knowledge of swap data) is
+    // re-serialized here with the suggestion folded in — same swapButtonApplies
+    // gate the ordinary verdict button uses (verdict.js), so this never shows
+    // when an ordinary ✅/❌ on the same data wouldn't have offered one either.
+    // Per product decision: tapping Swap DROPS the variance question
+    // (pending-registry.js's resolveVariancePick) rather than leaving it open
+    // — treated the same as ignoring it, so it still returns on a later scan
+    // through the normal schedule.
+    if (ask?.kind === 'variance_pick') {
+      if (swapButtonApplies({ ...evald, btw: btwLine, swap: swapSuggestion })) {
+        const rec = serializePending({ need: 'variance_pick', intent, tag: ask.key, swap: swapSuggestion });
+        if (rec) {
+          ask.pending = rec;
+          ask.buttons = [...ask.buttons, BUTTON.swap];
+        }
+      }
+      ask.buttons = [...ask.buttons, BUTTON.explain];
+    }
 
     const verdictMsg = imageIntro + renderVerdict({
       ...evald, productName, claims: productClaims, btw: btwLine,

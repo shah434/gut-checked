@@ -327,3 +327,38 @@ describe('pending — intent validation is shallow by design', () => {
     })).toBeNull();
   });
 });
+
+// 2026-08-14 — variance_pick can optionally carry a swap suggestion, so
+// "Find a swap" is answerable while the ask is riding a verdict. Optional
+// and separately validated from swap_offer's own required one.
+describe('variance_pick — optional swap payload', () => {
+  const intent = () => ({ journey: 'food', params: {} });
+  const swap = { tier: 'generic', text: 'Look for a lower-sodium version.' };
+
+  it('serializes and round-trips with a swap attached', () => {
+    const rec = serializePending({ need: 'variance_pick', intent: intent(), tag: 'potato', swap });
+    expect(rec).not.toBeNull();
+    const back = readPending(rec);
+    expect(back.tag).toBe('potato');
+    expect(back.swap).toEqual(swap);
+  });
+
+  it('still serializes fine with no swap at all — most variance asks have none', () => {
+    const rec = serializePending({ need: 'variance_pick', intent: intent(), tag: 'potato' });
+    expect(rec).not.toBeNull();
+    expect('swap' in readPending(rec)).toBe(false);
+  });
+
+  it('refuses a malformed swap rather than storing it silently', () => {
+    expect(serializePending({ need: 'variance_pick', intent: intent(), tag: 'potato', swap: { bad: true } }))
+      .toBeNull();
+  });
+
+  it('a stored record with a malformed swap reads back as corrupt (null), not partially trusted', () => {
+    const raw = JSON.stringify({
+      need: 'variance_pick', intent: intent(), tag: 'potato', swap: { bad: true },
+      created_at: new Date().toISOString(),
+    });
+    expect(readPending(raw)).toBeNull();
+  });
+});

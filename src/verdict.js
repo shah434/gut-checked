@@ -794,11 +794,7 @@ export function verdictButtons(v) {
   if (v?.flagPendingArmed && v?.allergens?.length && v.verdict !== 'not_safe' && !v.askEnumerates) {
     out.push(BUTTON.avoid);
   }
-  // `asideLine` rather than `v.btw`: a ✅ whose only aside is the palm-oil
-  // footnote is a case suggestSwap DOES produce a swap for (pickReason keys on
-  // that footnote), and gating on the nutrition line alone hid the button on
-  // exactly those scans.
-  if (v?.swap && (v.verdict === 'not_safe' || v.verdict === 'uncertain' || asideLine(v))) out.push(BUTTON.swap);
+  if (swapButtonApplies(v)) out.push(BUTTON.swap);
   out.push(BUTTON.explain);
   if (out.length > 3) out.splice(1, out.length - 3);
   return out;
@@ -829,6 +825,17 @@ function uncertainReason(u) {
 // header.
 function asideLine(v) {
   return v?.btw || footnoteAside(v?.footnotes);
+}
+
+// Same gate verdictButtons uses for its own swap button, exported so a
+// caller composing buttons OUTSIDE the normal verdict flow (rebuild-food.js's
+// variance ask, 2026-08-14) can ask the identical question rather than
+// re-deriving it and risking drift. `asideLine` rather than `v.btw` alone: a
+// ✅ whose only aside is the palm-oil footnote is a case suggestSwap DOES
+// produce a swap for (pickReason keys on that footnote), and gating on the
+// nutrition line alone hid the button on exactly those scans.
+export function swapButtonApplies(v) {
+  return !!v?.swap && (v.verdict === 'not_safe' || v.verdict === 'uncertain' || !!asideLine(v));
 }
 
 export function renderVerdict(v) {

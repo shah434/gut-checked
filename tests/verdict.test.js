@@ -5,7 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   renderVerdict, receiptLine, orderNotable, renderWhyExplanation, renderPreparedFoodVerdict,
-  verdictButtons, displayName, renderNoIngredientsFallback,
+  verdictButtons, swapButtonApplies, displayName, renderNoIngredientsFallback,
   SYMBOL, ALLERGY_SELFCHECK, ALLERGY_SELFCHECK_CALM, DISCLOSURE_ORDER,
 } from '../src/verdict.js';
 import * as nc from '../src/nutrition-claims.js';
@@ -311,6 +311,35 @@ describe('verdictButtons (§3.7)', () => {
       allergens: [{ name: 'p', tag: 'peanut' }] });
     expect(b.length).toBeLessThanOrEqual(3);
     for (const x of b) expect(x.title.length).toBeLessThanOrEqual(20);
+  });
+});
+
+// Exported 2026-08-14 so rebuild-food.js's variance ask (a different message
+// than the ordinary verdict) can ask the identical question when deciding
+// whether to combine "Find a swap" onto its own button row, rather than
+// re-deriving the gate and risking drift from verdictButtons' own.
+describe('swapButtonApplies — the shared gate, exported for reuse outside verdictButtons', () => {
+  it('is exactly what decides the swap button inside verdictButtons itself', () => {
+    for (const v of [
+      { verdict: 'not_safe', swap: { text: 'y' } },
+      { verdict: 'uncertain', swap: { text: 'y' } },
+      { verdict: 'safe', swap: { text: 'y' }, btw: 'x' },
+      { verdict: 'safe', swap: { text: 'y' } }, // no aside at all — should NOT apply
+      { verdict: 'not_safe', swap: null },       // no swap at all — should NOT apply
+    ]) {
+      const inRow = verdictButtons(v).some((b) => b.id === 'swap');
+      expect(swapButtonApplies(v), JSON.stringify(v)).toBe(inRow);
+    }
+  });
+
+  it('a palm-oil-only footnote aside is a valid antecedent, same as a nutrition Btw', () => {
+    // suggestSwap's own pickReason keys on the palm_oil footnote — gating on
+    // v.btw alone hid the button on exactly this case (verdictButtons' own
+    // comment).
+    expect(swapButtonApplies({
+      verdict: 'safe', swap: { text: 'y' },
+      footnotes: [{ tag: 'palm_oil', name: 'Palm Oil' }],
+    })).toBe(true);
   });
 });
 

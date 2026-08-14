@@ -306,6 +306,35 @@ describe('resolvePending — reset_confirm (EARLY_NEEDS group)', () => {
   });
 });
 
+describe('resolvePending — variance_pick, "swap" (2026-08-14)', () => {
+  it('sends the swap, drops the pending, and never touches Claude', async () => {
+    const calls = mockFetch();
+    const swap = { tier: 'generic', text: 'Look for a lower-sodium version.' };
+    const pending = { need: 'variance_pick', intent: intent(), tag: 'potato', swap };
+    const params = baseParams({ pending, text: 'swap', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.pending_action).toBeNull();
+    expect(calls.some((c) => c.url.includes('api.anthropic.com'))).toBe(false);
+    const waBodies = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(waBodies.some((b) => b.includes('lower-sodium'))).toBe(true);
+  });
+
+  it('falls through to normal avoid/fine handling when this ask had no swap to offer', async () => {
+    // No pending.swap — 'swap' as typed text is not one of 'avoid'/'fine' and
+    // is not yes/no-shaped, so it must NOT be swallowed as an answer; it
+    // should reach the interpreter fallback like any other off-script reply,
+    // not silently resolve as if a swap had been sent.
+    mockFetchWithClaude('{"decision":"unclear"}');
+    const pending = { need: 'variance_pick', intent: intent(), tag: 'potato' };
+    const params = baseParams({ pending, text: 'swap', user: { pending_action: pending } });
+    const result = await resolvePending(params, PROFILE_ASK_NEEDS);
+    // Handled by the reask path (buildVarianceReask), not the swap branch —
+    // still returns true (a message went out) but pending stays armed.
+    expect(result).toBe(true);
+    expect(params.user.pending_action).not.toBeNull();
+  });
+});
+
 describe('resolvePending — variance_pick (PROFILE_ASK_NEEDS group)', () => {
   it('"fine" (exact token) writes an allow override — no Claude call', async () => {
     mockFetch();

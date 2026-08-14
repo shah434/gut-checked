@@ -47,6 +47,7 @@
 
 import { serializePending, readPending } from './pending.js';
 import { sendMessage, sendButtons, sendList, sendCtaUrl } from './whatsapp.js';
+import { renderSwapSuggestion } from './verdict.js';
 import { updateUser, deleteUser } from './database.js';
 import { DIET_PICK_MAP, DIET_PICKLIST, DIET_CHAIN_BODY } from './onboarding.js';
 import { parseDietAndAllergiesLocally, resolveUnresolvedAllergyTerms } from './diet-allergy-parser.js';
@@ -1328,6 +1329,31 @@ async function resolveCategoryPickReply({ phone, trimmed, messageType, user, env
 
 async function resolveVariancePick({ phone, trimmed, messageType, user, env, ctx: waitCtx, pending }) {
   const tag = pending.tag;
+
+  // "Find a swap" (2026-08-14) — checked FIRST, ahead of everything else in
+  // this function, including the yes/no pre-check and the interpreter. It
+  // must never reach the interpreter: a Claude call being asked "does 'swap'
+  // answer 'is potato actually fine to eat?'" has no reason to say yes, so it
+  // would very plausibly come back 'unclear' and fire buildVarianceReask
+  // instead of showing the swap the user asked for.
+  //
+  // Only reachable when this specific ask actually offered one — pending.swap
+  // is set at send time by rebuild-food.js only when swapButtonApplies(v) was
+  // true for this exact scan (verdict.js's shared gate with the ordinary
+  // verdict button), so a stale or swap-less pending just falls through to
+  // the normal avoid/fine handling below, same as any other reply.
+  //
+  // Per product decision: showing the swap DROPS the variance question,
+  // exactly as if the user had ignored it — no ledger outcome is recorded,
+  // so it still returns on a future scan through the normal [0,3,8] schedule
+  // if the same ingredient decides another verdict.
+  if (messageType === 'text' && trimmed.trim().toLowerCase() === 'swap' && pending.swap) {
+    await updateUser(phone, { pending_action: null }, env);
+    user.pending_action = null;
+    await sendMessage(phone, renderSwapSuggestion(pending.swap), env);
+    logAsk(env, waitCtx, phone, 'variance_pick', 'swap_tapped');
+    return true;
+  }
 
   // Exact token first (a tap becomes 'avoid'/'fine' upstream) — free,
   // instant, the common case.

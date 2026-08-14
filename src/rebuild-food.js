@@ -367,12 +367,23 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       const taggedIngredients = [{ name: intent.params.food_text.trim(), tag: found.id, confidence: 1, source: 'dictionary' }];
       const evald = evaluateVerdict(taggedIngredients, profile);
       const verdictMsg = renderVerdict({ ...evald, productName: null });
-      await sendMessage(phone, verdictMsg, env);
 
-      ctx.waitUntil(writeWhySnapshot(env, phone, t0, {
+      // AWAITED, not ctx.waitUntil — and BEFORE the send. This snapshot is
+      // what "why"/"Explain more" reads back, and a fire-and-forget write
+      // gave no guarantee it existed by the time a fast tap arrived: on any
+      // write hiccup (or just losing the race to WhatsApp's round trip),
+      // "why" would silently answer from whatever snapshot was ALREADY in KV
+      // — an earlier, unrelated scan — with no error and no way to tell
+      // (live bug, 2026-08-15: a peanut-allergy user's ❌ verdict was
+      // followed by "why" saying "fits your rules"). The write is small and
+      // best-effort internally (try/catch, never throws), so awaiting it
+      // costs one KV round trip, not a new failure mode.
+      await writeWhySnapshot(env, phone, t0, {
         productName: null, taggedIngredients,
         profile: { hasProfile: profile.hasProfile, profileLabel: profile.profileLabel, restrictions: profile.restrictions, overrides: profile.overrides },
-      }));
+      });
+      await sendMessage(phone, verdictMsg, env);
+
       ctx.waitUntil(updateUser(phone, buildHistoryUpdate(user, text, verdictMsg), env));
       console.log(`[perf] known_ingredient_fast_path tag=${found.id} sent=${Date.now() - t0}ms TOTAL`);
       return true;
@@ -1599,10 +1610,21 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // snapshot never carried it. Same numbers already computed above for
     // THIS scan's own verdict — not recomputed, so "why" can never show a
     // different sugar/fiber reading than the scan the person is asking about.
-    ctx.waitUntil(writeWhySnapshot(env, phone, t0, {
+    //
+    // AWAITED (2026-08-15), not ctx.waitUntil — same reasoning as the fast
+    // path above. This one is more likely to lose the race than that one:
+    // this send often carries an interactive button ("Explain more") that a
+    // user can tap within a second, and until this write actually lands,
+    // "why" answers from whatever snapshot predates THIS scan — silently, no
+    // error, and it can disagree with the verdict just shown (live bug: a
+    // peanut cross-contamination ❌ was followed by "why" saying "fits your
+    // rules"). The write is small and best-effort internally (try/catch,
+    // never throws), so awaiting it costs one KV round trip, not a new
+    // failure mode.
+    await writeWhySnapshot(env, phone, t0, {
       productName, taggedIngredients, claims: productClaims, btw: btwLine,
       profile: { hasProfile: profile.hasProfile, profileLabel: profile.profileLabel, restrictions: profile.restrictions, overrides: profile.overrides },
-    }));
+    });
 
     // Merges whichever ask won onto this same send (2026-07-27) — one
     // notification, not two. Still the first send of the turn (P1-28: the

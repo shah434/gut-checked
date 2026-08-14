@@ -147,12 +147,22 @@ describe('watchlist — category shape', () => {
     }
   });
 
-  it('every variancePoint references a real tag that is a trigger of its category', () => {
+  // Widened 2026-08-14: a variance point must be a tag the category genuinely
+  // has something to say about — which is EITHER a trigger (flagged by
+  // default) OR opt-in for that category (offerable, never assumed). The
+  // Jain form offers both kinds, and leafy_veg/multi_seeded/
+  // ginger_turmeric_dried are deliberately category:[] so that adding them
+  // changes no existing user's verdicts.
+  //
+  // Still strict in the direction that matters: a typo'd or unrelated tag id
+  // is neither, and fails.
+  it('every variancePoint is a real tag the category triggers OR offers as opt-in', () => {
     for (const [catId, cat] of Object.entries(CATEGORIES)) {
       const triggers = triggersForCategory(catId);
       for (const v of cat.variancePoints) {
         expect(TAGS[v], `variance point "${v}" on "${catId}" is not a real tag`).toBeDefined();
-        expect(triggers).toContain(v);
+        const offered = triggers.includes(v) || (TAGS[v].optIn || []).includes(catId);
+        expect(offered, `variance point "${v}" on "${catId}" is neither a trigger nor opt-in for it`).toBe(true);
       }
     }
   });
@@ -233,14 +243,27 @@ describe('watchlist — content spot checks', () => {
     expect(TAGS['cross_contamination:dairy'].tier).toBe(TIERS.ALLERGY);
   });
 
-  it('Jain variance points cover the root_veg split (Jain migration Phase 1) plus BUSINESS_PLAN §4.5\'s originals', () => {
-    // root_veg no longer exists as a single tag — split into potato/
-    // other_root_veg (different Jain strictness thresholds, see
-    // watchlist.js's CATEGORIES.jain comment); sprouted_pulses joins them
-    // at the same threshold tier as the pre-existing brinjal_figs/yeast.
-    expect(CATEGORIES.jain.variancePoints.sort()).toEqual(
-      ['brinjal_figs', 'honey', 'other_root_veg', 'potato', 'sprouted_pulses', 'yeast_fermented'].sort()
-    );
+  it('Jain variance points are the 12 rows the Jain form offers, in display order', () => {
+    // Expanded 2026-08-14 from 6. onion/garlic/mushroom were previously
+    // excluded as non-negotiable; that product decision is reversed (see
+    // watchlist.js). leafy_veg/multi_seeded/ginger_turmeric_dried are opt-in
+    // (category: []), so being listed here makes them OFFERABLE, not flagged.
+    //
+    // Asserted in ORDER, not sorted: this list IS the form's display order.
+    expect(CATEGORIES.jain.variancePoints).toEqual([
+      'onion', 'garlic',
+      'potato',
+      'leafy_veg',
+      'brinjal_figs',
+      'other_root_veg',
+      'multi_seeded',
+      'yeast_fermented',
+      'sprouted_pulses',
+      'ginger_turmeric_dried',
+      'ginger_turmeric_fresh',
+      'mushroom',
+      'honey',
+    ]);
   });
 });
 
@@ -325,16 +348,34 @@ describe('watchlist — Jain root_veg split (migration Phase 1)', () => {
     expect(findTagByAlias('Sweet Potato Starch').id).toBe('other_root_veg');
   });
 
-  it('other_root_veg aliases resolve correctly (carrot, beetroot, ginger, etc.)', () => {
+  it('other_root_veg aliases resolve correctly (carrot, beetroot, arbi…)', () => {
     expect(findTagByAlias('Carrot').id).toBe('other_root_veg');
     expect(findTagByAlias('Beetroot Powder').id).toBe('other_root_veg');
-    expect(findTagByAlias('Ginger Root').id).toBe('other_root_veg');
-    // 'Sunth' (dried ginger powder) was REMOVED 2026-07-28 — Parth: dried
-    // ginger and turmeric are allowed, so flagging it marked permitted food
-    // as a violation. Only the fresh root is restricted.
-    expect(findTagByAlias('Sunth')).toBe(null);
-    expect(findTagByAlias('Fresh Ginger').id).toBe('other_root_veg');
     expect(findTagByAlias('Arbi').id).toBe('other_root_veg');
+  });
+
+  // Split out of other_root_veg 2026-08-14 so the Jain form can offer it as
+  // its own row. Same category, so the same ingredients stay restricted for
+  // the same people — only the toggle is new.
+  it('fresh ginger/turmeric resolve to their own tag, still restricted for Jain', () => {
+    expect(findTagByAlias('Ginger Root').id).toBe('ginger_turmeric_fresh');
+    expect(findTagByAlias('Fresh Ginger').id).toBe('ginger_turmeric_fresh');
+    expect(findTagByAlias('Fresh Turmeric').id).toBe('ginger_turmeric_fresh');
+    expect(TAGS.ginger_turmeric_fresh.category).toContain('jain');
+  });
+
+  // The 2026-07-28 correction (dried ginger/turmeric are permitted) MUST
+  // survive the new opt-in tag: bare 'ginger'/'turmeric'/'sunth' now resolve
+  // to ginger_turmeric_dried, which is category:[] — so they are still
+  // flagged for nobody by default, and only ever by explicit opt-in.
+  it('dried ginger/turmeric stay unflagged by default — opt-in only, never a Jain trigger', () => {
+    for (const term of ['Sunth', 'Ginger', 'Turmeric', 'Haldi', 'Turmeric Powder']) {
+      const tag = findTagByAlias(term);
+      expect(tag, `"${term}" should resolve to the opt-in dried tag`).toBeTruthy();
+      expect(tag.id).toBe('ginger_turmeric_dried');
+      expect(tag.category).toEqual([]);
+    }
+    expect(triggersForCategory('jain')).not.toContain('ginger_turmeric_dried');
   });
 
   it('sprouted_pulses aliases resolve correctly', () => {

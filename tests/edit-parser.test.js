@@ -340,16 +340,24 @@ describe('parseProfileEdit — canUnflag safety guard (the actual safety fix)', 
       .toEqual(edit({ unflag: ['honey'] }));
   });
 
-  it('allows unflagging onion/garlic for a BAPS user (BAPS-specific variance point, unlike Jain)', async () => {
+  it('allows unflagging onion/garlic for a BAPS user (a documented BAPS variance point)', async () => {
     mockClaudeReply('{"action":"unflag","tag":"onion"}');
     expect(await parseProfileEdit('onion is fine for me', env, { religious_overlay: 'swaminarayan' }))
       .toEqual(edit({ unflag: ['onion'] }));
   });
 
-  it('refuses onion/garlic for a Jain user — non-negotiable, unlike BAPS', async () => {
+  // Onion/garlic became Jain variance points too on 2026-08-14 (product
+  // decision, see CATEGORIES.jain) — this asserted `refused` until then.
+  it('allows unflagging onion/garlic for a Jain user as well', async () => {
     mockClaudeReply('{"action":"unflag","tag":"onion"}');
     expect(await parseProfileEdit('onion is fine for me', env, { religious_overlay: 'jain' }))
-      .toEqual(edit({ refused: ['onion'] }));
+      .toEqual(edit({ unflag: ['onion'] }));
+  });
+
+  it('still refuses a Jain rule that is not a variance point', async () => {
+    mockClaudeReply('{"action":"unflag","tag":"hing_compounded"}');
+    expect(await parseProfileEdit('hing is fine for me', env, { religious_overlay: 'jain' }))
+      .toEqual(edit({ refused: ['hing_compounded'] }));
   });
 
   it('allows unflagging a tag the user personally added to restricted_ingredients (their own allergy flag, their own to unset)', async () => {
@@ -425,8 +433,9 @@ describe('parseProfileEdit — a single-term removal resolves without Claude', (
   it('still refuses a core template rule', async () => {
     vi.stubGlobal('fetch', vi.fn());
     const jain = { religious_overlay: 'jain', restricted_ingredients: [], ingredient_overrides: [] };
-    expect(await parseProfileEdit('remove onion', env, jain))
-      .toEqual(edit({ refused: ['onion'] }));
+    // hing, not onion: onion became a Jain variance point 2026-08-14.
+    expect(await parseProfileEdit('remove hing', env, jain))
+      .toEqual(edit({ refused: ['hing_compounded'] }));
   });
 });
 

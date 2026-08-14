@@ -193,19 +193,30 @@ describe('effectiveRestrictions — confirmed profiles, restricted ingredients, 
 
   // An 'allow' the user was never entitled to hold must not take effect
   // (2026-07-27). Enforcing canUnflag only at write time let an override
-  // outlive the profile that authorized it: BAPS allows onion (a documented
-  // BAPS variance point), user switches to Jain — where onion is deliberately
-  // NOT a variance point — and onion kept being cleared on every scan,
-  // unremovable because no picker listed it either.
+  // outlive the profile that authorized it, so the tag kept being cleared on
+  // every scan and was unremovable because no picker listed it either.
+  //
+  // The original case here was a BAPS→Jain switch leaving a stale onion
+  // allow. That exact case is gone as of 2026-08-14 — Jain now varies onion
+  // and garlic too, so there is no longer a tag BAPS varies and Jain does
+  // not. The RULE is unchanged and still worth enforcing, so it is tested
+  // against a Jain rule that genuinely stayed non-negotiable.
   it('drops an allow override the user is not entitled to hold', () => {
     const stale = {
       religious_overlay: 'jain',
-      ingredient_overrides: [{ tag: 'onion', action: 'allow', source: 'variance_ask' }],
+      ingredient_overrides: [{ tag: 'hing_compounded', action: 'allow', source: 'variance_ask' }],
     };
     expect(effectiveRestrictions(stale).overrides).toEqual({});
-    expect(effectiveRestrictions(stale).restrictions.some((x) => x.violatingTags.includes('onion'))).toBe(true);
-    // The same override IS honoured for the overlay that documents it.
-    expect(effectiveRestrictions({ ...stale, religious_overlay: 'swaminarayan' }).overrides)
+    expect(effectiveRestrictions(stale).restrictions.some((x) => x.violatingTags.includes('hing_compounded'))).toBe(true);
+  });
+
+  it('honours an allow override for a variance point the overlay DOES vary', () => {
+    const entitled = {
+      religious_overlay: 'jain',
+      ingredient_overrides: [{ tag: 'onion', action: 'allow', source: 'variance_ask' }],
+    };
+    expect(effectiveRestrictions(entitled).overrides).toEqual({ onion: 'allow' });
+    expect(effectiveRestrictions({ ...entitled, religious_overlay: 'swaminarayan' }).overrides)
       .toEqual({ onion: 'allow' });
   });
 

@@ -7,7 +7,8 @@
 // here pass a user with an explicit religious_overlay, not `{}`.
 // ============================================
 import { describe, it, expect } from 'vitest';
-import { findVariancePointToAsk, buildVarianceAsk, buildVarianceReask, buildOverlayCustomizePicker, matchVarianceReply } from '../src/variance-ask.js';
+import { findVariancePointToAsk, buildVarianceAsk, buildVarianceReask, buildOverlayCustomizePicker, matchVarianceReply, varianceLabel } from '../src/variance-ask.js';
+import { CATEGORIES } from '../src/watchlist.js';
 import { readLedger, recordShown, recordOutcome } from '../src/ask-ledger.js';
 
 const jainUser = (extra = {}) => ({ religious_overlay: 'jain', ...extra });
@@ -26,14 +27,18 @@ describe('findVariancePointToAsk', () => {
     expect(findVariancePointToAsk(evald('sprouted_pulses'), jainUser())).toBe('sprouted_pulses');
   });
 
-  it('returns null for a Jain user when the deciding tag is onion/garlic (universal and non-negotiable for Jain) or a hard-banned tag', () => {
-    expect(findVariancePointToAsk(evald('onion'), jainUser())).toBeNull();
-    expect(findVariancePointToAsk(evald('garlic'), jainUser())).toBeNull();
+  it('returns null for a Jain user on a hard-banned tag, which is never negotiable', () => {
     expect(findVariancePointToAsk(evald('gelatin'), jainUser())).toBeNull();
     expect(findVariancePointToAsk(evald('meat_stock'), jainUser())).toBeNull();
+    // A Jain rule that is not a variance point is not askable either.
+    expect(findVariancePointToAsk(evald('hing_compounded'), jainUser())).toBeNull();
   });
 
-  it('returns the deciding tag when it is onion/garlic, for a BAPS user (the one difference from Jain)', () => {
+  // Onion/garlic became Jain variance points on 2026-08-14 — this asserted
+  // null for Jain until then, as "the one difference from BAPS".
+  it('returns onion/garlic for BOTH traditions now', () => {
+    expect(findVariancePointToAsk(evald('onion'), jainUser())).toBe('onion');
+    expect(findVariancePointToAsk(evald('garlic'), jainUser())).toBe('garlic');
     expect(findVariancePointToAsk(evald('onion'), bapsUser())).toBe('onion');
     expect(findVariancePointToAsk(evald('garlic'), bapsUser())).toBe('garlic');
   });
@@ -119,25 +124,42 @@ describe('buildVarianceReask', () => {
 });
 
 describe('buildOverlayCustomizePicker — Jain', () => {
-  it('lists all 6 Jain variance-point tags, none missing, none extra', () => {
+  it('offers every Jain variance point by name, capping the ROWS at WhatsApp\'s limit', () => {
     const { rows, tags } = buildOverlayCustomizePicker(jainUser());
-    expect(tags).toEqual([
-      'potato', 'other_root_veg', 'sprouted_pulses',
-      'honey', 'yeast_fermented', 'brinjal_figs',
-    ]);
-    expect(rows).toHaveLength(tags.length);
+    // 13 as of 2026-08-14 (was 6). `tags` stays complete because it is the
+    // allowlist a TYPED reply matches against, and the body says the list is
+    // not everything -- sendList would otherwise slice the tail away silently.
+    expect(tags).toEqual(CATEGORIES.jain.variancePoints);
+    expect(rows.length).toBeLessThanOrEqual(10);
+    expect(rows.length).toBeLessThan(tags.length);
+    expect(rows.map((r) => r.id)).toEqual(tags.slice(0, rows.length));
+  });
+
+  it('says so when the list is capped, rather than dropping rows in silence', () => {
+    const { body } = buildOverlayCustomizePicker(jainUser());
+    expect(body).toMatch(/aren't listed/i);
+  });
+
+  // The fallback in varianceLabel is the raw tag id, so a new variance point
+  // added without a VARIANCE_LABELS entry would surface as
+  // "Ginger_turmeric_dried" to a user. Underscores are the tell.
+  it('gives every variance point a human label, never a raw tag id', () => {
+    for (const tag of CATEGORIES.jain.variancePoints) {
+      expect(varianceLabel(tag), tag).not.toMatch(/_/);
+    }
   });
 
   it('rows and tags share the same order — row i describes tags[i]', () => {
-    const { rows, tags } = buildOverlayCustomizePicker(jainUser());
+    const { rows, tags } = buildOverlayCustomizePicker(bapsUser());
     rows.forEach((row, i) => {
       // A row id IS its tag (2026-07-27) — numbers are gone from every
       // user-facing option list, so a tap and a typed name are one token.
       expect(row.id).toBe(tags[i]);
       expect(row.id).not.toMatch(/^\d+$/);
     });
-    expect(tags[0]).toBe('potato');
-    expect(rows[0].title).toBe('Potato');
+    // BAPS, so the first row is stable regardless of Jain's ordering.
+    expect(tags[0]).toBe('onion');
+    expect(rows[0].title).toBe('Onion');
   });
 
   it('a tag with an allow override describes the ACTION tapping it takes (avoid), not just the passive state', () => {

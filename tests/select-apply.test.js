@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { buildScreen1Rows } from '../src/select-form.js';
+import { CATEGORIES } from '../src/watchlist.js';
 import {
   sanitizePayload, computePlan, buildConfirmDialog, buildConfirmationMessage,
   verifyWrittenRow,
@@ -28,12 +29,20 @@ describe('sanitizePayload — the frontend is untrusted (§9)', () => {
     expect(s.dietId).toBeNull();
   });
 
-  it('drops Jain variance ids submitted with a baps pick, and the reverse', () => {
+  // As of 2026-08-14 onion/garlic are variance points of BOTH traditions, so
+  // there is no longer a BAPS-only id to test the reverse direction with —
+  // Jain's list is a superset. The gate that matters is unchanged: an id the
+  // submitted tradition does not vary is dropped.
+  it('drops variance ids the submitted tradition does not vary', () => {
     const s1 = sanitizePayload(user, stored, { variance: { tradition: 'baps', ids: ['potato', 'onion'] } });
     expect(s1.variance.ids).toEqual(['onion']); // potato is Jain-only, dropped
 
-    const s2 = sanitizePayload(user, stored, { variance: { tradition: 'jain', ids: ['onion', 'potato'] } });
-    expect(s2.variance.ids).toEqual(['potato']); // onion is BAPS-only, dropped
+    const s2 = sanitizePayload(user, stored, { variance: { tradition: 'baps', ids: ['honey', 'mushroom', 'garlic'] } });
+    expect(s2.variance.ids).toEqual(['garlic']); // honey/mushroom are Jain-only
+
+    // Shared ids survive against either tradition.
+    const s3 = sanitizePayload(user, stored, { variance: { tradition: 'jain', ids: ['onion', 'potato'] } });
+    expect(s3.variance.ids).toEqual(['onion', 'potato']);
   });
 
   it('rejects a malformed variance block outright rather than partially trusting it', () => {
@@ -151,7 +160,10 @@ describe('computePlan — the diff (§7.1)', () => {
 
   it('Jain variance re-validates against the diet just picked this submit, all-checked default clears no overrides', () => {
     const user = { confirmed_profiles: ['vegetarian'] };
-    const allChecked = ['potato', 'other_root_veg', 'sprouted_pulses', 'honey', 'yeast_fermented', 'brinjal_figs'];
+    // The FULL list, not a hardcoded copy — it grew from 6 to 13 on
+    // 2026-08-14, and a stale copy here would silently be testing "most
+    // checked" (which DOES write overrides) rather than "all checked".
+    const allChecked = [...CATEGORIES.jain.variancePoints];
     const payload = { screen1Checked: [], diet: 'Jain', variance: { tradition: 'jain', ids: allChecked } };
     const plan = computePlan(user, sanitizePayload(user, heldIds(user), payload));
     expect(plan.fields.religious_overlay).toBe('jain');

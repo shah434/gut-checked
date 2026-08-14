@@ -448,17 +448,21 @@ describe('resolvePending — jain_customize_pick (PROFILE_ASK_NEEDS group), mult
   });
 
   // The reason planVariance applies canUnflag rather than trusting the row.
-  // This pending can sit for 24h: a BAPS user arms it (onion IS a BAPS
-  // variance point), switches to Jain, then taps the row. Before 2026-07-27
-  // the override was written anyway — effectiveRestrictions dropped it at READ
-  // time, so no verdict was wrong, but it sat in the column displayed nowhere
-  // and removable by nothing. Now it is refused at write, and SAID.
+  // This pending can sit for 24h, so a row can name a tag the user's CURRENT
+  // overlay does not vary. Before 2026-07-27 the override was written anyway
+  // — effectiveRestrictions dropped it at READ time, so no verdict was wrong,
+  // but it sat in the column displayed nowhere and removable by nothing. Now
+  // it is refused at write, and SAID.
+  //
+  // The original case was a BAPS→Jain switch with an onion row. That stopped
+  // working as an example on 2026-08-14, when onion became a Jain variance
+  // point too — so this uses a Jain rule that is not a variance point at all.
   it('refuses a stale row naming a tag the CURRENT overlay does not vary', async () => {
     const calls = mockFetch();
-    const pending = customizePending(['onion']); // armed under BAPS
+    const pending = customizePending(['hing_compounded']);
     const params = baseParams({
       pending, text: '1',
-      user: { religious_overlay: 'jain', ingredient_overrides: [] }, // now Jain
+      user: { religious_overlay: 'jain', ingredient_overrides: [] },
     });
     expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
     expect(patchedOverrides(calls)).toEqual([]);

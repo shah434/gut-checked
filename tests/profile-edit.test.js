@@ -104,17 +104,18 @@ describe('planUnflag — reports the outcome, never assumes it', () => {
     expect(isRestricted({ ...user, ...plan.fields }, 'potato')).toBe(false);
   });
 
-  // Onion is deliberately NOT a Jain variance point (it IS one for BAPS —
-  // see CATEGORIES.baps in watchlist.js). Nothing to delete, no override
-  // permitted: the rule must survive untouched and be reported as refused.
+  // hing_compounded is a Jain rule that is NOT a variance point, so no
+  // override is permitted. (This test used `onion` until 2026-08-14, when
+  // onion/garlic became variance points — see CATEGORIES.jain.) Nothing to
+  // delete: the rule must survive untouched and be reported as refused.
   it('a core template rule is refused, and nothing is written', () => {
     const user = { religious_overlay: 'jain', restricted_ingredients: [], ingredient_overrides: [] };
-    const plan = planUnflag(user, ['onion']);
+    const plan = planUnflag(user, ['hing_compounded']);
     expect(plan.removed).toEqual([]);
     expect(plan.stillFlagged).toEqual([]);
-    expect(plan.refused).toEqual([{ rule: 'onion', heldBy: 'Jain' }]);
+    expect(plan.refused).toEqual([{ rule: 'hing_compounded', heldBy: 'Jain' }]);
     expect(plan.fields.ingredient_overrides).toEqual([]);
-    expect(isRestricted({ ...user, ...plan.fields }, 'onion')).toBe(true);
+    expect(isRestricted({ ...user, ...plan.fields }, 'hing_compounded')).toBe(true);
   });
 
   it('partitions a mixed multi-tag request three ways in one write', () => {
@@ -122,10 +123,10 @@ describe('planUnflag — reports the outcome, never assumes it', () => {
       base_diet: 'vegetarian', religious_overlay: 'jain', confirmed_profiles: ['vegetarian'],
       restricted_ingredients: [{ tag: 'peanut' }, { tag: 'shellfish' }], ingredient_overrides: [],
     };
-    const plan = planUnflag(user, ['peanut', 'shellfish', 'potato', 'onion']);
+    const plan = planUnflag(user, ['peanut', 'shellfish', 'potato', 'hing_compounded']);
     expect(plan.removed).toEqual(['peanut', 'potato']);
     expect(plan.stillFlagged.map((s) => s.rule)).toEqual(['shellfish']);
-    expect(plan.refused.map((s) => s.rule)).toEqual(['onion']);
+    expect(plan.refused.map((s) => s.rule)).toEqual(['hing_compounded']);
   });
 });
 
@@ -223,9 +224,17 @@ describe('canUnflag', () => {
   });
 
   // Onion is a BAPS variance point, never a Jain one.
-  it('refuses a core rule of their overlay', () => {
-    expect(canUnflag({ religious_overlay: 'jain' }, 'onion')).toBe(false);
+  // Onion/garlic became Jain variance points 2026-08-14 (product decision —
+  // see CATEGORIES.jain). Both overlays can now unflag them.
+  it('allows a variance point of their overlay, for either tradition', () => {
+    expect(canUnflag({ religious_overlay: 'jain' }, 'onion')).toBe(true);
     expect(canUnflag({ religious_overlay: 'swaminarayan' }, 'onion')).toBe(true);
+  });
+
+  it('still refuses a Jain rule that is NOT a variance point', () => {
+    // hing_compounded and natural_flavors_opaque stayed off that list.
+    expect(canUnflag({ religious_overlay: 'jain' }, 'hing_compounded')).toBe(false);
+    expect(canUnflag({ religious_overlay: 'jain' }, 'natural_flavors_opaque')).toBe(false);
   });
 
   it('refuses a variance point belonging to an overlay the user does not have', () => {

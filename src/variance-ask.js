@@ -35,6 +35,13 @@ const VARIANCE_LABELS = {
   brinjal_figs: 'eggplant/figs',
   yeast_fermented: 'fermented ingredients',
   sprouted_pulses: 'sprouted pulses',
+  // Added 2026-08-14 with the Jain form's expanded option list. Without an
+  // entry here varianceLabel falls back to the raw tag id, which would put
+  // "Ginger_turmeric_dried" in front of a user.
+  leafy_veg: 'leafy vegetables',
+  multi_seeded: 'multi-seeded vegetables',
+  ginger_turmeric_dried: 'dried ginger/turmeric',
+  ginger_turmeric_fresh: 'fresh ginger/turmeric',
 };
 
 // Is this tag one of THIS user's own overlay's documented variance points?
@@ -146,6 +153,8 @@ export function buildVarianceReask(tag) {
 // exact list, not a freshly recomputed one, so a mid-flight watchlist.js
 // change can't shift what a stale pending record thinks was offered (same
 // discipline as category_pick).
+const WA_LIST_MAX_ROWS = 10;
+
 export function buildOverlayCustomizePicker(user) {
   const overrides = Array.isArray(user?.ingredient_overrides) ? user.ingredient_overrides : [];
   const allowedTags = new Set(overrides.filter((o) => o?.action === 'allow').map((o) => o.tag));
@@ -160,7 +169,19 @@ export function buildOverlayCustomizePicker(user) {
   // user-facing option list, and this is the same discipline the rule-removal
   // picker moved to: a tap sends the row id, so a tap and a typed NAME
   // resolve through one path instead of two.
-  const rows = tags.map((tag) => ({
+  // Jain went from 6 variance points to 13 on 2026-08-14, past WhatsApp's
+  // 10-row cap — and sendList caps by SLICING, so without this the tail
+  // (mushroom, honey…) would vanish with nothing said. Same discipline as
+  // profile-view.js's buildRulePicker: cap, then say so.
+  //
+  // `tags` deliberately stays the FULL list, unlike that picker. Typing is a
+  // first-class input here — the body teaches it — and it is the allowlist a
+  // typed reply is matched against, so a held-back row must still resolve
+  // when named. Every entry is a real variance point of this overlay either
+  // way, so nothing unsafe becomes reachable.
+  const shownTags = tags.slice(0, WA_LIST_MAX_ROWS);
+  const hidden = tags.length - shownTags.length;
+  const rows = shownTags.map((tag) => ({
     id: tag,
     title: varianceLabelCapitalized(tag),
     description: allowedTags.has(tag)
@@ -175,7 +196,12 @@ export function buildOverlayCustomizePicker(user) {
     // rather than "1, 3": a mistyped digit landed on a DIFFERENT ingredient
     // silently, and a bare digit sent for any unrelated reason could resolve
     // against an armed picker.
-    body: 'Tap an ingredient to toggle it, or type a few at once (like "potato, honey") to toggle several:',
+    // Digit-free on purpose: this list teaches typing NAMES, and a count in
+    // the body is the nearest thing to reintroducing numbers to an option
+    // list. It still says plainly that the list is not everything.
+    body: hidden > 0
+      ? 'Tap an ingredient to toggle it, or type a few at once (like "potato, honey") to toggle several.\n\n(A few more aren\'t listed — type any name and I\'ll toggle it.)'
+      : 'Tap an ingredient to toggle it, or type a few at once (like "potato, honey") to toggle several:',
     buttonLabel: 'Customize',
     rows,
     tags,

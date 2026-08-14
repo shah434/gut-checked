@@ -188,10 +188,14 @@ describe('removableRules — same permission set as canUnflag, currently-flagged
     expect(tags).toContain('other_root_veg');
   });
 
-  it('never offers a core non-negotiable tag (onion for a JAIN user, gelatin for anyone)', () => {
+  // onion moved OFF this list's exclusions on 2026-08-14 — it is a Jain
+  // variance point now (see CATEGORIES.jain), so it is legitimately
+  // removable. hing_compounded is the Jain rule that stayed non-negotiable.
+  it('never offers a core non-negotiable tag (hing for a JAIN user, gelatin for anyone)', () => {
     const jain = removableRules({ religious_overlay: 'jain' });
-    expect(jain).not.toContain('onion');
+    expect(jain).not.toContain('hing_compounded');
     expect(jain).not.toContain('gelatin');
+    expect(jain).toContain('onion');
     const vegan = removableRules({ confirmed_profiles: ['vegan'], base_diet: 'vegan' });
     expect(vegan).not.toContain('gelatin');
   });
@@ -259,10 +263,16 @@ describe('one removal list for every entry point', () => {
     const jainWithAllergy = {
       religious_overlay: 'jain', restricted_ingredients: [{ tag: 'peanut' }],
     };
-    const titles = buildRemovableRulesPicker(jainWithAllergy).rows.map((r) => r.title);
+    const picker = buildRemovableRulesPicker(jainWithAllergy);
+    const titles = picker.rows.map((r) => r.title);
     expect(titles).toContain('Peanut');
     expect(titles).toContain('Potato');
-    expect(titles).toContain('Honey');
+    // A Jain user now has 14 removable rules (12 variance points + allergy),
+    // past WhatsApp's 10-row cap, so the tail is held back -- and SAID so,
+    // which is what keeps the cap a limit rather than a silent loss.
+    expect(picker.body).toMatch(/Showing \d+ of \d+/);
+    // Never resolvable by a typed name either if it was not shown.
+    expect(picker.tags).toEqual(picker.rows.filter((r) => !/^(Clear all|Done)/.test(r.title)).map((r) => r.id));
   });
 
   it('the body names both, since the list holds both', () => {

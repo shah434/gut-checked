@@ -144,7 +144,19 @@ export const TAG_LIST = [
   // the accurate one. 'ginger root' (explicitly fresh) still flags.
   { id: 'potato', aliases: ['aloo'],
     category: ['jain'], notableGroup: 'onion_garlic_potato', tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
-  { id: 'other_root_veg', phrase: "root vegetables", aliases: ['carrot', 'beetroot', 'radish', 'mooli', 'turnip', 'yam', 'suran', 'sweet potato', 'taro', 'arbi', 'ginger root', 'fresh ginger', 'fresh turmeric', 'lotus root', 'water chestnut'],
+  // Fresh ginger/turmeric SPLIT OUT of this list 2026-08-14 into their own
+  // tag below. Not a change in what is flagged — that tag carries
+  // category:['jain'] exactly as this one does, so the same ingredients stay
+  // restricted for the same people. The split exists so the Jain form can
+  // offer them as their own row: families that avoid carrot and beetroot do
+  // not necessarily avoid fresh ginger, and one tag could not express that.
+  { id: 'other_root_veg', phrase: "root vegetables", aliases: ['carrot', 'beetroot', 'radish', 'mooli', 'turnip', 'yam', 'suran', 'sweet potato', 'taro', 'arbi', 'lotus root', 'water chestnut'],
+    category: ['jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
+  // The fresh root only — see the GINGER note above, which this preserves
+  // exactly: dried powder is permitted and must never flag, so nothing in
+  // this alias list may match a bare "ginger" or "turmeric".
+  { id: 'ginger_turmeric_fresh', phrase: "fresh ginger/turmeric",
+    aliases: ['ginger root', 'fresh ginger', 'fresh turmeric', 'turmeric root', 'raw turmeric', 'kachi haldi'],
     category: ['jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
   // No prior representation at all — strictness.js's THRESHOLD table has
   // always tracked this (Moderate+) but the watchlist never carried a tag
@@ -171,6 +183,32 @@ export const TAG_LIST = [
   { id: 'leafy_veg',
     aliases: ['spinach', 'palak', 'methi', 'fenugreek leaves', 'coriander leaves', 'cilantro',
               'mint leaves', 'pudina', 'cabbage', 'kale', 'curry leaves', 'amaranth leaves'],
+    category: [], optIn: ['jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
+  // Both OPT-IN, on leafy_veg's exact model and for its exact reasons
+  // (2026-08-14, added for the Jain form's own option list).
+  //
+  // `category: []` is doing the same load-bearing job here: these can never
+  // be flagged automatically for anyone, so adding them changes NOTHING for
+  // any existing Jain user until they open the form and tick them. That is
+  // the whole reason they are shaped this way rather than as ordinary Jain
+  // tags — tomato and turmeric are in a vast share of products, and turning
+  // them on for people who never asked would produce a wave of ❌ on food
+  // they have always eaten.
+  { id: 'multi_seeded', phrase: "multi-seeded vegetables",
+    aliases: ['tomato', 'cucumber', 'kakdi', 'okra', 'bhindi', 'lady finger', "ladies' finger",
+              'capsicum', 'bell pepper', 'green pepper'],
+    category: [], optIn: ['jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
+  // The DRIED powder, which the GINGER note above establishes is permitted
+  // by default — so this exists purely as a rule a stricter family can
+  // switch on for themselves, never as something we assume.
+  //
+  // Bare 'ginger'/'turmeric' DO belong here, and only here: that same note
+  // says a bare mention on a packaged label overwhelmingly means the powder.
+  // Reading it as the powder is what makes it correct to leave unflagged by
+  // default AND correct to catch once someone has opted in.
+  { id: 'ginger_turmeric_dried', phrase: "dried ginger/turmeric",
+    aliases: ['ginger', 'turmeric', 'ginger powder', 'turmeric powder', 'dried ginger',
+              'sonth', 'sunth', 'saunth', 'haldi'],
     category: [], optIn: ['jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
   { id: 'hing_compounded', aliases: ['asafoetida', 'hing', 'compounded hing'],
     category: ['jain', 'gluten_free'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT,
@@ -675,10 +713,40 @@ export const CATEGORIES = {
     // potato/other_root_veg replace the old single 'root_veg' variance point
     // (Jain migration Phase 1) — families genuinely diverge on these at
     // different strictness thresholds (potato Flexible-only, other roots
-    // Moderate+), which is exactly why they needed separate tags. Onion/
-    // garlic are deliberately NOT variance points here — non-negotiable for
-    // Jain, unlike BAPS below.
-    variancePoints: ['potato', 'other_root_veg', 'sprouted_pulses', 'honey', 'yeast_fermented', 'brinjal_figs'],
+    // Moderate+), which is exactly why they needed separate tags.
+    //
+    // ONION/GARLIC ARE VARIANCE POINTS NOW (2026-08-14, product decision).
+    // This list used to end with a note that they were deliberately excluded
+    // — "non-negotiable for Jain, unlike BAPS". That is reversed: a Jain user
+    // can switch them off, the same as a BAPS user always could. The reason
+    // is the one the app applies everywhere else — we describe what a person
+    // actually eats rather than what the tradition prescribes — and refusing
+    // the switch never made anyone observe the rule, it just made their
+    // verdicts wrong for them. Mushroom moves for the same reason.
+    //
+    // ORDER IS THE FORM'S DISPLAY ORDER (the Jain screen renders this list
+    // top to bottom), so it is grouped the way someone reads it, not the way
+    // the tags happen to have been added.
+    //
+    // Four of these carry `category: []` (leafy_veg, multi_seeded,
+    // ginger_turmeric_dried — see their entries in TAG_LIST). Being a
+    // variance point does NOT flag them by default; it only means the form
+    // may offer them. That is deliberate: an existing Jain user's verdicts do
+    // not change at all until they tick one.
+    variancePoints: [
+      'onion', 'garlic',
+      'potato',
+      'leafy_veg',
+      'brinjal_figs',
+      'other_root_veg',
+      'multi_seeded',
+      'yeast_fermented',
+      'sprouted_pulses',
+      'ginger_turmeric_dried',
+      'ginger_turmeric_fresh',
+      'mushroom',
+      'honey',
+    ],
   },
   // No standalone "no onion no garlic" category anymore (product decision
   // 2026-07-23: retired NONG as a user identity — every onion/garlic-

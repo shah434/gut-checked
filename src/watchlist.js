@@ -46,6 +46,13 @@ export const TAG_LIST = [
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL, gloss: "a dough softener that's sometimes made from feathers" },
   { id: 'isinglass', aliases: ['fish-derived fining agent'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+  // No `attributes` (2026-08-15, build step 5) — correcting the spec's own
+  // §3.2 table, which said 'lard' should carry `trans_fat`. Lard is
+  // rendered animal fat, high in saturated fat; it is not a trans fat
+  // (trans fats specifically come from partial hydrogenation, which lard
+  // isn't). Left unattributed rather than mis-tagged; 'shortening
+  // (unspecified)' is genuinely ambiguous (could be vegetable, could be
+  // animal) so a guess there would be worse than silence too.
   { id: 'lard_tallow', aliases: ['lard', 'tallow', 'animal fat', 'shortening (unspecified)', 'dripping'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   // tier: ALLERGY and a bare 'fish' alias (2026-07-27). Fish is a recognized
@@ -109,7 +116,13 @@ export const TAG_LIST = [
     category: ['eggless', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
 
   // ── Vegan-only additions ────────────────────────────────────────────
-  { id: 'honey', aliases: ['honey powder', 'mel'],
+  // `attributes: ['added_sugar']` (2026-08-15, build step 5) — uniform
+  // across every form of this tag; honey is always a sugar wherever it
+  // appears. Panel-facts §Pillar 1 uses this to say "sweetened with
+  // honey — still sugar" without claiming the whole sugar figure is
+  // "added" when honey is the ONLY sugar-bearing ingredient present (see
+  // the added-vs-natural rule in the spec).
+  { id: 'honey', aliases: ['honey powder', 'mel'], attributes: ['added_sugar'],
     category: ['vegan', 'jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'beeswax', aliases: ['e901'],
     category: ['vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL, gloss: "a wax made by bees" },
@@ -154,7 +167,18 @@ export const TAG_LIST = [
   // A bare "ginger" on a label stays UNFLAGGED for the same reason: packaged
   // products overwhelmingly use the dried powder, so the permissive read is
   // the accurate one. 'ginger root' (explicitly fresh) still flags.
-  { id: 'potato', aliases: ['aloo'],
+  // 'potato starch'/'potato flakes' added as EXPLICIT aliases (2026-08-15,
+  // build step 5) — they already resolved to this tag via containment on
+  // the bare id 'potato' (no verdict change), but aliasAttributes needs a
+  // literal alias string to key off. Default `attributes: ['whole_food']`
+  // is right for bare potato/aloo (a whole vegetable); the starch/flake
+  // forms are processed derivatives and get `refined_starch` instead via
+  // the override — same split as wheat/maida vs whole wheat (§3.2a),
+  // corrected here from the spec's own §3.2 table, which had wrongly given
+  // the whole tag a flat `refined_starch` default.
+  { id: 'potato', aliases: ['aloo', 'potato starch', 'potato flakes', 'dehydrated potato flakes'],
+    attributes: ['whole_food'],
+    aliasAttributes: { 'potato starch': ['refined_starch'], 'potato flakes': ['refined_starch'], 'dehydrated potato flakes': ['refined_starch'] },
     category: ['jain'], notableGroup: 'onion_garlic_potato', tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
   // Fresh ginger/turmeric SPLIT OUT of this list 2026-08-14 into their own
   // tag below. Not a change in what is flagged — that tag carries
@@ -240,7 +264,11 @@ export const TAG_LIST = [
   // field already used it, but the alias list only had the American
   // spelling, so a UK/Canadian label printing "Natural Flavours" matched
   // nothing. Third instance of this exact bug (soya, sulphites, now this).
+  // `attributes: ['flavour_enhancer']` (2026-08-15, build step 5) — both
+  // aliases are "opaque, unnamed source" flavourings, same panel category
+  // as MSG/inosinate/guanylate per Pillar 3's section map.
   { id: 'natural_flavors_opaque', phrase: "natural flavours", aliases: ['natural flavors', 'natural flavours', 'spices (unspecified)'],
+    attributes: ['flavour_enhancer'],
     category: ['jain', 'baps'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT, gloss: "could be from anything — the label won't say" },
   { id: 'allium_family', aliases: ['chives', 'leeks', 'shallots', 'scallions'],
     category: ['jain', 'baps'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
@@ -316,7 +344,10 @@ export const TAG_LIST = [
   // rather than a silent ✅. E621/E622 (plain MSG) are NOT here — OFF marks
   // them vegan/vegetarian:yes with no ambiguity, so they are a neutral
   // footnote fact below, not a vegetarian question.
+  // `attributes: ['flavour_enhancer']` (2026-08-15, build step 5) — uniform
+  // across every alias, all are the same class of flavour booster.
   { id: 'ribonucleotides', aliases: ['e627', 'disodium guanylate', 'e631', 'disodium inosinate', 'e635', "disodium 5'-ribonucleotide", 'ribonucleotides', 'ins 627', 'ins 631', 'ins 635'],
+    attributes: ['flavour_enhancer'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL, gloss: "a flavour booster that's sometimes made from fish or meat" },
   { id: 'animal_shortening', aliases: ['shortening (animal)'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
@@ -348,7 +379,12 @@ export const TAG_LIST = [
     category: ['dairy_free', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'lactose', aliases: ['lactose (filler)'],
     category: ['dairy_free', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
+  // `aliasAttributes` (2026-08-15, build step 5), no tag-level default —
+  // 'ghee'/'butter' are `stable_fat` (Pillar 2's cold-pressed/unrefined
+  // fat list); 'cream'/'malai' aren't in that framing, just a dairy fat
+  // form, so they get no attribute rather than an inaccurate one.
   { id: 'ghee_butter_cream', phrase: "butter or ghee", aliases: ['ghee', 'butter', 'cream', 'malai'],
+    aliasAttributes: { 'ghee': ['stable_fat'], 'butter': ['stable_fat'] },
     category: ['dairy_free', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   // 'mawa' added (2026-08-15, build step 4) — the same product as khoya
   // (reduced milk solids), regional name.
@@ -363,10 +399,37 @@ export const TAG_LIST = [
   // flour/freekeh are all real wheat products a US/UK label can print with
   // no other wheat word anywhere on it. 'suji' is the same ingredient as
   // the 'sooji' already here, alternate transliteration.
-  { id: 'wheat', aliases: ['atta', 'maida', 'sooji', 'suji', 'semolina', 'rava', 'daliya', 'seitan', 'vermicelli', 'sevai', 'couscous',
+  //
+  // 'whole wheat' added as its own alias, `attributes`/`aliasAttributes`/
+  // `plainName`/`aliasPlainNames` added (2026-08-15, build step 5) — the
+  // §3.2a worked example. Gluten flags identically whichever form
+  // matched (category is unchanged, one tag, no split); only the PANEL
+  // reading differs. Default `refined_starch` covers maida/sooji/suji/
+  // semolina/rava/atta — the dominant real-world case, since packaged
+  // Indian snacks overwhelmingly use refined flour. 'whole wheat' is the
+  // one alias that means the opposite, so it overrides both the
+  // attribute AND the plain-language name; nothing else in this list
+  // needed its own plainName yet (deferred to build step 10, alongside
+  // the spine resolver that will actually consume it — guessing at every
+  // alias's ideal phrasing now, with no renderer to test it against,
+  // risks being wrong work redone later).
+  { id: 'wheat', aliases: ['atta', 'maida', 'sooji', 'suji', 'semolina', 'rava', 'daliya', 'seitan', 'vermicelli', 'sevai', 'couscous', 'whole wheat',
               'spelt', 'durum', 'kamut', 'emmer', 'einkorn', 'farina', 'bulgur', 'triticale', 'graham flour', 'freekeh'],
+    attributes: ['refined_starch'], plainName: 'white flour',
+    aliasAttributes: { 'whole wheat': ['whole_grain'] },
+    aliasPlainNames: { 'whole wheat': 'whole wheat flour' },
     category: ['gluten_free'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
+  // `aliasAttributes` (2026-08-15, build step 5) — same shape as wheat.
+  // Default `whole_grain` covers bare barley/jau (a whole cereal grain);
+  // 'malt'/'malt extract' are sweetening syrups and override to
+  // `added_sugar`. 'malt vinegar' and "brewer's yeast" are neither a
+  // grain nor a sugar in the way this matters for the panel, so they
+  // inherit the tag default rather than getting a third bespoke value —
+  // a minor inaccuracy on two rare aliases, not worth a third category
+  // for zero real cases seen yet.
   { id: 'barley', aliases: ['jau', 'malt', 'malt extract', 'malt vinegar', "brewer's yeast"],
+    attributes: ['whole_grain'],
+    aliasAttributes: { 'malt': ['added_sugar'], 'malt extract': ['added_sugar'] },
     category: ['gluten_free'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
   { id: 'rye', aliases: ['rye flour'],
     category: ['gluten_free'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
@@ -392,14 +455,28 @@ export const TAG_LIST = [
   { id: 'tree_nut', aliases: ['almond', 'badam', 'cashew', 'kaju', 'pistachio', 'pista', 'walnut', 'akhrot', 'hazelnut', 'marzipan', 'praline', 'tree nut', 'tree nuts',
               'pecan', 'macadamia', 'brazil nut', 'filbert', 'chestnut', 'pine nut'],
     category: ['tree_nut'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
+  // `aliasAttributes` (2026-08-15, build step 5) — 'gingelly oil' is the
+  // same product as sesame oil, second name for it.
   { id: 'sesame', aliases: ['til', 'tahini', 'gingelly oil', 'til ka tel'],
+    aliasAttributes: { 'gingelly oil': ['seed_oil'] },
     category: ['sesame'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
   // 'soya' (British/Indian spelling), 'tofu', 'tempeh' added (2026-08-15,
   // build step 4) — same bug class as the sulfites ph/f-spelling miss:
   // 'soy' is whole-word matched, so it never caught 'soya'. Real Indian
   // labels print "Soya Chunks", "Soya Flour" routinely.
-  { id: 'soy', aliases: ['soy lecithin', 'e322', 'soy protein', 'tvp', 'edamame', 'miso', 'tamari', 'soybean oil',
+  //
+  // `aliasAttributes` (build step 5) — no single default fits bare 'soy':
+  // it covers whole-bean forms, an oil, an emulsifier and a fermented
+  // sauce, each needing a different panel reading. Only the forms with a
+  // clear single answer are overridden; 'soy protein'/'tvp'/'edamame'/
+  // 'soya' (bare) are left unattributed rather than guessed at.
+  { id: 'soy', aliases: ['soy lecithin', 'e322', 'soy protein', 'tvp', 'edamame', 'miso', 'tamari', 'soybean oil', 'soy oil',
               'soya', 'tofu', 'tempeh'],
+    aliasAttributes: {
+      'soybean oil': ['seed_oil'], 'soy oil': ['seed_oil'],
+      'soy lecithin': ['emulsifier'], 'e322': ['emulsifier'],
+      'miso': ['fermented'], 'tempeh': ['fermented'], 'tamari': ['fermented'],
+    },
     category: ['soy'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
   // Shellfish had NO representation at all before (profiling audit,
   // 2026-07-24) — a top-tier allergen with nothing to match on, so "allergic
@@ -453,7 +530,11 @@ export const TAG_LIST = [
   // catches the plural inside "sodium metabisulphites"; the specific compound
   // aliases are kept anyway because a label can name the compound without ever
   // printing the bare word.
+  // `attributes: ['preservative']` (2026-08-15, build step 5) — uniform
+  // across every compound here; every alias on this tag is a sulfite
+  // preservative, no split needed.
   { id: 'sulfites', aliases: ['sulfites', 'sulphites', 'sulfur dioxide', 'sulphur dioxide', 'e220', 'sodium sulfite', 'sodium sulphite', 'e221', 'sodium bisulfite', 'sodium bisulphite', 'sodium hydrogen sulfite', 'sodium hydrogen sulphite', 'e222', 'sodium metabisulfite', 'sodium metabisulphite', 'e223', 'potassium metabisulfite', 'potassium metabisulphite', 'e224', 'potassium bisulfite', 'potassium bisulphite', 'e228', 'contains sulfites', 'contains sulphites', 'ins 220', 'ins 221', 'ins 222', 'ins 223', 'ins 224', 'ins 228'],
+    attributes: ['preservative'],
     category: ['sulfites'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
 
   // ── Footnotes: mentioned, never deciding (2026-08-08) ───────────────
@@ -1059,6 +1140,15 @@ const WORD_GUARDS = {
   // finding).
   lecithin: { before: ['sunflower'], afterOf: [] },
   potato: { before: ['sweet'], afterOf: [] },
+  // Same guard, extended to the starch/flake aliases added 2026-08-15
+  // (build step 5) — without this, "Sweet Potato Starch" matched the
+  // unguarded 'potato starch' alias BEFORE the guarded bare 'potato'
+  // candidate was ever reached (candidates are checked longest-first),
+  // wrongly claiming other_root_veg's ingredient. Caught by the existing
+  // "Sweet Potato Starch resolves to other_root_veg" regression test.
+  'potato starch': { before: ['sweet'], afterOf: [] },
+  'potato flakes': { before: ['sweet'], afterOf: [] },
+  'dehydrated potato flakes': { before: ['sweet'], afterOf: [] },
 };
 // Words right after "<alias>[- ]" that negate the dairy sense ("milk-free").
 const NEGATING_SUFFIX = new Set(['free', 'substitute', 'alternative', 'replacer']);

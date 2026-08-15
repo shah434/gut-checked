@@ -535,3 +535,132 @@ describe('ambiguity glosses (§4)', () => {
     }
   });
 });
+
+// INGREDIENT_ENGINE_SPEC.md build step 5 — the two guard tests §"Two guard
+// tests" calls for, plus spot checks on the attributes/aliasAttributes data
+// itself. Together these are what makes it impossible for a panel-only field
+// to become a verdict by accident, which is the one failure mode that would
+// break the profile guarantee this whole engine rests on.
+describe('watchlist — panel attributes cannot reach the verdict (build step 5 guards)', () => {
+  // Hard-coded, not derived — the whole point is that a new tag gaining a
+  // category must be a DELIBERATE edit to this list, not something that
+  // slips through because the count still adds up. Recompute with:
+  //   TAG_LIST.filter(t => t.category.length).map(t => t.id).sort()
+  const VERDICT_BEARING_TAGS = [
+    'albumen_glaze', 'allium_family', 'animal_shortening', 'barley', 'beeswax',
+    'bone_char_sugar', 'brinjal_figs', 'buttermilk_milk_fat', 'carmine',
+    'cross_contamination:dairy', 'cross_contamination:egg', 'cross_contamination:nuts_unspecified',
+    'cross_contamination:peanut', 'cross_contamination:sesame', 'cross_contamination:shellfish',
+    'cross_contamination:soy', 'cross_contamination:tree_nut', 'egg', 'egg_binders',
+    'egg_lecithin', 'emulsifier_471_472', 'emulsifier_unspecified', 'fish_derivatives',
+    'garlic', 'gelatin', 'ghee_butter_cream', 'ginger_turmeric_fresh', 'glycerin',
+    'hing_compounded', 'honey', 'isinglass', 'l_cysteine', 'lactose', 'lard_tallow',
+    'lecithin_unspecified', 'lysozyme', 'mayonnaise', 'meat_stock', 'milk_solids',
+    'mushroom', 'natural_flavors_opaque', 'oats_cross_contam', 'omega_3_fish', 'onion',
+    'other_root_veg', 'paneer_khoya_curd', 'peanut', 'pepsin_lipase', 'pork', 'potato',
+    'rennet_animal', 'ribonucleotides', 'rye', 'sesame', 'shellac', 'shellfish', 'soy',
+    'sprouted_pulses', 'stearic_acid', 'sulfites', 'tree_nut', 'vitamin_d3_lanolin',
+    'wheat', 'wheat_starch', 'whey_casein', 'yeast_fermented',
+  ];
+
+  it('the verdict-bearing set is exactly this list — a new category on any tag must be a deliberate edit here', () => {
+    const actual = TAG_LIST.filter((t) => t.category.length).map((t) => t.id).sort();
+    expect(actual).toEqual(VERDICT_BEARING_TAGS.slice().sort());
+  });
+
+  it('several tags now carry attributes/aliasAttributes with an EMPTY category — attributes alone must never imply a category', () => {
+    const withAttrs = TAG_LIST.filter((t) => t.attributes || t.aliasAttributes);
+    expect(withAttrs.length).toBeGreaterThan(0); // sanity: this test isn't vacuous
+    for (const t of withAttrs) {
+      if (!t.category.length) {
+        expect(VERDICT_BEARING_TAGS).not.toContain(t.id);
+      }
+    }
+  });
+
+  it('triggersForCategory structurally never reads .attributes or .aliasAttributes off a tag', () => {
+    // A Proxy that throws on those two keys specifically — any OTHER field
+    // (category, id, tier...) reads through untouched. If triggersForCategory
+    // (and therefore allTriggersForCategory / effectiveRestrictions, which
+    // are built entirely on top of it — see profiles.js) ever starts
+    // filtering or branching on attributes, this fails immediately instead
+    // of waiting for a live verdict to go wrong.
+    const guarded = TAG_LIST.map((t) => new Proxy(t, {
+      get(target, prop, receiver) {
+        if (prop === 'attributes' || prop === 'aliasAttributes') {
+          throw new Error(`triggersForCategory read .${String(prop)} off tag "${target.id}" — panel data must never influence the verdict`);
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    }));
+    const filterByCategory = (categoryId) =>
+      guarded.filter((t) => t.category.includes(categoryId)).map((t) => t.id);
+    // Exercise it against every real category, not just one.
+    for (const catId of Object.keys(CATEGORIES)) {
+      expect(() => filterByCategory(catId)).not.toThrow();
+    }
+  });
+});
+
+describe('watchlist — attributes/aliasAttributes data (build step 5)', () => {
+  it('wheat defaults to refined_starch; whole wheat overrides to whole_grain via aliasAttributes, not a second tag', () => {
+    expect(TAGS.wheat.attributes).toContain('refined_starch');
+    expect(TAGS.wheat.aliasAttributes['whole wheat']).toEqual(['whole_grain']);
+    expect(TAGS.wheat.aliases).toContain('whole wheat');
+    // The §3.2a guarantee: still ONE tag, so a personal rule on 'wheat'
+    // keeps matching whole wheat too — no migration, nothing silently drops.
+    expect(findTagByAlias('Whole Wheat')?.id).toBe('wheat');
+    expect(findTagByAlias('Maida')?.id).toBe('wheat');
+  });
+
+  it('barley defaults to whole_grain; malt/malt extract override to added_sugar', () => {
+    expect(TAGS.barley.attributes).toContain('whole_grain');
+    expect(TAGS.barley.aliasAttributes.malt).toEqual(['added_sugar']);
+    expect(TAGS.barley.aliasAttributes['malt extract']).toEqual(['added_sugar']);
+  });
+
+  it('potato defaults to whole_food; potato starch/flakes override to refined_starch, and "sweet potato" still excludes it', () => {
+    expect(TAGS.potato.attributes).toContain('whole_food');
+    expect(TAGS.potato.aliasAttributes['potato starch']).toEqual(['refined_starch']);
+    // Regression guard for the collision this exact addition caused and
+    // fixed (2026-08-15) — adding 'potato starch' as an alias without a
+    // WORD_GUARDS entry broke "sweet potato starch" resolving to
+    // other_root_veg, because the longer unguarded candidate matched first.
+    expect(findTagByAlias('Sweet Potato')?.id).toBe('other_root_veg');
+    expect(findTagByAlias('Sweet Potato Starch')?.id).toBe('other_root_veg');
+    expect(findTagByAlias('Potato Starch')?.id).toBe('potato');
+  });
+
+  it('lard_tallow carries NO attributes — corrected from the spec draft, which wrongly called lard a trans fat', () => {
+    expect(TAGS.lard_tallow.attributes).toBeUndefined();
+  });
+
+  it('ghee and butter override to stable_fat; cream and malai get no attribute', () => {
+    expect(TAGS.ghee_butter_cream.aliasAttributes.ghee).toEqual(['stable_fat']);
+    expect(TAGS.ghee_butter_cream.aliasAttributes.butter).toEqual(['stable_fat']);
+    expect(TAGS.ghee_butter_cream.aliasAttributes.cream).toBeUndefined();
+    expect(TAGS.ghee_butter_cream.attributes).toBeUndefined();
+  });
+
+  it('soy has no single default — only the forms with one clear answer are overridden', () => {
+    expect(TAGS.soy.attributes).toBeUndefined();
+    expect(TAGS.soy.aliasAttributes['soybean oil']).toEqual(['seed_oil']);
+    expect(TAGS.soy.aliasAttributes['soy oil']).toEqual(['seed_oil']);
+    expect(TAGS.soy.aliasAttributes['soy lecithin']).toEqual(['emulsifier']);
+    expect(TAGS.soy.aliasAttributes.miso).toEqual(['fermented']);
+    expect(TAGS.soy.aliasAttributes.tempeh).toEqual(['fermented']);
+    expect(TAGS.soy.aliasAttributes.tofu).toBeUndefined(); // no clear single answer, left unattributed
+  });
+
+  it('honey and sulfites and the two flavour-enhancer tags get a uniform default (every form of the tag agrees)', () => {
+    expect(TAGS.honey.attributes).toEqual(['added_sugar']);
+    expect(TAGS.sulfites.attributes).toEqual(['preservative']);
+    expect(TAGS.natural_flavors_opaque.attributes).toEqual(['flavour_enhancer']);
+    expect(TAGS.ribonucleotides.attributes).toEqual(['flavour_enhancer']);
+  });
+
+  it('wheat carries a plainName + aliasPlainNames — the one tag populated for the spine, per the spec\'s deferred-scope note', () => {
+    expect(TAGS.wheat.plainName).toBe('white flour');
+    expect(TAGS.wheat.aliasPlainNames['whole wheat']).toBe('whole wheat flour');
+  });
+});

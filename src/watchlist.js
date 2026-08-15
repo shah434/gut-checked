@@ -992,6 +992,24 @@ const WORD_GUARDS = {
   milk: { before: ['coconut', 'almond', 'soy', 'soya', 'oat', 'rice', 'cashew', 'hemp', 'macadamia', 'hazelnut', 'pea', 'plant', 'vegan', 'nut', 'breast'], afterOf: [] },
   cream: { before: ['coconut', 'cashew', 'soy', 'oat', 'almond', 'sour'], afterOf: ['tartar', 'wheat'] },
   butter: { before: ['cocoa', 'shea', 'peanut', 'nut', 'almond', 'apple', 'seed', 'sunflower', 'coconut', 'cashew', 'body'], afterOf: [] },
+  // "Vegetable ghee" is vanaspati — hydrogenated palm oil, no dairy at all —
+  // not a dairy word with a qualifier in front of it, the way "coconut milk"
+  // is. Without this guard it matched ghee_butter_cream (ALLERGY tier) and
+  // produced a wrong ❌ for a dairy-free/dairy-allergic user on a product
+  // that contains no dairy (2026-08-15, spec review finding). Left untagged
+  // for now rather than pointed at a trans-fat tag — that tag doesn't exist
+  // yet (INGREDIENT_ENGINE_SPEC.md build step 7).
+  ghee: { before: ['vegetable'], afterOf: [] },
+  // "Sunflower lecithin" is unambiguously plant, no soy in it at all.
+  // lecithin_unspecified carries category ['vegetarian','vegan','soy'] —
+  // built for the genuinely-ambiguous bare "lecithin" case (soy or egg,
+  // label doesn't say). A named, non-ambiguous source should never resolve
+  // there; same reasoning as 'soy lecithin' already being excluded via its
+  // own exact alias on the `soy` tag above. Without this guard, a
+  // soy-allergic user got a wrong ❌ and a vegetarian got a needless ❓ on
+  // an ingredient that is plant-only either way (2026-08-15, spec review
+  // finding).
+  lecithin: { before: ['sunflower'], afterOf: [] },
   potato: { before: ['sweet'], afterOf: [] },
 };
 // Words right after "<alias>[- ]" that negate the dairy sense ("milk-free").

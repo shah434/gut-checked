@@ -12,7 +12,15 @@
 // flip the verdict the user already saw and trusted.
 //
 // buildCacheKey is pure (easy to test); get/set are the only KV I/O.
+//
+// The key carries TWO independent versions (INGREDIENT_ENGINE_SPEC.md §4):
+// CACHE_SCHEMA_VERSION below (manual — bumped on a code review decision
+// about the cached object's SHAPE) and ruleSetVersion() from
+// rule-set-version.js (automatic — a hash of watchlist.js + the nutrition
+// thresholds, so a DATA change invalidates on its own with no human step).
 // ============================================
+
+import { ruleSetVersion } from './rule-set-version.js';
 
 async function sha256Hex(str) {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
@@ -100,12 +108,19 @@ function profileFingerprint(profile) {
 // ✅ for a vegetarian user on an egg-containing product is wrong under the new
 // rule, and would keep saying ✅ for up to 90 days on exactly the products
 // this fixes.
+// v9 → v9 (2026-08-15): no bump needed for the ruleSetVersion addition
+// below — it inserts a NEW segment into the key string, so every key this
+// deploy produces already differs from every key before it, which is the
+// same self-invalidating effect a bump exists to create. CACHE_SCHEMA_VERSION
+// stays reserved for changes to the cached evald object's shape, per the
+// full changelog above.
 const CACHE_SCHEMA_VERSION = 'v9';
 
 export async function buildCacheKey(productName, taggedIngredients, profile) {
   const identity = await sha256Hex(productIdentity(productName, taggedIngredients));
   const fingerprint = await sha256Hex(profileFingerprint(profile));
-  return `verdictcache:${CACHE_SCHEMA_VERSION}:${identity.slice(0, 16)}:${fingerprint.slice(0, 16)}`;
+  const ruleSet = await ruleSetVersion();
+  return `verdictcache:${CACHE_SCHEMA_VERSION}:${ruleSet}:${identity.slice(0, 16)}:${fingerprint.slice(0, 16)}`;
 }
 
 // 90 days — long enough that "the same product" stays consistent across

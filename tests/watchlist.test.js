@@ -120,6 +120,20 @@ describe('findTagByAlias — false-positive guards (safety-critical)', () => {
     expect(findTagByAlias('Coconut Oil, Milk Solids, Sugar')?.id).toBe('milk_solids');
   });
 
+  it('does NOT flag vegetable ghee (vanaspati, no dairy) as dairy, but still flags real ghee', () => {
+    expect(findTagByAlias('Vegetable Ghee')).toBeNull();
+    expect(findTagByAlias('Hydrogenated Vegetable Ghee')).toBeNull();
+    expect(findTagByAlias('Ghee')?.id).toBe('ghee_butter_cream');
+    expect(findTagByAlias('Pure Desi Ghee')?.id).toBe('ghee_butter_cream');
+  });
+
+  it('does NOT flag sunflower lecithin (unambiguously plant) as soy/possibly-animal, but still flags bare and soy lecithin', () => {
+    expect(findTagByAlias('Sunflower Lecithin')).toBeNull();
+    expect(findTagByAlias('Contains Sunflower Lecithin')).toBeNull();
+    expect(findTagByAlias('Lecithin')?.id).toBe('lecithin_unspecified');
+    expect(findTagByAlias('Soy Lecithin')?.id).toBe('soy');
+  });
+
   it('no tag is orphaned — every category it lists exists in CATEGORIES', () => {
     for (const tag of TAG_LIST) {
       for (const catId of tag.category) {

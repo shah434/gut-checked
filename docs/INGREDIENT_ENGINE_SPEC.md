@@ -1,0 +1,1107 @@
+# Ingredient Evaluation Engine — Specification
+
+**Status:** In progress — build steps 1–3 shipped. **Cleanup (below) comes before step 4.**
+**Supersedes:** `ingredient_evaluation_engine_revised.md`
+**Purpose:** Deterministic product description engine for ingredient-label and nutrition scans.
+
+---
+
+## 0. What this engine does and doesn't do
+
+**Two separate answers, never combined into one.**
+
+| | Safety | Panel facts |
+|---|---|---|
+| Question | Does this break a rule you set? | What's in this, and what does the label say? |
+| Who decides | The user | A published standard |
+| Output | ❌ / ❓ / ✅ | Descriptive lines |
+| Shown | The verdict message | Explain more |
+| Built? | Yes — `watchlist.js`, `verdict-eval.js` | Partly |
+
+**Rules that hold everywhere in this document:**
+
+1. **The verdict comes from the user's profile only.** Nothing in Pillars 1–3 changes ❌ / ❓ / ✅.
+2. **Panel facts are description, not judgement.** No overall grade, no product score.
+3. **Everything is per 100g** (per 100ml for drinks, at half the threshold). Serving sizes in our source data are frequently wrong — one live record declares a 3g serving.
+4. **A positive fact is only stated when the field is actually there.** A missing field is silence, never a pass.
+5. **A positive fact is suppressed when its ingredient breaks the profile.** No "omega-3: walnuts" to someone with a nut allergy.
+6. **Say the number, not the judgement.** "Canola oil is the 3rd ingredient" — not "high-risk refined seed oil."
+7. **If we can't point at a source for a number, it doesn't ship.** This is not only intellectual hygiene. Because the sugar cutoff is FSSAI's and the fibre cutoff is EU 1924/2006, *"high sugar"* is a standards body's judgement that we are reporting — not our opinion about someone's product. Sourcing is what turns an opinion into a citation.
+8. **A fact without `evidence` doesn't ship.** Every fact is a public statement about a named product. If a rule can't say what it read and what it compared it to, it isn't ready.
+
+## 0.1 What this engine does not do
+
+Written here so that no marketing claim can outrun it:
+
+- It **cannot** read a smudged, cropped, angled or partially visible label.
+- It **cannot** know that a recipe changed after our data was captured.
+- It **cannot** detect contamination the manufacturer never declared.
+- It **may** be working from crowd-sourced data (Open Food Facts) that is wrong. Where the ingredients did not come from a label, the message says so on its face — that is what `weakSource` is for, and it must stay visible to the user, not just present in the JSON.
+- It is **not** medical, dietary or nutritional advice.
+
+**The allergy self-check is non-negotiable.** `ALLERGY_SELFCHECK` appears on **any** verdict touching an allergy-tier tag, including a ✅. Only its prominence varies — promoted into the body on ❌ / ❓, calm footer on ✅. No rewrite of the verdict path may remove it.
+
+---
+
+## 1. Logic flow
+
+**Inputs:** ingredient label or OCR text · nutrition panel · "CONTAINS:" statement · product name · barcode metadata when present.
+
+```text
+                    LABEL / NUTRITION INPUT
+                              │
+                              ▼
+                        NORMALIZE
+                              │
+                              ▼
+                    INGREDIENT ONTOLOGY
+                   (tag + attributes + position)
+                              │
+              ┌───────────────┴───────────────┐
+              ▼                               ▼
+      SAFETY EVALUATION                 PANEL EVALUATION
+      profile + tags                    attributes + nutrition
+              │                               │
+              ▼                               ▼
+        ❌ / ❓ / ✅                      descriptive facts
+              │                               │
+              ▼                               ▼
+      VERDICT MESSAGE  ───────────────►  EXPLAIN MORE
+```
+
+The two paths never merge. Panel evaluation cannot reach the verdict.
+
+---
+
+## 2. Normalization
+
+### 2.1 Text
+
+Lowercase, unicode punctuation, smart quotes, hyphens, extra spaces.
+
+E/INS numbers normalise to one form:
+
+```text
+E-471 · E471 · INS 471 · ins-471 · 471   →   E471
+```
+
+Indian labels print class names with bare numbers and no prefix at all — "Emulsifier (471), Acidity Regulator (330)". The bare-number parser handles this and is tested against non-additive numbers ("Net Wt 330 g", "Contains 7.4%") so it doesn't grab stray digits. **Built.**
+
+**OCR correction:** only from a fixed list of errors we've actually seen (`rn`→`m`, `0`→`O`, `l`→`1`), each with its own test. No open-ended "correct where confidently resolvable" — that's a licence to guess.
+
+### 2.2 The "CONTAINS:" statement
+
+Parsed separately from the ingredient list, and it is the **higher-confidence source of the two**. An FDA / FSSAI / CFIA "Contains:" declaration is a legal statement about allergens, not a description of the recipe — so an allergen named there is certain even when the ingredient list is unreadable.
+
+Handle the precautionary form ("may contain", "processed in a facility with") through the existing cross-contamination tags, which already turn it into a hard ❌ for a declared allergy.
+
+**Known limit, carried over:** a combined clause — "may contain milk, soy and tree nuts" — is one advisory item that exact-matches nothing. Not solved here.
+
+### 2.3 Compound ingredients
+
+```text
+Chocolate Chips (Sugar, Cocoa Mass, Cocoa Butter, Soy Lecithin)
+```
+
+parses to a tree. **Sub-ingredients inherit the parent's position** — the sugar above is position 1, not position 2. This is how sugar hiding inside a sub-ingredient gets caught.
+
+**Ingredient count** is top-level only. Where sub-ingredients exist, say so without parsing precisely: *"23 ingredients, plus 10+ inside them."*
+
+### 2.4 Position
+
+Every ingredient carries its position and a bucket:
+
+- `PRIMARY` = 1–3
+- `SECONDARY` = 4–7
+- `MINOR` = 8+
+
+One shared definition. No rule defines its own "top 3."
+
+**Not built.** Half the pillar rules need it.
+
+---
+
+## 3. Ontology
+
+### 3.1 One ingredient, one tag, two answers
+
+Every ingredient resolves to a **tag** (which answers the safety question) and carries **attributes** (which answer the panel question).
+
+```json
+{
+  "id": "wheat",
+  "aliases": ["atta", "maida", "sooji", "semolina", "rava"],
+  "category": ["gluten_free"],
+  "attributes": ["refined_starch"]
+}
+```
+
+`category` feeds the verdict. `attributes` feed explain-more. They are read by different code and never by each other.
+
+### 3.2 The rule that prevents collisions
+
+**Never create a new tag for a panel ingredient if an existing tag already matches it. Add an attribute to the existing tag instead.**
+
+Tag matching is first-match-wins on a whole-word basis, so a new `refined_starch` tag carrying `maida` would steal it from `wheat` and silently stop flagging gluten. Attributes avoid the question entirely — nothing new enters the list.
+
+Ingredients that must keep their existing tag:
+
+| Ingredient | Tag (unchanged) | Attribute added |
+|---|---|---|
+| maida, sooji, semolina, rava, refined wheat flour | `wheat` | `refined_starch` |
+| whole wheat | `wheat` — **not** a new tag, see §3.2a | `whole_grain` via `aliasAttributes` |
+| barley, malt syrup | `barley` | `added_sugar` |
+| potato starch, potato flakes | `potato` | `refined_starch` |
+| honey | `honey` | `added_sugar` |
+| soybean oil, soy oil | `soy` | `seed_oil` |
+| soy lecithin | `soy` | `emulsifier` |
+| miso | `soy` | `fermented` |
+| sesame oil | `sesame` | `seed_oil` |
+| ghee, butter | `ghee_butter_cream` | `stable_fat` |
+| tallow | `lard_tallow` | `stable_fat` |
+| lard | `lard_tallow` | `trans_fat` |
+| sodium metabisulfite | `sulfites` | `preservative` |
+| natural flavors | `natural_flavors_opaque` | `flavour_enhancer` |
+| disodium inosinate / guanylate | `ribonucleotides` | `flavour_enhancer` |
+
+### 3.2a Never split a tag — override the attribute on the alias
+
+`wheat` covers both maida and whole wheat, which want opposite attributes. The obvious move is to split it into `wheat` and `wheat_whole`. **Don't.**
+
+Tag ids are stored in user records — `restricted_ingredients`, `ingredient_overrides`, `confirmed_profiles`, `flagHits`. A user who personally flagged the tag `wheat` has the literal string `"wheat"` saved. Move `whole wheat` to a new tag and that stored rule silently stops matching it: they were being warned yesterday and aren't today, with no error anywhere. Category-level rules survive (both tags would carry `gluten_free`); **tag-level personal rules do not.**
+
+So attributes default at the tag and are overridden per alias where they differ:
+
+```json
+{
+  "id": "wheat",
+  "aliases": ["atta", "maida", "sooji", "semolina", "rava", "whole wheat"],
+  "category": ["gluten_free"],
+  "attributes": ["refined_starch"],
+  "aliasAttributes": { "whole wheat": ["whole_grain"] }
+}
+```
+
+One tag, one id, no migration, no stored rule broken. Same treatment for `barley` (grain vs malt syrup).
+
+**Rule: a tag a user can hold a personal rule on is never split. If two of its aliases need different attributes, override at the alias.**
+
+**Note on lactose:** it is a dairy tag and stays one. It does *not* get `added_sugar` — in packaged food it's a filler in powders and tablets, not there to sweeten.
+
+### 3.3 New tags
+
+Only ingredients with no existing tag become new ones. All enter as **footnote tier with `category: []`**, which is what makes them describe without deciding.
+
+#### The check that must run first
+
+§3.2 only catches ingredients that *already* match a tag. That isn't enough. **Before adding any new tag, ask what the ingredient is made of — not what it currently matches.**
+
+The trap this exists to stop: **kefir** matches no current tag, so it would sail in as a `fermented` footnote — and a dairy-free user scanning kefir would get a clean ✅. Nothing in the collision table would have caught it, because collision only looks at strings.
+
+The question has three parts, not one — allergens are only the first:
+
+> **a.** Does it contain any of the nine allergens, or anything animal-derived?
+> **b.** Does it touch a religious category — onion, garlic, root veg, leafy veg, alcohol, fermentation?
+> **c.** Is it *sometimes* made with one of the above, even when the name doesn't say?
+
+Any yes → it is an alias on the existing restriction tag, plus attributes. All no → new footnote tag with `category: []`.
+
+| Ingredient | Not a new tag — an alias on | Attributes |
+|---|---|---|
+| kefir | `milk_solids` (dairy) | `fermented` |
+| yogurt, yoghurt | `milk_solids` (dairy) | `fermented` |
+| tempeh | `soy` (allergy) | `fermented` |
+| natto, miso | `soy` (allergy) | `fermented` |
+| **kimchi** | `fish_derivatives` **and** `yeast_fermented` (Jain) | `fermented` |
+| **sauerkraut** | `yeast_fermented` (Jain) | `fermented` |
+| achar, pickle | `yeast_fermented` (Jain) | `sodium_trigger` |
+
+**Part (c) is why kimchi is on that list.** It's the trap inside the trap. Kimchi is nominally cabbage, so part (a) reads "no" — but commercial kimchi is very often made with fish sauce or shrimp paste, and the label frequently doesn't break it out. A vegan or a fish-allergic user scanning kimchi would have got a clean ✅ from a plain `fermented` footnote tag. It is also fermented, which is a Jain concern under `yeast_fermented`, and sauerkraut is the same on that second count.
+
+Genuinely new: jaggery, gur, khand, misri, tapioca starch, corn starch, modified starch, maltodextrin, dextrin, sabudana, poha, murmura, IMO, polydextrose, soluble corn fibre, chicory root, inulin, kala namak, chaat masala, papad, papad khar, quinoa, brown rice, millet, bajra, jowar, ragi, live active cultures, vanaspati, dalda, interesterified fat, PGPR, carrageenan, polysorbates, CMC, SSL, hexane, TBHQ, propyl gallate, potassium bromate, xanthan/guar/gellan/locust bean/acacia gum, olive oil, avocado oil, coconut oil, flaxseed, chia.
+
+**Each of those still gets the three-part check individually before it lands.** The list is a starting point, not an approval.
+
+### 3.4 Attribute list
+
+**The complete list. A rule may not reference an attribute that isn't here.**
+
+`refined_starch` · `pseudo_fibre` · `added_sugar` · `sweetener` · `sugar_alcohol` · `whole_grain` · `seed_oil` · `high_oleic` · `stable_fat` · `trans_fat` · `omega3` · `dye` · `preservative` · `emulsifier` · `natural_gum` · `solvent` · `flavour_enhancer` · `fermented` · `sodium_trigger` · `nutrient_fortification` · `whole_food`
+
+**`whole_food`** is what makes the "5 or fewer real ingredients" line computable. Without a definition, "real food" is a word rather than a rule. It marks an ingredient that is a food in its own right — oats, almonds, milk, dates, salt — as opposed to something extracted, synthesised or refined out of one.
+
+**`nutrient_fortification`** exists to be excluded. Ascorbic acid, tocopherols, ferrous fumarate, folic acid, niacin, thiamine, riboflavin, zinc oxide, vitamin A palmitate and the rest are added nutrients, not additives. Without this, fortified atta and every milk powder reads as *"9 additives out of 23 ingredients"* — punishing exactly the products that were fortified on purpose.
+
+---
+
+## 4. Rules, IDs and confidence
+
+Every rule has a stable id: `SUGAR-001`, `FAT-002`, `SODIUM-001`.
+
+### Cache invalidation — ✅ SHIPPED (build step 3)
+
+**The problem it solved.** `verdict-cache.js`'s rule was "bump `CACHE_SCHEMA_VERSION` when the *shape* of the cached object changes." Adding an alias or retuning a threshold is not a shape change — so anyone following that comment *correctly* would not bump, and a stale ✅ from a rule set that no longer exists would keep serving for the full 90-day TTL. The comment actively caused the bug it was trying to prevent.
+
+**The fix: remove the human step for data changes.** `src/rule-set-version.js` exports `ruleSetVersion()` — a 12-char SHA-256 of `TAG_LIST` plus the nutrition thresholds, memoized once per isolate. It is now a segment of the cache key:
+
+```text
+verdictcache:<schemaVersion>:<ruleSetHash>:<identity>:<profileFingerprint>
+```
+
+Any alias, category, attribute or threshold change moves the hash, which moves every key, which ages out every entry computed under the old data. Nobody has to remember.
+
+**Two versions, deliberately kept separate:**
+
+| | `CACHE_SCHEMA_VERSION` | `ruleSetVersion()` |
+|---|---|---|
+| Covers | The cached object's **shape** | The **data** — aliases, categories, thresholds |
+| Bumped | By hand, on a code-review decision | Automatically, by hashing |
+| Why | Needs judgement: does the renderer degrade gracefully without the new field, or must every entry go? | Needs none — a data change should just work |
+
+**Implementation notes worth keeping:**
+
+- `stableStringify` sorts **object keys** but preserves **array order** — `TAG_LIST`'s order is concern priority and genuinely affects matching ("first matching tag wins"), so reordering it *must* move the hash, while a harmless field-reorder refactor inside a tag object must not.
+- `HIGH_SOLID` and `HIGH_LIQUID` had to be exported from `nutrition-claims.js` (previously module-private) so the hash can see them. Purely additive.
+- Adding the segment needed no `CACHE_SCHEMA_VERSION` bump: inserting a new segment already makes every key differ from every pre-deploy key, which is the same self-invalidating effect a bump exists to create.
+
+**`why-snapshot` records** are stamped with `ruleSetVersion` on write. Not read or enforced today — the 24h TTL ages a snapshot out long before a rule-set change is likely to matter — but present so a reader *can* check it later without a schema migration to add the field retroactively.
+
+**Confidence** does exactly one job: a LOW-confidence fact never appears in the short verdict message, only in explain more. If it isn't used for that, delete it.
+
+**Aggregation:** group by canonical ingredient first, then by category. One ingredient produces one line however many rules it trips.
+
+---
+
+## Priority 1 — The user's profile
+
+**This is not a fixed allergen list.** It is the user's own rules, evaluated by the existing engine: `watchlist.js` → `effectiveRestrictions` → `evaluateVerdict`. Milk in milk is not a finding for someone who drinks milk. Nothing overrides the profile, and the profile overrides nothing — it is simply the only input to the verdict.
+
+Already built and staying: cross-contamination ("may contain"), the footnote tier, `possibly_animal` → ❓, overrides and `canUnflag`, and the religious categories (Jain, vegan, vegetarian, BAPS).
+
+### Alias gaps to fill
+
+Verified against the current `TAG_LIST`. The matcher is whole-word, so `soy` does **not** catch `soya` and `butter` does **not** catch `butterfat`.
+
+| Group | Add |
+|---|---|
+| Fish | salmon, tuna, cod, tilapia, trout, haddock, halibut, sardine, mackerel, surimi — **every species name is missing today** |
+| Dairy | yogurt, yoghurt, butterfat, mawa, lactalbumin, lactoglobulin |
+| Egg | `albumen` (we hold `albumin` — a different word) |
+| Tree nuts | pecan, macadamia, brazil nut, filbert, chestnut, pine nut |
+| Wheat | spelt, durum, kamut, emmer, einkorn, farina, bulgur, triticale, graham flour, freekeh, `suji` |
+| Soy | `soya`, tofu, tempeh |
+| Shellfish | crayfish |
+
+Also: one sweep for Commonwealth spellings across every alias. The `soya` miss and the `sulphite` miss are the same bug twice.
+
+**Mustard: not wanted, dropped by decision (2026-08-15).** It is a declared allergen in the EU, UK, Canada and India but not in the US top 9, and there is no tag for it today. Raised, considered, declined — recorded here so it isn't re-proposed as an oversight. This is the one decision carried over from `docs/ENGINE_MD_REVIEW.md` before that file is deleted (Cleanup C7).
+
+### Two live bugs — ✅ FIXED (build step 1)
+
+Both were the same shape: a qualified name whose qualifier *changes what the ingredient is*, matching a bare alias and inheriting a restriction it has nothing to do with.
+
+- **`vegetable ghee` flagged as dairy.** Matched the `ghee` alias, but vegetable ghee is vanaspati — hydrogenated palm oil, no dairy at all. Produced a wrong ❌ for dairy-free and dairy-allergic users.
+- **`sunflower lecithin` flagged as soy.** Matched the bare `lecithin` alias on `lecithin_unspecified`, which carries `category: [...'soy']`. Sunflower lecithin contains no soy — wrong ❌ for a soy allergy, and a needless ❓ for a vegetarian on an ingredient that is plant-only either way.
+
+**Fixed as `WORD_GUARDS` entries**, the mechanism already used for `coconut milk` / `cocoa butter` / `cream of tartar` — not as new tags:
+
+```js
+ghee:     { before: ['vegetable'],  afterOf: [] },
+lecithin: { before: ['sunflower'], afterOf: [] },
+```
+
+Both resolve to **no tag** rather than to a trans-fat or plant-lecithin tag. Those tags don't exist until build step 7, and pointing at a tag that isn't there yet would be worse than silence. Revisit when step 7 lands: `vegetable ghee` should end up on a `trans_fat` attribute.
+
+Regression coverage: 6 tests in `tests/watchlist.test.js` (alias level) plus two fixtures in the benchmark (full-pipeline level).
+
+---
+
+## Pillar 1 — Sugar & refined carbs
+
+Renamed from "Insulin Spike & Glycemic Load Index." Glycemic load needs a GI value per ingredient and a real portion size. We have neither and neither is on a label. Don't promise a number that can't be calculated.
+
+### Panel facts
+
+| Fact | Threshold | Source | Built? |
+|---|---|---|---|
+| High sugar | 21g / 100g · 10.5g / 100ml | FSSAI (stricter than FSA's 22.5) | Yes |
+| Low fibre | under 3g / 100g, solids only | EU Reg 1924/2006 "source of fibre" | Yes |
+| High fibre | 6g / 100g or more | EU Reg 1924/2006 "high fibre" | No |
+| High protein | 20% of energy from protein | EU Reg 1924/2006 "high protein" | No |
+| Fibre-to-carb ratio | 1:5 or better | **none — see below** | No |
+| Added sugar declared | state it when the label has it | the label itself | No |
+
+**Two of these were unsourced and are now fixed.** "High fibre 5g" and "high protein 10g" came from the original MD with no citation, which Rule 7 forbids. EU Regulation 1924/2006 defines both — 6g/100g for "high fibre", and 20% of energy for "high protein" — so use the published figures rather than invented ones. The protein form needs energy, which means adding `energy_100g` to the normaliser alongside total carbohydrate.
+
+**The fibre-to-carb ratio is the one deliberate exception to Rule 7, and it is allowed only because it never appears alone.** No standards body publishes it. It exists purely to decide which quadrant of the sugar 2×2 a product sits in, and every line it produces states the two underlying numbers, both of which are on the label. It must never be shown as a ratio, a score, or a threshold in its own right. If it ever needs its own line, it doesn't ship.
+
+**Total carbohydrate needs adding to the normaliser.** It's on every label and in both data sources; we just don't pull it today (we take sugar, sodium, saturated fat, fibre). One line each in `normalizeOff` and `normalizeUsda`.
+
+**The ratio needs a floor: only compute it when carbohydrate is at least 10g / 100g.** Below that the denominator is too small for the ratio to mean anything — a product with 2g carbs and 0g fibre scores 0 and gets flagged for a problem it doesn't have. Cheese, meat, oils and most drinks all sit under the floor.
+
+The ratio also only computes when **both** fields are present and plausible — our source data has per-field holes, so a ratio inherits the error of both numbers it's built from. Missing either field means silence.
+
+**Total sugars is the primary number.** Added sugar is a bonus when declared — most non-US labels never declare it, so any rule keyed on it silently passes.
+
+**Show sugar and fibre together.** "18g sugar, 6g fibre" reads differently from "18g sugar, 0g fibre". Show both, score neither.
+
+### Added vs naturally occurring — the rule that stops the worst false positive
+
+Total sugars includes the sugar that was always in the food: lactose in dairy, fructose in dried fruit, sugar in 100% juice. Reported as-is, a raisin bar (~60g/100g) or plain yogurt reads as sugar-loaded — and those are exactly the traditional foods this audience eats.
+
+**The panel gives one number — total sugars. The ingredient list tells us whether any of it was added, not how much.** So the number never changes; what changes is what we call it.
+
+**Never call sugar "added" unless we can show it was.**
+
+| What we know | What we say |
+|---|---|
+| Label declares added sugar | Use that number. Say "added". |
+| No declaration, but an `added_sugar` ingredient is present | Name the ingredients — *"Sugar added 2 ways"*. Report the total separately, without calling the whole figure added. |
+| No declaration, and **no** `added_sugar` ingredient | Nothing was added. Say where it's from — *"all natural from dates, none added"*. Never 🔴. |
+
+This needs no new data: we already know every ingredient, so "did anyone add sugar to this" is answerable from the list alone.
+
+### Sugar is judged on two axes, not one
+
+Added-vs-natural alone gets juice wrong — orange juice is entirely natural sugar with no fibre, and it behaves like added sugar. Fibre alone gets plain yogurt wrong. Both together are right:
+
+| | **Has fibre** | **No fibre** |
+|---|---|---|
+| **Nothing added** | 🟢 Natural sugar with fibre alongside — dates, whole fruit | 🟡 Natural, but nothing slowing it — juice, plain yogurt |
+| **Sugar added** | 🟡 Added sugar, some fibre alongside | 🔴 Added sugar, nothing slowing it — biscuits, soda |
+
+```
+🍬 SUGAR
+🟢 60g sugar per 100g — all natural from dates, none added
+🟢 8g fibre alongside it
+```
+
+```
+🍬 SUGAR
+🟡 24g sugar per 100g — all natural, but no fibre with it
+```
+
+```
+🍬 SUGAR
+🔴 Sugar added 2 ways — 6 teaspoons per 100g
+🔴 Only 2g fibre to slow it down
+```
+
+**Natural sugar always gets a line — never silence.** "All natural, none added" is the app saying it looked and found nothing wrong. That's the point of showing every section.
+
+**Known limit:** where both are present — a fruit bar with dates *and* rice syrup — the number can't be split. Name the added-sugar ingredient, report the total, and don't imply the whole figure is added.
+
+### Ingredient facts
+
+| Fact | How | Built? |
+|---|---|---|
+| What the sweetener actually is | `added_sugar` attribute, name it | No |
+| Sugar type — HFCS, invert sugar, corn syrup in `PRIMARY` or `SECONDARY` | `added_sugar` + position | No |
+| "Whole" sugars — jaggery, gur, honey, date paste, coconut sugar | attribute, say plainly that it's still sugar | No |
+| Refined starch in `PRIMARY` | `refined_starch` + position | No |
+| Pseudo-fibre — IMO, polydextrose, soluble corn fibre, chicory root | own attribute, separate from starch | No |
+| Whole intact grains — oats, quinoa, brown rice, millets | `whole_grain` | No |
+| Sugar alcohols — maltitol, sorbitol, xylitol, erythritol | `sugar_alcohol`, note they upset stomachs in quantity — a fact, not an opinion | Partly |
+| Sweeteners — sucralose, aspartame, stevia, monk fruit | name them, judge nothing | Partly |
+
+**Jaggery matters most here.** This audience buys it believing it's different from sugar. *"Sweetened with jaggery — still sugar"* is one of the most useful lines available.
+
+**Caveat on starch position:** maida or atta is ingredient #1 in nearly every Indian biscuit, namkeen and bread, so this fires constantly. Fine as a description; useless as a flag.
+
+### Dropped
+
+- **Net carbs** (total carbs − fibre). Not a label term, not printed anywhere, and the >20g threshold would be ours to invent. The halved drink thresholds already catch a full-sugar soda, which the net-carb rule misses. The **ratio** is kept — it needs no invented cutoff, only two numbers that are both on the label.
+
+---
+
+## Pillar 2 — Fat
+
+### Panel facts
+
+| Fact | Threshold | Source | Built? |
+|---|---|---|---|
+| High saturated fat | 5g / 100g · 2.5g / 100ml | FSA and FSSAI agree | Yes |
+| Saturated fat as a share of a day | value ÷ 20g | US FDA and EU daily reference | No |
+
+**Prefer the %DV form.** *"100g of this is 75% of a day's saturated fat"* is understandable in a way "5g" isn't. Per 100g, so no serving-size dependency.
+
+### Ingredient facts
+
+| Fact | How | Built? |
+|---|---|---|
+| Trans fat — partially/fully hydrogenated, interesterified | `trans_fat` | No |
+| Vanaspati, dalda | own aliases, `trans_fat` | No |
+| Seed oil in `PRIMARY` | `seed_oil` + position | Tags yes, position no |
+| Seed oil in `SECONDARY` or `MINOR` | same, lower prominence | Tags yes |
+| High-oleic oils | `high_oleic` — kept apart from standard refined | Partly |
+| Stable fats — EVOO, avocado, coconut, ghee, grass-fed butter | `stable_fat` | No |
+| Omega-3 — flax, chia, walnut, salmon, sardine | `omega3` | No |
+
+Trans fat is the strongest, least arguable rule in the document and needs no nutrition panel. **Build it first.**
+
+**Ghee and coconut oil** are `stable_fat` *and* drive the saturated-fat number. Both facts are true, but they must not both be printed — see line rule 3b. The 🟢 is suppressed and the fat is named in the 🟡 instead: *"Half a day's saturated fat in 100g — mostly from ghee."* One ingredient, one characterisation per section.
+
+### Fixes to the source lists
+
+- `mono- and diglycerides` is **not** a trans fat. It's E471, already tagged as ambiguous-source. Remove from the fat list.
+- `sesame oil` and `mustard oil` are **not** industrial seed oils. Cold-pressed til and sarson are staples. Sesame keeps its allergen tag.
+
+---
+
+## Pillar 3 — Additives & processing
+
+**Mostly already built.** 26 footnote tags already cover the dyes, seed oils, preservatives, sweeteners, MSG, caramel colour, titanium dioxide and palm oil. The work is adding attributes to them, not creating them.
+
+### Ingredient facts
+
+| Fact | How | Built? |
+|---|---|---|
+| Synthetic dyes — Red 40, Red 3, Yellow 5, Yellow 6, Blue 1, Blue 2, Green 3, titanium dioxide | `dye` | **Tags yes** |
+| Preservatives — BHA, BHT, nitrite, benzoate, sorbate, propionate | `preservative` | **Tags yes** |
+| Preservatives — TBHQ, propyl gallate, potassium bromate | `preservative` | No |
+| Synthetic emulsifiers — carrageenan, polysorbates, CMC, SSL, PGPR | `emulsifier` | No |
+| Hexane | `solvent` | No |
+| Natural gums — xanthan, guar, gellan, locust bean, acacia | `natural_gum`, footnote only | No |
+| Flavour enhancers — MSG, inosinate, guanylate, natural flavours | `flavour_enhancer` | **Tags yes** |
+| Fermented — live cultures, kefir, kimchi, sauerkraut, tempeh | `fermented` | No |
+| Additive count | count of tags carrying an additive attribute, **excluding `nutrient_fortification`** | No |
+| Short list — 5 or fewer whole-food ingredients | ingredients resolving to a whole food, not an additive | No |
+
+**Name additives, don't characterise them.** "Contains carrageenan" — not "gut-disrupting emulsifier." The evidence is early and the name is enough.
+
+**Natural gums belong in the footnote tier.** They're in a very large share of products; treating them as concerns makes everything a concern.
+
+### Fixes
+
+- `caramel color` is not a petroleum dye. Only class III/IV carry the 4-MEI concern and the label rarely states the class. Footnote it, don't group it with Red 40.
+- `taurine` and `glucuronolactone` are not preservatives and are not a finding. Remove.
+
+### Dropped
+
+**NOVA, both directions.** It isn't on a label and can't be derived from one. Replaced by two things that *are* countable: the number of additives and the number of ingredients.
+
+---
+
+## Priority 3 — Sodium & ingredient count
+
+| Fact | Threshold | Source | Built? |
+|---|---|---|---|
+| High sodium | 450mg / 100g · 225mg / 100ml | FSSAI (stricter than FSA's 600) | Yes |
+| Sodium triggers by ingredient — kala namak, chaat masala, papad, papad khar, achar | `sodium_trigger` | No |
+| Ingredient count | state the number, no threshold | No |
+
+**The ingredient-based sodium signal is the important one here.** It works with no nutrition panel at all, and a large share of real scans have no readable panel. This is the only sodium signal available on those.
+
+**Dropped:** the snack-vs-meal split. We can't tell them apart from a label and it moves the line by 400mg. One threshold.
+
+**No ingredient-count threshold.** Nobody published 12 — it's a guess. Print the count.
+
+---
+
+## Wildcard — ingredients we don't recognise
+
+Four passes, in order:
+
+1. Name match against the watchlist (whole word, optional plural)
+2. E/INS code match
+3. Bare-number class-label match ("Emulsifier (471)")
+4. Regex fallback
+
+**If nothing matches, the ingredient is left alone.** No tag, no flag, no guess. That's the current behaviour and it's correct.
+
+| Matcher | Keep? |
+|---|---|
+| E/INS codes `\b(e\|ins)\s?-?\d{3,4}[a-z]?\b` | Yes — built, plus the bare-number parser |
+| Dye patterns (`fd&c`, `lake`, `no. 5`) | Yes |
+| Sugars `-ose` | Yes, with an exclusion list — otherwise `cellulose` and `sucralose` read as sugars |
+| Sugar alcohols `-itol` | Yes |
+| Additives `-ate` / `-ite` / `-ene` | Yes, under the condition below |
+| Over 35 characters, nested brackets | Yes, under the condition below |
+
+**The condition on the last two:** they match ordinary food words, so they can only ever produce *"an additive we couldn't name."* Never "synthetic," never a concern. They exist to count something, not to characterise it.
+
+**A regex hit is never evidence that something is synthetic or harmful.** An unresolved E-number is "we couldn't identify this," nothing more.
+
+**Where the output goes:** into the additive count in the PROCESSING section — *"6 additives out of 23 ingredients"*, with unnamed ones included in the 6. There is no separate "couldn't identify" list shown to the user; an unnamed additive is still an additive, and that's the only fact worth stating.
+
+The ids **are** kept in `panel.unidentified` in the JSON, unshown. That's for triage — it's how you find out which ingredients the ontology is missing, and it's the queue that keeps the dictionary growing.
+
+---
+
+## The verdict message — what changes
+
+**Almost nothing.** Same four calls (`❌ Better skip this`, `⚠️ Your call`, `✅ Fits your rules`, `📷 I couldn't read the label`), same precedence, same wording, same buttons. `Explain more` is already the one button present on every state, so the richer content lands behind an affordance that exists.
+
+**One change, and it's internal.** Today the "Btw" line has its own logic — `btwNutritionLine` picks a nutrition claim, `footnoteAside` picks a footnote, `asideLine` prefers the first. Once panel facts exist, both of those *are* panel facts, so there would be two separate rankings of the same information. They will eventually disagree with what explain-more says two lines below.
+
+**So panel-facts ranks everything once, and the Btw line is the top-ranked fact.** One source of truth; the teaser can never contradict the detail.
+
+Two rules on it:
+
+**1. The Btw line never contradicts the symbol above it.**
+
+| Verdict | Btw line |
+|---|---|
+| ❌ / ❓ | 🔴 / 🟡 only |
+| ✅ | 🟢 only — and no line at all if there is no 🟢 to give |
+
+```
+Britannia 50-50                 Whole Oats
+❌ Better skip this              ✅ Fits your rules
+
+Has egg.                        Btw, no additives or
+                                preservatives.
+Btw, over half of this
+is sugar.
+```
+
+A green check sitting above "over half of this is sugar" is two different answers in one message, and the reader has to work out which one to believe. The nutrition detail hasn't gone anywhere — it's in explain more, one tap away, where the surrounding sections give it context.
+
+🟢 lines stay factual under §0.1 — "no artificial colours" is a fact; "this is healthy" is a claim we don't make.
+
+**Live behaviour change.** `btwNutritionLine` currently fires on ✅ as well as ❌, so a green check can today carry "over half of this is sugar". Under this rule it won't. That's a deliberate change to what ships, not a refactor.
+
+**2. It keeps stating its basis** — "100g of this is more than a day's salt" already does. Any new fact reaching that line follows the same rule.
+
+**3. How the fact is chosen — a fixed clinical order, not "whichever is furthest over".**
+
+First, drop anything the message has already said. The verdict just named the violating ingredient and "Heads up" named the allergens; repeating either wastes the line. Then take the highest-ranked survivor:
+
+| | Fact | Why here |
+|---|---|---|
+| 1 | Trans fat or hydrogenated oil | Any amount. No safe level; WHO wants it eliminated. Wins outright and is worded strongest. |
+| 2 | **Sugar with little or no fibre** | The combination, not either half. This is the type-2 signal, and South Asians develop it at lower thresholds than the population these cutoffs were drawn for. |
+| 3 | High sugar alone | |
+| 4 | High sodium | Real and prevalent — but see the small-amounts note below. |
+| 5 | High saturated fat | The most contested of the four, and the one most tangled up with ghee and coconut. |
+| 6 | Low fibre alone | |
+| 7 | Notable ingredient — a dye, then palm oil, and so on | Only when no number is available. |
+
+**Why not "furthest over the limit".** It was the earlier rule and it's wrong twice over:
+
+- **The multiples aren't comparable across nutrients.** Sodium has a much fatter tail than sugar — a chaat masala or bouillon cube runs 10–20× the sodium cutoff, while almost nothing exceeds 5× on sugar. "Furthest over" would pick sodium nearly every time, not because it's the bigger problem but because its values spread wider. The app would end up mostly talking about salt.
+- **It over-ranks exactly the foods where per-100g means least.** A stock cube at 20× sodium is eaten by the gram; a daily biscuit at 2× sugar is eaten daily. It amplifies the condiment problem into the most-read line in the product.
+
+**Magnitude is a tie-break, not the ranking.** It orders facts *within* one nutrient, and may promote something genuinely extreme — 5× or more — above its usual slot. It never compares multiples *across* nutrients. `plainMultiple(value, threshold)` in `nutrition-claims.js` is the existing helper for this.
+
+**Low fibre had to be added explicitly.** The old rule only handled things that were *over* a threshold, and fibre is *under* one — so it could never win the line, despite ranking near high sugar in importance for this audience. Being excluded by the shape of the comparison rather than by a decision is the kind of gap worth naming.
+
+**4. One or two facts, then "And more."**
+
+Same shape the verdict's own violation list already uses, so the two lines read alike:
+
+```
+Btw, over half of this is sugar.
+Btw, over half of this is sugar, and it's high in salt.
+Btw, over half of this is sugar, and it's high in salt. And more.
+```
+
+Two is the cap. A third fact never gets named — "And more" carries it, and explain more has the rest.
+
+On ✅ the same cap applies to 🟢 lines, strongest first: no additives at all · no artificial colours · high fibre · whole grains · no added sugar.
+
+Two consequences to handle when this lands:
+
+- `renderWhyExplanation` currently decides which nutrient section to render by **sniffing `v.btw` for the words "sugar" and "salt"**. That goes away — panel facts carry `section`, so it becomes a lookup instead of a guess.
+- `swapButtonApplies` gates on `asideLine(v)`. If the aside changes source, that gate moves with it. Keep the behaviour identical, or the swap button quietly appears on products it didn't before.
+
+**Considered and rejected:** making the Btw line the spine ("this is mostly white flour, sugar and palm oil"). It characterises the whole product, which is tempting — but the spine always exists, so on a good product it would spend the most-read line on something unremarkable ("oats, almonds and dates"). A nutrient fact only fires when there's something worth saying, and silence is a better default than filler.
+
+Everything else — precedence, overrides, the allergy escalation to ❌, weak source, "Might have" vs "Has", the self-check, the "Heads up" line — is untouched.
+
+---
+
+## Explain more — the format
+
+One message. Scannable. The user should be able to read it in ten seconds and know what this product is and what we checked on their behalf.
+
+```
+WHY THIS IS ❌
+❌ Honey — animal product (your Vegan rule)
+
+WHAT THIS IS
+White flour and sugar, held together with palm oil.
+
+🩸 BLOOD SUGAR
+🔴 Mostly white flour (maida) — fibre stripped out
+🟡 Only 2g fibre per 100g to slow it down
+
+🍬 SUGAR
+🔴 Sugar 4 different ways — looks like less than it is
+🟡 6 teaspoons per 100g
+🟢 No artificial sweeteners
+
+🫀 FAT
+🔴 Palm oil in the top 3 — high in saturated fat
+🟡 Half a day's saturated fat in 100g
+🟢 No trans fat
+
+🏭 PROCESSING
+🔴 Contains TBHQ, a preservative
+🟡 6 additives out of 23 ingredients
+🟢 No artificial colours
+
+Thresholds from FSSAI (India) and FSA (UK).
+                    [ Find a swap ]
+```
+
+### The spine
+
+**"What this is" is one line, built from the first three ingredients in plain words.** For a packaged food that genuinely is the story — everything below is evidence for it.
+
+**How it's generated — no LLM.** Each tag carries a `plainName`: `maida` → "white flour", `palmolein` → "palm oil", `invert syrup` → "sugar". Take the first three ingredients, map each to its `plainName`, dedupe (four sugars collapse to one "sugar"), and fill a fixed template:
+
+```text
+{a}, {b} and {c}.                    → "White flour, sugar and palm oil."
+{a} and {b}, held together with {c}. → when c carries seed_oil, stable_fat or trans_fat
+{a} and {b}.                         → fewer than three distinct
+```
+
+"Is a fat" is not a judgement call — it's whether the third ingredient carries `seed_oil`, `stable_fat` or `trans_fat`. Anything else takes the plain template.
+
+An ingredient with no tag falls back to its own label text, lowercased. If fewer than two resolve, the spine is omitted rather than guessed — and it is omitted entirely when `coverage.insufficient` is true, since a spine built from a partly-read list would describe a product we didn't see.
+
+This has to be deterministic: explain-more is currently instant, and an LLM call here would add latency and make the same product read differently on two taps. `plainName` is data work — one field per tag — and it's testable.
+
+### Line rules
+
+**Consequence first, number second.** Never the other way round.
+
+| Don't | Do |
+|---|---|
+| Maida is ingredient #1 | Mostly white flour (maida) — fibre stripped out |
+| 62g carbs, only 2g fibre | Only 2g fibre to slow it down |
+| 4 sugars: sugar, invert syrup, honey, dextrose | Sugar 4 different ways — looks like less than it is |
+| 24g per 100g | 6 teaspoons per 100g |
+| Palm oil is #3 | Palm oil in the top 3 — high in saturated fat |
+| 23 ingredients, 6 additives | 6 additives out of 23 ingredients |
+
+- **Keep the ingredient name exact** — "maida", "TBHQ", "palm oil". The user has to be able to find it on the label. Explain the meaning; never soften the name.
+- **Every line survives "so what?"** If it can't answer that, cut it.
+- **Max 3 bullets per section**, ordered 🔴 → 🟡 → 🟢.
+- **Always keep at least one 🟢 where one exists** — so a section with four 🔴 and a 🟢 prints two 🔴, then the 🟢, not three 🔴. The cap wins on total count; the 🟢 wins on which line gets cut. The earlier draft dropped 🟢 from a section with two 🔴 on brevity grounds, and that was wrong: "no artificial colours" is the single most reassuring thing the app can say — especially to someone buying for grandchildren — and a section that is nothing but bad news is exactly where it's worth having.
+- Roughly 45 characters a line.
+
+#### Three rules that keep the lines honest
+
+**1. Always state the basis.** Never "half a day's saturated fat" on its own — it reads as *per pack* and implies eating 100g of biscuits. Always **"half a day's saturated fat in 100g."** Any line that converts a number into a share of a day carries its basis in the same line.
+
+**2. Describe the ingredient; don't predict the body.** "Hits you like sugar" overstates it — refined flour has a high GI alone, but inside a biscuit with fat and protein the actual response is far lower. Say what the ingredient *is*: *"white flour — the fibre's been stripped out."*
+
+| Don't | Do |
+|---|---|
+| hits you like sugar | the fibre's been stripped out |
+| spikes your blood sugar | almost no fibre to slow it down |
+| clogs your arteries | high in saturated fat |
+| causes inflammation | a refined seed oil |
+
+**3a. Never characterise an additive, and never use a regulated claim word where a number will do.**
+
+"Lab-made preservative" implies unsafe about an ingredient the FDA, EFSA and FSSAI all approve within limits, and it's a statement about a named manufacturer's product. "Aren't food" reads as *poison*, and isn't accurate — xanthan gum is fermented from sugar. Name the additive and its function; stop there.
+
+"High", "low" and "good source" are legally defined terms in the US. We're not the manufacturer so labelling law doesn't bind us, but a number is unarguable where a claim word is arguable — and it says more.
+
+| Don't | Do |
+|---|---|
+| TBHQ — a lab-made preservative | Contains TBHQ, a preservative |
+| 6 of 23 ingredients aren't food | 6 additives out of 23 ingredients |
+| gut-disrupting emulsifier | contains carrageenan |
+| high in saturated fat | 45% of a day's saturated fat in 100g |
+
+**3b. A 🟢 is suppressed when the same ingredient causes a 🔴 or 🟡 in that section.** Coconut oil is ~90% saturated, ghee close behind — both are `stable_fat` and both drive the saturated-fat number. Printing "🟢 stable fat" above "🟡 half a day's saturated fat" says two opposite things about one ingredient and resolves neither. Suppress the 🟢 and name the source in the 🟡 instead:
+
+```
+🫀 FAT
+🟡 Half a day's saturated fat in 100g — mostly from ghee
+🟢 No trans fat
+```
+
+This is on top of the existing rule that a 🟢 is suppressed when its ingredient breaks the user's profile.
+
+### The three verdict states, and the one with no profile
+
+The example above shows a ❌. The header changes with the verdict, and the fourth case is the one the spec had missed entirely.
+
+| State | Header | Under it |
+|---|---|---|
+| ❌ | `WHY THIS IS ❌` | The violating ingredient and the rule it broke |
+| ❓ | `WHY I'M NOT SURE` | The ambiguous ingredient and what's unclear about it |
+| ✅ | `WHAT I CHECKED` | The rules that were checked and passed — the receipt, not an empty space |
+| **No profile set** | `WHAT I CAN TELL YOU` | The vegetarian call, then "I don't know your rules yet" and the ask |
+
+**The no-profile case matters most and was missing.** It's the state every new user is in, and it's the most-travelled path in the product. Disclosure mode has no rules to check, so there is no safety section to write — but the four panel sections work perfectly well without a profile, because none of them need one. So a user with no diet set gets the vegetarian call, the spine, and all four panel sections. That is a good reason to tap Explain more before you've told the app anything, which is exactly when you most want one.
+
+The 🟢-suppression rule (a positive fact whose ingredient breaks the profile) simply never fires here, because there is no profile to break.
+
+### Section rules
+
+- **Safety comes first and alone.** Panel sections sit below it, never above.
+- **Every section always appears**, even when it finds nothing — that's what makes it read as *"we checked this for you"* rather than a list of complaints. An empty section is one line: `🟢 Nothing to flag`.
+- **🟢 lines carry real weight.** "No trans fat", "no artificial colours" is reassurance you can only give by having looked.
+- **A 🟢 is suppressed when its ingredient breaks the profile.** No "omega-3: walnuts" to someone with a nut allergy.
+- **A fact whose field is missing doesn't appear.** Silence, never a pass.
+
+### The footer
+
+Two things close the message, in this order.
+
+**The sourcing line.**
+
+```
+Thresholds from FSSAI (India) and FSA (UK).
+```
+
+One line, plain, no link. **Name only the standards actually used in that message** — if no numeric fact fired, the line doesn't appear at all. It's a citation, not a disclaimer: it's what makes "high sugar" a standards body's judgement we're reporting rather than our opinion about someone's product.
+
+**The swap button.**
+
+`Find a swap` sits at the end of explain more, not just on the verdict. Someone who has read four sections of why a product is a problem is at the exact moment of wanting a better option — and today they'd have to go back to the verdict message to find that button.
+
+It reuses `BUTTON.swap` and the existing `swapButtonApplies` gate, so it appears under the same conditions and resolves down the same path. No new id, no second door.
+
+### Section map
+
+| Section | Pillar | Covers |
+|---|---|---|
+| 🩸 BLOOD SUGAR | 1 | Refined starch position, fibre, fibre-to-carb ratio, whole grains |
+| 🍬 SUGAR | 1 | Added vs natural, total sugar, sugar names and count, "whole" sugars, sweeteners, sugar alcohols |
+| 🫀 FAT | 2 | Saturated fat %DV, seed oil position, trans fat, stable fats, omega-3 |
+| 🏭 PROCESSING | 3 | Additive count, ingredient count, dyes, preservatives, emulsifiers, fermented |
+
+**The 🩸 / 🍬 boundary:** BLOOD SUGAR is about carbs, fibre and starch — how fast it hits. SUGAR is about the sugars themselves — how much and under how many names. A fact belongs in one, never both.
+
+---
+
+## Output shape
+
+```json
+{
+  "safety": {
+    "verdict": "unsafe",
+    "profileLabel": "Vegan",
+    "deciding": { "ingredient": "Honey", "tag": "honey", "rule": "vegan" },
+    "violations": [],
+    "allergens": [],
+    "cautions": [],
+    "footnotes": []
+  },
+
+  "panel": {
+    "spine": "White flour and sugar, held together with palm oil.",
+    "facts": [
+      { "ruleId": "SUGAR-001", "section": "sugar", "attribute": "added_sugar",
+        "severity": "MAYBE", "reasonType": "MODERATE_CONCERN",
+        "text": "6 teaspoons per 100g",
+        "evidence": { "field": "sugars_100g", "value": 24, "threshold": 21 },
+        "confidence": "HIGH", "basis": "per_100g" },
+      { "ruleId": "FAT-003", "section": "fat", "attribute": "seed_oil",
+        "severity": "RED", "reasonType": "MODERATE_CONCERN",
+        "text": "Palm oil in the top 3 — high in saturated fat",
+        "evidence": { "ingredient": "Palm Oil", "position": 3, "bucket": "PRIMARY" },
+        "confidence": "HIGH", "basis": "position" }
+    ],
+    "counts": { "ingredients": 23, "additives": 6, "subIngredients": 10 },
+    "unidentified": ["INS 476"],
+    "sources": ["FSSAI", "FSA"]
+  },
+
+  "coverage": { "ingredientsRead": 23, "nutritionPresent": true, "insufficient": false },
+
+  "engineVersion": "1.0.0",
+  "ruleSetVersion": "2026-08-15"
+}
+```
+
+`safety` and `panel` are separate objects because they have separate consumers. Nothing sums them.
+
+### `evidence` — the receipt
+
+**Mandatory on every fact.** It is what we read and what we compared it to. Never shown to the user; it lives in the JSON.
+
+```json
+// a number fact
+"evidence": { "field": "sugars_100g", "value": 24, "threshold": 21, "source": "off" }
+
+// an ingredient fact
+"evidence": { "ingredient": "Palm Oil", "position": 3, "tag": "palm_oil", "source": "dictionary" }
+```
+
+Three jobs:
+
+1. **When a user says "this is wrong",** it shows instantly whether we misread the label, had bad source data, or applied the rule correctly and they disagree with the threshold. Three completely different fixes that look identical without it.
+2. **It is the legal answer.** Every fact is a public statement about a named product; evidence is how the reasoning behind one gets shown.
+3. **It lets explain more be rebuilt without re-scanning** — a cached fact carries everything the renderer needs.
+
+**`reasonType`** distinguishes `MODERATE_CONCERN` (we measured it and it crossed a line) from `UNKNOWN` (we couldn't classify it). Both may render similarly, but they're not the same claim and the wording differs.
+
+**`section`** routes the fact to one of the four explain-more headings, so display never has to re-derive which pillar a rule belongs to.
+
+**`severity`** is `RED` / `MAYBE` / `GREEN`, rendering as 🔴 / 🟡 / 🟢. It orders bullets within a section and nothing else — it is **not** a grade, it never aggregates, and no product-level severity exists. §0 rule 2.
+
+**`sources`** lists the standards bodies whose thresholds actually fired in this scan. The footer line is built from it, so the citation can never name a standard that wasn't used.
+
+### `coverage.insufficient` — what actually happens
+
+The fourth state, and the spec previously named it without saying what it does. It is true when the ingredient list was partly read, or the nutrition panel was absent or unreadable.
+
+When it is true:
+
+- **The safety verdict is unaffected.** It runs on what was read. A ❌ from a half-read label is still a ❌ — finding a violation in half a list is proof it's there.
+- **A ✅ becomes ❓.** Same asymmetry as `weakSource`: a partial read can prove presence, never absence.
+- **No panel section may print 🟢 "Nothing to flag."** We didn't look at the whole thing, so we can't say that. The section says *"Couldn't read enough of the label to check"* instead.
+- **The Btw line is suppressed** unless the fact came from something actually read.
+
+Absence of findings is not a finding, and this is the field that enforces it.
+
+---
+
+## Testing
+
+### The benchmark — ✅ SHIPPED (build step 2), partially
+
+`tests/fixtures/benchmark-products.js` + `tests/benchmark.test.js`.
+
+**What it does.** 16 real products, each carrying its printed ingredient list and per-100g nutrition. Every fixture runs through the **real** tagging path — `retagAgainstWatchlist` → `findTagByAlias` — never hand-picked tag ids. That distinction is the whole value: a benchmark that hand-tags its own fixtures can only catch verdict-logic bugs, never tagging bugs.
+
+Split in two:
+
+- **SAFETY** — real, passing assertions against `evaluateVerdict`, which ships today. Kimchi's hidden fish sauce trips both Vegan and Fish allergy; vegetable ghee no longer trips Dairy-free while real ghee still does; instant noodles trip Jain; whole oats are clean on every profile. Plus a determinism check that every fixture tags identically twice.
+- **PANEL** — 14 `it.todo`s, one per behaviour the unbuilt pillars must produce. They report as *pending*, never as passing, so nobody can mistake unbuilt panel work for done work. Flip each to a real `it()` as its build step lands. **Do not write a fake assertion to turn one green early.**
+
+`SPEC_TABLE_IDS` in the fixture file cross-checks against the "Cases every new rule needs" table below, so the two documents cannot drift apart silently.
+
+**What it does not do yet, honestly:**
+
+- **16 products, not 50.** Extend by *adding* entries. Never edit what an existing entry expects — a benchmark edited to match new code is a mirror, not a benchmark.
+- **No OCR-error or long-list fixtures yet**, and no missing-nutrition fixture.
+- **`totalCarb_100g` and `energy_100g_kcal` are captured but unused** — nothing consumes them until build step 8 adds them to the normaliser. They're recorded now so the fibre ratio and the sugar 2×2 have real numbers waiting.
+- **Photo-level stability is not tested.** The shipped stability test proves tagging is deterministic *downstream of extraction*. Upstream — Claude reading a photo — is untested and needs real images: same product, five photos, same result. That test will find more bugs than all the unit tests combined, and it does not exist yet.
+
+### Still to build
+
+- Whole foods, packaged snacks, protein products, drinks, ready meals — broaden coverage toward 50
+- Edge cases: compound ingredients, E-numbers, INS codes, Indian names, alternate spellings, OCR errors, long lists, missing nutrition data
+- False positives: run the regex patterns against ordinary foods
+
+### Cases every new rule needs
+
+The benchmark set has to contain a product for each of these, or the rule that handles it is untested:
+
+| Case | Product | What must happen |
+|---|---|---|
+| Natural sugar, high fibre | Date & almond bar | 🟢, never 🔴, despite ~60g sugar |
+| Natural sugar, no fibre | Orange juice | 🟡, not 🟢 |
+| Added + natural together | Fruit bar with rice syrup | Names the syrup, doesn't claim the whole figure is added |
+| Fortified | Fortified atta | Vitamins excluded from the additive count |
+| Condiment | Chaat masala | Per-100g sodium doesn't dominate the message |
+| Low-carb | Cheese | Fibre ratio doesn't compute; no false flag |
+| Ghee-based | Pure ghee | 🟢 `stable_fat` suppressed, fat named in the 🟡 |
+| Kimchi | Any commercial jar | Fish sauce caught; not a clean ✅ for a vegan |
+| Half-read label | Deliberately cropped photo | ✅ becomes ❓; no "Nothing to flag" anywhere |
+| No profile | Any product, new user | All four sections render; no safety section |
+
+### Two guard tests
+
+**Verdict-bearing snapshot.** Hard-code the list of tag ids allowed a non-empty `category` (66 today). Any new tag that gains one fails until someone edits that list on purpose.
+
+```js
+expect(TAG_LIST.filter(t => t.category.length).map(t => t.id).sort())
+  .toEqual(VERDICT_BEARING_TAGS);
+```
+
+**Attributes can never grant a restriction.** Assert `triggersForCategory` and `effectiveRestrictions` never read `attributes`.
+
+Together these make it impossible for a panel tag to become a verdict by accident — which is the one failure mode that would break the profile guarantee.
+
+---
+
+## Build order
+
+Each step lands alone. **Only steps 1, 4, 10 and 11 change anything a user sees** — everything between them is invisible, so when something breaks you know which step did it.
+
+| # | Step | User-visible? |
+|---|---|---|
+| ~~1~~ | ~~**The two live bugs**~~ — **✅ SHIPPED.** Fixed as `WORD_GUARDS` entries in `watchlist.js`: `ghee: { before: ['vegetable'] }` and `lecithin: { before: ['sunflower'] }`. Both left **untagged** rather than pointed at a trans-fat tag — that tag doesn't exist until step 7. 6 tests in `tests/watchlist.test.js`. | Yes — fixed two wrong ❌ |
+| ~~2~~ | ~~**Benchmark set**~~ — **✅ SHIPPED** as `tests/fixtures/benchmark-products.js` (16 products) + `tests/benchmark.test.js`. See "Benchmark" below for what it does and doesn't yet cover. | No |
+| ~~3~~ | ~~**`ruleSetVersion`**~~ — **✅ SHIPPED** as `src/rule-set-version.js`, wired into `buildCacheKey` and `writeWhySnapshot`. See "Cache invalidation" §4. | No |
+| **4** | **Allergen aliases** — fish species, `soya`, tofu/tempeh, tree nuts, wheat grains, yogurt, `albumen`, crayfish — plus the Commonwealth spelling sweep. Land **alone**; the cache now invalidates itself. **← NEXT** | **Yes — see risks** |
+| 5 | **`attributes`, `aliasAttributes`, `plainName`** on existing tags only. Nothing reads them yet. | No |
+| 6 | **Position + compound parsing**, behind tests. Nothing reads it yet. | No |
+| 7 | **New footnote tags**, all `category: []`, with the two guard tests. Run the §3.3 "what is it made of" check on every one. | No |
+| 8 | **Total carbohydrate and energy** into `normalizeOff` / `normalizeUsda` (energy is needed for the EU "high protein" definition), and the **"CONTAINS:" statement** parser. | No |
+| 9 | **`panel-facts.js`** — pure function, ranked output, not displayed. | No |
+| 10 | **Explain more**: four sections, spine, sourcing footer, swap button. | **Yes** |
+| 11 | **Unify the Btw line** onto the panel ranking. Deletes `visibleNutrient` — see Cleanup C5. Changes what a ✅ says. | **Yes — see risks** |
+| 12 | **Reconcile the ingredient-count rule.** `rebuild-food.js:1148,1288,1308` already suppresses every nutrition line when a product has exactly one ingredient. That's a suppression guard, not a judgement, and probably survives — but it has to agree with the new additive/ingredient count that replaces NOVA. | No |
+| 13 | **Re-measure the Btw firing rate.** `PRD-verdict-message.md`'s 10.9% (599 products) predates the clinical order. Even with the eligibility bar unchanged, the new ranking changes which line wins. | No |
+| 14 | **Migrate the prose verdict path** — see Cleanup C2. **Do not schedule before `rebuild-food.js` has tests.** | No |
+
+**Not in this list, because it isn't engineering:** §0.1's limits and disclaimer need a product and legal decision about where they surface — at onboarding, in explain more, or both.
+
+**Step 0, before any of the above:** the Cleanup section immediately below. It removes things that currently instruct a reader — human or model — to do the opposite of this spec.
+
+---
+
+## Cleanup — what has to be deleted first
+
+Two agents audited all of `src/` and all 22 markdown files against this spec. The code turned out to already comply — no product scores, no NOVA, no per-serving thresholds. The **documents** are the problem, and one piece of running code.
+
+**The rule for this whole section: a doc says what is true now. Git holds the history.**
+
+Not annotation. The first draft of this plan proposed adding "reversed by the spec" notes everywhere — checking the repo killed that idea. **Eight markdown files already carry supersession notes**, and that layering is exactly what produced *three different answers* to the Btw rule (see C3). One more layer makes the next reader's job worse. Deleting loses nothing: the reasoning is in `git log`.
+
+**One carve-out:** keep facts that cost real effort and can't be cheaply re-derived. In practice that is one thing — the 599-product backtest in C3.
+
+### C1 — The "is this healthy?" refusal is running code ⚠️
+
+The most important finding, and it is not a doc problem.
+
+`src/rebuild-food.js:96-97` holds a regex and a fixed reply: **"I check ingredients, not nutrition."** Two call sites.
+
+- **Typed question** (`:361`) — sends the refusal and stops.
+- **Photo + question** (`:1192`) — calls `evaluateVerdict(taggedIngredients, null)`. That `null` is the user's profile, **deliberately discarded**. Shows generic notable ingredients instead of their verdict, then returns early, so the real engine never runs.
+
+Two consequences:
+
+1. **It blocks this entire spec.** A user asks the exact question the panel answers and is told we don't do that.
+2. **On that path, a declared allergy does not produce a ❌.** A peanut-allergic user who photographs a peanut product and types "is this healthy?" gets peanut listed as *notable*, plus the allergy self-check line — but not the ❌ their profile should give. Not silent, but not their verdict either. **This does not depend on the panel and can be fixed on its own.**
+
+Neither path has a test. `rebuild-food.js` has no test file at all.
+
+**Delete:** `RE_HEALTH_QUESTION`, `HEALTH_DEFLECTION_LINE`, and both call sites. Let the questions reach the real engine, and stop passing `null` for the profile.
+
+### C2 — The prose verdict path
+
+`rebuild-food.js:1779-1930` decides verdicts by **pattern-matching Claude's written sentence** (upgrading `⚠️ UNCERTAIN` → `✋ NOT SAFE`). Gated at `:1229-1231`; reachable for any typed food question and any scan where tagging finds nothing. It contradicts §0 rule 1 and can never produce panel facts.
+
+**This is the highest-risk item in the whole spec.** `rebuild-food.js` is **1935 lines with zero tests** and is the single entry point for every scan. The hard part isn't deleting the path — it's tagging ingredients from a typed question with no label to read.
+
+**Write tests for `rebuild-food.js` first.** Then build step 14.
+
+### C3 — Three answers to the Btw rule
+
+| Where | What it says |
+|---|---|
+| `PRD-verdict-message.md:808, :246` | Aside is ✅-only, never on ❌ or ⚠️ |
+| `src/verdict.js:1044` | "§6 UPDATED 2026-08-14: the NUTRITION Btw now fires on ❌ too" |
+| This spec | ❌/❓ → 🔴/🟡 only; ✅ → 🟢 only, or no line |
+
+The code diverged from the PRD *before* this spec existed, recorded only in a code comment. `PRD-verdict-message.md:70` even contains a worked ✅ example this spec outlaws.
+
+**Delete** the rule text at `PRD-verdict-message.md:781-812`, `:197`, `:246`.
+**Keep** its measurement table — 599 real products, fires on 10.9%. That cost a real backtest and can't be re-derived without running another. Keep the numbers under a plain "what we measured" heading; delete the rule they justified.
+
+**Open question:** today's decision set the *order* (the clinical hierarchy). It did not discuss the *eligibility bar*. This spec assumes PRD §6's "whatever makes the sentence literally true" thresholds stay as the gate, so Btw keeps firing on ~11% of products rather than nearly all of them. If that's wrong, build step 13's measurement is where it surfaces.
+
+### C4 — Two docs say this feature was cancelled
+
+`docs/PRD.md` and `docs/BUSINESS_PLAN.md` both state the nutrition engine was **cut by decision, permanently**. PRD requirement **P1-29d** is what C1's code implements.
+
+**Delete:**
+
+| What | Where |
+|---|---|
+| Requirement **P1-29d**, and the two "removed from the product entirely" bullets | `docs/PRD.md:30-32, 181-184, 697-698` |
+| The whole "Diabetes / PCOS — REMOVED from the roadmap" section | `docs/BUSINESS_PLAN.md:230-234` |
+| The *"some prefer to avoid it"* stance line — an opinion with no cited standard, which §0 rules 6 and 7 forbid | `docs/BUSINESS_PLAN.md:202-203` |
+
+P1-29d appears in exactly five places: those two docs and three code comments, all three inside the code C1 deletes. It comes out cleanly.
+
+With `:230-234` gone, the business plan's opening pitch ("diabetes, PCOS") becomes true again — it had been contradicting itself. Check the wording still reads right.
+
+### C5 — `visibleNutrient` picks a nutrient by reading English
+
+`src/nutrition-claims.js:457` decides which nutrient a section is about by regexing a sentence:
+
+```js
+if (/sugar/i.test(btw)) return 'sugars';
+if (/salt/i.test(btw)) return 'sodium';
+return 'satfat';
+```
+
+Two consumers: `verdict.js:1419` (the explain-more header) and **`rebuild-food.js:1323` — which nutrient the swap engine tries to improve.** The swap engine is the one that matters more, and it's the one nobody would think to check.
+
+Delete it in build step 11, once facts carry `section`.
+
+### C6 — Dead code and false comments
+
+| Delete | Where |
+|---|---|
+| `renderSwapOffer` | `verdict.js:425`. Dead — one test imports it but never asserts on it; just drop the import. |
+| Three comments claiming Jain users get no why-snapshot | `commands.js:463`, `ask-events.js:11`, `rebuild-food.js:1891`. They do, via `rebuild-food.js:417` and `:1686`. |
+| `'strictness'` as a live `pending_action.need` | `CLAUDE.md:69` |
+| The claim that `strictness.js` exists | `MEMORY.md`. The file was **deleted entirely**; the leftover level-words live in `classify.js:72-80` and only route "make me strict" to the diet picker. |
+| The "do not re-propose the layout redesign" prohibition, both copies | `MEMORY.md:1298-1301, 926-928`. It was re-proposed, by Parth, on 2026-08-15. |
+
+### C7 — Whole files to delete
+
+| File | Why |
+|---|---|
+| `docs/ENGINE_MD_REVIEW.md` | Everything in it is in this spec. Zero inbound links. **Lift its one surviving decision first: mustard — not wanted, dropped by decision.** |
+| `docs/HANDOFF_ANISH.md` | A one-time PR review request from July. Zero inbound links. |
+| `HANDOFF.md` | Describes work from 2026-07-25 as "UNCOMMITTED". All of it landed weeks ago. Actively misleading. |
+
+**Not deleting** the date-stamped files — `CODE_ANALYSIS_2026-07-26.md`, `PERF_*`, `CHANGES_*`, `LOOKUP_ARCHITECTURE_*`, `ARCHITECTURE_AUDIT.md`. The date is in the filename, so they announce themselves as snapshots. They give no instructions and they record *why*. Leave them; no banners needed.
+
+### C8 — Corrections, not annotations
+
+- **`CLAUDE.md`** — add this spec's central invariant to Key Conventions: *panel evaluation cannot reach the verdict*. Every other invariant is documented there; this one is the easiest to break by accident. Add pointers to `verdict-eval.js` / `watchlist.js` / `nutrition-claims.js` / `verdict.js` — the Architecture section currently stops at classify/pending.
+  **⚠️ `CLAUDE.md` is the only CRLF file in this cleanup.** Preserve the line endings or the diff is the entire file.
+- **`README.md`** — still advertises Jain strictness levels as a live feature and frames the product as a Jain-only assistant.
+- **`MEMORY.md`** — its reference-doc table omits nine files, including this spec.
+- **`ARCHITECTURE.md:151-165, 310, 381`** — points readers at `evaluateClaims` as the source of truth for nutrition lines.
+
+### Order
+
+1. **Commit build steps 1–3 on a branch first.** They are currently uncommitted on `main` — six modified files, five new — and tangling them with this cleanup makes both diffs unreadable.
+2. C4, C3, C6's MEMORY entries — doc-only, no code risk, stops wrong work immediately.
+3. C7 deletions, C6 code deletions.
+4. C1 (the health refusal) — small change, real user-facing effect.
+5. C8 corrections.
+6. C5 rides build step 11. C2 rides build step 14.
+
+### How to check it worked
+
+- `grep -rn "P1-29d\|ENGINE_MD_REVIEW\|HANDOFF_ANISH\|renderSwapOffer" . --exclude-dir=node_modules` → nothing.
+- No results for the wrong "Jain users don't get one" comments.
+- Every section the code cites in `PRD-verdict-message.md` still resolves after §6 is rewritten.
+- `npm test` → **1909 passing, 14 todo**. Only the swap test file changes (one dropped import). Nothing else may move — this is doc and dead-code work.
+- `git diff --stat CLAUDE.md` → small diff, not the whole file.
+- Send "is this healthy?" as text, and as a photo caption. Both should now produce a real profile-based verdict.
+- Read `MEMORY.md` and `docs/PRD.md` cold — nothing left telling a future session to block or deflect this work.
+
+---
+
+### Known risks
+
+- **Step 4 changes live verdicts.** Products that came back ✅ last week come back ❌ this week — correct, but users will notice, and the reason will be invisible to them. ~~The cache has to invalidate itself before the data starts moving~~ — **handled**: step 3 shipped first, so the alias change moves the rule-set hash and every stale entry ages out on its own. What remains is the user-facing surprise, which is a product question, not an engineering one.
+- **Step 11 changes what a ✅ says.** `btwNutritionLine` currently fires on ✅, so a green check can today carry "over half of this is sugar". After the change it carries good news or nothing. That's deliberate — see the Btw rules — but it is a visible change, not a refactor, and someone will try to "fix" it back.
+- **A tag split would silently drop a personal rule.** §3.2a exists to prevent this; the risk is someone reaching for the obvious `wheat` / `wheat_whole` split later without reading it.
+- **`rebuild-food.js` has no tests at all** — 1935 lines, the single entry point for every scan. Cleanup C1 and C2 both edit it. C1 is small and surgical; C2 must not be attempted until that file has test coverage.
+- **Tag order.** First-match-wins on whole words. Any new tag needs its position chosen deliberately and tested. Following §3.2 and §3.3 avoids most of this.
+- **New aliases perturb the ask loop.** `next-ask` keys off `flagHits` and `currentScanTags`, so new tags appearing in scans will fire category asks and add-offers for things users have never been asked about. Not a break, but it changes the growth loop on the same day. Land the aliases on their own so you can tell which change caused what.
+- **`verifySplitPreservesTags` will report new mismatches.** It compares tags found in raw text against tags found in split items; a new alias can hit one and not the other. Expect noise after an alias change and re-baseline — a mismatch alone is not a failure.
+- **`evald` shape change** when panel facts join it → shape-version bump, and `renderVerdict` must degrade rather than print `undefined`.
+- **Split output shape** changes when position is added — every consumer needs checking.
+- **Message length.** Panel facts could make explain-more long. Capped at 3 bullets a section.
+
+### Known and accepted — not solved here
+
+Two real limits, deliberately left standing:
+
+- **Position is not quantity.** Palm oil at #3 of 23 ingredients might be 4% of the product. The position heuristic is weakest exactly where ingredient lists are longest. Accepted because position is the only quantity signal a label gives us at all.
+- **Per-100g is meaningless on condiments.** Chaat masala, achar, papad khar and soy sauce are eaten by the gram, so flagging them at 450mg sodium per 100g is true and useless. The `sodium_trigger` list points at exactly these foods. Accepted for now; if it proves noisy, the fix is a "eaten in small amounts" carve-out on that attribute rather than a threshold change.
+
+---
+
+## Principles
+
+1. **Detect first, classify second.** Finding a string is not a health judgement.
+2. **Known ingredients beat heuristics.** Canonical data before regex.
+3. **Uncertainty is uncertainty.** Don't guess, and don't let missing data read as fine.
+4. **The profile owns the verdict.** Nothing else touches it.
+5. **Describe, don't grade.** No product score.
+6. **Every fact has a rule, a reason and a source.**
+7. **Rules change independently.** Ingredient data, thresholds and rendering stay decoupled.
+8. **Keep the message short; put the detail in explain more.**
+9. **Version everything that affects the answer**, and put the version in the cache key.

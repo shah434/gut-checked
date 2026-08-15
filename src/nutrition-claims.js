@@ -49,7 +49,12 @@
 // high-carb whole food like oats is not a concern, and flagging it would be the
 // "become a calorie app" line the pivot ruled out. Refined carbs are the
 // fibre claim just below instead.
-const HIGH_SOLID = {
+// Exported (2026-08-15, INGREDIENT_ENGINE_SPEC.md §4) so rule-set-version.js
+// can hash these into the verdict cache key — a threshold retuned here must
+// invalidate every cached verdict automatically, the same as an alias change
+// in watchlist.js does. Not otherwise a public API; nothing outside that hash
+// should read these directly.
+export const HIGH_SOLID = {
   sugars: 21,     // FSSAI INR (stricter than FSA 22.5)
   sodium: 0.45,   // FSSAI INR 450 mg (stricter than FSA 600 mg)
   satfat: 5.0,    // FSA and FSSAI agree
@@ -84,7 +89,8 @@ export const LOW_FIBER_SOLID = 3;
 // than FSA's own drink figure (11.25). Without this a full-sugar soda at
 // ~13 g/100 ml passed the 21 g SOLID cutoff clean — the single worst miss this
 // feature can make, since a soda is the textbook "high sugar behind marketing".
-const HIGH_LIQUID = {
+// Exported for the same reason as HIGH_SOLID above.
+export const HIGH_LIQUID = {
   sugars: 10.5,   // half of 21
   sodium: 0.225,  // half of 0.45; stricter than FSA drink 0.3
   satfat: 2.5,    // half of 5 (= FSA drink)

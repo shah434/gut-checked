@@ -1,6 +1,6 @@
 # Ingredient Evaluation Engine — Specification
 
-**Status:** In progress — build steps 1–3 shipped. **Cleanup (below) comes before step 4.**
+**Status:** In progress — Cleanup (below) and build steps 1–4 shipped, 5 next.
 **Supersedes:** `ingredient_evaluation_engine_revised.md`
 **Purpose:** Deterministic product description engine for ingredient-label and nutrition scans.
 
@@ -939,8 +939,8 @@ Each step lands alone. **Only steps 1, 4, 10 and 11 change anything a user sees*
 | ~~1~~ | ~~**The two live bugs**~~ — **✅ SHIPPED.** Fixed as `WORD_GUARDS` entries in `watchlist.js`: `ghee: { before: ['vegetable'] }` and `lecithin: { before: ['sunflower'] }`. Both left **untagged** rather than pointed at a trans-fat tag — that tag doesn't exist until step 7. 6 tests in `tests/watchlist.test.js`. | Yes — fixed two wrong ❌ |
 | ~~2~~ | ~~**Benchmark set**~~ — **✅ SHIPPED** as `tests/fixtures/benchmark-products.js` (16 products) + `tests/benchmark.test.js`. See "Benchmark" below for what it does and doesn't yet cover. | No |
 | ~~3~~ | ~~**`ruleSetVersion`**~~ — **✅ SHIPPED** as `src/rule-set-version.js`, wired into `buildCacheKey` and `writeWhySnapshot`. See "Cache invalidation" §4. | No |
-| **4** | **Allergen aliases** — fish species, `soya`, tofu/tempeh, tree nuts, wheat grains, yogurt, `albumen`, crayfish — plus the Commonwealth spelling sweep. Land **alone**; the cache now invalidates itself. **← NEXT** | **Yes — see risks** |
-| 5 | **`attributes`, `aliasAttributes`, `plainName`** on existing tags only. Nothing reads them yet. | No |
+| ~~4~~ | ~~**Allergen aliases**~~ — **✅ SHIPPED.** 10 fish species (`fish_derivatives`), `soya`/`tofu`/`tempeh` (`soy`), 6 tree nuts, `albumen` (`egg`), `crayfish` (`shellfish`), `yogurt`/`yoghurt`/`butterfat`/`lactalbumin`/`lactoglobulin` (`milk_solids`), `mawa` (`paneer_khoya_curd`, not a bare dairy tag — same product as khoya), 10 wheat species + `suji` (`wheat`). Commonwealth sweep found a third instance of the spelling-gap bug: `natural_flavors_opaque` (Jain/BAPS) had only the American spelling despite its own `phrase` field using the British one. 8 new spot-check tests in `tests/watchlist.test.js`, plus the two `it.todo`-style benchmark fixtures (`canned_tuna`, `soya_chunks`) flipped to real end-to-end assertions. Every addition checked against §3.2's collision rule before landing — `chestnut` in particular, verified safe against `other_root_veg`'s `water chestnut` alias by list order. | Yes — fixed real gaps |
+| **5** | **`attributes`, `aliasAttributes`, `plainName`** on existing tags only. Nothing reads them yet. **← NEXT** | No |
 | 6 | **Position + compound parsing**, behind tests. Nothing reads it yet. | No |
 | 7 | **New footnote tags**, all `category: []`, with the two guard tests. Run the §3.3 "what is it made of" check on every one. | No |
 | 8 | **Total carbohydrate and energy** into `normalizeOff` / `normalizeUsda` (energy is needed for the EU "high protein" definition), and the **"CONTAINS:" statement** parser. | No |
@@ -1089,7 +1089,7 @@ Delete it in build step 11, once facts carry `section`.
 
 ### Known risks
 
-- **Step 4 changes live verdicts.** Products that came back ✅ last week come back ❌ this week — correct, but users will notice, and the reason will be invisible to them. ~~The cache has to invalidate itself before the data starts moving~~ — **handled**: step 3 shipped first, so the alias change moves the rule-set hash and every stale entry ages out on its own. What remains is the user-facing surprise, which is a product question, not an engineering one.
+- **Step 4 changed live verdicts (shipped 2026-08-15).** A product with tuna or soya that came back ✅ before now comes back ❌ — correct, and the cache invalidated itself automatically (step 3 shipped first, so the alias change moved the rule-set hash). What remains is the user-facing surprise: nothing tells a user *why* a product they scanned before changed its answer. That's a product question, not an engineering one, and it's still open.
 - **Step 11 changes what a ✅ says.** `btwNutritionLine` currently fires on ✅, so a green check can today carry "over half of this is sugar". After the change it carries good news or nothing. That's deliberate — see the Btw rules — but it is a visible change, not a refactor, and someone will try to "fix" it back.
 - **A tag split would silently drop a personal rule.** §3.2a exists to prevent this; the risk is someone reaching for the obvious `wheat` / `wheat_whole` split later without reading it.
 - **`rebuild-food.js` has no tests at all** — 1935 lines, the single entry point for every scan. Cleanup C1 and C2 both edit it. C1 is small and surgical; C2 must not be attempted until that file has test coverage.

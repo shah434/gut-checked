@@ -58,7 +58,15 @@ export const TAG_LIST = [
   // shellfish, so it's ambiguous between two tags — same treatment as "nuts"
   // (peanut vs tree_nut), which is left unresolved so the user gets asked
   // rather than guessed at.
-  { id: 'fish_derivatives', aliases: ['fish', 'fish sauce', 'fish oil', 'anchovy', 'worcestershire sauce', 'bonito'],
+  // Species names added (2026-08-15, INGREDIENT_ENGINE_SPEC.md build step 4)
+  // — every alias here was previously a COMPOUND ('fish sauce', 'anchovy'),
+  // same shape as the bare-'fish' allergy-tier gap fixed 2026-07-27. A label
+  // reading "Salmon, Tuna" named nothing this tag could catch: no species
+  // word matched, so a fish-allergic user got a silent ✅ and a vegetarian's
+  // veg call went unflagged. Verified none collide with an existing tag —
+  // no dictionary entry anywhere else uses any of these words.
+  { id: 'fish_derivatives', aliases: ['fish', 'fish sauce', 'fish oil', 'anchovy', 'worcestershire sauce', 'bonito',
+              'salmon', 'tuna', 'cod', 'tilapia', 'trout', 'haddock', 'halibut', 'sardine', 'mackerel', 'surimi'],
     category: ['vegetarian', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'meat_stock', aliases: ['chicken stock', 'beef stock', 'broth powder', 'meat extract'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
@@ -83,7 +91,11 @@ export const TAG_LIST = [
   // already use. Also caps a MODEL-sourced (non-dictionary) egg tag at ❓
   // rather than a hard verdict (isUncertainOnly) — correct for a real
   // allergen, per the zero-false-negative stance (P1-82).
-  { id: 'egg', aliases: ['egg white', 'egg yolk', 'albumin', 'ovalbumin', 'meringue'],
+  // 'albumen' added (2026-08-15, build step 4) — a DIFFERENT word from the
+  // 'albumin' already here (albumen is the egg white itself; albumin is the
+  // protein), and both appear on real labels. Whole-word matching means the
+  // existing alias never covered it.
+  { id: 'egg', aliases: ['egg white', 'egg yolk', 'albumin', 'albumen', 'ovalbumin', 'meringue'],
     category: ['eggless', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'lysozyme', aliases: ['e1105'],
     category: ['eggless', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL, gloss: "made from egg white" },
@@ -223,7 +235,12 @@ export const TAG_LIST = [
   // ── Onion/garlic ambiguity tags (shared by Jain + BAPS) ─────────────────
   // Previously 'nong'-only, inherited by jain/baps via extends; now tagged
   // directly onto both, same treatment as onion/garlic above.
-  { id: 'natural_flavors_opaque', phrase: "natural flavours", aliases: ['natural flavors', 'spices (unspecified)'],
+  // 'natural flavours' (British spelling) added as its own alias
+  // (2026-08-15, build step 4 Commonwealth sweep) — the tag's own `phrase`
+  // field already used it, but the alias list only had the American
+  // spelling, so a UK/Canadian label printing "Natural Flavours" matched
+  // nothing. Third instance of this exact bug (soya, sulphites, now this).
+  { id: 'natural_flavors_opaque', phrase: "natural flavours", aliases: ['natural flavors', 'natural flavours', 'spices (unspecified)'],
     category: ['jain', 'baps'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT, gloss: "could be from anything — the label won't say" },
   { id: 'allium_family', aliases: ['chives', 'leeks', 'shallots', 'scallions'],
     category: ['jain', 'baps'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
@@ -319,19 +336,35 @@ export const TAG_LIST = [
   // show up far more often than it did for peanut/tree_nut/sesame/soy/
   // shellfish/gluten — a deliberate scope call (both egg AND dairy), not an
   // oversight. Whey/casein was already LIFESTYLE-but-dairy; moved to match.
-  { id: 'milk_solids', aliases: ['milk', 'milk solids', 'skimmed milk powder', 'whole milk powder', 'milk powder', 'cultured milk', 'cheese', 'cheddar', 'cheddar cheese', 'mozzarella', 'milk protein'],
+  // yogurt/yoghurt, butterfat, lactalbumin, lactoglobulin added (2026-08-15,
+  // build step 4). 'butterfat' is a single compound word — the existing
+  // WORD_GUARDS 'butter' entry requires a word boundary right after
+  // "butter", which "butterfat" never has, so it needed its own alias
+  // rather than relying on the guarded one. ('mawa' — the same product as
+  // khoya, regional name — added to paneer_khoya_curd below instead, next
+  // to 'khoya', not here.)
+  { id: 'milk_solids', aliases: ['milk', 'milk solids', 'skimmed milk powder', 'whole milk powder', 'milk powder', 'cultured milk', 'cheese', 'cheddar', 'cheddar cheese', 'mozzarella', 'milk protein',
+              'yogurt', 'yoghurt', 'butterfat', 'lactalbumin', 'lactoglobulin'],
     category: ['dairy_free', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'lactose', aliases: ['lactose (filler)'],
     category: ['dairy_free', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'ghee_butter_cream', phrase: "butter or ghee", aliases: ['ghee', 'butter', 'cream', 'malai'],
     category: ['dairy_free', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
-  { id: 'paneer_khoya_curd', phrase: "paneer or khoya", aliases: ['paneer', 'khoya', 'curd', 'dahi'],
+  // 'mawa' added (2026-08-15, build step 4) — the same product as khoya
+  // (reduced milk solids), regional name.
+  { id: 'paneer_khoya_curd', phrase: "paneer or khoya", aliases: ['paneer', 'khoya', 'mawa', 'curd', 'dahi'],
     category: ['dairy_free', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'buttermilk_milk_fat', phrase: "milk fat", aliases: ['buttermilk', 'milk fat'],
     category: ['dairy_free', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
 
   // ── Gluten-free ──────────────────────────────────────────────────────
-  { id: 'wheat', aliases: ['atta', 'maida', 'sooji', 'semolina', 'rava', 'daliya', 'seitan', 'vermicelli', 'sevai', 'couscous'],
+  // Wheat-species names + 'suji' spelling added (2026-08-15, build step 4).
+  // spelt/durum/kamut/emmer/einkorn/farina/bulgur/triticale/graham
+  // flour/freekeh are all real wheat products a US/UK label can print with
+  // no other wheat word anywhere on it. 'suji' is the same ingredient as
+  // the 'sooji' already here, alternate transliteration.
+  { id: 'wheat', aliases: ['atta', 'maida', 'sooji', 'suji', 'semolina', 'rava', 'daliya', 'seitan', 'vermicelli', 'sevai', 'couscous',
+              'spelt', 'durum', 'kamut', 'emmer', 'einkorn', 'farina', 'bulgur', 'triticale', 'graham flour', 'freekeh'],
     category: ['gluten_free'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
   { id: 'barley', aliases: ['jau', 'malt', 'malt extract', 'malt vinegar', "brewer's yeast"],
     category: ['gluten_free'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
@@ -350,11 +383,23 @@ export const TAG_LIST = [
   // nuts; the plain-English CATEGORY name a real person would type
   // ("allergic to tree nuts") had no alias at all and would have silently
   // failed to resolve.
-  { id: 'tree_nut', aliases: ['almond', 'badam', 'cashew', 'kaju', 'pistachio', 'pista', 'walnut', 'akhrot', 'hazelnut', 'marzipan', 'praline', 'tree nut', 'tree nuts'],
+  // pecan/macadamia/brazil nut/filbert/chestnut/pine nut added (2026-08-15,
+  // build step 4). 'chestnut' checked against 'other_root_veg's 'water
+  // chestnut' alias (§3.2 collision rule) — safe: other_root_veg sits
+  // EARLIER in this list (concern priority) and its alias is the two-word
+  // phrase "water chestnut", so the literal string "Water Chestnut" always
+  // resolves there first; a bare "Chestnuts" only ever reaches this tag.
+  { id: 'tree_nut', aliases: ['almond', 'badam', 'cashew', 'kaju', 'pistachio', 'pista', 'walnut', 'akhrot', 'hazelnut', 'marzipan', 'praline', 'tree nut', 'tree nuts',
+              'pecan', 'macadamia', 'brazil nut', 'filbert', 'chestnut', 'pine nut'],
     category: ['tree_nut'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
   { id: 'sesame', aliases: ['til', 'tahini', 'gingelly oil', 'til ka tel'],
     category: ['sesame'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
-  { id: 'soy', aliases: ['soy lecithin', 'e322', 'soy protein', 'tvp', 'edamame', 'miso', 'tamari', 'soybean oil'],
+  // 'soya' (British/Indian spelling), 'tofu', 'tempeh' added (2026-08-15,
+  // build step 4) — same bug class as the sulfites ph/f-spelling miss:
+  // 'soy' is whole-word matched, so it never caught 'soya'. Real Indian
+  // labels print "Soya Chunks", "Soya Flour" routinely.
+  { id: 'soy', aliases: ['soy lecithin', 'e322', 'soy protein', 'tvp', 'edamame', 'miso', 'tamari', 'soybean oil',
+              'soya', 'tofu', 'tempeh'],
     category: ['soy'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
   // Shellfish had NO representation at all before (profiling audit,
   // 2026-07-24) — a top-tier allergen with nothing to match on, so "allergic
@@ -373,7 +418,10 @@ export const TAG_LIST = [
   { id: 'lecithin_unspecified', phrase: 'lecithin', aliases: ['lecithin'],
     gloss: "usually from soy, but sometimes from egg",
     category: ['vegetarian', 'vegan', 'soy'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
-  { id: 'shellfish', aliases: ['shrimp', 'prawn', 'crab', 'lobster', 'crawfish', 'krill', 'oyster', 'mussel', 'clam', 'scallop', 'squid', 'calamari', 'shellfish extract'],
+  // 'crayfish' added (2026-08-15, build step 4) — the British/scientific
+  // spelling of the 'crawfish' already here; whole-word matching means one
+  // never covered the other.
+  { id: 'shellfish', aliases: ['shrimp', 'prawn', 'crab', 'lobster', 'crawfish', 'crayfish', 'krill', 'oyster', 'mussel', 'clam', 'scallop', 'squid', 'calamari', 'shellfish extract'],
     category: ['shellfish', 'vegetarian', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   // Sulfites (2026-08-10) — not one of the US "top 9" allergens, but real:
   // FDA requires "Contains: Sulfites" on any label above 10 ppm, because

@@ -85,14 +85,18 @@ describe('benchmark — SAFETY axis (built, real assertions)', () => {
   // Regression fixtures for the two live bugs fixed in build step 1 — see
   // tests/watchlist.test.js for the alias-level guard tests. These confirm
   // the fix holds through the FULL evaluate pipeline, not just the tagger.
-  it('canned tuna is untagged today (pre step-4 alias gap) — flips once fish aliases land', () => {
+  // Step 4 landed 2026-08-15 — both flip from "untagged today" to real
+  // assertions, per the comment that used to sit on each.
+  it('canned tuna tags as fish and trips a fish allergy', () => {
     const tagged = tag(find('canned_tuna'));
-    expect(tagged.find((i) => i.name === 'Tuna').tag).toBeNull();
+    expect(tagged.find((i) => i.name === 'Tuna').tag).toBe('fish_derivatives');
+    expect(evaluateVerdict(tagged, FISH_ALLERGY).verdict).toBe('not_safe');
   });
 
-  it('soya chunks are untagged today (pre step-4 Commonwealth spelling fix)', () => {
+  it('soya chunks tag as soy and trip a soy allergy', () => {
     const tagged = tag(find('soya_chunks'));
-    expect(tagged[0].tag).toBeNull();
+    expect(tagged[0].tag).toBe('soy');
+    expect(evaluateVerdict(tagged, SOY_ALLERGY).verdict).toBe('not_safe');
   });
 });
 

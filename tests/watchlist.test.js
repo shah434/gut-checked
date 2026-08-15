@@ -228,6 +228,54 @@ describe('watchlist — content spot checks', () => {
     expect(TAGS.shellfish.category).toContain('vegan');
   });
 
+  // INGREDIENT_ENGINE_SPEC.md build step 4 (2026-08-15) — species names and
+  // Commonwealth spellings that whole-word matching meant a compound alias
+  // never covered. The generic "every alias resolves back to its own tag"
+  // test above already proves each of these is collision-free against the
+  // full list; these spot-check the SPECIFIC gaps that motivated adding them.
+  it('fish species names resolve, not just compound fish phrases', () => {
+    expect(findTagByAlias('Salmon')?.id).toBe('fish_derivatives');
+    expect(findTagByAlias('Tuna')?.id).toBe('fish_derivatives');
+    expect(findTagByAlias('Surimi (Pollock)')?.id).toBe('fish_derivatives');
+  });
+
+  it('"soya" resolves to soy — the Commonwealth spelling the bare "soy" alias never covered', () => {
+    expect(findTagByAlias('Soya Chunks')?.id).toBe('soy');
+    expect(findTagByAlias('Soya Flour')?.id).toBe('soy');
+    expect(findTagByAlias('Tofu')?.id).toBe('soy');
+    expect(findTagByAlias('Tempeh')?.id).toBe('soy');
+  });
+
+  it('"butterfat" resolves to dairy despite the butter WORD_GUARDS entry — no space, no boundary to guard', () => {
+    expect(findTagByAlias('Butterfat')?.id).toBe('milk_solids');
+    expect(findTagByAlias('Milk Fat')?.id).toBe('buttermilk_milk_fat');
+  });
+
+  it('"albumen" (egg white) resolves separately from the existing "albumin" alias', () => {
+    expect(findTagByAlias('Albumen')?.id).toBe('egg');
+    expect(findTagByAlias('Albumin')?.id).toBe('egg');
+  });
+
+  it('bare "chestnut" resolves to tree_nut; "water chestnut" still resolves to the Jain root-veg tag', () => {
+    expect(findTagByAlias('Chestnuts')?.id).toBe('tree_nut');
+    expect(findTagByAlias('Water Chestnut')?.id).toBe('other_root_veg');
+  });
+
+  it('wheat species names resolve without the word "wheat" anywhere on the label', () => {
+    expect(findTagByAlias('Spelt Flour')?.id).toBe('wheat');
+    expect(findTagByAlias('Durum Semolina')?.id).toBe('wheat');
+    expect(findTagByAlias('Freekeh')?.id).toBe('wheat');
+    expect(findTagByAlias('Suji')?.id).toBe('wheat');
+  });
+
+  it('"crayfish" resolves to shellfish — the spelling the existing "crawfish" alias never covered', () => {
+    expect(findTagByAlias('Crayfish')?.id).toBe('shellfish');
+  });
+
+  it('"mawa" resolves next to khoya, not as a bare dairy tag — same product, regional name', () => {
+    expect(findTagByAlias('Mawa')?.id).toBe('paneer_khoya_curd');
+  });
+
   it('gelatin triggers vegetarian and vegan (cross-cutting tag)', () => {
     // 'halal' dropped 2026-08-08 with the halal category. Gelatin is still
     // animal-derived and still breaks both remaining diets.

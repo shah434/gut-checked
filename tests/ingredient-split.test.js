@@ -7,7 +7,7 @@
 // in ingredient-split.js traces to one of them.
 // ============================================
 import { describe, it, expect } from 'vitest';
-import { splitIngredientText, bucketFor, ingredientCounts, ingredientCountLine } from '../src/ingredient-split.js';
+import { splitIngredientText, bucketFor, ingredientCounts, ingredientCountLine, POSITION_BUCKET } from '../src/ingredient-split.js';
 import { BENCHMARK_PRODUCTS } from './fixtures/benchmark-products.js';
 
 const names = (s) => splitIngredientText(s).ingredients.map((i) => i.name);
@@ -258,6 +258,14 @@ describe('bucketFor — the one shared position-bucket definition (§2.4)', () =
     expect(bucketFor(8)).toBe('MINOR');
     expect(bucketFor(23)).toBe('MINOR');
   });
+
+  // Dropped in the ingredient-position.js merge, restored — a renamed value
+  // here would still make bucketFor's own tests pass (they check strings
+  // returned FROM bucketFor, not the constant's own shape), so this is the
+  // only thing that would catch a typo'd or renamed bucket name.
+  it('POSITION_BUCKET exposes exactly the three names the spec uses', () => {
+    expect(POSITION_BUCKET).toEqual({ PRIMARY: 'PRIMARY', SECONDARY: 'SECONDARY', MINOR: 'MINOR' });
+  });
 });
 
 describe('splitIngredientText — position on plain (no-bracket) items', () => {
@@ -330,6 +338,20 @@ describe('splitIngredientText — compound-parsing nesting edge cases', () => {
   it('a hyphen-comma inside a bracket group does not get torn apart (same rule as top-level)', () => {
     const sub = splitIngredientText('Emulsifier Blend (Mono-, Di- and Triglycerides)').ingredients[0].subIngredients;
     expect(sub.map((s) => s.name)).toEqual(['Mono-, Di- and Triglycerides']);
+  });
+
+  // Dropped in the ingredient-position.js merge, restored on the real API
+  // (a raw string, not a direct call to the old internal function). An
+  // unbalanced bracket is real, live data — this file's own OFF-sourced
+  // fixtures already prove that — and the position/bracket-extraction work
+  // must degrade gracefully on it, same as the top-level splitter already
+  // does (see 'never returns a single blob when a bracket is left open'
+  // above).
+  it('an item with an unbalanced/empty bracket in its own name does not throw', () => {
+    expect(() => splitIngredientText('Salt (')).not.toThrow();
+    expect(() => splitIngredientText('Salt ()')).not.toThrow();
+    const out = splitIngredientText('Salt (').ingredients;
+    expect(out.length).toBeGreaterThan(0);
   });
 });
 

@@ -563,7 +563,22 @@ A green check sitting above "over half of this is sugar" is two different answer
 
 **2. It keeps stating its basis** — "100g of this is more than a day's salt" already does. Any new fact reaching that line follows the same rule.
 
-**3. How the fact is chosen — a fixed clinical order, not "whichever is furthest over".**
+**3. Btw has its own, higher bar — it is not "any panel fact that qualifies."**
+
+The panel's own HIGH thresholds (21g sugar/100g, 0.45g sodium/100g, 5g satfat/100g) are tuned to catch real concerns for *explain more*, where the reader has already asked for detail. Most packaged snacks clear 21g sugar — so ranking straight off those thresholds would put a sugar line on the Btw slot of nearly every product, which is a different and worse thing than what shipped before.
+
+**Btw needs a fact to be *surprising*, not merely *high*.** That was PRD-verdict-message.md §6's original design — "the threshold is whatever makes the sentence literally true" — and it measured real firing rates on 599 products before this spec existed:
+
+| Nutrient | Historical Btw bar | Measured fire rate |
+|---|---|---|
+| sugars | ≥50g/100g ("over half of this is sugar") | 3.2% |
+| satfat | ≥33g/100g ("a third of this is fat") | 0.8% |
+| sodium | ≥0.45g × 2.5 = 2.5g salt-equivalent/100g ("half your salt for the day") | 7.0% |
+| any of the three | | **10.9%**, under a 15% guardrail |
+
+This spec inherits those numbers as the **starting** Btw-eligibility bar — a second, higher gate a fact must additionally clear before the clinical ranking (below) is even consulted. Trans fat and low fibre had no historical bar (they didn't exist as Btw candidates before); trans fat needs none — any amount qualifies — and low fibre's bar needs setting when build step 13 re-measures. **Re-deriving and re-measuring all of these is build step 13, not optional cleanup** — the ranking below changes which fact wins even at an unchanged bar, so the 10.9% figure is expected to move and needs a fresh number before shipping.
+
+**4. How the fact is chosen, once it clears the Btw bar — a fixed clinical order, not "whichever is furthest over".**
 
 First, drop anything the message has already said. The verdict just named the violating ingredient and "Heads up" named the allergens; repeating either wastes the line. Then take the highest-ranked survivor:
 
@@ -586,7 +601,7 @@ First, drop anything the message has already said. The verdict just named the vi
 
 **Low fibre had to be added explicitly.** The old rule only handled things that were *over* a threshold, and fibre is *under* one — so it could never win the line, despite ranking near high sugar in importance for this audience. Being excluded by the shape of the comparison rather than by a decision is the kind of gap worth naming.
 
-**4. One or two facts, then "And more."**
+**5. One or two facts, then "And more."**
 
 Same shape the verdict's own violation list already uses, so the two lines read alike:
 
@@ -989,9 +1004,9 @@ Neither path has a test. `rebuild-food.js` has no test file at all.
 The code diverged from the PRD *before* this spec existed, recorded only in a code comment. `PRD-verdict-message.md:70` even contains a worked ✅ example this spec outlaws.
 
 **Delete** the rule text at `PRD-verdict-message.md:781-812`, `:197`, `:246`.
-**Keep** its measurement table — 599 real products, fires on 10.9%. That cost a real backtest and can't be re-derived without running another. Keep the numbers under a plain "what we measured" heading; delete the rule they justified.
+**Keep** its measurement table — 599 real products, fires on 10.9%. That cost a real backtest and can't be re-derived without running another. Keep the numbers under a plain "what we measured" heading, with a pointer to this spec's own "Btw has its own, higher bar" rule (above) as the current authority.
 
-**Open question:** today's decision set the *order* (the clinical hierarchy). It did not discuss the *eligibility bar*. This spec assumes PRD §6's "whatever makes the sentence literally true" thresholds stay as the gate, so Btw keeps firing on ~11% of products rather than nearly all of them. If that's wrong, build step 13's measurement is where it surfaces.
+**Resolved while doing this cleanup, not just assumed:** checking the spec's own Btw ranking against the panel's HIGH thresholds (21g sugar/100g) found it had no eligibility gate at all — as written, it would have picked among *any* qualifying panel fact, which fires on most packaged snacks, not PRD §6's measured ~11%. The clinical-order decision made today set the *ranking*; it never touched the *eligibility bar*, and dropping the bar by omission would have been a real regression. Fixed by making the PRD's historical per-nutrient thresholds (50g sugar, 33g satfat, 2.5g salt-equivalent) the explicit starting gate the clinical ranking runs on top of — see above. Build step 13 still has to re-measure and re-derive them; the ranking changes which fact wins even at an unchanged bar.
 
 ### C4 — Two docs say this feature was cancelled
 

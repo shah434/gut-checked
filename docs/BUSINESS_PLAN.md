@@ -46,10 +46,6 @@ in §3.
 | **The halal-conscious** | 30-year-old Indian Muslim professional; alcohol/pork derivatives hide in Western products (vanilla extract, E471, gelatin) | Halal, Alcohol-free, Gelatin-free | Moved from Tier 1 (swapped with gluten-allergic); category and flag list unchanged — priority only |
 | **The skincare reader** | Checks cosmetics for animal-derived, harsh, or unsafe ingredients incl. mercury/steroids in imported fairness creams | Skincare | Engine already exists; this is positioning work, not build work |
 
-(Metabolic manager — diabetes/PCOS — removed from the roadmap with the
-nutrition-panel engine; ingredient-level categories only, no numeric
-nutrition reading planned.)
-
 ### Tier 3 (organic only — no dedicated build or marketing)
 
 Satvik-deep, thyroid/goitrogen-aware, GERD, low-FODMAP, anti-inflammatory,
@@ -199,8 +195,9 @@ a facility") are a **separate verdict tier**, always shown, never suppressed.
 | Preservatives | BHA, BHT, TBHQ, sodium benzoate E211, sulfites, nitrites/nitrates |
 | Seed oils (opt-in flag) | sunflower, safflower, canola, soybean, corn, rice bran, palm |
 
-Stance: report presence + one neutral evidence sentence. Never "avoid this" —
-"contains X; some prefer to avoid it."
+Stance: report presence + one neutral evidence sentence, sourced to a
+published standard where a threshold is involved. Never a judgement with no
+citation behind it (`docs/INGREDIENT_ENGINE_SPEC.md` §0 rules 6-7).
 
 ### Pregnancy-aware (Tier 2 — heaviest disclaimer discipline)
 
@@ -226,12 +223,6 @@ prescription-medicine disclaimer pattern).
 | Steroids (clobetasol etc.) | same fairness-cream problem — safety-critical |
 | Hydroquinone | regulated/banned levels vary by market |
 | Parabens, SLS/SLES, phthalates, formaldehyde releasers | clean-label preference — inform-not-alarm stance |
-
-### Diabetes / PCOS-aware — REMOVED from the roadmap
-
-The nutrition-panel engine (numeric sugar/carb thresholds) is cut by
-decision. Samta is an ingredient-flag product; "is this healthy?" gets the
-scripted deflection (PRD P1-29d), permanently, not "coming soon."
 
 ---
 
@@ -538,7 +529,8 @@ users
   religious_overlay     jain | satvik | halal | swaminarayan | nong | none
   overlay_strictness    strict | moderate | flexible | null
   (removed with their features: seasonal_overlay — vrat mode cut;
-   health_profiles — nutrition-panel engine cut)
+   health_profiles — dropped; the panel work reads per-scan nutrition
+   data from OFF/USDA, not a stored user health profile)
 
   KEEP: history_1_q/a … history_3_q/a — last-3 Q/A context survives the
   pivot (mistype recovery: Claude sees its own last answers, so "no I

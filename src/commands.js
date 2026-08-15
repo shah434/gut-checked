@@ -460,8 +460,7 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
   // Reads the snapshot rebuild-food.js wrote at scan time (profile AS IT WAS
   // then, so "why" explains the verdict shown, not a fresh one against a
   // since-changed profile). 24h TTL matches the acceptance window; a missing/
-  // expired snapshot (incl. Jain users, who don't get one — legacy path)
-  // degrades to a graceful message, never an error.
+  // expired snapshot degrades to a graceful message, never an error.
   // "details" is the same trigger, added 2026-07-25 — the verdict body's
   // "🚫 contains ingredients like:" bullet list points at this exact word
   // (a "Type 'details' to see the rest." bullet, shown once a 3rd violation

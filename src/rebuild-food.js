@@ -89,13 +89,6 @@ const SCAN_FAILED_RETRY =
 // (verdict.js SYMBOL) — this is not a verdict and must not dress like one.
 const SCAN_ACK = `Got it — reading the label… 👀`;
 
-// "Is this healthy?" deflection (P1-29d): the nutrition-panel engine is CUT
-// from the product, permanently, not deferred (BUSINESS_PLAN §3). Matched
-// against typed text or an image caption — never against Claude's own prose,
-// so the deflection is always scripted, never improvised by the model.
-const RE_HEALTH_QUESTION = /\b(?:is (?:this|it) (?:healthy|nutritious|unhealthy|good for (?:me|you|my )?health)|how healthy (?:is|are)|healthy or (?:not|unhealthy))\b/i;
-const HEALTH_DEFLECTION_LINE = 'I check ingredients, not nutrition.';
-
 // context = { messageType, imagePromise, calendarEvents, t0, ctx }
 // -- Post-first-scan diet ask (P1-39, F4) ---------------------------------
 // The primary profiling path: right after a user's FIRST disclosure-mode
@@ -358,19 +351,12 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
 
   const profile = effectiveRestrictions(user);
 
-  // -- "Is this healthy?" deflection, TEXT-only (P1-29d) ---------------------
-  // No image means nothing to disclose from — skip Claude entirely (cheapest,
-  // and guarantees the reply is scripted, never improvised) and redirect to
-  // scanning. The image case is handled further down, after tagging, so it
-  // can disclose real notable ingredients instead of just redirecting.
-  if (messageType !== 'image' && RE_HEALTH_QUESTION.test(text)) {
-    await sendMessage(
-      phone,
-      `${HEALTH_DEFLECTION_LINE} Send me a photo of the label and I'll tell you what's flagged 🙏🏾`,
-      env
-    );
-    return true;
-  }
+  // The "is this healthy?" scripted deflection (P1-29d) was removed
+  // 2026-08-15 — see docs/INGREDIENT_ENGINE_SPEC.md Cleanup C1. A bare
+  // health question with no image and no named product falls through to
+  // the same paths any other text question does: the known-ingredient fast
+  // path just below if it names a single known tag, otherwise normal
+  // routing. The IMAGE case is handled further down, after tagging.
 
   // -- Known-ingredient fast path, TEXT only (cost review) -------------------
   // Two engines can currently answer "is X okay for me" — the code-computed
@@ -1180,42 +1166,14 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     console.log(`[tagging] branch=${scanBranch || 'text'} ingredients=${taggedIngredients.length} tagged=${tagged} conflicts=${conflicts}`);
   }
 
-  // -- "Is this healthy?" deflection, IMAGE case (P1-29d) --------------------
-  // Applies to EVERY user, Jain included — unlike prepared-food (P1-29a),
-  // there's no existing good behavior to preserve here: today a health
-  // question gets Claude's own improvised nutrition commentary, which is
-  // exactly the out-of-scope answer this piece exists to replace. Forced
-  // disclosure mode (profile=null) regardless of the user's actual profile —
-  // "healthy" doesn't map onto any diet restriction, so the body is always
-  // the notable-ingredients disclosure, never a profile-based verdict. The
-  // receipt line still shows the user's REAL profile (transparency), and
-  // scan_branch !== null confirms Claude actually read a label (skip this
-  // for e.g. a "can't read this" fallback with no scanBranch set).
-  if (messageType === 'image' && scanBranch && RE_HEALTH_QUESTION.test(text)) {
-    const disclosure = evaluateVerdict(taggedIngredients, null);
-    const msg = renderVerdict({
-      ...disclosure, productName, profileLabel: profile.profileLabel,
-      hint: HEALTH_DEFLECTION_LINE,
-    });
-    await sendMessage(phone, msg, env);
-
-    logScanHistory(env, ctx, phone, {
-      input_kind: inputKind(),
-      barcode_present: barcodePresent,
-      lookup_source: lookupSource,
-      split_gate: splitGate,
-      upc: upcUsed || scannedUpc,
-      product_name: productName,
-      flagged_tags: [...new Set((taggedIngredients || []).map((t) => t.tag).filter(Boolean))],
-      verdict: 'disclosure_only',
-      profile_snapshot: profile.profileLabel ? [profile.profileLabel] : [],
-    });
-
-    const historyQuestion = `[sent a photo${productName ? ` of ${productName}` : ' of a food label'} asking if it's healthy]`;
-    ctx.waitUntil(updateUser(phone, buildHistoryUpdate(user, historyQuestion, msg), env));
-    console.log(`[perf] sent=${Date.now() - t0}ms TOTAL health_deflection=true`);
-    return true;
-  }
+  // The "is this healthy?" IMAGE-case deflection (P1-29d) was removed
+  // 2026-08-15 — see docs/INGREDIENT_ENGINE_SPEC.md Cleanup C1. It used to
+  // force disclosure mode (evaluateVerdict(taggedIngredients, null)) on
+  // every such scan regardless of the user's real profile, which meant a
+  // declared allergy did not produce a ❌ on this path — only a generic
+  // notable-ingredients line plus the allergy self-check. A photo with a
+  // health question now falls straight through into the real verdict engine
+  // below, same as any other image scan.
 
   // -- New verdict engine (F2 #3c, P1-20..24) --------------------------------
   // Label scans with structured tags render through the CODE path: evaluate
@@ -1888,7 +1846,10 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // leading-restatement strip above is the backstop if the model adds it.
   await sendMessage(phone, cleanResponse, env);
 
-  // scan_history (P1-26) — one row per scan, legacy (Jain) path. Mirrors the
+  // scan_history (P1-26) — one row per scan, legacy prose path. Not Jain-
+  // specific: Jain moved onto the new engine in Phase 3 (see the
+  // useNewEngine comment above), so this is the general fallback for any
+  // typed question or any scan whose tagging came back empty. Mirrors the
   // new-engine write above; gated on isVerdict so non-verdict replies (e.g.
   // "send a clearer photo") don't log a row. Deferred, never blocks the reply.
   if (messageType === 'image' && scanBranch && isVerdict) {

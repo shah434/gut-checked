@@ -66,7 +66,7 @@ See `ARCHITECTURE.md` for the full picture. Key points for day-to-day work:
 
 **Pending state** is ONE validated JSON column (`users.pending_action`). Shape:
 ```js
-{ need: 'city' | 'city_pick' | 'strictness' | 'fast_pick' | 'upvas_pick' | 'tithi_followup' | 'tithi_food_followup' | 'food_followup' | 'delete_confirm' | 'reminder_confirm', intent, choices?, reminder? }
+{ need: 'city' | 'city_pick' | 'fast_pick' | 'upvas_pick' | 'tithi_followup' | 'tithi_food_followup' | 'food_followup' | 'delete_confirm' | 'reminder_confirm', intent, choices?, reminder? }
 ```
 `readPending()` returns `null` on any corruption — always treat null as "start fresh". `serializePending()` refuses unknown `need` values or journeys. Never write `pending_action` directly to KV — always use `updateUser`.
 
@@ -76,6 +76,7 @@ See `ARCHITECTURE.md` for the full picture. Key points for day-to-day work:
 
 ## Key Conventions
 
+- **Panel evaluation cannot reach the verdict.** The ingredient/nutrition engine (`docs/INGREDIENT_ENGINE_SPEC.md`) has two axes that are never combined: safety (`watchlist.js`, `verdict-eval.js`, `verdict.js` — decides ❌/❓/✅) and panel facts (`nutrition-claims.js`, and the panel-facts work still landing — sugar/fat/additive description shown in explain more). Nothing in the panel axis may change the verdict, add a product score, or gate on anything the profile didn't set. Read the spec before touching any of those four files.
 - All dietary rules and prompt text live in `src/prompts.js`. Edit there; nowhere else.
 - **Never write `restricted_ingredients` / `ingredient_overrides` / `confirmed_profiles` directly.** Go through `planAddRules`/`planUnflag` in `src/profile-edit.js` — they're pure, return `{ fields, ...report }` for `updateUser`, and own the one definition of what "turn this rule on/off" means. A caller MUST report `stillFlagged`/`refused` back to the user: those mean the rule survived the edit. See MEMORY.md §7b for the write paths not yet migrated.
 - A personal rule is a **tag** (`egg`) or a whole **category** (`category:gluten_free`). Declared allergies that are BOTH a tag id and a category id (peanut/tree_nut/sesame/soy/shellfish) are stored as the category — `promoteToCategoryRule` does this centrally, and it's what makes "may contain peanuts" a hard ❌. `ruleLabel`/`ruleTitle` render either; don't hand-humanize a rule id.

@@ -416,17 +416,6 @@ export function renderSwapSuggestion(swap) {
   return `🔄 ${swap.text}`;
 }
 
-// The offer that rides the verdict itself (2026-08-11). Previously the swap
-// text landed inline on every scan that had one — now it's held back behind
-// a yes/no, and sent as its OWN message (renderSwapSuggestion, above) once
-// the user actually asks for it. Same "worth knowing, not worth insisting
-// on" tone as the rest of this stack; no health claim, no product name here
-// even for the verified tier — that's what the follow-up message is for.
-export function renderSwapOffer(swap) {
-  if (!swap || !swap.text) return null;
-  return `🔄 Want a swap suggestion? Reply *swap*`;
-}
-
 // Order a caller's notable-ingredient list into the P1-22 disclosure sequence.
 // Each item: { category, name }. Stable; unknown categories keep input order
 // after the known ones.

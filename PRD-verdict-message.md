@@ -67,7 +67,7 @@ Amul Butter Cookies
 Haldiram's Soan Papdi
 ✅ Fits your rules
 
-Btw, over half of this is sugar.
+Btw, no artificial colours.
 
 Heads up: has pistachios. Want me to remember that?
 
@@ -196,7 +196,9 @@ and a cache-version bump (§10.2).
 
 **2. The reason.** `❌` and `⚠️` only. Never on `✅`.
 
-**3. The aside** (`Btw,`). `✅` only. Maximum one per message.
+**3. The aside** (`Btw,`). Superseded by `docs/INGREDIENT_ENGINE_SPEC.md` — the
+current rule is symbol-matched (bad-news facts on `❌`/`⚠️`, good-news facts on
+`✅`, never the reverse), not `✅`-only. Maximum one per message still holds.
 
 **4. The heads-up** (`Heads up:`). **Every state**, no exceptions. Undeclared
 allergens, one line, combined if several. See §3.3 — the line splits into a fact
@@ -243,8 +245,10 @@ pistachios?" while someone is putting the packet back is bad timing — they're
 thinking about the egg. The question waits for a scan where they might actually
 eat the thing, which is also when they'll give a better answer.
 
-Nutrition still suppresses on `❌` and `⚠️`: on a `❌` they've been told to put it
-down, and sugar content is not why.
+Nutrition is no longer suppressed on `❌` — superseded by
+`docs/INGREDIENT_ENGINE_SPEC.md`, which allows a bad-news nutrition fact on
+`❌`/`⚠️` (never a good-news one), on the reasoning that the fact itself may be
+part of *why* the product is worth skipping, not just an aside about it.
 
 **Rejected: showing the fact only when we predict the user might override their
 rule.** It requires guessing, per scan, in the one place the code must not be
@@ -776,11 +780,18 @@ that already exists with an allergen key instead of a category key.
 
 ---
 
-## 6. The `Btw,` bar
+## 6. The `Btw,` bar — what we measured (historical)
 
-**The threshold is whatever makes the sentence literally true.** Not a multiple
-of the HIGH bar — that was the earlier draft's proposal and the backtest killed
-it (§10.0.1).
+**Superseded by `docs/INGREDIENT_ENGINE_SPEC.md`**, which is now the current
+authority for the Btw line's eligibility bar, its ranking across nutrients,
+and which verdict symbols it may appear under. The rule text that used to
+live in this section — including the `✅`-only gating and the
+nutrition-outranks-footnote ordering — has been removed; it stated the
+opposite of what ships today and of what the spec now specifies.
+
+What's kept is the measurement, because it cost a real backtest and the spec
+inherits these exact numbers as its starting eligibility bar (see the spec's
+"Btw has its own, higher bar" rule):
 
 | Nutrient | Line | Fires at | Rate |
 |---|---|---|---|
@@ -789,58 +800,9 @@ it (§10.0.1).
 | sodium | `100g of this is half your salt for the day.` | ≥ 2.5 g salt/100g (`sodium × 2.5`) | 7.0% |
 | | **any of the three** | | **10.9%** |
 
-Measured on 599 real Indian products from OpenFoodFacts. Comfortably under
-§11's 15% guardrail, with room for the data to be worse than the sample.
-
-### 6.1 The footnote shares the slot (2026-08-12)
-
-`Btw,` is **one slot with two possible fillers**, ranked. Nutrition first; if
-no nutrition line fired, the ingredient footnote — `Btw, this has a color
-additive — Red 40.`
-
-Red 40 and the other FOOTNOTE-tier tags used to own a line of their own
-(`🧾 Worth knowing: Red 40 (color additive)`). §3.5 cut it: a fifth glyph and a
-permanent extra row for trivia, firing even on a `❌` the reader had already
-been told to put down. For a few hours it had no surface at all, which was
-worse — the tier still computed and nothing rendered.
-
-Riding the aside slot is the right home because it inherits the slot's rules
-for free: **`✅` and cold start only, never on a `❌` or a `⚠️`** — precisely the
-misfire that got the old line cut — and one slot means it can never stack with
-the sugar line into a nutrition panel.
-
-**Nutrition outranks it.** "over half of this is sugar" is the more
-consequential fact and the rarer one; a color or preservative is on most of the
-aisle. Ranking additives first would make the aside wallpaper and bury the line
-people act on.
-
-**Measured** on the 345 products of the backtest sample with a usable
-ingredient list: the aside fires on **43.8%** of them — nutrition 15.9%,
-footnote 27.8%. Higher than the nutrition line alone, and worth watching in
-§11: it is a `✅`-only line, so it never competes with a safety call, but if it
-reads as wallpaper the lever is `FOOTNOTE_ASIDE_ORDER`, not the copy.
-
-Four things the real data forced, none of which the old line had to handle
-because a transcription can get away with what a sentence cannot:
-
-| Found | Fix |
-|---|---|
-| `Btw, this has REFINED PALM OIL.` — 19 of 345 products print full caps | Soften an all-caps name to title case, with an allowlist so `INS 471`, `BHA` and `E322` survive |
-| A 140-character batch-code legend sitting in the ingredients panel rendered verbatim | Reject anything that isn't shaped like an ingredient name (>50 chars or >6 words); fall through to the next group |
-| `this has Edible Vegetable Oil.` — 30 products list palm oil under a name that never says "palm" | `footnoteLabel` on the tag: `this has palm oil, listed as "Edible Vegetable Oil".` Names the thing AND keeps the packet's words, so the line stays checkable |
-| `a color additive — Colours` — three products list the additive class as the ingredient | Drop a name that is just the group word (British spellings folded) |
-
-**Why derive the bar from the sentence.** The 2× proposal had the copy and the
-threshold drifting apart: at 2× the satfat bar is 10 g/100g, and the line says
-"a third of this is fat" — the message would have been **false** on most scans
-that triggered it. Deriving the number from the claim makes that impossible by
-construction. It also removes a tuning knob nobody could defend: "2×" was a
-guess, "over half" is a fact about the packet.
-
-Existing HIGH thresholds stay exactly where they are, for `renderClaims` and
-`The numbers` in Explain more. This is a separate, much higher bar layered on
-top — HIGH means "high," which most packaged food clears; this line means
-"surprising," which is a different question.
+Measured on 599 real Indian products from OpenFoodFacts, comfortably under a
+15% guardrail. The spec's build order re-measures this once its clinical
+ranking ships — the ranking changes which fact wins even at an unchanged bar.
 
 ### 6.1 Phrasing, per nutrient
 

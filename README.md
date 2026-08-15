@@ -1,7 +1,10 @@
-# Samta — WhatsApp Jain Assistant
+# Samta — WhatsApp Ingredient Safety Checker
 
-A WhatsApp bot that helps the Jain community navigate daily religious
-practice — food safety, fasting, tithi, sunset times, and more.
+A WhatsApp bot that checks food, ingredients, and labels against each
+user's own dietary profile — allergies, vegetarian/vegan/eggless, Jain and
+other religious rules, and personal rules the user sets themselves. Started
+as a Jain-only assistant (fasting, tithi, sunset times); those features are
+kept, and the ingredient-safety engine now serves any profile, not just Jain.
 Deployed on Cloudflare Workers at `asksamta.greenbitenyc.workers.dev`.
 
 ---
@@ -22,11 +25,15 @@ Deployed on Cloudflare Workers at `asksamta.greenbitenyc.workers.dev`.
 
 ---
 
-## Communities Supported
+## Profiles Supported
 
-| Community | Strictness Levels |
-|-----------|------------------|
-| Jain | Strict, Moderate, Flexible |
+Vegetarian, eggetarian, vegan, non-vegetarian as the base diet, plus
+religious overlays (Jain, Swaminarayan/BAPS, halal) and personal rules
+(allergies, dairy-free, gluten-free, and any ingredient the user flags
+themselves). Strictness LEVELS are legacy — see `ARCHITECTURE.md` — Jain
+and BAPS both moved onto the same watchlist evaluator every other profile
+uses; a profile today is a diet identity plus a set of personal rules,
+not a level to pick.
 
 ---
 
@@ -60,7 +67,7 @@ src/
   whatsapp.js                — Meta WhatsApp API functions
   claude.js                  — Anthropic API with prompt caching + spend tracking
   location.js                — Google Places restaurant search
-  onboarding.js              — Welcome message and strictness question text
+  onboarding.js              — Welcome message and diet question text
   utils.js                   — buildSystemPrompt() — static/dynamic two-block split
   calendar.js                — Jain ICS calendar fetch, KV cache, formatEventsForClaude
   sunset.js                  — Sunrise/sunset lookup (today + tomorrow)
@@ -77,7 +84,7 @@ src/
   rebuild-restaurant.js      — Restaurant journey
   rebuild-tithi.js           — Tithi/calendar journey
   rebuild-city-update.js     — Explicit city-update journey
-  rebuild-profile-update.js  — Strictness and community update (no Claude)
+  rebuild-profile-update.js  — Diet and religious-overlay update (no Claude)
 ```
 
 ---
@@ -93,7 +100,7 @@ src/
 | src/whatsapp.js | Core team | Meta API functions |
 | src/claude.js | Core team | Anthropic API with caching |
 | src/location.js | Core team | Google Places integration |
-| src/onboarding.js | Either | Welcome and strictness question text |
+| src/onboarding.js | Either | Welcome and diet question text |
 | src/utils.js | Core team | System prompt builder |
 | src/calendar.js | Either | Jain calendar integration |
 | src/sunset.js | Either | Sunrise/sunset integration |
@@ -107,11 +114,13 @@ Supabase `users` table:
 
 ```sql
 phone_number       text    -- WhatsApp phone number
-community          text    -- jain
-strictness         text    -- strict | moderate | flexible
+base_diet          text    -- vegetarian | eggetarian | vegan | non_vegetarian
+religious_overlay  text    -- jain | swaminarayan | halal | none
 language           text    -- en | gu | hi | other
-observance         text    -- none | ekadashi | paryushana | fasting
 city               text    -- stored city for sunset/restaurant queries
+-- strictness/overlay_strictness and observance were dropped (migration
+-- 021_drop_overlay_strictness.sql). Jain and BAPS moved onto the same
+-- watchlist evaluator every profile uses — see ARCHITECTURE.md.
 message_count      integer -- total messages sent
 history_1_q        text    -- most recent question
 history_1_a        text    -- most recent answer

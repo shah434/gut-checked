@@ -14,16 +14,17 @@
 // THE INSIGHT THAT KEEPS THIS SMALL. findTagByAlias does CONTAINMENT
 // matching — findTagByAlias('Cheddar Cheese (Cultured Milk, Salt)') already
 // returns milk_solids (watchlist.test.js). So this module does NOT need to
-// understand nesting. It only needs to find TOP-LEVEL boundaries and hand
-// back each item's text intact, brackets and all. Two consequences:
+// understand nesting for TAGGING. It only needs to find TOP-LEVEL boundaries
+// and hand back each item's text intact, brackets and all. Two consequences:
 //
 //   1. Behaviour is unchanged vs the model path — same string in, same tag
 //      out, because the same matcher runs on the same text.
-//   2. It avoids a real bug. Splitting sub-ingredients into separate items
-//      would turn one violation into four, and evaluateVerdict builds
-//      `violations` from distinct ingredients and `deciding` from
+//   2. It avoids a real bug. Splitting sub-ingredients into separate TOP-
+//      LEVEL items would turn one violation into four, and evaluateVerdict
+//      builds `violations` from distinct ingredients and `deciding` from
 //      violations[0] — so the "Contains:" list AND the headline ingredient
-//      would both change.
+//      would both change. `ingredients` below therefore NEVER changes shape
+//      because of this: a compound item is always exactly one array entry.
 //
 // EVERY HAZARD BELOW WAS VERIFIED AGAINST LIVE OPENFOODFACTS RECORDS
 // (2026-08-09), not inferred. Sources cited per rule.
@@ -31,6 +32,18 @@
 // FAILURE DIRECTION. If this mangles a name, the watchlist stops recognising
 // it and it falls through to the model fallback in rebuild-food.js. That
 // loses the cost saving, never the safety. Deliberate, not incidental.
+//
+// POSITION + COMPOUND PARSING (2026-08-15, INGREDIENT_ENGINE_SPEC.md build
+// step 6, merged in from a separate ingredient-position.js module the same
+// day). Each returned item ALSO carries `position`/`bucket` and a
+// `subIngredients` breakdown of its own bracket contents, for the PANEL
+// only — nothing reads these fields yet. This is purely additive: no
+// existing caller reads more than `.name` off an item (verified against
+// every consumer before merging), so the fields are inert to everything
+// that came before this comment. The safety guarantee two paragraphs up is
+// unaffected — `ingredients` is still exactly one entry per top-level item;
+// sub-ingredients live in a nested `subIngredients` array, never promoted
+// to a sibling entry.
 // ============================================
 
 // Zero-width and invisible characters. U+00AD (soft hyphen) survives NFKC and
@@ -116,14 +129,14 @@ function isRealSeparator(s, i) {
 // drive depth negative and silently disable splitting for the rest of the
 // string. Live data really is malformed — Nutella's French record contains
 // "lécithines [SOJA)", opened with [ and closed with ).
-// Exported (2026-08-15, INGREDIENT_ENGINE_SPEC.md build step 6) so
-// ingredient-position.js can reuse the SAME decimal-safe, hyphen-comma-safe
-// comma-splitting rules when splitting the CONTENTS of a bracket group —
-// the same grammar applies inside parens as at the top level ("Vitamin A
-// (1,000 IU)" needs the same digit-comma-digit exception a bracket group
-// down as "Vitamin A 1,000 IU" needs at depth 0). Purely additive: this
-// function's behaviour and every existing caller are unchanged.
-export function scanSplit(s, { trackDepth = true } = {}) {
+//
+// Reused below (build step 6) to split the CONTENTS of a bracket group for
+// the position/compound-parsing work — the same digit-comma-digit and
+// hyphen-comma exceptions apply inside parens as at the top level ("Vitamin
+// A (1,000 IU)" needs the same decimal exception a level down as "Vitamin A
+// 1,000 IU" needs at depth 0), so that work calls this SAME function rather
+// than a second copy of the same rules.
+function scanSplit(s, { trackDepth = true } = {}) {
   const out = [];
   let depth = 0;
   let buf = '';
@@ -142,8 +155,7 @@ export function scanSplit(s, { trackDepth = true } = {}) {
   return { items: out, unbalanced: depth > 0 };
 }
 
-// Exported alongside scanSplit for the same reason (build step 6).
-export function cleanItem(t) {
+function cleanItem(t) {
   return t
     .replace(/^[\s.,;:*†‡–—-]+/, '')
     .replace(/[\s.,;:]+$/, '')
@@ -157,12 +169,116 @@ function latinRatio(s) {
   return latin.length / letters.length;
 }
 
+// ── Position + compound parsing (§2.3, §2.4) — PANEL only ──────────────────
+//
+// One shared position-bucket definition. No pillar rule may define its own
+// "top 3" — everything reads this.
+export const POSITION_BUCKET = { PRIMARY: 'PRIMARY', SECONDARY: 'SECONDARY', MINOR: 'MINOR' };
+
+export function bucketFor(position) {
+  if (position <= 3) return POSITION_BUCKET.PRIMARY;
+  if (position <= 7) return POSITION_BUCKET.SECONDARY;
+  return POSITION_BUCKET.MINOR;
+}
+
+// Depth-aware: pull every TOP-LEVEL bracket group out of `s`, plus the
+// "head" text with those groups removed. A group's OWN contents may still
+// contain further-nested brackets ("Cocoa Butter (Fair Trade)") — those are
+// left intact inside that sub-item's name, never recursed into. Same one-
+// level-only philosophy as the top-level split above: depth 0 is where
+// boundaries are decided, anything deeper is atomic.
+function extractBracketGroups(s) {
+  let head = '';
+  const groups = [];
+  let depth = 0;
+  let buf = '';
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if ('([{'.includes(ch)) {
+      if (depth === 0) buf = '';
+      else buf += ch;
+      depth++;
+      continue;
+    }
+    if (')]}'.includes(ch)) {
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) { groups.push(buf); buf = ''; }
+      else buf += ch;
+      continue;
+    }
+    if (depth === 0) head += ch;
+    else buf += ch;
+  }
+  return { head: cleanItem(head), groups };
+}
+
+// A top-level item's own bracket group(s), split into individual sub-
+// ingredient names — reuses scanSplit so "Vitamin A (1,000 IU), Vitamin D"
+// inside a group splits exactly as correctly as it would at the top level.
+function subNamesOf(name) {
+  const { groups } = extractBracketGroups(name);
+  const names = [];
+  for (const g of groups) {
+    for (const piece of scanSplit(g).items) {
+      const cleaned = cleanItem(piece);
+      if (cleaned) names.push(cleaned);
+    }
+  }
+  return names;
+}
+
+// Adds position/bucket/subIngredients to each already-split top-level item,
+// in place, based on FINAL array order (after empty/junk items have already
+// been dropped — position 1 is whatever the first REAL item turned out to
+// be, not the first raw comma-split piece). Sub-ingredients inherit the
+// PARENT's position/bucket — §2.3's "the sugar above is position 1, not
+// position 2" — which is how sugar hiding inside a compound item like
+// "Chocolate Chips (Sugar, Cocoa Mass, Cocoa Butter, Soy Lecithin)" gets
+// caught by a top-3 rule even though it's never its own bracket-free item.
+function withPosition(out) {
+  return out.map((item, i) => {
+    const position = i + 1;
+    const bucket = bucketFor(position);
+    const { head } = extractBracketGroups(item.name);
+    const subIngredients = subNamesOf(item.name).map((name) => ({ name, position, bucket }));
+    return { ...item, position, bucket, head, subIngredients };
+  });
+}
+
+// Top-level count is what's shown as "the" ingredient count (§2.3) — sub-
+// ingredients are never added into it, only reported separately.
+export function ingredientCounts(positioned) {
+  const topLevel = (positioned || []).length;
+  const subIngredients = (positioned || []).reduce((sum, p) => sum + (p.subIngredients?.length || 0), 0);
+  return { topLevel, subIngredients };
+}
+
+// "23 ingredients, plus 10+ inside them" (§2.3's own worked example) —
+// rounded DOWN to the nearest 5, never an exact number. A further-nested
+// bracket is deliberately left unrecursed (one level only, matching the
+// philosophy above), so an exact sub-count would overstate the parsing's
+// real precision.
+export function ingredientCountLine(counts) {
+  const c = counts || { topLevel: 0, subIngredients: 0 };
+  if (!c.subIngredients) return `${c.topLevel} ingredients`;
+  if (c.subIngredients < 5) return `${c.topLevel} ingredients, plus a few inside them`;
+  const rounded = Math.floor(c.subIngredients / 5) * 5;
+  return `${c.topLevel} ingredients, plus ${rounded}+ inside them`;
+}
+
 /**
  * Split a raw ingredient string into items.
  *
  * Returns:
- *   ingredients — [{ name }], ready for retagAgainstWatchlist. NEVER trust an
- *                 empty array as "nothing concerning": see `usable`.
+ *   ingredients — [{ name, position, bucket, head, subIngredients }], ready
+ *                 for retagAgainstWatchlist (which reads only `.name` and
+ *                 `.tag` — everything else is inert to it). `position`
+ *                 (1-based) and `bucket` (PRIMARY/SECONDARY/MINOR) are for
+ *                 the panel only (§2.4); `subIngredients` is that same
+ *                 item's own bracket contents broken out, each one
+ *                 inheriting the PARENT's position (§2.3) — nothing reads
+ *                 either yet. NEVER trust an empty array as "nothing
+ *                 concerning": see `usable`.
  *   advisory    — allergen advisory clauses, kept separate from ingredients so
  *                 a "may contain" line can be tagged as cross-contamination
  *                 rather than eaten by the last real ingredient.
@@ -241,5 +357,5 @@ export function splitIngredientText(raw) {
     return { ingredients: [], advisory, usable: false, warnings };
   }
 
-  return { ingredients: out, advisory, usable: out.length > 0, warnings };
+  return { ingredients: withPosition(out), advisory, usable: out.length > 0, warnings };
 }

@@ -116,7 +116,14 @@ function isRealSeparator(s, i) {
 // drive depth negative and silently disable splitting for the rest of the
 // string. Live data really is malformed — Nutella's French record contains
 // "lécithines [SOJA)", opened with [ and closed with ).
-function scanSplit(s, { trackDepth = true } = {}) {
+// Exported (2026-08-15, INGREDIENT_ENGINE_SPEC.md build step 6) so
+// ingredient-position.js can reuse the SAME decimal-safe, hyphen-comma-safe
+// comma-splitting rules when splitting the CONTENTS of a bracket group —
+// the same grammar applies inside parens as at the top level ("Vitamin A
+// (1,000 IU)" needs the same digit-comma-digit exception a bracket group
+// down as "Vitamin A 1,000 IU" needs at depth 0). Purely additive: this
+// function's behaviour and every existing caller are unchanged.
+export function scanSplit(s, { trackDepth = true } = {}) {
   const out = [];
   let depth = 0;
   let buf = '';
@@ -135,7 +142,8 @@ function scanSplit(s, { trackDepth = true } = {}) {
   return { items: out, unbalanced: depth > 0 };
 }
 
-function cleanItem(t) {
+// Exported alongside scanSplit for the same reason (build step 6).
+export function cleanItem(t) {
   return t
     .replace(/^[\s.,;:*†‡–—-]+/, '')
     .replace(/[\s.,;:]+$/, '')

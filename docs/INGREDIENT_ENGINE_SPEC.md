@@ -1,6 +1,6 @@
 # Ingredient Evaluation Engine — Specification
 
-**Status:** In progress — Cleanup (below) and build steps 1–5 shipped, 6 next.
+**Status:** In progress — Cleanup (below) and build steps 1–6 shipped, 7 next.
 **Supersedes:** `ingredient_evaluation_engine_revised.md`
 **Purpose:** Deterministic product description engine for ingredient-label and nutrition scans.
 
@@ -107,6 +107,8 @@ parses to a tree. **Sub-ingredients inherit the parent's position** — the suga
 
 **Ingredient count** is top-level only. Where sub-ingredients exist, say so without parsing precisely: *"23 ingredients, plus 10+ inside them."*
 
+**✅ Built (build step 6)** — `positionIngredients()` in `src/ingredient-position.js`. Deliberately a separate module from the splitter: the safety path keeps a compound item as one string (decomposing it would turn one violation into several and change `deciding`), so this only ever reads the splitter's existing output, never changes it.
+
 ### 2.4 Position
 
 Every ingredient carries its position and a bucket:
@@ -117,7 +119,7 @@ Every ingredient carries its position and a bucket:
 
 One shared definition. No rule defines its own "top 3."
 
-**Not built.** Half the pillar rules need it.
+**✅ Built (build step 6)** — `src/ingredient-position.js`, `bucketFor()`. Half the pillar rules need it; none of them are wired to it yet (that's build step 9, `panel-facts.js`).
 
 ---
 
@@ -941,8 +943,8 @@ Each step lands alone. **Only steps 1, 4, 10 and 11 change anything a user sees*
 | ~~3~~ | ~~**`ruleSetVersion`**~~ — **✅ SHIPPED** as `src/rule-set-version.js`, wired into `buildCacheKey` and `writeWhySnapshot`. See "Cache invalidation" §4. | No |
 | ~~4~~ | ~~**Allergen aliases**~~ — **✅ SHIPPED.** 10 fish species (`fish_derivatives`), `soya`/`tofu`/`tempeh` (`soy`), 6 tree nuts, `albumen` (`egg`), `crayfish` (`shellfish`), `yogurt`/`yoghurt`/`butterfat`/`lactalbumin`/`lactoglobulin` (`milk_solids`), `mawa` (`paneer_khoya_curd`, not a bare dairy tag — same product as khoya), 10 wheat species + `suji` (`wheat`). Commonwealth sweep found a third instance of the spelling-gap bug: `natural_flavors_opaque` (Jain/BAPS) had only the American spelling despite its own `phrase` field using the British one. 8 new spot-check tests in `tests/watchlist.test.js`, plus the two `it.todo`-style benchmark fixtures (`canned_tuna`, `soya_chunks`) flipped to real end-to-end assertions. Every addition checked against §3.2's collision rule before landing — `chestnut` in particular, verified safe against `other_root_veg`'s `water chestnut` alias by list order. | Yes — fixed real gaps |
 | ~~5~~ | ~~**`attributes`, `aliasAttributes`, `plainName`**~~ — **✅ SHIPPED.** 11 tags from §3.2's table: `wheat`, `barley`, `potato`, `honey`, `soy`, `sesame`, `ghee_butter_cream`, `lard_tallow` (attributed with nothing — see below), `sulfites`, `natural_flavors_opaque`, `ribonucleotides`. Three real corrections found while implementing, all now reflected in §3.2 above: (1) `lard` is saturated fat, not `trans_fat` — the original table row was wrong; (2) `barley` and `potato` needed the SAME default-vs-alias-override split as wheat, which §3.2's table had missed by giving them a flat attribute; (3) adding `'potato starch'`/`'potato flakes'` as literal aliases (needed so `aliasAttributes` has a string to key off) broke the existing `WORD_GUARDS` exclusion for "sweet potato" — caught by the pre-existing regression test, fixed by extending the guard to the new alias strings. `plainName`/`aliasPlainNames` scoped to `wheat` only (the flagship worked example) — broader coverage deferred to step 10 alongside the spine resolver that will actually consume it, rather than guessing ~40 translations with nothing to test them against. Both §"Two guard tests" landed: the verdict-bearing snapshot (66 tags, hard-coded) and a `Proxy`-based structural test proving `triggersForCategory` cannot read `.attributes`/`.aliasAttributes` even by accident — verified to actually catch a violation, not just pass vacuously. 11 new tests in `tests/watchlist.test.js`. | No |
-| **6** | **Position + compound parsing**, behind tests. Nothing reads it yet. **← NEXT** | No |
-| 7 | **New footnote tags**, all `category: []`, with the two guard tests. Run the §3.3 "what is it made of" check on every one. | No |
+| ~~6~~ | ~~**Position + compound parsing**~~ — **✅ SHIPPED** as `src/ingredient-position.js`, a new module that only ever CONSUMES `splitIngredientText`'s existing `ingredients` output — it changes nothing about the splitter or the safety path (`retagAgainstWatchlist`, `evaluateVerdict`). `positionIngredients(items)` returns each top-level item with its 1-based position, `PRIMARY`/`SECONDARY`/`MINOR` bucket, and a `subIngredients` array for anything found inside its own bracket group(s), each sub-ingredient inheriting the PARENT's position — exactly §2.3's "the sugar above is position 1, not position 2." Reuses `scanSplit`/`cleanItem`, newly exported (purely additive) from `ingredient-split.js`, so a decimal or hyphen-comma inside a bracket group splits exactly as correctly as one at the top level. `ingredientCountLine` gives the "23 ingredients, plus 10+ inside them" line, rounded down to the nearest 5 — never an exact sub-count, since a further-nested bracket is deliberately left unrecursed (one-level-only, matching the splitter's own philosophy) so an exact number would overstate the parsing's own precision. Validated against a real fixture, not just synthetic examples: `britannia_good_day`'s "Edible Vegetable Oil (Palm Oil)" correctly surfaces palm oil at PRIMARY position — the exact live pattern `PRD-verdict-message.md`'s footnote work found independently. 23 new tests in `tests/ingredient-position.test.js`, including one that re-runs `splitIngredientText` after calling the new module and asserts its output is byte-identical, proving the safety path really is untouched. | No |
+| **7** | **New footnote tags**, all `category: []`, with the two guard tests. Run the §3.3 "what is it made of" check on every one. **← NEXT** | No |
 | 8 | **Total carbohydrate and energy** into `normalizeOff` / `normalizeUsda` (energy is needed for the EU "high protein" definition), and the **"CONTAINS:" statement** parser. | No |
 | 9 | **`panel-facts.js`** — pure function, ranked output, not displayed. | No |
 | 10 | **Explain more**: four sections, spine, sourcing footer, swap button. | **Yes** |

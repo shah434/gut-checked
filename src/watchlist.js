@@ -186,7 +186,21 @@ export const TAG_LIST = [
   // restricted for the same people. The split exists so the Jain form can
   // offer them as their own row: families that avoid carrot and beetroot do
   // not necessarily avoid fresh ginger, and one tag could not express that.
-  { id: 'other_root_veg', phrase: "root vegetables", aliases: ['carrot', 'beetroot', 'radish', 'mooli', 'turnip', 'yam', 'suran', 'sweet potato', 'taro', 'arbi', 'lotus root', 'water chestnut'],
+  // cassava/tapioca root added (2026-08-15, resolving build step 7's open
+  // question 1 — Parth: "they do count as Jain"). Same treatment potato
+  // got in build step 5: root + its processed starch in ONE tag, default
+  // attribute for the bare root, aliasAttributes override for the starch
+  // forms. tapioca_starch existed as its own separate footnote tag for a
+  // few hours (build step 7) before this answer landed — folded in here
+  // rather than left standalone, since the root/starch-in-one-tag shape
+  // is this file's established pattern (§3.2a) and splitting it would
+  // just recreate the wheat/whole-wheat problem that pattern exists to
+  // avoid.
+  { id: 'other_root_veg', phrase: "root vegetables",
+    aliases: ['carrot', 'beetroot', 'radish', 'mooli', 'turnip', 'yam', 'suran', 'sweet potato', 'taro', 'arbi', 'lotus root', 'water chestnut',
+              'cassava', 'tapioca', 'tapioca starch', 'sabudana', 'sago'],
+    attributes: ['whole_food'],
+    aliasAttributes: { 'tapioca starch': ['refined_starch'], 'sabudana': ['refined_starch'], 'sago': ['refined_starch'] },
     category: ['jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
   // The fresh root only — see the GINGER note above, which this preserves
   // exactly: dried powder is permitted and must never flag, so nothing in
@@ -258,8 +272,14 @@ export const TAG_LIST = [
   // narrower reading: not the fermentation itself so much as the very high
   // salt a pickling process implies, hence `sodium_trigger` rather than
   // `fermented` on those two specifically.
-  { id: 'yeast_fermented', aliases: ['yeast extract', 'vinegar', 'idli batter', 'dosa batter', 'soy sauce (fermented)', 'sauerkraut', 'achar', 'pickle', 'pickled'],
-    aliasAttributes: { 'sauerkraut': ['fermented'], 'achar': ['sodium_trigger'], 'pickle': ['sodium_trigger'], 'pickled': ['sodium_trigger'] },
+  // 'xanthan gum'/'gellan gum' added (2026-08-15, resolving build step 7's
+  // open question 2 — Parth: "they do count as Jain"). Both are produced
+  // by bacterial fermentation, the same production category vinegar
+  // already belongs to on this tag. guar/locust bean/acacia gum are NOT
+  // fermentation products (plant seed extracts, tree sap) and correctly
+  // stay on the plain natural_gums footnote tag instead.
+  { id: 'yeast_fermented', aliases: ['yeast extract', 'vinegar', 'idli batter', 'dosa batter', 'soy sauce (fermented)', 'sauerkraut', 'achar', 'pickle', 'pickled', 'xanthan gum', 'gellan gum'],
+    aliasAttributes: { 'sauerkraut': ['fermented'], 'achar': ['sodium_trigger'], 'pickle': ['sodium_trigger'], 'pickled': ['sodium_trigger'], 'xanthan gum': ['natural_gum'], 'gellan gum': ['natural_gum'] },
     category: ['jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
   { id: 'brinjal_figs', aliases: ['eggplant', 'aubergine', 'figs', 'anjeer'],
     category: ['jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
@@ -836,32 +856,21 @@ export const TAG_LIST = [
   // pickle), and the standalone `kimchi` tag, all landed earlier in this
   // file as part of this same build step.
   //
-  // Two open questions surfaced while doing the check, deliberately NOT
-  // decided here — flagged for Parth rather than guessed at, same
-  // discipline as the mustard decision in Priority 1:
-  //   1. Is tapioca/cassava a Jain root-vegetable concern the way potato
-  //      is? Cassava is a root, and this file already treats a root
-  //      vegetable's processed STARCH as inheriting the restriction
-  //      (potato starch → potato, build step 5) — but cassava/tapioca root
-  //      itself has never been in other_root_veg's alias list, so there is
-  //      no existing precedent to extend. tapioca_starch below is left
-  //      unrestricted (footnote only) pending that decision.
-  //   2. Xanthan gum and gellan gum are BACTERIAL-FERMENTATION products,
-  //      the same production category vinegar (already a yeast_fermented
-  //      Jain alias) belongs to. Left as plain footnote natural_gum tags
-  //      below, not routed to yeast_fermented, because I don't have
-  //      doctrinal confidence that food-additive microbial fermentation is
-  //      the same concern as vegetable/batter fermentation for Jain
-  //      practice — this needs a real answer, not an assumption either way.
+  // Two open questions were flagged here when this block first landed
+  // (2026-08-15) and were answered the same day — Parth: "they do count
+  // as Jain," for both. Resolved, not left as footnotes:
+  //   1. Cassava/tapioca root and its starch (tapioca starch, sabudana,
+  //      sago) — merged into other_root_veg above, same root+starch-in-
+  //      one-tag shape potato already uses. The standalone tapioca_starch
+  //      footnote tag this block originally created is gone; folded in.
+  //   2. Xanthan gum and gellan gum — moved onto yeast_fermented above,
+  //      alongside vinegar (same bacterial-fermentation production
+  //      category). guar/locust bean/acacia gum are not fermentation
+  //      products and correctly stayed on natural_gums, below.
   // ══════════════════════════════════════════════════════════════════════
 
   { id: 'traditional_sugar', phrase: 'jaggery, gur, or misri', aliases: ['jaggery', 'gur', 'khand', 'khandsari', 'misri'],
     attributes: ['added_sugar'],
-    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
-  // See open question 1 above — cassava/tapioca root's Jain status is
-  // undecided, so this stays unrestricted until that's answered.
-  { id: 'tapioca_starch', phrase: 'tapioca starch', aliases: ['tapioca starch', 'sabudana', 'sago'],
-    attributes: ['refined_starch'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
   { id: 'corn_starch', aliases: ['corn starch', 'cornstarch'],
     attributes: ['refined_starch'],
@@ -948,11 +957,14 @@ export const TAG_LIST = [
   { id: 'potassium_bromate', aliases: ['potassium bromate', 'e924', 'ins 924'],
     attributes: ['preservative'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
-  // See open question 2 above — xanthan/gellan are bacterial-fermentation
-  // products; whether that counts as the SAME Jain fermentation concern as
-  // vinegar is undecided, so all five stay plain footnotes for now.
+  // xanthan gum + gellan gum REMOVED from here (2026-08-15, resolving
+  // build step 7's open question 2 — Parth: "they do count as Jain") —
+  // both are bacterial-fermentation products, same production category as
+  // vinegar, and now live on yeast_fermented below instead. guar/locust
+  // bean/acacia/gum arabic stay here: they're plant seed extracts and tree
+  // sap, not fermentation products, so the same concern doesn't apply.
   { id: 'natural_gums', phrase: 'a thickening gum',
-    aliases: ['xanthan gum', 'guar gum', 'gellan gum', 'locust bean gum', 'acacia gum', 'gum arabic'],
+    aliases: ['guar gum', 'locust bean gum', 'acacia gum', 'gum arabic'],
     attributes: ['natural_gum'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
   { id: 'olive_oil', aliases: ['olive oil', 'extra virgin olive oil', 'evoo'],

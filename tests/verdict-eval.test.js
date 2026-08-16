@@ -248,6 +248,33 @@ describe('evaluateVerdict — verdict mode', () => {
     expect(out.verdict).toBe('uncertain');
   });
 
+  // Both resolved the same day build step 7 flagged them, once Parth
+  // confirmed they count as Jain — proving the resolution end-to-end
+  // through evaluateVerdict, not just alias resolution.
+  it('tapioca/cassava is a hard ❌ for a Jain profile (root vegetable, resolved open question 1)', () => {
+    const out = evaluateVerdict(
+      [ing('Tapioca Starch', 'other_root_veg')],
+      profile('Jain', [restriction('jain', 'Jain', ['other_root_veg', 'onion', 'garlic'])])
+    );
+    expect(out.verdict).toBe('not_safe');
+  });
+
+  it('xanthan gum is a hard ❌ for a Jain profile (bacterial fermentation, resolved open question 2)', () => {
+    const out = evaluateVerdict(
+      [ing('Xanthan Gum', 'yeast_fermented')],
+      profile('Jain', [restriction('jain', 'Jain', ['yeast_fermented', 'onion', 'garlic'])])
+    );
+    expect(out.verdict).toBe('not_safe');
+  });
+
+  it('guar gum stays safe for a Jain profile — not a fermentation product, correctly excluded', () => {
+    const out = evaluateVerdict(
+      [ing('Guar Gum', 'natural_gums')],
+      profile('Jain', [restriction('jain', 'Jain', ['yeast_fermented', 'onion', 'garlic'])])
+    );
+    expect(out.verdict).toBe('safe');
+  });
+
   it('opts.resolvedSafe on one tag does not suppress a separate hard hit (item 2 upgrade-only)', () => {
     const out = evaluateVerdict(
       [ing('E471', 'emulsifier_471_472'), ing('gelatin', 'gelatin')],

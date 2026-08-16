@@ -678,7 +678,7 @@ describe('watchlist — attributes/aliasAttributes data (build step 5)', () => {
 describe('watchlist — new footnote tags (build step 7)', () => {
   it('every new tag is footnote tier with an empty category — describes, never decides', () => {
     const newIds = [
-      'traditional_sugar', 'tapioca_starch', 'corn_starch', 'modified_starch', 'maltodextrin',
+      'traditional_sugar', 'corn_starch', 'modified_starch', 'maltodextrin',
       'flattened_puffed_rice', 'pseudo_fibre_filler', 'kala_namak', 'chaat_masala', 'papad',
       'whole_grains_misc', 'live_cultures', 'vanaspati', 'interesterified_fat', 'pgpr',
       'carrageenan', 'polysorbates', 'cmc', 'ssl', 'hexane_solvent', 'tbhq', 'propyl_gallate',
@@ -733,5 +733,27 @@ describe('watchlist — new footnote tags (build step 7)', () => {
     expect(findTagByAlias('Chaat Masala')?.id).toBe('chaat_masala');
     expect(findTagByAlias('Papad')?.id).toBe('papad');
     expect(TAGS.kala_namak.attributes).toEqual(['sodium_trigger']);
+  });
+
+  // Both open questions this build step originally flagged were answered
+  // the same day — Parth: "they do count as Jain," for both.
+  it('cassava/tapioca root and its starch are Jain-restricted, same root+starch-in-one-tag shape as potato', () => {
+    expect(findTagByAlias('Cassava')?.id).toBe('other_root_veg');
+    expect(findTagByAlias('Tapioca')?.id).toBe('other_root_veg');
+    expect(TAGS.other_root_veg.category).toContain('jain');
+    expect(TAGS.other_root_veg.attributes).toEqual(['whole_food']);
+    expect(TAGS.other_root_veg.aliasAttributes['tapioca starch']).toEqual(['refined_starch']);
+    expect(findTagByAlias('Sabudana')?.id).toBe('other_root_veg');
+    expect(findTagByAlias('Sago')?.id).toBe('other_root_veg');
+  });
+
+  it('xanthan and gellan gum are Jain-restricted (bacterial fermentation); guar/locust bean/acacia are not', () => {
+    expect(findTagByAlias('Xanthan Gum')?.id).toBe('yeast_fermented');
+    expect(findTagByAlias('Gellan Gum')?.id).toBe('yeast_fermented');
+    expect(TAGS.yeast_fermented.aliasAttributes['xanthan gum']).toEqual(['natural_gum']);
+    expect(findTagByAlias('Guar Gum')?.id).toBe('natural_gums');
+    expect(findTagByAlias('Locust Bean Gum')?.id).toBe('natural_gums');
+    expect(findTagByAlias('Acacia Gum')?.id).toBe('natural_gums');
+    expect(TAGS.natural_gums.category).toEqual([]); // stays footnote-only
   });
 });

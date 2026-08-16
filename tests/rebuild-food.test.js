@@ -1,0 +1,427 @@
+// ============================================
+// rebuild-food.test.js — first real test coverage for handleRebuildFood
+// (build step 14 prerequisite, per INGREDIENT_ENGINE_SPEC.md Cleanup C2:
+// "Do not schedule [migrating the prose verdict path] before rebuild-food.js
+// has tests.").
+//
+// This file is NOT exhaustive. rebuild-food.js is ~2000 lines, one giant
+// exported function, with real I/O to WhatsApp, KV, OpenFoodFacts, USDA,
+// Brave and Claude. Full coverage in one pass isn't realistic. Scope,
+// deliberately: the known-ingredient fast path (fully self-contained, zero
+// mocking beyond sends), the text->Claude fallback path, and image branch A
+// (the panel-facts/Btw wiring build steps 9-12 actually landed in — the
+// highest-risk, most-recently-changed code in this file, and the reason
+// this coverage matters most right now, not just "more tests exist").
+//
+// NOT covered here, honestly: branch B (OFF/USDA/Brave chained lookups,
+// speculative barcode decode, swap discovery) — real, substantial
+// additional scope, deliberately left for a follow-up rather than promising
+// coverage this pass doesn't have.
+// ============================================
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+vi.mock('../src/whatsapp.js', () => ({
+  sendMessage: vi.fn(async () => ({})),
+  sendButtons: vi.fn(async () => ({})),
+  sendList: vi.fn(async () => ({})),
+  sendCtaUrl: vi.fn(async () => ({})),
+  sendTemplate: vi.fn(async () => ({})),
+}));
+vi.mock('../src/database.js', () => ({
+  updateUser: vi.fn(async () => ({})),
+}));
+vi.mock('../src/calendar.js', async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, getCalendarCached: vi.fn(async () => ({})) };
+});
+vi.mock('../src/off-lookup.js', async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    lookupByUpc: vi.fn(async () => null),
+    lookupIngredientsByName: vi.fn(async () => null),
+    resolveUncertainVeganStatus: vi.fn(async () => null),
+  };
+});
+vi.mock('../src/usda-lookup.js', () => ({
+  lookupUsdaByUpc: vi.fn(async () => null),
+  lookupUsdaByName: vi.fn(async () => null),
+}));
+vi.mock('../src/search.js', () => ({
+  searchProductIngredients: vi.fn(async () => null),
+}));
+vi.mock('../src/identify.js', () => ({
+  identifyImage: vi.fn(),
+  extractIngredientsFromLookup: vi.fn(),
+}));
+vi.mock('../src/scan-history.js', async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, logScanHistory: vi.fn() };
+});
+vi.mock('../src/ask-events.js', () => ({
+  logAsk: vi.fn(),
+}));
+vi.mock('../src/claude.js', async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, callClaude: vi.fn() };
+});
+
+const { handleRebuildFood } = await import('../src/rebuild-food.js');
+const { sendMessage } = await import('../src/whatsapp.js');
+const { updateUser } = await import('../src/database.js');
+const { callClaude } = await import('../src/claude.js');
+const { identifyImage } = await import('../src/identify.js');
+
+// ── Fixtures ────────────────────────────────────────────────────────────
+function makeEnv() {
+  const store = new Map();
+  return {
+    KV: {
+      get: async (k) => (store.has(k) ? store.get(k) : null),
+      put: async (k, v) => { store.set(k, v); },
+      delete: async (k) => { store.delete(k); },
+    },
+    ANTHROPIC_KEY: 'test-key',
+  };
+}
+
+function makeCtx() {
+  const pending = [];
+  return { waitUntil: (p) => pending.push(p), _pending: pending, flush: () => Promise.all(pending) };
+}
+
+// hasProfile: false — disclosure mode, the simplest, most common real case.
+function makeUser(overrides = {}) {
+  return { phone: '919999999999', ...overrides };
+}
+
+function makeContext(overrides = {}) {
+  return {
+    messageType: 'text',
+    imagePromise: null,
+    t0: Date.now(),
+    ctx: makeCtx(),
+    isNewUser: false,
+    ...overrides,
+  };
+}
+
+function makeIntent(overrides = {}) {
+  return { journey: 'food', params: {}, prompt_blocks: [], ...overrides };
+}
+
+describe('handleRebuildFood — known-ingredient fast path (text, exact tag match)', () => {
+  beforeEach(() => { vi.clearAllMocks(); });
+
+  it('answers a bare "is X okay" question with zero model calls, using the real verdict engine', async () => {
+    const env = makeEnv();
+    const context = makeContext();
+    const intent = makeIntent({ params: { food_text: 'honey' } });
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+
+    const result = await handleRebuildFood('919999999999', 'is honey okay?', user, intent, env, context);
+
+    expect(result).toBe(true);
+    expect(callClaude).not.toHaveBeenCalled();
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('a vegan profile gets a real ❌ on honey — the exact verdict a scan of "Honey" alone would produce', async () => {
+    const env = makeEnv();
+    const context = makeContext();
+    const intent = makeIntent({ params: { food_text: 'honey' } });
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+
+    await handleRebuildFood('919999999999', 'is honey vegan?', user, intent, env, context);
+
+    const [, msg] = sendMessage.mock.calls[0];
+    expect(msg).toMatch(/❌/);
+    expect(msg).toContain('Better skip this');
+  });
+
+  it('a profile with no restriction on the ingredient gets ✅', async () => {
+    const env = makeEnv();
+    const context = makeContext();
+    const intent = makeIntent({ params: { food_text: 'honey' } });
+    const user = makeUser({ confirmed_profiles: ['vegetarian'] });
+
+    await handleRebuildFood('919999999999', 'is honey vegetarian?', user, intent, env, context);
+
+    const [, msg] = sendMessage.mock.calls[0];
+    expect(msg).toMatch(/✅/);
+  });
+
+  it('writes a "why" snapshot marked singleIngredient — build step 12, this path is unconditionally one ingredient', async () => {
+    const env = makeEnv();
+    const context = makeContext();
+    const intent = makeIntent({ params: { food_text: 'honey' } });
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+
+    await handleRebuildFood('919999999999', 'is honey vegan?', user, intent, env, context);
+
+    const raw = await env.KV.get('why:919999999999');
+    expect(raw).not.toBeNull();
+    const snapshot = JSON.parse(raw);
+    expect(snapshot.singleIngredient).toBe(true);
+    expect(snapshot.taggedIngredients).toEqual([
+      { name: 'honey', tag: 'honey', confidence: 1, source: 'dictionary' },
+    ]);
+  });
+
+  it('updates conversation history in the background via ctx.waitUntil, not blocking the reply', async () => {
+    const env = makeEnv();
+    const context = makeContext();
+    const intent = makeIntent({ params: { food_text: 'honey' } });
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+
+    await handleRebuildFood('919999999999', 'is honey vegan?', user, intent, env, context);
+
+    expect(context.ctx._pending.length).toBeGreaterThan(0);
+    await context.ctx.flush();
+    expect(updateUser).toHaveBeenCalledTimes(1);
+    expect(updateUser.mock.calls[0][0]).toBe('919999999999');
+  });
+
+  it('does NOT take the fast path for a multi-word or ambiguous phrase — falls through to Claude', async () => {
+    const env = makeEnv();
+    const context = makeContext();
+    // "onion the same as garlic" — classify.js wouldn't actually extract
+    // this as food_text in real routing, but the fast path's OWN guard
+    // (findTagByExactAlias, not the containment findTagByAlias) is what's
+    // under test: a phrase that isn't an EXACT tag/alias must not match.
+    const intent = makeIntent({ params: { food_text: 'onion and garlic' } });
+    const user = makeUser({ confirmed_profiles: ['vegetarian'] });
+    callClaude.mockResolvedValue('A generic answer.');
+
+    await handleRebuildFood('919999999999', 'is onion and garlic ok?', user, intent, env, context);
+
+    expect(callClaude).toHaveBeenCalled();
+  });
+
+  it('does NOT take the fast path when the question is long, even if it names a known ingredient', async () => {
+    const env = makeEnv();
+    const context = makeContext();
+    const longQuestion = 'I was wondering, does honey count as something I should avoid given my current dietary restrictions and preferences?';
+    const intent = makeIntent({ params: { food_text: 'honey' } });
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+    callClaude.mockResolvedValue('A generic answer.');
+
+    await handleRebuildFood('919999999999', longQuestion, user, intent, env, context);
+
+    expect(callClaude).toHaveBeenCalled();
+  });
+
+  it('does NOT take the fast path for an unknown ingredient — falls through to Claude', async () => {
+    const env = makeEnv();
+    const context = makeContext();
+    const intent = makeIntent({ params: { food_text: 'zzz_not_a_real_ingredient' } });
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+    callClaude.mockResolvedValue('A generic answer.');
+
+    await handleRebuildFood('919999999999', 'is zzz_not_a_real_ingredient vegan?', user, intent, env, context);
+
+    expect(callClaude).toHaveBeenCalled();
+  });
+});
+
+describe('handleRebuildFood — text path, Claude prose + INGREDIENTS_JSON tagging', () => {
+  beforeEach(() => { vi.clearAllMocks(); });
+
+  it('strips the INGREDIENTS_JSON block from what the user actually sees', async () => {
+    const env = makeEnv();
+    const context = makeContext();
+    const intent = makeIntent({ params: { food_text: 'a random snack' } });
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+    callClaude.mockResolvedValue(
+      '❌ Better skip this — has gelatin.\n\nINGREDIENTS_JSON: [{"name":"gelatin","tag":"gelatin","confidence":0.9}]'
+    );
+
+    await handleRebuildFood('919999999999', 'can I eat this random snack with gelatin?', user, intent, env, context);
+
+    const [, msg] = sendMessage.mock.calls[0];
+    expect(msg).toContain('Better skip this');
+    expect(msg).not.toContain('INGREDIENTS_JSON');
+    expect(msg).not.toContain('"tag"');
+  });
+
+  // Real finding, not a test-setup mistake: writeWhySnapshot for the
+  // code-computed engine is gated on `useNewEngine`, which itself requires
+  // `messageType === 'image'` (rebuild-food.js:1254-1255). A pure TEXT
+  // question that falls through to Claude's own prose never reaches that
+  // gate, so NO "why" snapshot is written for it at all — "Explain more"
+  // / "why" only ever works after an IMAGE scan. Pre-existing behaviour,
+  // confirmed here rather than assumed — worth knowing, not a regression
+  // from anything in this session's own changes.
+  it('a text-only Claude prose reply writes NO "why" snapshot — "why" only works after an image scan', async () => {
+    const env = makeEnv();
+    const context = makeContext();
+    const intent = makeIntent({ params: { food_text: 'a random snack' } });
+    const user = makeUser({ confirmed_profiles: ['vegetarian'] });
+    callClaude.mockResolvedValue(
+      'Some prose.\n\nINGREDIENTS_JSON: [{"name":"Gelatin","tag":null,"confidence":0.5},{"name":"Sugar"}]'
+    );
+
+    await handleRebuildFood('919999999999', 'what is in this?', user, intent, env, context);
+
+    expect(await env.KV.get('why:919999999999')).toBeNull();
+  });
+
+  it('a malformed INGREDIENTS_JSON block degrades to prose-only, never a crash or a leak', async () => {
+    const env = makeEnv();
+    const context = makeContext();
+    const intent = makeIntent({ params: { food_text: 'a random snack' } });
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+    callClaude.mockResolvedValue('Some prose about the snack.\n\nINGREDIENTS_JSON: {not valid json[');
+
+    await expect(
+      handleRebuildFood('919999999999', 'what is in this?', user, intent, env, context)
+    ).resolves.toBe(true);
+
+    const [, msg] = sendMessage.mock.calls[0];
+    expect(msg).toContain('Some prose about the snack.');
+  });
+
+  it('a Claude API failure sends the plain apology, writes no "why" snapshot, no history update', async () => {
+    const env = makeEnv();
+    const context = makeContext();
+    const intent = makeIntent({ params: { food_text: 'a random snack' } });
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+    callClaude.mockResolvedValue(null);
+
+    await handleRebuildFood('919999999999', 'what is in this?', user, intent, env, context);
+
+    const [, msg] = sendMessage.mock.calls[0];
+    expect(msg).toMatch(/could not process|try again/i);
+    expect(await env.KV.get('why:919999999999')).toBeNull();
+    await context.ctx.flush();
+    expect(updateUser).not.toHaveBeenCalled();
+  });
+});
+
+describe('handleRebuildFood — image branch A (legible label, code-computed verdict)', () => {
+  beforeEach(() => { vi.clearAllMocks(); });
+
+  function makeImageContext(overrides = {}) {
+    return makeContext({
+      messageType: 'image',
+      imagePromise: Promise.resolve({ base64: 'AAAA', mimeType: 'image/jpeg' }),
+      ...overrides,
+    });
+  }
+
+  function legibleScan(overrides = {}) {
+    return {
+      kind: 'ingredient_panel',
+      ingredientsLegible: true,
+      ingredients: [{ name: 'Sugar', tag: null, confidence: null }],
+      productName: 'Test Snack',
+      variant: null,
+      brand: null,
+      barcode: null,
+      containsStatementText: null,
+      panelIncomplete: false,
+      dishName: null,
+      typicalConcerns: [],
+      notes: null,
+      empty: false,
+      ...overrides,
+    };
+  }
+
+  it('a legible label renders a real code-computed verdict — no Claude prose call at all', async () => {
+    const env = makeEnv();
+    const context = makeImageContext();
+    const intent = makeIntent();
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+    identifyImage.mockResolvedValue(legibleScan({
+      ingredients: [{ name: 'Honey', tag: 'honey', confidence: 0.9 }],
+    }));
+
+    const result = await handleRebuildFood('919999999999', '', user, intent, env, context);
+
+    expect(result).toBe(true);
+    expect(callClaude).not.toHaveBeenCalled();
+    const [, msg] = sendMessage.mock.calls.at(-1);
+    expect(msg).toMatch(/❌/);
+    expect(msg).toContain('Test Snack');
+  });
+
+  it('the CONTAINS line transcribed off the photo (build step 8a vision follow-up) reaches the verdict', async () => {
+    const env = makeEnv();
+    const context = makeImageContext();
+    const intent = makeIntent();
+    const user = makeUser({ confirmed_profiles: [], restricted_ingredients: ['milk_solids'] });
+    identifyImage.mockResolvedValue(legibleScan({
+      ingredients: [{ name: 'Sugar', tag: null }, { name: 'Salt', tag: null }],
+      containsStatementText: 'Contains: Milk',
+    }));
+
+    await handleRebuildFood('919999999999', '', user, intent, env, context);
+
+    const raw = await env.KV.get('why:919999999999');
+    const snapshot = JSON.parse(raw);
+    expect(snapshot.taggedIngredients.some((i) => i.tag === 'milk_solids')).toBe(true);
+  });
+
+  it('the vision panel_possibly_incomplete signal does not crash the scan (field exists, not yet wired to coverage.insufficient)', async () => {
+    const env = makeEnv();
+    const context = makeImageContext();
+    const intent = makeIntent();
+    const user = makeUser({ confirmed_profiles: ['vegetarian'] });
+    identifyImage.mockResolvedValue(legibleScan({ panelIncomplete: true }));
+
+    await expect(
+      handleRebuildFood('919999999999', '', user, intent, env, context)
+    ).resolves.toBe(true);
+  });
+
+  it('an illegible panel falls through to branch B (product lookup), never renders a verdict from a guess', async () => {
+    const env = makeEnv();
+    const context = makeImageContext();
+    const intent = makeIntent();
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+    identifyImage.mockResolvedValue(legibleScan({
+      kind: 'product_front', ingredientsLegible: false, ingredients: [], productName: 'Mystery Snack',
+    }));
+
+    await handleRebuildFood('919999999999', '', user, intent, env, context);
+
+    // No OFF/USDA/Brave mock returned anything usable (all mocked to null),
+    // so this should degrade to the "couldn't get a reliable list" fallback
+    // rather than inventing a verdict — never crash either way.
+    expect(sendMessage).toHaveBeenCalled();
+    const [, msg] = sendMessage.mock.calls.at(-1);
+    expect(msg).not.toMatch(/❌|✅/);
+  });
+
+  it('a single-ingredient label photo marks the "why" snapshot singleIngredient (build step 12)', async () => {
+    const env = makeEnv();
+    const context = makeImageContext();
+    const intent = makeIntent();
+    const user = makeUser({ confirmed_profiles: ['vegetarian'] });
+    identifyImage.mockResolvedValue(legibleScan({
+      ingredients: [{ name: 'Ghee', tag: 'ghee_butter_cream', confidence: 0.95 }],
+    }));
+
+    await handleRebuildFood('919999999999', '', user, intent, env, context);
+
+    const raw = await env.KV.get('why:919999999999');
+    const snapshot = JSON.parse(raw);
+    expect(snapshot.singleIngredient).toBe(true);
+    expect(snapshot.taggedIngredients).toHaveLength(1);
+  });
+
+  it('a vision API failure sends the guided-retry copy, not a crash', async () => {
+    const env = makeEnv();
+    const context = makeImageContext();
+    const intent = makeIntent();
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+    identifyImage.mockResolvedValue(null);
+
+    await handleRebuildFood('919999999999', '', user, intent, env, context);
+
+    const [, msg] = sendMessage.mock.calls.at(-1);
+    expect(msg).toMatch(/couldn't read|sharper photo/i);
+  });
+});
+

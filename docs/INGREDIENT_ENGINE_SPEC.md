@@ -1,6 +1,6 @@
 # Ingredient Evaluation Engine — Specification
 
-**Status:** In progress — Cleanup (below) and build steps 1–12, 8a (plus both follow-ups) shipped, steps 10–12 all WIRED LIVE. 13 next. **This branch has not been deployed or live-tested yet — do that before merging to `main`.** Things flagged as owed: 8a's live-OFF-record verification (`it.todo`s in `tests/contains-statement-live-verification.test.js`); step 10's own known gaps (`plainName` coverage, `coverage.insufficient`); step 11's deliberately-unresolved swap-button/GREEN-Btw edge case (see that step's retrospective).
+**Status:** In progress — Cleanup (below) and build steps 1–12, 8a (plus both follow-ups) shipped, steps 10–12 all WIRED LIVE. **Step 13 is BLOCKED, not next** — it needs the same 599-product dataset the original Btw backtest used, which does not exist anywhere in this repo (measured externally, never checked in). Step 14 remains gated on `rebuild-food.js` having tests — a first, non-exhaustive pass now exists (see retrospective below); re-verify its actual scope before treating that precondition as met. **This branch has not been deployed or live-tested yet — do that before merging to `main`.** Things flagged as owed: 8a's live-OFF-record verification (`it.todo`s in `tests/contains-statement-live-verification.test.js`); step 10's own known gaps (`plainName` coverage, `coverage.insufficient`); step 11's deliberately-unresolved swap-button/GREEN-Btw edge case; step 13's blocker above.
 **Supersedes:** `ingredient_evaluation_engine_revised.md`
 **Purpose:** Deterministic product description engine for ingredient-label and nutrition scans.
 
@@ -974,11 +974,33 @@ Each step lands alone. **Only steps 1, 4, 8a, 10 and 11 change anything a user s
 | ~~11~~ | ~~**Unify the Btw line** onto the panel ranking.~~ — **✅ SHIPPED AND WIRED.** Deletes `visibleNutrient` AND `btwNutritionLine` (Cleanup C5, extended — see retrospective). Changes what a ✅ says, and — a real reversal made explicit, not a spec typo — what a ❓ says too. | **Yes — real risk, see retrospective** |
 | ~~12~~ | ~~**Reconcile the ingredient-count rule.**~~ — **✅ SHIPPED AND WIRED.** Narrower than a straight port of the old guard — see retrospective. | No |
 | 13 | **Re-measure the Btw firing rate.** `PRD-verdict-message.md`'s 10.9% (599 products) predates the clinical order. Even with the eligibility bar unchanged, the new ranking changes which line wins. | No |
-| 14 | **Migrate the prose verdict path** — see Cleanup C2. **Do not schedule before `rebuild-food.js` has tests.** | No |
+| 14 | **Migrate the prose verdict path** — see Cleanup C2. **Do not schedule before `rebuild-food.js` has tests.** `rebuild-food.js` now has a FIRST pass of real coverage (`tests/rebuild-food.test.js`, see retrospective below) — not exhaustive, so re-check what it actually covers before treating this precondition as fully satisfied. | No |
 
 **Not in this list, because it isn't engineering:** §0.1's limits and disclaimer need a product and legal decision about where they surface — at onboarding, in explain more, or both.
 
 **Step 0, before any of the above:** the Cleanup section immediately below. It removes things that currently instruct a reader — human or model — to do the opposite of this spec.
+
+### `rebuild-food.js` test coverage — a first pass, not step 13 or 14 themselves
+
+Not a build step in its own right — Cleanup C2's own stated precondition for step 14 ("Do not schedule before `rebuild-food.js` has tests"), acted on directly. Step 13 turned out to be blocked entirely (see below), so this is what the build order's own next actionable item actually was.
+
+**Why this file specifically resisted testing until now:** `rebuild-food.js` is ~2000 lines with exactly ONE exported function, `handleRebuildFood`, containing every branch (text/image, known-ingredient fast path, OFF/USDA/Brave lookups, the code-computed verdict engine, the legacy prose-correction path, asks, swap discovery) inline, with real I/O to WhatsApp, Cloudflare KV, OpenFoodFacts, USDA, Brave and Claude. No pure sub-functions to test in isolation the way `panel-facts.js`/`verdict-eval.js`/`verdict.js` already could be.
+
+**What shipped: `tests/rebuild-food.test.js`, 18 tests, built with real mocking infrastructure** (`vi.mock` on `whatsapp.js`, `database.js`, `off-lookup.js`, `usda-lookup.js`, `search.js`, `identify.js`, `scan-history.js`, `ask-events.js`, `claude.js` — preserving each module's own PURE exports via `importOriginal` where mocking the whole module would have broken something real, like `off-lookup.js`'s checksum validator). A real in-memory KV (`Map`-backed) so `writeWhySnapshot`/`verdict-cache.js` exercise their ACTUAL behaviour rather than a stub — this matters specifically because those are exactly the mechanisms build steps 10–12 modified this session.
+
+**Scoped deliberately, not exhaustively — three slices, chosen by risk, not by ease:**
+
+1. **The known-ingredient fast path** (fully self-contained, zero lookups) — the real `evaluateVerdict`/`renderVerdict` engine runs end to end, confirmed against a real ✅ and a real ❌, confirmed it writes `singleIngredient: true` to the "why" snapshot (build step 12), confirmed the three real guard conditions that keep it from firing on the wrong input (multi-word phrase, long question, unknown ingredient) all correctly fall through to Claude instead.
+2. **The text → Claude prose path** — confirmed the `INGREDIENTS_JSON` block is genuinely stripped from what a user sees (never leaks), a malformed block degrades to prose-only rather than crashing, an API failure sends the plain apology and writes nothing.
+3. **Image branch A** (legible label, the code-computed engine) — the highest-risk slice, because this is where build steps 9–12's panel-facts/Btw/`singleIngredient` wiring actually lives. Confirmed: a legible label renders a real verdict with zero Claude calls; the vision-path CONTAINS line (build step 8a's own vision follow-up) genuinely reaches the tagged-ingredients array and produces a real ❌; the new `panel_possibly_incomplete` field doesn't crash anything (it exists on the wire but isn't consumed by any logic yet — `coverage.insufficient` remains unbuilt, confirmed by this NOT changing behaviour); an illegible panel correctly falls through to branch B rather than guessing; a vision API failure sends the guided-retry copy; a single-ingredient label photo correctly marks the snapshot `singleIngredient: true`.
+
+**A real finding, not assumed, surfaced by actually trying to write these tests:** a pure TEXT question that falls through to Claude's own prose writes **no "why" snapshot at all** — `writeWhySnapshot` for the code-computed engine is gated on `useNewEngine`, which itself requires `messageType === 'image'` (`rebuild-food.js:1254-1255`). "Explain more"/"why" only ever works after an image scan; a text-only conversation has nothing to explain later, by design of existing, pre-session code — not a regression from anything built this session, but a real behavioural fact worth having confirmed by a test rather than left as an assumption either way.
+
+**NOT covered, stated plainly rather than implied:** branch B in full (the chained OFF → USDA → Brave fallback lookup, speculative barcode decoding, the swap-discovery pipeline with a real cache hit) — real, substantial additional scope. The legacy prose-correction path (`isVerdict`/`UNCERTAIN`/`SAFE` regex matching on Claude's own text, lines ~1880–1990) is untouched — this is precisely the path step 14 exists to delete, so it wasn't worth investing test coverage in something scheduled for removal. Every ask-flow branch (`nextAsk`, diet ask, category ask, variance ask, the select-form CTA) is unexercised — these tests use `nextAsk`'s real, unmocked, pure logic, so an ask MAY ride along on some of these sends, but nothing here asserts on ask behaviour specifically.
+
+**Re-check scope before treating step 14 as unblocked.** Cleanup C2's precondition is "has tests", not "has exhaustive tests" — but step 14 deletes the exact prose-correction path this pass explicitly did NOT cover, so someone should look at what branch-B/prose-path coverage actually exists (very little) before relying on this test suite as a safety net for that migration specifically.
+
+2056 passed, 19 todo, 0 failed (was 2038 — 18 new tests, all in this one new file).
 
 ### Build step 12 retrospective — Reconcile the ingredient-count rule
 

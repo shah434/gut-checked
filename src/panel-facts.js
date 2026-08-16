@@ -25,8 +25,12 @@
 //
 //   nutriments — the already-normalized shape from normalizeOff/
 //   normalizeUsda in nutrition-claims.js: { sugars, sodium, satfat, fiber,
-//   carbs, energy }. This file does not read raw OFF/USDA shapes itself —
-//   one normalizer, reused, not a second copy of its unit-conversion logic.
+//   carbs, energy, sodiumServingMg }. This file does not read raw OFF/USDA
+//   shapes itself — one normalizer, reused, not a second copy of its
+//   unit-conversion logic. sodiumServingMg is null whenever the source has
+//   no per-serving sodium figure (always for USDA today; OFF products
+//   with no serving_size) — see saltBtwText below for why that means no
+//   salt Btw line, not an estimate.
 //
 // A real finding made while building this: TAG_LIST carries TWO separate
 // "this ingredient is notable" vocabularies that predate each other.
@@ -44,7 +48,7 @@
 // ['dye']` directly yet.
 // ============================================
 import { TAGS } from './watchlist.js';
-import { HIGH_SOLID, HIGH_LIQUID, LOW_FIBER_SOLID, evaluateClaims, BTW_BAR, SALT_BANDS, saltFromSodium, teaspoons, plainMultiple } from './nutrition-claims.js';
+import { HIGH_SOLID, HIGH_LIQUID, LOW_FIBER_SOLID, evaluateClaims, BTW_BAR, teaspoons, plainMultiple } from './nutrition-claims.js';
 import { POSITION_BUCKET } from './ingredient-split.js';
 
 export const SECTION = { BLOOD_SUGAR: 'blood_sugar', SUGAR: 'sugar', FAT: 'fat', PROCESSING: 'processing', SALT: 'salt' };
@@ -440,23 +444,29 @@ function bloodSugarFacts(ingredients, nutriments) {
 // already spoken to users for a while; inventing a second version of it
 // would be exactly the kind of drift this file's own header warns about.
 //
-// NOT `SALT_BANDS`/`saltDayWords` from the Btw line (nutrition-claims.js).
-// Those are calibrated to the Btw line's much-higher "surprising" bar
-// (starts at 2.25g salt/100g) — reusing them at this file's ordinary
-// HIGH_SOLID.sodium bar (0.45g/100g) would silently under-fire on most of
-// the products this section is meant to cover, per that file's own
-// documented warning against exactly this mistake.
-// The salt Btw line, carried over from btwNutritionLine unchanged (build
-// step 11). Bands rather than a single bar so the line never claims
-// precision it doesn't have, and a DRINK drops the figure entirely: 100g of
-// a drink is not a thing anyone can picture, so a vague true sentence beats
-// a precise misleading one — the number is one tap away in explain more.
-function saltBtwText(sodium, isLiquid) {
-  if (typeof sodium !== 'number') return null;
-  const salt = saltFromSodium(sodium);
-  if (isLiquid) return salt >= 2.25 ? 'this is seriously salty.' : null;
-  for (const band of SALT_BANDS) if (salt >= band.min) return band.line;
-  return null;
+// NOT `saltDayWords`/the old per-100g bands from the Btw line. The salt Btw
+// trigger (build step 13, 2026-08-16, re-measured against the FDA's own
+// definition rather than the 599-product backtest — see
+// docs/INGREDIENT_ENGINE_SPEC.md's build-order retrospective) is now the
+// FDA "high sodium" nutrient-content-claim threshold, 21 CFR 101.54(dd)(1):
+// >=20% of the Daily Value per LABELED SERVING. Sodium's DV is 2300mg
+// (21 CFR 101.9), so the trigger is a flat 460mg/serving — this is the
+// ONLY salt Btw trigger; there is no per-100g band and no isLiquid special
+// case anymore. It needs OFF's own serving-size sodium figure
+// (nutrition-claims.js's `sodiumServingMg`, derived from OFF's
+// sodium_serving/salt_serving — themselves computed by OFF from the
+// product's stated serving_size, not parsed here). When OFF has no
+// serving-size data for a product (~39% of products in the 2026-08-16
+// re-sample), this returns null — deliberately no per-100g fallback, since
+// a nutrient-content claim FDA defines strictly per serving would
+// misrepresent the product if estimated from a bulk figure instead.
+const SODIUM_DV_MG = 2300;
+const HIGH_SODIUM_MG_PER_SERVING = SODIUM_DV_MG * 0.20; // 460mg
+function saltBtwText(sodiumServingMg) {
+  if (typeof sodiumServingMg !== 'number') return null;
+  if (sodiumServingMg < HIGH_SODIUM_MG_PER_SERVING) return null;
+  const pctDv = Math.round((sodiumServingMg / SODIUM_DV_MG) * 100);
+  return `one serving of this has about ${pctDv}% of a day's sodium.`;
 }
 
 function saltFacts(ingredients, nutriments, isLiquid) {
@@ -491,7 +501,7 @@ function saltFacts(ingredients, nutriments, isLiquid) {
     text: `High in salt — ${dayWords}`,
     evidence: { field: 'sodium_100g', value: claim.value, threshold: claim.threshold, source: 'nutriments' },
     confidence: 'HIGH', basis: 'per_100g',
-    btwText: saltBtwText(claim.value, isLiquid),
+    btwText: saltBtwText(nutriments.sodiumServingMg),
   })];
 }
 

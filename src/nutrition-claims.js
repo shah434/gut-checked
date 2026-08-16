@@ -259,6 +259,21 @@ const PLAUSIBLE_ENERGY_KCAL = [0, 900];
 // carbs/energy added (build step 8) — captured for the fibre-to-carb ratio
 // and the EU "high protein" (20% of energy) definition. Not consumed by
 // evaluateClaims/renderVerdict yet; that's build step 9, panel-facts.js.
+//
+// sodiumServingMg added (build step 13, 2026-08-16) — the FDA "high sodium"
+// definition (21 CFR 101.54) is >=20% DV per LABELED SERVING, not a per-100g
+// figure, so it needs OFF's own `sodium_serving`/`salt_serving` (already
+// computed by OFF from the product's stated serving_size — no parsing of
+// free-text serving sizes here). Grams -> mg; PLAUSIBLE.sodium's 40g
+// physical ceiling applies the same way, scaled to mg, since a serving is
+// always <= 100g in practice for these products. null when OFF has no
+// serving-size data for this product — panel-facts.js does not fall back to
+// any per-100g figure for this rule; see its own comment for why.
+function sodiumServingMg(n) {
+  const g = n.sodium_serving ?? (n.salt_serving != null ? n.salt_serving / 2.5 : null);
+  return clean(typeof g === 'number' ? g * 1000 : g, [0, 40000]);
+}
+
 export function normalizeOff(nutriments) {
   const n = nutriments || {};
   const sodium = clean(n.sodium_100g, PLAUSIBLE.sodium)
@@ -270,6 +285,7 @@ export function normalizeOff(nutriments) {
     fiber: clean(n.fiber_100g, [0, 100]),
     carbs: clean(n.carbohydrates_100g, PLAUSIBLE_CARBS),
     energy: clean(n['energy-kcal_100g'], PLAUSIBLE_ENERGY_KCAL),
+    sodiumServingMg: sodiumServingMg(n),
   };
 }
 
@@ -300,6 +316,11 @@ export function normalizeUsda(foodNutrients) {
     fiber: clean(val(find(/fiber, total/i)), [0, 100]),
     carbs: clean(val(find(/carbohydrate, by difference|total carbohydrate/i)), PLAUSIBLE_CARBS),
     energy: clean(energy, PLAUSIBLE_ENERGY_KCAL),
+    // USDA FDC's foodNutrients[] is per-100g only; per-serving sodium lives
+    // in a separate labelNutrients object usda-lookup.js does not fetch
+    // today. Not a fallback gap to fill here — see normalizeOff's comment,
+    // this rule simply doesn't fire for USDA-sourced products yet.
+    sodiumServingMg: null,
   };
 }
 
@@ -418,13 +439,12 @@ export const BTW_BAR = {
   saltPerDay: 5,
 };
 
-// Salt bands, so the line never claims precision it doesn't have.
-// Exported alongside BTW_BAR above, for the same reason.
-export const SALT_BANDS = [
-  { min: 6.25, line: `100g of this is more than a day's salt.` },
-  { min: 3.75, line: `100g of this is a whole day's salt.` },
-  { min: 2.25, line: `100g of this is about half your salt for the day.` },
-];
+// SALT_BANDS (a per-100g band table) was DELETED here 2026-08-16 (build
+// step 13). Salt's Btw trigger is now the FDA "high sodium" definition
+// (21 CFR 101.54, >=20% DV per labeled serving) exclusively — see
+// panel-facts.js's saltBtwText. No per-100g fallback: a product with no
+// OFF serving-size data simply never fires the salt Btw line, rather than
+// falling back to a band that was never the FDA's own standard.
 
 // btwNutritionLine() and visibleNutrient() were DELETED here 2026-08-16
 // (INGREDIENT_ENGINE_SPEC.md build step 11 / Cleanup C5).

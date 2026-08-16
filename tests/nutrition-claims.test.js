@@ -43,6 +43,24 @@ describe('normalizeOff', () => {
     expect(normalizeOff({ sodium_100g: 39 }).sodium).toBe(39);   // table salt
     expect(normalizeOff({ sodium_100g: 400 }).sodium).toBeNull(); // mg in a g slot
   });
+
+  describe('sodiumServingMg (build step 13 — FDA %DV-per-serving salt trigger)', () => {
+    it('converts sodium_serving grams to mg', () => {
+      expect(normalizeOff({ sodium_serving: 0.6 }).sodiumServingMg).toBe(600);
+    });
+
+    it('falls back to salt_serving/2.5 when only salt_serving is present', () => {
+      expect(normalizeOff({ salt_serving: 1.5 }).sodiumServingMg).toBeCloseTo(600, 5);
+    });
+
+    it('is null when OFF has no serving-size data at all — no per-100g fallback', () => {
+      expect(normalizeOff({ sodium_100g: 2 }).sodiumServingMg).toBeNull();
+    });
+
+    it('drops an implausible serving figure (unit-confusion garbage) rather than reporting it', () => {
+      expect(normalizeOff({ sodium_serving: 118 }).sodiumServingMg).toBeNull(); // 118g in one serving is not real
+    });
+  });
 });
 
 describe('normalizeUsda', () => {

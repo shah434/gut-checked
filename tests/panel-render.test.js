@@ -304,6 +304,33 @@ describe('pickBtwFact — the measured bar, not the ordinary HIGH threshold', ()
   });
 });
 
+describe('pickBtwFact — salt uses ONLY the FDA >=20% DV-per-serving rule (build step 13)', () => {
+  it('does not fire below 460mg sodium per serving', () => {
+    const panel = computePanelFacts({ ingredients: [], nutriments: { sodium: 3, sodiumServingMg: 459 } });
+    const evald = { mode: 'verdict', verdict: 'not_safe', deciding: { name: 'Egg', tag: 'egg' } };
+    expect(pickBtwFact(panel, evald)).toBeNull();
+  });
+
+  it('fires at exactly 460mg (20% DV) per serving', () => {
+    const panel = computePanelFacts({ ingredients: [], nutriments: { sodium: 3, sodiumServingMg: 460 } });
+    const evald = { mode: 'verdict', verdict: 'not_safe', deciding: { name: 'Egg', tag: 'egg' } };
+    expect(pickBtwFact(panel, evald)?.text).toContain('% of a day\'s sodium');
+  });
+
+  it('never falls back to a per-100g estimate when serving data is missing, no matter how salty the 100g figure is', () => {
+    const panel = computePanelFacts({ ingredients: [], nutriments: { sodium: 10 } }); // no sodiumServingMg
+    const evald = { mode: 'verdict', verdict: 'not_safe', deciding: { name: 'Egg', tag: 'egg' } };
+    expect(pickBtwFact(panel, evald)).toBeNull();
+  });
+
+  it('a high per-100g figure with a small serving can still clear the bar (small servings are not exempt)', () => {
+    // 15g serving of something very salty: 460mg+ in that one serving.
+    const panel = computePanelFacts({ ingredients: [], nutriments: { sodium: 3, sodiumServingMg: 500 } });
+    const evald = { mode: 'verdict', verdict: 'not_safe', deciding: { name: 'Egg', tag: 'egg' } };
+    expect(pickBtwFact(panel, evald)?.text).toContain('sodium');
+  });
+});
+
 describe('pickBtwFact — drops what the verdict already said', () => {
   it('never repeats the deciding ingredient', () => {
     const panel = computePanelFacts({
@@ -338,7 +365,7 @@ describe('pickBtwFact — one or two facts, then "And more."', () => {
   it('joins exactly two facts with "and", no more', () => {
     const panel = computePanelFacts({
       ingredients: [],
-      nutriments: { sugars: 60, satfat: 40, sodium: 3.0 }, // sugar (rank2/3) + satfat (rank5) + salt (rank4) all fire
+      nutriments: { sugars: 60, satfat: 40, sodium: 3.0, sodiumServingMg: 700 }, // sugar (rank2/3) + satfat (rank5) + salt (rank4) all fire
     });
     const evald = { mode: 'verdict', verdict: 'not_safe', deciding: { name: 'Egg', tag: 'egg' } };
     const picked = pickBtwFact(panel, evald);

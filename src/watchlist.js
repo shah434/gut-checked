@@ -336,9 +336,14 @@ export const TAG_LIST = [
   // "soy lecithin" and "e322" keep mapping to `soy` (a known source is not an
   // ambiguity), and only a BARE "lecithin" — no source named — lands here.
   { id: 'glycerin', phrase: 'glycerin', aliases: ['glycerin', 'glycerine', 'glycerol', 'e422', 'ins 422'],
+    aliasPlainNames: { glycerol: 'glycerin', e422: 'glycerin', 'ins 422': 'glycerin' },
     gloss: "a sweet syrup, sometimes made from animal fat",
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
+  // magnesium/calcium stearate are distinct salts, not renamed the same
+  // way glycerol/glycerin are the same substance — left unmapped so the
+  // spine doesn't misrepresent one specific compound as another.
   { id: 'stearic_acid', phrase: 'stearic acid', aliases: ['stearic acid', 'e570', 'ins 570', 'magnesium stearate', 'calcium stearate'],
+    aliasPlainNames: { e570: 'stearic acid', 'ins 570': 'stearic acid' },
     gloss: "a waxy fat, sometimes made from animals",
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
   // 'soy' is in the category list deliberately, and it is the difference
@@ -353,6 +358,7 @@ export const TAG_LIST = [
   // §3.2.2 escalates an ambiguity that lands on a declared allergy. Unsure
   // means skip.
   { id: 'emulsifier_471_472', phrase: "mono- & diglycerides", aliases: ['e471', 'e472', 'ins 471', 'ins 472', 'mono- and diglycerides', 'mono and diglycerides', 'monoglycerides', 'diglycerides'],
+    aliasPlainNames: { e471: 'mono- and diglycerides', e472: 'mono- and diglycerides', 'ins 471': 'mono- and diglycerides', 'ins 472': 'mono- and diglycerides' },
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL, gloss: "a fat that's sometimes from animals" },
   // AFTER emulsifier_471_472, same reason as lecithin above: TAG_LIST order is
   // concern priority and the first containment match wins, so a bare
@@ -375,6 +381,11 @@ export const TAG_LIST = [
   // `attributes: ['flavour_enhancer']` (2026-08-15, build step 5) — uniform
   // across every alias, all are the same class of flavour booster.
   { id: 'ribonucleotides', aliases: ['e627', 'disodium guanylate', 'e631', 'disodium inosinate', 'e635', "disodium 5'-ribonucleotide", 'ribonucleotides', 'ins 627', 'ins 631', 'ins 635'],
+    aliasPlainNames: {
+      e627: 'ribonucleotides', 'disodium guanylate': 'ribonucleotides', e631: 'ribonucleotides',
+      'disodium inosinate': 'ribonucleotides', e635: 'ribonucleotides', "disodium 5'-ribonucleotide": 'ribonucleotides',
+      'ins 627': 'ribonucleotides', 'ins 631': 'ribonucleotides', 'ins 635': 'ribonucleotides',
+    },
     attributes: ['flavour_enhancer'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL, gloss: "a flavour booster that's sometimes made from fish or meat" },
   { id: 'animal_shortening', aliases: ['shortening (animal)'],
@@ -398,6 +409,14 @@ export const TAG_LIST = [
   // worth surfacing.
   { id: 'alcohol', aliases: ['ethanol', 'vanilla extract', 'wine vinegar', 'mirin', 'rum flavoring', 'beer batter'],
     footnoteLabel: 'alcohol',
+    // plainName deliberately NOT set at the tag level (2026-08-16, plainName
+    // coverage build) — unlike footnoteLabel (which exists precisely to
+    // surface "this is alcohol" regardless of the printed name), the
+    // SPINE's job is only to name an ingredient plainly, not to editorialize.
+    // Most aliases here (vanilla extract, mirin, wine vinegar...) are
+    // already plain English and must read as printed. Only 'ethanol' is
+    // genuine chemistry-lab jargon.
+    aliasPlainNames: { ethanol: 'alcohol' },
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
 
   // ── Dairy-free / Lactose-free ──────────────────────────────────────
@@ -529,6 +548,12 @@ export const TAG_LIST = [
       'soy lecithin': ['emulsifier'], 'e322': ['emulsifier'],
       'miso': ['fermented'], 'tempeh': ['fermented'], 'tamari': ['fermented'], 'natto': ['fermented'],
     },
+    // plainName coverage (2026-08-16) — only 'e322' needs a translation;
+    // every other alias here (tofu, edamame, miso...) is already the
+    // plain, specific name a reader would recognize and must stay as
+    // printed in the spine, same reasoning as soybean oil's own comment
+    // above about not folding specific forms into one generic label.
+    aliasPlainNames: { e322: 'soy lecithin' },
     category: ['soy'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
   // Shellfish had NO representation at all before (profiling audit,
   // 2026-07-24) — a top-tier allergen with nothing to match on, so "allergic
@@ -585,7 +610,20 @@ export const TAG_LIST = [
   // `attributes: ['preservative']` (2026-08-15, build step 5) — uniform
   // across every compound here; every alias on this tag is a sulfite
   // preservative, no split needed.
+  // aliasPlainNames maps each E/INS code to its OWN specific compound —
+  // not a blanket "sulfites" — same discipline as magnesium/calcium
+  // stearate above: these are five genuinely different salts, and a
+  // generic label would be less accurate than the printed name it's
+  // replacing, not more.
   { id: 'sulfites', aliases: ['sulfites', 'sulphites', 'sulfur dioxide', 'sulphur dioxide', 'e220', 'sodium sulfite', 'sodium sulphite', 'e221', 'sodium bisulfite', 'sodium bisulphite', 'sodium hydrogen sulfite', 'sodium hydrogen sulphite', 'e222', 'sodium metabisulfite', 'sodium metabisulphite', 'e223', 'potassium metabisulfite', 'potassium metabisulphite', 'e224', 'potassium bisulfite', 'potassium bisulphite', 'e228', 'contains sulfites', 'contains sulphites', 'ins 220', 'ins 221', 'ins 222', 'ins 223', 'ins 224', 'ins 228'],
+    aliasPlainNames: {
+      e220: 'sulfur dioxide', 'ins 220': 'sulfur dioxide',
+      e221: 'sodium sulfite', 'ins 221': 'sodium sulfite',
+      e222: 'sodium bisulfite', 'ins 222': 'sodium bisulfite',
+      e223: 'sodium metabisulfite', 'ins 223': 'sodium metabisulfite',
+      e224: 'potassium metabisulfite', 'ins 224': 'potassium metabisulfite',
+      e228: 'potassium bisulfite', 'ins 228': 'potassium bisulfite',
+    },
     attributes: ['preservative'],
     category: ['sulfites'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
 
@@ -618,21 +656,31 @@ export const TAG_LIST = [
   // Titanium dioxide sits in 'color' rather than a group of its own because a
   // whitener IS a color additive — the group label is "artificial colors", not
   // "dyes", specifically so it reads true for E171 as well as for Red 40.
+  // Each dye's own number-name ("Red 40") is already the recognized common
+  // form — printed on labels, used in nutrition-literacy material — so
+  // that's the plainName target, not a generic "food dye".
   { id: 'dye_red_40', aliases: ['red 40', 'red no. 40', 'allura red', 'e129', 'fd&c red no. 40'],
+    aliasPlainNames: { 'red no. 40': 'Red 40', 'allura red': 'Red 40', e129: 'Red 40', 'fd&c red no. 40': 'Red 40' },
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
   { id: 'dye_red_3', aliases: ['red 3', 'red no. 3', 'erythrosine', 'e127', 'fd&c red no. 3'],
+    aliasPlainNames: { 'red no. 3': 'Red 3', erythrosine: 'Red 3', e127: 'Red 3', 'fd&c red no. 3': 'Red 3' },
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
   { id: 'dye_yellow_5', aliases: ['yellow 5', 'yellow no. 5', 'tartrazine', 'e102', 'fd&c yellow no. 5'],
+    aliasPlainNames: { 'yellow no. 5': 'Yellow 5', tartrazine: 'Yellow 5', e102: 'Yellow 5', 'fd&c yellow no. 5': 'Yellow 5' },
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
   { id: 'dye_yellow_6', aliases: ['yellow 6', 'yellow no. 6', 'sunset yellow', 'e110', 'fd&c yellow no. 6'],
+    aliasPlainNames: { 'yellow no. 6': 'Yellow 6', 'sunset yellow': 'Yellow 6', e110: 'Yellow 6', 'fd&c yellow no. 6': 'Yellow 6' },
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
   { id: 'dye_blue_1', aliases: ['blue 1', 'blue no. 1', 'brilliant blue', 'e133', 'fd&c blue no. 1'],
+    aliasPlainNames: { 'blue no. 1': 'Blue 1', 'brilliant blue': 'Blue 1', e133: 'Blue 1', 'fd&c blue no. 1': 'Blue 1' },
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
   { id: 'dye_blue_2', aliases: ['blue 2', 'blue no. 2', 'indigotine', 'e132'],
+    aliasPlainNames: { 'blue no. 2': 'Blue 2', indigotine: 'Blue 2', e132: 'Blue 2' },
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
   { id: 'dye_green_3', aliases: ['green 3', 'green no. 3', 'fast green', 'e143'],
+    aliasPlainNames: { 'green no. 3': 'Green 3', 'fast green': 'Green 3', e143: 'Green 3' },
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
-  { id: 'titanium_dioxide', aliases: ['titanium dioxide', 'e171'],
+  { id: 'titanium_dioxide', aliases: ['titanium dioxide', 'e171'], plainName: 'titanium dioxide',
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
   // Caramel color joins the SAME 'color' group as the synthetic dyes above —
   // it is the literal ingredient name on far more US labels than any single
@@ -647,6 +695,10 @@ export const TAG_LIST = [
   // recorded. "Caramel" unqualified is still caramel color, so it gets the
   // same tag.
   { id: 'caramel_color', aliases: ['caramel color', 'caramel colour', 'e150', 'e150a', 'e150b', 'e150c', 'e150d', 'ins 150', 'ins 150a', 'ins 150b', 'ins 150c', 'ins 150d'],
+    aliasPlainNames: {
+      e150: 'caramel color', e150a: 'caramel color', e150b: 'caramel color', e150c: 'caramel color', e150d: 'caramel color',
+      'ins 150': 'caramel color', 'ins 150a': 'caramel color', 'ins 150b': 'caramel color', 'ins 150c': 'caramel color', 'ins 150d': 'caramel color',
+    },
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
   // Paprika extract (2026-08-10) — found on a real Kurkure Masala Munch
   // record: additives_tags included "en:e160c", which was resolving to
@@ -654,7 +706,7 @@ export const TAG_LIST = [
   // see the renamed group label below for why "artificial color" stopped
   // being an accurate name for that group the moment a natural extract
   // joined it.
-  { id: 'paprika_extract', aliases: ['paprika extract', 'e160c', 'ins 160c'],
+  { id: 'paprika_extract', aliases: ['paprika extract', 'e160c', 'ins 160c'], plainName: 'paprika extract',
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
   // Phosphoric acid (2026-08-10) — found on a real Thums Up record
   // ("ACIDITY REGULATOR (338)"). Ungrouped, like palm_oil: ordinary acidity
@@ -663,7 +715,7 @@ export const TAG_LIST = [
   // distinct public conversation (cola beverages, bone/dental health) the way
   // BHA/BHT do — the same bar that earned BHA/BHT their own group rather than
   // being folded into generic "preservative".
-  { id: 'phosphoric_acid', aliases: ['phosphoric acid', 'e338', 'ins 338'],
+  { id: 'phosphoric_acid', aliases: ['phosphoric acid', 'e338', 'ins 338'], plainName: 'phosphoric acid',
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
   { id: 'seed_oil_canola', aliases: ['canola oil', 'rapeseed oil'],
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'seed_oil', vegStatus: VEG_STATUS.PLANT },
@@ -708,7 +760,7 @@ export const TAG_LIST = [
   // satfat-driver role ghee/coconut play in the 3b suppression rule). Its
   // own attribute id, not folded into either existing group.
   { id: 'palm_oil', aliases: ['palm oil', 'palm kernel oil', 'palm olein', 'palmolein'],
-    footnoteLabel: 'palm oil', attributes: ['palm_oil'],
+    footnoteLabel: 'palm oil', attributes: ['palm_oil'], plainName: 'palm oil',
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
 
   // Additional footnote groups (2026-08-10), every entry verified against
@@ -739,26 +791,51 @@ export const TAG_LIST = [
   // Preservatives — benzoates, sorbate, propionate, and the cured-meat pair
   // (nitrite/nitrate). All confirmed vegan/vegetarian:yes; this is a
   // disclosure, not a religious or allergy concern.
+  // Three distinct compounds sharing one tag — each E-number mapped to
+  // ITS OWN name, not folded into "sodium benzoate" generically.
   { id: 'sodium_benzoate', aliases: ['sodium benzoate', 'e211', 'benzoic acid', 'e210', 'potassium benzoate', 'e212', 'ins 211', 'ins 210', 'ins 212'],
+    aliasPlainNames: {
+      e211: 'sodium benzoate', 'ins 211': 'sodium benzoate',
+      e210: 'benzoic acid', 'ins 210': 'benzoic acid',
+      e212: 'potassium benzoate', 'ins 212': 'potassium benzoate',
+    },
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'preservative', vegStatus: VEG_STATUS.PLANT },
-  { id: 'potassium_sorbate', aliases: ['potassium sorbate', 'e202', 'ins 202'],
+  { id: 'potassium_sorbate', aliases: ['potassium sorbate', 'e202', 'ins 202'], plainName: 'potassium sorbate',
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'preservative', vegStatus: VEG_STATUS.PLANT },
-  { id: 'calcium_propionate', aliases: ['calcium propionate', 'e282', 'ins 282'],
+  { id: 'calcium_propionate', aliases: ['calcium propionate', 'e282', 'ins 282'], plainName: 'calcium propionate',
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'preservative', vegStatus: VEG_STATUS.PLANT },
+  // sodium nitrite and sodium nitrate are different compounds sharing one
+  // tag — each E-number mapped to its own name.
   { id: 'sodium_nitrite', aliases: ['sodium nitrite', 'e250', 'sodium nitrate', 'e251', 'ins 250', 'ins 251'],
+    aliasPlainNames: { e250: 'sodium nitrite', 'ins 250': 'sodium nitrite', e251: 'sodium nitrate', 'ins 251': 'sodium nitrate' },
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'preservative', vegStatus: VEG_STATUS.PLANT },
 
   // Antioxidants — kept as their OWN group rather than folded into
   // 'preservative': BHA/BHT carry their own public-health conversation
   // (California Prop 65 lists BHA) distinct from a benzoate or a nitrite, and
   // a reader who recognises "BHA" wants to see it named as itself.
+  // BHA/BHT are already the recognized short forms — their own FULL
+  // chemical names are more jargon, not less, so those get mapped BACK to
+  // the short acronym, same direction as the E-numbers.
   { id: 'bha_bht', aliases: ['bha', 'butylated hydroxyanisole', 'e320', 'bht', 'butylated hydroxytoluene', 'e321', 'ins 320', 'ins 321'],
+    aliasPlainNames: {
+      'butylated hydroxyanisole': 'BHA', e320: 'BHA', 'ins 320': 'BHA',
+      'butylated hydroxytoluene': 'BHT', e321: 'BHT', 'ins 321': 'BHT',
+    },
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'antioxidant', vegStatus: VEG_STATUS.PLANT },
 
   // Artificial sweeteners — the group most likely to matter for "claims vs
   // reality": a "no added sugar" product that's still very sweet usually owes
   // it to one of these.
+  // Four distinct sweeteners sharing one tag — each E-number mapped to
+  // its own name.
   { id: 'artificial_sweetener', aliases: ['aspartame', 'e951', 'acesulfame potassium', 'acesulfame k', 'e950', 'sucralose', 'e955', 'saccharin', 'e954', 'ins 951', 'ins 950', 'ins 955', 'ins 954'],
+    aliasPlainNames: {
+      e951: 'aspartame', 'ins 951': 'aspartame',
+      'acesulfame k': 'acesulfame potassium', e950: 'acesulfame potassium', 'ins 950': 'acesulfame potassium',
+      e955: 'sucralose', 'ins 955': 'sucralose',
+      e954: 'saccharin', 'ins 954': 'saccharin',
+    },
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'sweetener', vegStatus: VEG_STATUS.PLANT },
   // Stevia (2026-08-10) — found on a real Thums Up record: "SWEETENER (960)"
   // in the ingredient text, additives_tags "en:e960", resolving to nothing.
@@ -768,6 +845,7 @@ export const TAG_LIST = [
   // avoid all day. It joins the SAME render group as aspartame/sucralose —
   // see the renamed group label below.
   { id: 'stevia', aliases: ['stevia', 'steviol glycosides', 'e960', 'ins 960'],
+    aliasPlainNames: { 'steviol glycosides': 'stevia', e960: 'stevia', 'ins 960': 'stevia' },
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'sweetener', vegStatus: VEG_STATUS.PLANT },
 
   // Plain MSG only — E621/E622 carry NO vegetarian ambiguity in OpenFoodFacts'
@@ -775,7 +853,13 @@ export const TAG_LIST = [
   // which is why they are split into a separate tag rather than joining the
   // ribonucleotides one. No health claim attached, same posture as seed oils:
   // MSG's evidence base is contested and this product does not take a side.
+  // e622/monopotassium glutamate is a genuinely different salt from MSG
+  // (potassium, not sodium) — kept distinct, not folded into 'MSG'.
   { id: 'msg', aliases: ['msg', 'monosodium glutamate', 'e621', 'monopotassium glutamate', 'e622', 'ins 621', 'ins 622'],
+    aliasPlainNames: {
+      'monosodium glutamate': 'MSG', e621: 'MSG', 'ins 621': 'MSG',
+      e622: 'monopotassium glutamate', 'ins 622': 'monopotassium glutamate',
+    },
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'flavor_enhancer', vegStatus: VEG_STATUS.PLANT },
 
   // ── Cross-contamination (P1-13) ─────────────────────────────────────
@@ -905,11 +989,20 @@ export const TAG_LIST = [
   // (Pillar 1) — panel purposes need "an added fibre filler is present,"
   // not which specific one; splitting five near-identical footnote tags
   // would be detail nothing consumes yet.
+  // No plainName (2026-08-16, plainName coverage build) — deliberately
+  // skipped, not an oversight: unlike kala_namak/vanaspati below, these
+  // aliases are five genuinely DIFFERENT specific ingredients ("chicory
+  // root", "polydextrose", "inulin"...), not synonyms for one thing. A
+  // blanket plainName here would misrepresent an already-plain, already-
+  // specific printed name (e.g. "Chicory Root") as the vaguer "a fibre
+  // supplement" — the same mistake `alcohol` above was just corrected out
+  // of. `phrase` stays a generic FOOTNOTE-aside label on purpose; the spine
+  // has different needs.
   { id: 'pseudo_fibre_filler', phrase: 'a fibre supplement',
     aliases: ['isomalto-oligosaccharides', 'imo', 'polydextrose', 'soluble corn fiber', 'soluble corn fibre', 'chicory root', 'chicory root fiber', 'inulin'],
     attributes: ['pseudo_fibre'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
-  { id: 'kala_namak', phrase: 'black salt', aliases: ['kala namak', 'black salt'],
+  { id: 'kala_namak', phrase: 'black salt', aliases: ['kala namak', 'black salt'], plainName: 'black salt',
     attributes: ['sodium_trigger'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
   { id: 'chaat_masala', aliases: ['chaat masala'],
@@ -934,38 +1027,56 @@ export const TAG_LIST = [
   // deferred: "vegetable ghee flagged as dairy" was fixed with a WORD_GUARDS
   // exclusion that left it matching NOTHING, on the grounds that this tag
   // didn't exist yet. It exists now.
-  { id: 'vanaspati', phrase: 'vanaspati', aliases: ['vanaspati', 'dalda', 'vegetable ghee'],
+  // plainName: 'vanaspati', not a more clinical "hydrogenated vegetable
+  // oil" — this app's audience (India-focused, per CLAUDE.md) already
+  // recognizes the term; unifying 'dalda' (a brand name) and 'vegetable
+  // ghee' onto it is the actual gap this closes.
+  { id: 'vanaspati', phrase: 'vanaspati', aliases: ['vanaspati', 'dalda', 'vegetable ghee'], plainName: 'vanaspati',
     attributes: ['trans_fat'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  // No plainName — "interesterified fat" already IS the common name for
+  // this process; there's no simpler real-world term to translate it to.
   { id: 'interesterified_fat', aliases: ['interesterified fat', 'esterified oil'],
     attributes: ['trans_fat'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
   { id: 'pgpr', phrase: 'PGPR', aliases: ['pgpr', 'polyglycerol polyricinoleate', 'e476', 'ins 476'],
+    aliasPlainNames: { 'polyglycerol polyricinoleate': 'PGPR', e476: 'PGPR', 'ins 476': 'PGPR' },
     attributes: ['emulsifier'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
-  { id: 'carrageenan', aliases: ['carrageenan', 'e407', 'ins 407'],
+  { id: 'carrageenan', aliases: ['carrageenan', 'e407', 'ins 407'], plainName: 'carrageenan',
     attributes: ['emulsifier'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  // Per-number mapping, not a generic "polysorbate" fallback — verified
+  // against real sources before writing it in (same discipline the
+  // gelatin/E441 comment above set for this file): E432=20, E433=80,
+  // E434=40, E435=60. Getting a numeric code backwards is worse than not
+  // having one at all.
   { id: 'polysorbates', phrase: 'polysorbate',
     aliases: ['polysorbate 80', 'polysorbate 60', 'polysorbate 40', 'polysorbate 20', 'e433', 'e435', 'e434', 'e432'],
+    aliasPlainNames: {
+      e432: 'polysorbate 20', e433: 'polysorbate 80', e434: 'polysorbate 40', e435: 'polysorbate 60',
+    },
     attributes: ['emulsifier'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
   { id: 'cmc', phrase: 'CMC', aliases: ['cmc', 'carboxymethylcellulose', 'cellulose gum', 'e466', 'ins 466'],
+    aliasPlainNames: { carboxymethylcellulose: 'CMC', e466: 'CMC', 'ins 466': 'CMC' },
     attributes: ['emulsifier'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
   { id: 'ssl', phrase: 'SSL', aliases: ['ssl', 'sodium stearoyl lactylate', 'e481', 'ins 481'],
+    aliasPlainNames: { 'sodium stearoyl lactylate': 'SSL', e481: 'SSL', 'ins 481': 'SSL' },
     attributes: ['emulsifier'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
   { id: 'hexane_solvent', phrase: 'hexane', aliases: ['hexane'],
     attributes: ['solvent'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
   { id: 'tbhq', phrase: 'TBHQ', aliases: ['tbhq', 'tertiary butylhydroquinone', 'e319', 'ins 319'],
+    aliasPlainNames: { 'tertiary butylhydroquinone': 'TBHQ', e319: 'TBHQ', 'ins 319': 'TBHQ' },
     attributes: ['preservative'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
-  { id: 'propyl_gallate', aliases: ['propyl gallate', 'e310', 'ins 310'],
+  { id: 'propyl_gallate', aliases: ['propyl gallate', 'e310', 'ins 310'], plainName: 'propyl gallate',
     attributes: ['preservative'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
-  { id: 'potassium_bromate', aliases: ['potassium bromate', 'e924', 'ins 924'],
+  { id: 'potassium_bromate', aliases: ['potassium bromate', 'e924', 'ins 924'], plainName: 'potassium bromate',
     attributes: ['preservative'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
   // xanthan gum + gellan gum REMOVED from here (2026-08-15, resolving

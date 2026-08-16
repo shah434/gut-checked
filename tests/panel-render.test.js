@@ -253,6 +253,71 @@ describe('renderExplainMorePanel — end to end, the shape commands.js actually 
   });
 });
 
+// plainName coverage — build step, 2026-08-16. Scoped to FOOTNOTE-tier
+// additives/dyes/preservatives/sweeteners (the highest-value slice: most
+// likely to be genuinely bulk, first-3 ingredients on a real label) plus
+// soy's own e322 case. Deliberately NOT full 124-tag coverage — see
+// INGREDIENT_ENGINE_SPEC.md for the scoping rationale and what's still
+// deferred (allergy/religious-tier E-numbers rarely land in the first 3;
+// tags whose aliases are genuinely distinct ingredients, not synonyms).
+describe('the spine — plainName coverage (build step, 2026-08-16)', () => {
+  const ing = (name, tag) => ({ name, tag, confidence: 1, source: 'dictionary', conflict: false });
+
+  function spine(ingredients) {
+    const panel = computePanelFacts({ ingredients, nutriments: {} });
+    const msg = renderExplainMorePanel({
+      evald: { mode: 'verdict', verdict: 'safe' }, panel, ingredients, productName: 'X',
+    });
+    return msg.split('*What this is*\n')[1]?.split('\n')[0];
+  }
+
+  it('an E-number resolves to its real name, not the raw code', () => {
+    expect(spine([ing('E150', 'caramel_color'), ing('Salt', null)])).toBe('Caramel color and salt.');
+    expect(spine([ing('E322', 'soy'), ing('Salt', null)])).toBe('Soy lecithin and salt.');
+    // MSG keeps its correct acronym capitalization — plainName isn't
+    // force-lowercased by the spine template, only the FIRST character
+    // gets cap()'d when it leads the sentence.
+    expect(spine([ing('INS 621', 'msg'), ing('Salt', null)])).toBe('MSG and salt.');
+  });
+
+  it('palmolein and palm kernel oil both resolve to "palm oil" — the doc\'s own worked example', () => {
+    expect(spine([ing('Sugar', null), ing('Palmolein', 'palm_oil')])).toBe('Sugar and palm oil.');
+    expect(spine([ing('Sugar', null), ing('Palm Kernel Oil', 'palm_oil')])).toBe('Sugar and palm oil.');
+  });
+
+  it('vanaspati and dalda (a brand name) both resolve to the same plain term', () => {
+    expect(spine([ing('Sugar', null), ing('Dalda', 'vanaspati')])).toBe('Sugar and vanaspati.');
+    expect(spine([ing('Sugar', null), ing('Vanaspati', 'vanaspati')])).toBe('Sugar and vanaspati.');
+  });
+
+  it('does NOT conflate genuinely distinct compounds sharing one tag', () => {
+    // magnesium/calcium stearate are real, different salts from stearic
+    // acid — left unmapped on purpose, must print as themselves.
+    expect(spine([ing('Sugar', null), ing('Magnesium Stearate', 'stearic_acid')])).toBe('Sugar and magnesium stearate.');
+    // sodium nitrite vs sodium nitrate — E250 and E251 are different.
+    expect(spine([ing('E250', 'sodium_nitrite'), ing('Salt', null)])).toBe('Sodium nitrite and salt.');
+    expect(spine([ing('E251', 'sodium_nitrite'), ing('Salt', null)])).toBe('Sodium nitrate and salt.');
+  });
+
+  it('BHA/BHT: the long chemical name maps back to the SHORT recognized form, not the other way', () => {
+    expect(spine([ing('Sugar', null), ing('Butylated Hydroxyanisole', 'bha_bht')])).toBe('Sugar and BHA.');
+  });
+
+  it('an already-plain alias on a mixed tag is left untouched — only the jargon alias is overridden', () => {
+    // soy's own 'Tofu'/'Edamame' must stay exactly as printed, not get
+    // pulled toward 'soy lecithin' just because they share a tag.
+    expect(spine([ing('Sugar', null), ing('Tofu', 'soy')])).toBe('Sugar and tofu.');
+    expect(spine([ing('Sugar', null), ing('Edamame', 'soy')])).toBe('Sugar and edamame.');
+  });
+
+  it('a genuinely un-mapped jargon tag still falls back to the raw label text, honestly — not a crash', () => {
+    // interesterified_fat has no plainName by design (no simpler common
+    // term exists) — confirms the deferred case degrades exactly as
+    // documented, not silently.
+    expect(spine([ing('Sugar', null), ing('Interesterified Fat', 'interesterified_fat')])).toBe('Sugar and interesterified fat.');
+  });
+});
+
 // ============================================
 // pickBtwFact / pickSwapNutrient / swapButtonApplies —
 // INGREDIENT_ENGINE_SPEC.md build step 11. Direct unit tests for the three

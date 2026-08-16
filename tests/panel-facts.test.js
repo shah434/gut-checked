@@ -251,3 +251,72 @@ describe('drinks use the halved liquid thresholds', () => {
     expect(liquid.facts.find((f) => f.ruleId === 'SUGAR-NO-FIBRE')).toBeDefined();
   });
 });
+
+// ── singleIngredient — INGREDIENT_ENGINE_SPEC.md build step 12 ─────────────
+// "Reconcile the ingredient-count rule": rebuild-food.js's productClaims
+// already suppressed "Sugar -> high in sugar" / "Ghee -> high in saturated
+// fat" (true and useless: the product name already says it) for a
+// single-ingredient product. This is the same idea landing in panel-facts.js,
+// but narrower on purpose — only the nutrition-THRESHOLD facts (basis:
+// 'per_100g') are dropped. Ingredient-naming facts and the additive/
+// ingredient count are real information regardless of ingredient count and
+// must survive.
+describe('singleIngredient — narrower than the old blanket suppression, not a straight port of it', () => {
+  it('drops the nutrition-threshold fact ("Sugar -> high in sugar")', () => {
+    const withFlag = computePanelFacts({
+      ingredients: [ing('Sugar', null)], nutriments: { sugars: 90, fiber: 0 }, singleIngredient: true,
+    });
+    expect(withFlag.facts.find((f) => f.ruleId === 'SUGAR-NO-FIBRE')).toBeUndefined();
+
+    const withoutFlag = computePanelFacts({
+      ingredients: [ing('Sugar', null)], nutriments: { sugars: 90, fiber: 0 }, singleIngredient: false,
+    });
+    expect(withoutFlag.facts.find((f) => f.ruleId === 'SUGAR-NO-FIBRE')).toBeDefined();
+  });
+
+  it('drops the satfat and salt threshold facts too ("Ghee -> high in saturated fat")', () => {
+    const out = computePanelFacts({
+      ingredients: [ing('Ghee', 'ghee_butter_cream')],
+      nutriments: { satfat: 90, sodium: 3 },
+      singleIngredient: true,
+    });
+    expect(out.facts.find((f) => f.basis === 'per_100g')).toBeUndefined();
+  });
+
+  it('KEEPS an ingredient-naming fact — "contains vanaspati" tells the reader what the name does not', () => {
+    const out = computePanelFacts({
+      ingredients: [ing('Vanaspati', 'vanaspati')], nutriments: {}, singleIngredient: true,
+    });
+    expect(out.facts.find((f) => f.ruleId === 'FAT-TRANS')).toBeDefined();
+  });
+
+  it('KEEPS the additive/ingredient count — a purity confirmation, not a restated number', () => {
+    const out = computePanelFacts({
+      ingredients: [ing('Ghee', 'ghee_butter_cream')], nutriments: {}, singleIngredient: true,
+    });
+    const count = out.facts.find((f) => f.ruleId === 'PROCESSING-COUNT');
+    expect(count).toBeDefined();
+    expect(count.text).toBe('0 additives out of 1 ingredient');
+  });
+
+  it('KEEPS a stable-fat GREEN fact even at the ordinary satfat bar, since it is not per_100g', () => {
+    const out = computePanelFacts({
+      ingredients: [ing('Ghee', 'ghee_butter_cream')], nutriments: { satfat: 2 }, singleIngredient: true,
+    });
+    expect(out.facts.find((f) => f.ruleId === 'FAT-STABLE')).toBeDefined();
+  });
+
+  it('sources reflects the suppression — no per_100g facts survive, no standards cited', () => {
+    const out = computePanelFacts({
+      ingredients: [ing('Sugar', null)], nutriments: { sugars: 90, fiber: 0 }, singleIngredient: true,
+    });
+    expect(out.sources).toEqual([]);
+  });
+
+  it('defaults to false — omitting the option changes nothing (backward compatible)', () => {
+    const withOption = computePanelFacts({ ingredients: [], nutriments: { sugars: 90, fiber: 0 } });
+    const withoutOption = computePanelFacts({ ingredients: [], nutriments: { sugars: 90, fiber: 0 }, singleIngredient: undefined });
+    expect(withOption.facts.map((f) => f.ruleId)).toEqual(withoutOption.facts.map((f) => f.ruleId));
+    expect(withOption.facts.find((f) => f.ruleId === 'SUGAR-NO-FIBRE')).toBeDefined();
+  });
+});

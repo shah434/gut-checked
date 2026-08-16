@@ -403,7 +403,9 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       // best-effort internally (try/catch, never throws), so awaiting it
       // costs one KV round trip, not a new failure mode.
       await writeWhySnapshot(env, phone, t0, {
-        productName: null, taggedIngredients,
+        // This path only ever tags exactly the one food word asked about
+        // (build step 12) — genuinely single-ingredient, not an omission.
+        productName: null, taggedIngredients, singleIngredient: true,
         profile: { hasProfile: profile.hasProfile, profileLabel: profile.profileLabel, restrictions: profile.restrictions, overrides: profile.overrides },
       });
       await sendMessage(phone, verdictMsg, env);
@@ -1335,13 +1337,25 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // to the verdict's ❌/❓/✅ symbol (never a green line under a red
     // verdict, never a red line under a green one — the real bug the old
     // mechanism had no way to prevent, since it had no notion of severity
-    // at all). Same labelIngredientCount suppression as productClaims
-    // above, preserved unchanged — panel-facts.js's OWN explain-more
-    // section rendering does NOT have this guard yet (build step 12's
-    // job), but the Btw teaser line, arguably the most-read line in the
-    // whole message, keeps it.
-    const panelForBtw = (productNutriments && labelIngredientCount !== 1)
-      ? computePanelFacts({ ingredients: taggedIngredients, nutriments: normalizedNutriments, isLiquid: productIsLiquid })
+    // at all).
+    //
+    // build step 12 (2026-08-16): the OLD blanket "compute nothing at all
+    // for a single-ingredient product" gate is gone. computePanelFacts'
+    // own `singleIngredient` option now does the narrower, correct version
+    // of that suppression internally (drops only `basis: 'per_100g'` facts
+    // — see that function's own comment for why "Sugar -> high in sugar"
+    // and "Contains vanaspati, a source of trans fat" are NOT the same
+    // shape of triviality on a one-ingredient product, even though the old
+    // mechanism suppressed both identically because it could only ever
+    // produce the first kind). A single-ingredient product CAN now win the
+    // Btw slot from a real ingredient-naming fact (trans fat, a named
+    // preservative) — it just never wins it from a restated nutrition
+    // number.
+    const panelForBtw = productNutriments
+      ? computePanelFacts({
+          ingredients: taggedIngredients, nutriments: normalizedNutriments, isLiquid: productIsLiquid,
+          singleIngredient: labelIngredientCount === 1,
+        })
       : null;
     const btwPick = panelForBtw ? pickBtwFact(panelForBtw, evald) : null;
     const btwLine = btwPick?.text || null;
@@ -1728,9 +1742,17 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // own claims/Btw line already used, not a recomputation, for the same
     // "why can never show a different reading than the scan being asked
     // about" reason claims/btw were added here in the first place.
+    //
+    // singleIngredient (build step 12) — same reasoning: "why" has to
+    // suppress the same nutrition-threshold facts THIS scan's own Btw line
+    // did, not re-derive the count from taggedIngredients.length at read
+    // time, which by then already includes any OFF-additive/CONTAINS-
+    // declaration entries merged in above and would undercount as "not
+    // single-ingredient" on a product that genuinely is.
     await writeWhySnapshot(env, phone, t0, {
       productName, taggedIngredients, claims: productClaims, btw: btwLine,
       nutriments: normalizedNutriments, isLiquid: productIsLiquid,
+      singleIngredient: labelIngredientCount === 1,
       profile: { hasProfile: profile.hasProfile, profileLabel: profile.profileLabel, restrictions: profile.restrictions, overrides: profile.overrides },
     });
 

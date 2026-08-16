@@ -1,6 +1,6 @@
 # Ingredient Evaluation Engine — Specification
 
-**Status:** In progress — Cleanup (below) and build steps 1–11, 8a (plus both follow-ups) shipped, steps 10 and 11 both WIRED LIVE. 12 next. **This branch has not been deployed or live-tested yet — do that before merging to `main`.** Things flagged as owed: 8a's live-OFF-record verification (`it.todo`s in `tests/contains-statement-live-verification.test.js`); step 10's own known gaps (`plainName` coverage, `coverage.insufficient`); step 11's single-ingredient suppression gap in panel-facts.js's own explain-more rendering (step 12's job) and the deliberately-unresolved swap-button/GREEN-Btw edge case (see step 11's retrospective).
+**Status:** In progress — Cleanup (below) and build steps 1–12, 8a (plus both follow-ups) shipped, steps 10–12 all WIRED LIVE. 13 next. **This branch has not been deployed or live-tested yet — do that before merging to `main`.** Things flagged as owed: 8a's live-OFF-record verification (`it.todo`s in `tests/contains-statement-live-verification.test.js`); step 10's own known gaps (`plainName` coverage, `coverage.insufficient`); step 11's deliberately-unresolved swap-button/GREEN-Btw edge case (see that step's retrospective).
 **Supersedes:** `ingredient_evaluation_engine_revised.md`
 **Purpose:** Deterministic product description engine for ingredient-label and nutrition scans.
 
@@ -972,13 +972,36 @@ Each step lands alone. **Only steps 1, 4, 8a, 10 and 11 change anything a user s
 | ~~9~~ | ~~**`panel-facts.js`**~~ — **✅ SHIPPED** as `src/panel-facts.js`, `computePanelFacts({ ingredients, nutriments, isLiquid })`. Pure, no I/O, ranked output, not wired anywhere yet — see retrospective below. | No |
 | ~~10~~ | ~~**Explain more**: five sections, spine, sourcing footer, swap button.~~ — **✅ SHIPPED AND WIRED.** `commands.js`'s "why"/"details" handler now calls `renderExplainMorePanel` instead of `renderWhyExplanation` — this is a LIVE, user-visible change. See "Wired live" retrospective below for what's still owed before prod. | **Yes — live now** |
 | ~~11~~ | ~~**Unify the Btw line** onto the panel ranking.~~ — **✅ SHIPPED AND WIRED.** Deletes `visibleNutrient` AND `btwNutritionLine` (Cleanup C5, extended — see retrospective). Changes what a ✅ says, and — a real reversal made explicit, not a spec typo — what a ❓ says too. | **Yes — real risk, see retrospective** |
-| 12 | **Reconcile the ingredient-count rule.** `rebuild-food.js:1148,1288,1308` already suppresses every nutrition line when a product has exactly one ingredient. That's a suppression guard, not a judgement, and probably survives — but it has to agree with the new additive/ingredient count that replaces NOVA. | No |
+| ~~12~~ | ~~**Reconcile the ingredient-count rule.**~~ — **✅ SHIPPED AND WIRED.** Narrower than a straight port of the old guard — see retrospective. | No |
 | 13 | **Re-measure the Btw firing rate.** `PRD-verdict-message.md`'s 10.9% (599 products) predates the clinical order. Even with the eligibility bar unchanged, the new ranking changes which line wins. | No |
 | 14 | **Migrate the prose verdict path** — see Cleanup C2. **Do not schedule before `rebuild-food.js` has tests.** | No |
 
 **Not in this list, because it isn't engineering:** §0.1's limits and disclaimer need a product and legal decision about where they surface — at onboarding, in explain more, or both.
 
 **Step 0, before any of the above:** the Cleanup section immediately below. It removes things that currently instruct a reader — human or model — to do the opposite of this spec.
+
+### Build step 12 retrospective — Reconcile the ingredient-count rule
+
+**Not a straight port of the old guard — a narrower, more precise version of it, once the reasoning was actually checked.** `rebuild-food.js`'s `productClaims` (claims-vs-reality) has always suppressed its output entirely for a genuinely single-ingredient product (`labelIngredientCount === 1`), with real, specific reasoning: *"Sugar → high in sugar" and "Ghee → high in saturated fat" are true and useless: the product name already says it.* Step 11's own retrospective flagged that `computePanelFacts` had no equivalent guard at all — a single-ingredient product would show real panel facts in explain more where the old system stayed silent.
+
+**The reasoning doesn't generalize to blanket suppression, and porting it as one would have silenced real information.** The old mechanism only ever produced ONE kind of fact — a measured number compared to a bar — so "suppress everything for a single ingredient" and "suppress the tautological part" were accidentally the same rule. `panel-facts.js` also produces ingredient-NAMING facts (`basis: 'ingredient'`/`'position'`) and the additive/ingredient count (`basis: 'count'`), which are not tautological on a single-ingredient product at all:
+
+- `"Contains vanaspati, a source of trans fat"` on a single-ingredient "Vanaspati" product translates a name into a health-relevant fact a reader may not already know — the OPPOSITE of restating the obvious.
+- `"0 additives out of 1 ingredient"` on a jar of ghee is a purity confirmation — the product's own name doesn't rule out an added preservative, so this is real information, not a restated number.
+
+Suppressing those too, just because the old code suppressed everything in this bucket, would have silenced real value for no reason beyond precedent.
+
+**What actually ships: only `basis === 'per_100g'` facts are dropped for `singleIngredient: true`.** This is a clean, general filter — no per-`ruleId` hand-picking — because `basis` already encodes exactly the distinction that matters (a measured-number claim vs. a named-thing fact), for free, as a side effect of how every fact in this file was already built.
+
+**A real inconsistency found and fixed as part of reconciling this, not left standing:** the Btw line's OWN single-ingredient handling (`rebuild-food.js`, wired in step 11) used to skip computing `panelForBtw` *entirely* for a single-ingredient product — silencing ingredient-naming facts too, including trans fat, the single most safety-relevant fact in the whole ranking. That was the SAME over-broad shape of suppression this step exists to fix, just in a different place. Now `panelForBtw` is always computed (whenever nutrition data exists) with `singleIngredient` passed through as an option, so a single-ingredient product CAN still win the Btw slot — just only from a real ingredient-naming fact, never from a restated nutrition number.
+
+**Threading:** `singleIngredient: labelIngredientCount === 1` computed once in `rebuild-food.js` (same source `productClaims`'s own guard already used) and passed to both the live `panelForBtw` computation and the why-snapshot payload (both `writeWhySnapshot` call sites, including the known-ingredient fast path, which is unconditionally single-ingredient by construction). `commands.js`'s explain-more handler reads `snapshot.singleIngredient` — absent (`undefined`) on any snapshot written before this change, which `computePanelFacts` treats the same as `false` (no suppression), same graceful-degrade contract `nutriments`/`isLiquid` already had.
+
+**Also fixed in passing:** two stale comments in `commands.js` still described the now-deleted `renderWhyExplanation` as "unchanged and still exported."
+
+**Verified by hand:** a real single-ingredient ghee fixture (65g satfat, 0 additives) through the full pipeline — the FAT section correctly shows nothing (the tautological satfat claim suppressed), while PROCESSING correctly still shows `"0 additives out of 1 ingredient"`.
+
+7 new tests in `tests/panel-facts.test.js` covering: the threshold facts dropping (sugar, satfat, salt), an ingredient-naming fact surviving, the count fact surviving, a GREEN ingredient fact surviving at the ordinary bar, `sources` reflecting the suppression, and the option defaulting to no-op when omitted (backward compatible with every existing test in the file, none of which pass it).
 
 ### Build step 11 retrospective — Unify the Btw line
 

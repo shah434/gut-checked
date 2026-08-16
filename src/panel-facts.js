@@ -567,21 +567,45 @@ function countFacts(ingredients) {
 
 const SEVERITY_ORDER = { RED: 0, MAYBE: 1, GREEN: 2 };
 
+// §"Suppressed for a genuinely SINGLE-ingredient product" — build step 12
+// reconciling the guard rebuild-food.js's productClaims already had
+// ("Sugar -> high in sugar" and "Ghee -> high in saturated fat" are true
+// and useless: the product name already says it") with this file's richer
+// fact model, which didn't exist when that guard was written.
+//
+// Deliberately narrower than the old guard, not a straight port of it: the
+// old mechanism ONLY ever produced nutrition-THRESHOLD claims (a measured
+// number compared to a bar), so suppressing "everything" and suppressing
+// "the tautological part" were the same thing by construction. This file
+// also produces INGREDIENT-naming facts (`basis: 'ingredient'`/`'position'`)
+// and the additive/ingredient COUNT (`basis: 'count'`), and those are NOT
+// tautological on a single-ingredient product — "Contains vanaspati, a
+// source of trans fat" tells a reader what "vanaspati" MEANS, which the
+// product's own name does not, and "0 additives out of 1 ingredient" is a
+// purity confirmation a name alone can't make either. Suppressing those
+// too would silence real information for no reason beyond "the old code
+// suppressed everything here". Only `basis === 'per_100g'` facts — a
+// measured number restating what the product's own name already implies —
+// are dropped.
+const SUPPRESS_ON_SINGLE_INGREDIENT_BASIS = 'per_100g';
+
 /**
  * Pure. ingredients: [{name, tag, position?, bucket?}]; nutriments: the
- * normalizeOff/normalizeUsda shape; isLiquid: bool. Returns
- * { facts, counts, sources }, facts ranked by the clinical order (§"How the
- * fact is chosen"), severity as tie-break within a rank. Does NOT apply the
- * Btw-line's own higher eligibility bar — that's step 11, layered on top of
- * this ranking, not part of computing it.
+ * normalizeOff/normalizeUsda shape; isLiquid: bool; singleIngredient: bool
+ * (build step 12) — true when the LABEL itself named exactly one
+ * ingredient, drops every nutrition-threshold fact (see note above).
+ * Returns { facts, counts, sources }, facts ranked by the clinical order
+ * (§"How the fact is chosen"), severity as tie-break within a rank. Does
+ * NOT apply the Btw-line's own higher eligibility bar — that's step 11,
+ * layered on top of this ranking, not part of computing it.
  */
-export function computePanelFacts({ ingredients, nutriments, isLiquid } = {}) {
+export function computePanelFacts({ ingredients, nutriments, isLiquid, singleIngredient } = {}) {
   const ings = ingredients || [];
   const nuts = nutriments || {};
 
   const { counts, fact: countFact } = countFacts(ings);
 
-  const facts = [
+  let facts = [
     ...sugarFacts(ings, nuts, isLiquid),
     ...bloodSugarFacts(ings, nuts),
     ...fatFacts(ings, nuts, isLiquid),
@@ -589,6 +613,10 @@ export function computePanelFacts({ ingredients, nutriments, isLiquid } = {}) {
     ...saltFacts(ings, nuts, isLiquid),
     countFact,
   ].sort((a, b) => (a.rank - b.rank) || (SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]));
+
+  if (singleIngredient) {
+    facts = facts.filter((f) => f.basis !== SUPPRESS_ON_SINGLE_INGREDIENT_BASIS);
+  }
 
   const sources = [];
   if (facts.some((f) => f.basis === 'per_100g')) sources.push('FSSAI', 'FSA');

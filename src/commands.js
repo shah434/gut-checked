@@ -508,10 +508,18 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
     // nutriments object the same as "nothing measured", not an error, so
     // this degrades to nutrition-free panel sections rather than breaking.
     //
-    // renderWhyExplanation itself is UNCHANGED and still exported — kept
-    // for its own test coverage, not deleted.
+    // renderWhyExplanation and its private helpers (nutrientSection,
+    // visibleNutrient, btwNutritionLine) were DELETED 2026-08-16 (build
+    // step 11) — fully dead in production since this handler switched to
+    // renderExplainMorePanel, confirmed by grep before deleting.
+    //
+    // singleIngredient (build step 12) — snapshot.singleIngredient is
+    // absent (undefined) on any snapshot written before this change,
+    // which computePanelFacts treats as false/no-suppression, same
+    // graceful-degrade contract as nutriments/isLiquid above.
     const panel = computePanelFacts({
       ingredients: snapshot.taggedIngredients, nutriments: snapshot.nutriments, isLiquid: snapshot.isLiquid,
+      singleIngredient: !!snapshot.singleIngredient,
     });
     const msg = renderExplainMorePanel({
       evald, panel, ingredients: snapshot.taggedIngredients, explained, productName: snapshot.productName,

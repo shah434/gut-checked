@@ -71,6 +71,7 @@ const { sendMessage } = await import('../src/whatsapp.js');
 const { updateUser } = await import('../src/database.js');
 const { callClaude } = await import('../src/claude.js');
 const { identifyImage } = await import('../src/identify.js');
+const { logScanHistory } = await import('../src/scan-history.js');
 
 // ── Fixtures ────────────────────────────────────────────────────────────
 function makeEnv() {
@@ -227,7 +228,13 @@ describe('handleRebuildFood — known-ingredient fast path (text, exact tag matc
 describe('handleRebuildFood — text path, Claude prose + INGREDIENTS_JSON tagging', () => {
   beforeEach(() => { vi.clearAllMocks(); });
 
-  it('strips the INGREDIENTS_JSON block from what the user actually sees', async () => {
+  // Build step 14 (2026-08-16) changed WHICH code path renders this: gelatin
+  // resolves to a real dictionary tag, so this now reaches the code-computed
+  // engine (same as an image scan), not the prose-stripping path the test
+  // name originally described. The assertions still hold and still matter
+  // either way — the user must never see the raw tagging JSON, whichever
+  // mechanism produced the reply — so this is left in place, retitled.
+  it('never leaks the raw INGREDIENTS_JSON block to the user, whichever path renders the reply', async () => {
     const env = makeEnv();
     const context = makeContext();
     const intent = makeIntent({ params: { food_text: 'a random snack' } });
@@ -244,15 +251,13 @@ describe('handleRebuildFood — text path, Claude prose + INGREDIENTS_JSON taggi
     expect(msg).not.toContain('"tag"');
   });
 
-  // Real finding, not a test-setup mistake: writeWhySnapshot for the
-  // code-computed engine is gated on `useNewEngine`, which itself requires
-  // `messageType === 'image'` (rebuild-food.js:1254-1255). A pure TEXT
-  // question that falls through to Claude's own prose never reaches that
-  // gate, so NO "why" snapshot is written for it at all — "Explain more"
-  // / "why" only ever works after an IMAGE scan. Pre-existing behaviour,
-  // confirmed here rather than assumed — worth knowing, not a regression
-  // from anything in this session's own changes.
-  it('a text-only Claude prose reply writes NO "why" snapshot — "why" only works after an image scan', async () => {
+  // Build step 14: a typed ingredient question that DOES get tagged now
+  // takes the same code-computed engine an image scan does — the prose
+  // format was always documented (prompts.js USE_CASE_LABEL_SCAN) as the
+  // fallback for when tagging comes back EMPTY, not for every text message.
+  // This replaces the old (now-incorrect) assumption that text never writes
+  // a "why" snapshot at all.
+  it('a text question with real ingredient tags gets the code-computed engine — writes a "why" snapshot, same as an image scan', async () => {
     const env = makeEnv();
     const context = makeContext();
     const intent = makeIntent({ params: { food_text: 'a random snack' } });
@@ -263,10 +268,26 @@ describe('handleRebuildFood — text path, Claude prose + INGREDIENTS_JSON taggi
 
     await handleRebuildFood('919999999999', 'what is in this?', user, intent, env, context);
 
-    expect(await env.KV.get('why:919999999999')).toBeNull();
+    const snapshot = JSON.parse(await env.KV.get('why:919999999999'));
+    expect(snapshot.taggedIngredients.some((t) => t.tag === 'gelatin')).toBe(true);
+    const [, msg] = sendMessage.mock.calls[0];
+    expect(msg).not.toContain('INGREDIENTS_JSON');
+
+    // input_kind: migrations/006_scan_history.sql's own column comment
+    // already documented 'text_question' as the fourth value; this is the
+    // first code path to actually write it.
+    expect(logScanHistory).toHaveBeenCalled();
+    expect(logScanHistory.mock.calls[0][3].input_kind).toBe('text_question');
+
+    // History records what the user actually typed, not the photo-only
+    // "[sent a photo...]" placeholder that would misdescribe this turn.
+    await context.ctx.flush();
+    const historyCall = updateUser.mock.calls.find((c) => c[1]?.history_1_q != null);
+    expect(historyCall).toBeDefined();
+    expect(historyCall[1].history_1_q).toBe('what is in this?');
   });
 
-  it('a malformed INGREDIENTS_JSON block degrades to prose-only, never a crash or a leak', async () => {
+  it('a malformed INGREDIENTS_JSON block degrades to prose-only, never a crash or a leak, and writes no "why" snapshot', async () => {
     const env = makeEnv();
     const context = makeContext();
     const intent = makeIntent({ params: { food_text: 'a random snack' } });
@@ -279,6 +300,11 @@ describe('handleRebuildFood — text path, Claude prose + INGREDIENTS_JSON taggi
 
     const [, msg] = sendMessage.mock.calls[0];
     expect(msg).toContain('Some prose about the snack.');
+    // No parseable ingredient list at all (not merely one with nothing
+    // flagged) is the case that genuinely still has no tags to compute a
+    // verdict from — still falls through to the legacy prose path, and
+    // still writes no snapshot, unlike the real-tags case above.
+    expect(await env.KV.get('why:919999999999')).toBeNull();
   });
 
   it('a Claude API failure sends the plain apology, writes no "why" snapshot, no history update', async () => {

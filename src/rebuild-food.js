@@ -428,7 +428,11 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   let scannedUpc = null;
   // Shared by every scan_history write below — 'barcode' when the UPC
   // fast-path resolved this scan, else the existing branch-based kind.
-  const inputKind = () => (upcUsed ? 'barcode' : (scanBranch === 'B' ? 'product_front' : 'label_photo'));
+  // 'text_question' (build step 14, 2026-08-16) was already the documented
+  // fourth value (migrations/006_scan_history.sql's own column comment) —
+  // this is the first code path to actually write it, now that typed
+  // ingredient questions can reach the code-computed engine below.
+  const inputKind = () => (messageType === 'text' ? 'text_question' : (upcUsed ? 'barcode' : (scanBranch === 'B' ? 'product_front' : 'label_photo')));
 
   // ── Miss-rate instrumentation (2026-08-09, migration 022) ────────────────
   // The three numbers that decide what gets built next, and they cannot be
@@ -1251,8 +1255,21 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // the per-ingredient nuance that used to live in strictness.js's THRESHOLD
   // table, with ingredient_overrides customizing per user. Any scan without
   // usable tags falls through to the existing prose path unchanged.
+  //
+  // build step 14 (2026-08-16): a TYPED ingredient question now qualifies
+  // too, not only a photo. parseIngredientsJson/retagAgainstWatchlist
+  // (further up) already ran on text all along — Claude's own prompt
+  // (prompts.js USE_CASE_LABEL_SCAN) documents the prose format as the
+  // FALLBACK specifically for "tagging comes back empty, or this is a
+  // text-only ingredient question with no image", meaning a text question
+  // that DOES get tagged was always meant to skip the prose guesswork, it
+  // just had nowhere to go before this. `scanBranch` stays required for
+  // image (never set outside the two image-lookup branches, so it's a
+  // no-op for text either way) — the OR only widens what counts, it
+  // doesn't loosen the image case.
   const useNewEngine =
-    messageType === 'image' && !!scanBranch && !!taggedIngredients?.length;
+    (messageType === 'image' && !!scanBranch || messageType === 'text') &&
+    !!taggedIngredients?.length;
   if (useNewEngine) {
     // Verdict-consistency cache (P1-29e): identity is only knowable AFTER
     // Claude reads the label, so this can't skip the call above — what it
@@ -1792,7 +1809,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       ledger = recordShown(ledger, ask.key, ask.appearances);
       logAsk(env, ctx, phone, ask.kind, 'shown');
     }
-    console.log(`[perf] sent=${Date.now() - t0}ms TOTAL engine=new verdict=${evald.verdict || evald.vegCall?.verdict} cache=${cacheHit ? 'hit' : 'miss'}`);
+    console.log(`[perf] sent=${Date.now() - t0}ms TOTAL engine=new input=${messageType} verdict=${evald.verdict || evald.vegCall?.verdict} cache=${cacheHit ? 'hit' : 'miss'}`);
 
 
     // scan_history (P1-26) — one row per scan. Deferred, never blocks the reply.
@@ -1812,7 +1829,12 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
 
     // History write (deferred) so "what did I just scan?" resolves. verdictMsg
     // is footer-free here on purpose — history never sees the forward line.
-    const historyQuestion = `[sent a photo${productName ? ` of ${productName}` : ' of a food label'}]`;
+    // A typed question (build step 14) records what the user actually typed,
+    // same as the prose path below already does for text — not the
+    // photo-only bracketed placeholder, which would misdescribe this turn.
+    const historyQuestion = messageType === 'text'
+      ? text
+      : `[sent a photo${productName ? ` of ${productName}` : ' of a food label'}]`;
     ctx.waitUntil(updateUser(phone, buildHistoryUpdate(user, historyQuestion, verdictMsg), env));
 
     // Persist the scan-level counters. flag_hits only when it actually

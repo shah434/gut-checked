@@ -325,6 +325,121 @@ describe('handleRebuildFood — text path, Claude prose + INGREDIENTS_JSON taggi
   });
 });
 
+describe('handleRebuildFood — coverage.insufficient second-photo combine (build step, 2026-08-16)', () => {
+  beforeEach(() => { vi.clearAllMocks(); });
+
+  function makeImageContext(overrides = {}) {
+    return makeContext({
+      messageType: 'image',
+      imagePromise: Promise.resolve({ base64: 'AAAA', mimeType: 'image/jpeg' }),
+      ...overrides,
+    });
+  }
+
+  function legibleScan(overrides = {}) {
+    return {
+      kind: 'ingredient_panel', ingredientsLegible: true,
+      ingredients: [{ name: 'Sugar', tag: null, confidence: null }],
+      productName: 'Test Snack', variant: null, brand: null, barcode: null,
+      containsStatementText: null, panelIncomplete: false,
+      dishName: null, typicalConcerns: [], notes: null, empty: false,
+      ...overrides,
+    };
+  }
+
+  it('a photo replying to the coverage.insufficient ask combines with the cached first photo', async () => {
+    const env = makeEnv();
+    await env.KV.put('pending_photo:919999999999', JSON.stringify({ base64: 'FIRSTPHOTO', mimeType: 'image/png' }));
+    const context = makeImageContext();
+    const intent = makeIntent();
+    const user = makeUser({
+      confirmed_profiles: ['vegetarian'],
+      history_1_a: "I couldn't read the whole label. Send a clearer picture of the label — or snap the *barcode* if that's easier",
+    });
+    identifyImage.mockResolvedValue(legibleScan());
+
+    await handleRebuildFood('919999999999', '', user, intent, env, context);
+
+    expect(identifyImage).toHaveBeenCalledTimes(1);
+    const call = identifyImage.mock.calls[0][0];
+    // The CACHED (first) photo is primary; the newly arrived one rides as
+    // secondImage — chronological order, matching identify.js's own
+    // "first-photo-then-second" contract.
+    expect(call.base64).toBe('FIRSTPHOTO');
+    expect(call.mimeType).toBe('image/png');
+    expect(call.secondImage).toEqual({ base64: 'AAAA', mimeType: 'image/jpeg' });
+
+    await context.ctx.flush();
+    expect(await env.KV.get('pending_photo:919999999999')).toBeNull();
+  });
+
+  it('no marker in history — ordinary single-photo scan, a stray cache entry is left untouched', async () => {
+    const env = makeEnv();
+    await env.KV.put('pending_photo:919999999999', JSON.stringify({ base64: 'STALE', mimeType: 'image/png' }));
+    const context = makeImageContext();
+    const intent = makeIntent();
+    const user = makeUser({ confirmed_profiles: ['vegetarian'], history_1_a: 'Some unrelated previous reply' });
+    identifyImage.mockResolvedValue(legibleScan());
+
+    await handleRebuildFood('919999999999', '', user, intent, env, context);
+
+    const call = identifyImage.mock.calls[0][0];
+    expect(call.base64).toBe('AAAA'); // the new photo, untouched by any cache
+    expect(call.secondImage).toBeNull();
+    expect(await env.KV.get('pending_photo:919999999999')).not.toBeNull(); // never touched
+  });
+
+  it('marker present but the cached photo already expired — degrades to an ordinary scan, no crash', async () => {
+    const env = makeEnv(); // nothing cached
+    const context = makeImageContext();
+    const intent = makeIntent();
+    const user = makeUser({
+      confirmed_profiles: ['vegetarian'],
+      history_1_a: "I couldn't read the whole label. Send a clearer picture of the label",
+    });
+    identifyImage.mockResolvedValue(legibleScan());
+
+    await expect(
+      handleRebuildFood('919999999999', '', user, intent, env, context)
+    ).resolves.toBe(true);
+
+    const call = identifyImage.mock.calls[0][0];
+    expect(call.base64).toBe('AAAA');
+    expect(call.secondImage).toBeNull();
+  });
+
+  it('still incomplete after this scan — re-arms the cache with the NEWEST photo, not the old one', async () => {
+    const env = makeEnv();
+    const context = makeImageContext();
+    const intent = makeIntent();
+    const user = makeUser({ confirmed_profiles: ['vegetarian'] }); // fresh scan, no history match
+    identifyImage.mockResolvedValue(legibleScan({ panelIncomplete: true }));
+
+    await handleRebuildFood('919999999999', '', user, intent, env, context);
+    await context.ctx.flush();
+
+    const cached = JSON.parse(await env.KV.get('pending_photo:919999999999'));
+    expect(cached).toEqual({ base64: 'AAAA', mimeType: 'image/jpeg' });
+  });
+
+  it('coverage now complete after combining — does NOT re-arm the cache', async () => {
+    const env = makeEnv();
+    await env.KV.put('pending_photo:919999999999', JSON.stringify({ base64: 'FIRSTPHOTO', mimeType: 'image/png' }));
+    const context = makeImageContext();
+    const intent = makeIntent();
+    const user = makeUser({
+      confirmed_profiles: ['vegetarian'],
+      history_1_a: "I couldn't read the whole label. Send a clearer picture of the label",
+    });
+    identifyImage.mockResolvedValue(legibleScan({ panelIncomplete: false }));
+
+    await handleRebuildFood('919999999999', '', user, intent, env, context);
+    await context.ctx.flush();
+
+    expect(await env.KV.get('pending_photo:919999999999')).toBeNull();
+  });
+});
+
 describe('handleRebuildFood — image branch A (legible label, code-computed verdict)', () => {
   beforeEach(() => { vi.clearAllMocks(); });
 

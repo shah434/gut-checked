@@ -135,6 +135,45 @@ describe('identifyImage — panelIncomplete (coverage.insufficient detection, bu
   });
 });
 
+describe('identifyImage — secondImage (coverage.insufficient follow-up build)', () => {
+  it('sends both images in one request, first photo before second', async () => {
+    global.fetch.mockResolvedValue(toolReply({
+      kind: 'ingredient_panel', ingredients_legible: true, ingredients: [{ name: 'Sugar' }],
+    }));
+    await identifyImage({ ...args, secondImage: { base64: 'BBBB', mimeType: 'image/png' } });
+    const body = JSON.parse(global.fetch.mock.calls[0][1].body);
+    const content = body.messages[0].content;
+    const imageBlocks = content.filter((b) => b.type === 'image');
+    expect(imageBlocks).toHaveLength(2);
+    expect(imageBlocks[0].source.data).toBe('AAAA'); // args' own base64
+    expect(imageBlocks[1].source.data).toBe('BBBB');
+    expect(imageBlocks[1].source.media_type).toBe('image/png');
+    // Images before text, per Anthropic's own placement guidance.
+    expect(content.at(-1).type).toBe('text');
+  });
+
+  it('tells the model these are two photos of the same label, not two separate products', async () => {
+    global.fetch.mockResolvedValue(toolReply({
+      kind: 'ingredient_panel', ingredients_legible: true, ingredients: [{ name: 'Sugar' }],
+    }));
+    await identifyImage({ ...args, secondImage: { base64: 'BBBB', mimeType: 'image/png' } });
+    const body = JSON.parse(global.fetch.mock.calls[0][1].body);
+    const text = body.messages[0].content.find((b) => b.type === 'text').text;
+    expect(text).toMatch(/same product/i);
+    expect(text).toMatch(/read both together/i);
+  });
+
+  it('sends only one image when secondImage is omitted — unchanged single-photo behaviour', async () => {
+    global.fetch.mockResolvedValue(toolReply({
+      kind: 'ingredient_panel', ingredients_legible: true, ingredients: [{ name: 'Sugar' }],
+    }));
+    await identifyImage(args);
+    const body = JSON.parse(global.fetch.mock.calls[0][1].body);
+    const imageBlocks = body.messages[0].content.filter((b) => b.type === 'image');
+    expect(imageBlocks).toHaveLength(1);
+  });
+});
+
 describe('identifyImage — barcode handling', () => {
   it('strips non-digits and keeps a plausible barcode', async () => {
     global.fetch.mockResolvedValue(toolReply({

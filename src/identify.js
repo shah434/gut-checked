@@ -502,10 +502,28 @@ function normalise(raw, decodedBarcode) {
 // It is a notification, not a control point: the returned `barcode` field is
 // still the authority, the callback's return value is ignored, and a throwing
 // callback cannot break the scan.
-export async function identifyImage({ base64, mimeType, caption, env, ctx, onBarcode = null }) {
-  const userText = caption
-    ? `The user asked: "${caption}"\n\nReport everything visible in this photo using the report_scan tool.`
+// secondImage (2026-08-16, coverage.insufficient follow-up build) — when the
+// FIRST photo of a label came back panel_possibly_incomplete, the caller can
+// hold that photo and combine it with a follow-up one into ONE call here,
+// rather than two separate reads stitched together in code. Anthropic's own
+// guidance: multiple images in one request are read as an ordered sequence
+// and are cheaper AND more accurate than one call per image — exactly the
+// property a label split across two photos needs (an ingredient whose name
+// is cut across the boundary reads correctly in one pass, not two halves
+// tagged separately). Images are ordered first-photo-then-second, images
+// before text (Anthropic's own placement guidance).
+//
+// Barcode decode runs on the FIRST image only — deliberate scope limit, not
+// an oversight: the second photo exists specifically to capture MORE of the
+// ingredient panel, not a new barcode, and decoding both would race two
+// results against each other for no expected benefit.
+export async function identifyImage({ base64, mimeType, caption, env, ctx, onBarcode = null, secondImage = null }) {
+  const baseInstruction = secondImage
+    ? 'These are TWO photos of the SAME product\'s ingredient label — the first photo did not capture the ' +
+      'whole panel, so read both together as ONE continuous list, in the order given. Report everything ' +
+      'visible across both photos using the report_scan tool.'
     : 'Report everything visible in this photo using the report_scan tool.';
+  const userText = caption ? `The user asked: "${caption}"\n\n${baseInstruction}` : baseInstruction;
 
   // Concurrent, not sequential: the decoder does not depend on the model and
   // must not add to time-to-verdict.
@@ -520,14 +538,19 @@ export async function identifyImage({ base64, mimeType, caption, env, ctx, onBar
       return d;
     });
 
+  const imageBlocks = [{ type: 'image', source: { type: 'base64', media_type: mimeType, data: base64 } }];
+  if (secondImage?.base64) {
+    imageBlocks.push({
+      type: 'image',
+      source: { type: 'base64', media_type: secondImage.mimeType, data: secondImage.base64 },
+    });
+  }
+
   const [raw, decoded] = await Promise.all([
     callClaudeStructured(
       [{
         role: 'user',
-        content: [
-          { type: 'image', source: { type: 'base64', media_type: mimeType, data: base64 } },
-          { type: 'text', text: userText },
-        ],
+        content: [...imageBlocks, { type: 'text', text: userText }],
       }],
       EXTRACTION_SYSTEM,
       env,

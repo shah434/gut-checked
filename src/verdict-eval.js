@@ -29,6 +29,13 @@ import { TAGS, TIERS, VEG_STATUS } from './watchlist.js';
 import { ALLERGY_PRIORITY } from './ask-queue.js';
 import { CATEGORY_RULE_PREFIX } from './profile-edit.js';
 
+// Shared with rebuild-food.js's second-photo build (2026-08-16) — the exact
+// substring the coverage.insufficient reason text below is built from, and
+// the same substring rebuild-food.js checks a user's history_1_a against to
+// recognize a follow-up photo as a reply to THIS ask, not a fresh scan. ONE
+// definition, so the copy and the detection can never silently drift apart.
+export const COVERAGE_INSUFFICIENT_MARKER = "couldn't read the whole label";
+
 // A restriction's `category` back to the rule id profile-edit.js writes and
 // reads (rule_added_at, rule_first_hit_baseline): a personal tag rule is
 // `tag:${id}` on the restriction but the BARE tag id as a rule id; a
@@ -488,7 +495,7 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
         // a literal period to whatever `reason` ends with — an emoji there
         // would render as "🙏🏾." — so this ends in a word, same as
         // weakSource's own reason above.
-        reason: "I couldn't read the whole label. Send a clearer picture of the label — or snap the *barcode* if that's easier",
+        reason: `I ${COVERAGE_INSUFFICIENT_MARKER}. Send a clearer picture of the label — or snap the *barcode* if that's easier`,
         coverageInsufficient: true,
       },
       cautions, hasAllergyTag, allergens, footnotes,

@@ -67,11 +67,12 @@ vi.mock('../src/claude.js', async (importOriginal) => {
 });
 
 const { handleRebuildFood } = await import('../src/rebuild-food.js');
-const { sendMessage } = await import('../src/whatsapp.js');
+const { sendMessage, sendButtons } = await import('../src/whatsapp.js');
 const { updateUser } = await import('../src/database.js');
 const { callClaude } = await import('../src/claude.js');
-const { identifyImage } = await import('../src/identify.js');
+const { identifyImage, extractIngredientsFromLookup } = await import('../src/identify.js');
 const { logScanHistory } = await import('../src/scan-history.js');
+const { lookupByUpc } = await import('../src/off-lookup.js');
 
 // ── Fixtures ────────────────────────────────────────────────────────────
 function makeEnv() {
@@ -448,6 +449,126 @@ describe('handleRebuildFood — image branch A (legible label, code-computed ver
 
     const [, msg] = sendMessage.mock.calls.at(-1);
     expect(msg).toMatch(/couldn't read|sharper photo/i);
+  });
+});
+
+// Real, live-confirmed finding (2026-08-16, staging): branch B renders
+// through the SAME code-computed engine branch A does — rebuild-food.js's
+// own comment at the "Claude call for TEXT messages only" gate says so
+// directly ("Both image branches now set response to '' ... neither
+// reaches this"). There is no separate "image legacy path" left for
+// build step 14 to migrate; branch B was already there. What was actually
+// missing was test coverage, not wiring — this fills that gap.
+describe('handleRebuildFood — image branch B (illegible label, resolved via lookup)', () => {
+  beforeEach(() => { vi.clearAllMocks(); });
+
+  function makeImageContext(overrides = {}) {
+    return makeContext({
+      messageType: 'image',
+      imagePromise: Promise.resolve({ base64: 'AAAA', mimeType: 'image/jpeg' }),
+      ...overrides,
+    });
+  }
+
+  const VALID_UPC = '036000291452';
+
+  function illegibleScan(overrides = {}) {
+    return {
+      kind: 'product_front',
+      ingredientsLegible: false,
+      ingredients: [],
+      productName: null,
+      variant: null,
+      brand: null,
+      barcode: null,
+      containsStatementText: null,
+      panelIncomplete: false,
+      dishName: null,
+      typicalConcerns: [],
+      notes: null,
+      empty: false,
+      ...overrides,
+    };
+  }
+
+  it('a barcode that resolves via OFF renders a real code-computed verdict — same engine as branch A, no prose call', async () => {
+    const env = makeEnv();
+    const context = makeImageContext();
+    const intent = makeIntent();
+    const user = makeUser({ confirmed_profiles: ['vegetarian'] });
+    identifyImage.mockResolvedValue(illegibleScan({ barcode: VALID_UPC }));
+    lookupByUpc.mockResolvedValue({
+      productName: 'Test Broth', brands: 'Test Brand',
+      ingredientsText: 'Chicken Stock, Salt, Gelatin, Natural Flavor',
+      nutriments: { sodium_100g: 0.5 }, isLiquid: true, isConcentrate: false,
+      additivesTags: null, allergensTags: null, categoriesTags: null,
+    });
+    extractIngredientsFromLookup.mockResolvedValue({
+      productName: null,
+      ingredients: [
+        { name: 'Chicken Stock', tag: null, confidence: null },
+        { name: 'Salt', tag: null, confidence: null },
+        { name: 'Gelatin', tag: 'gelatin', confidence: 0.95 },
+        { name: 'Natural Flavor', tag: null, confidence: null },
+      ],
+    });
+
+    const result = await handleRebuildFood('919999999999', '', user, intent, env, context);
+
+    expect(result).toBe(true);
+    expect(callClaude).not.toHaveBeenCalled();
+    // A NOT SAFE verdict here carries more than one button (e.g. Explain
+    // more + a flag/swap action), which routes through sendButtons instead
+    // of sendMessage (rebuild-food.js's sendVerdictWithAsk) — check whichever
+    // one actually carried the verdict rather than assuming which.
+    const verdictCall = sendButtons.mock.calls.at(-1) || sendMessage.mock.calls.at(-1);
+    expect(verdictCall[1]).toMatch(/❌/);
+    const snapshot = JSON.parse(await env.KV.get('why:919999999999'));
+    expect(snapshot.taggedIngredients.some((i) => i.tag === 'gelatin')).toBe(true);
+  });
+
+  it('a structured source the model vetoes (says nothing found) still renders from the local split — a real bug this guards against', async () => {
+    // rebuild-food.js's own comment documents a live incident: barcode
+    // 0051000121141 (Swanson Chicken Broth) returned a clean split from OFF
+    // and was still answered "couldn't get a reliable ingredient list"
+    // because the extraction MODEL said ingredients_found: false. The local
+    // splitter's own successful parse now overrides that veto.
+    const env = makeEnv();
+    const context = makeImageContext();
+    const intent = makeIntent();
+    const user = makeUser({ confirmed_profiles: ['vegetarian'] });
+    identifyImage.mockResolvedValue(illegibleScan({ barcode: VALID_UPC }));
+    lookupByUpc.mockResolvedValue({
+      productName: 'Test Broth', brands: 'Test Brand',
+      ingredientsText: 'Chicken Stock, Salt, Gelatin',
+      nutriments: {}, isLiquid: true, isConcentrate: false,
+      additivesTags: null, allergensTags: null, categoriesTags: null,
+    });
+    extractIngredientsFromLookup.mockResolvedValue({ productName: null, ingredients: [] });
+
+    const result = await handleRebuildFood('919999999999', '', user, intent, env, context);
+
+    expect(result).toBe(true);
+    const [, msg] = sendMessage.mock.calls.at(-1);
+    expect(msg).toMatch(/❌/);
+    expect(msg).not.toMatch(/couldn't get a reliable/i);
+  });
+
+  it('nothing resolves anywhere in the lookup chain — sends a guided retry, never a guessed verdict', async () => {
+    const env = makeEnv();
+    const context = makeImageContext();
+    const intent = makeIntent();
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+    identifyImage.mockResolvedValue(illegibleScan({ kind: 'unclear' }));
+    lookupByUpc.mockResolvedValue(null);
+
+    const result = await handleRebuildFood('919999999999', '', user, intent, env, context);
+
+    expect(result).toBe(true);
+    expect(callClaude).not.toHaveBeenCalled();
+    const [, msg] = sendMessage.mock.calls.at(-1);
+    expect(msg).not.toMatch(/❌|✅/);
+    expect(await env.KV.get('why:919999999999')).toBeNull();
   });
 });
 

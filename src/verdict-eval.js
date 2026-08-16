@@ -473,8 +473,22 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
     return {
       mode: 'verdict', verdict: 'uncertain', profileLabel: profile.profileLabel, profileParts: profile.profileParts,
       uncertain: {
-        reason: "I couldn't read the whole label",
-        nextAction: "Send a clearer photo of the full ingredients list and I'll double-check 🙏🏾",
+        // Folded into ONE string, not a separate reason/nextAction pair —
+        // uncertainReason() (verdict.js) only ever renders `reason`.
+        // `nextAction` looked right but was dead on arrival: grepping the
+        // whole codebase turns up zero readers of `.nextAction` anywhere,
+        // including on weakSource's own identically-shaped (and equally
+        // unrendered) field above. Fixed here rather than by reviving that
+        // generic mechanism, which would also change weakSource's already-
+        // shipped, already-tested output — out of scope for this ask.
+        // Offers the barcode as a second route, same house pattern as the
+        // branch B "nothing resolved" ask (rebuild-food.js) — snapping a
+        // barcode is easier than re-photographing a curved or cut-off panel.
+        // No trailing emoji: uncertainReason() (verdict.js) always appends
+        // a literal period to whatever `reason` ends with — an emoji there
+        // would render as "🙏🏾." — so this ends in a word, same as
+        // weakSource's own reason above.
+        reason: "I couldn't read the whole label. Send a clearer picture of the label — or snap the *barcode* if that's easier",
         coverageInsufficient: true,
       },
       cautions, hasAllergyTag, allergens, footnotes,

@@ -406,6 +406,7 @@ describe('handleRebuildFood — image branch A (legible label, code-computed ver
     expect(msg).toMatch(/Your call/);
     expect(msg).not.toMatch(/✅/);
     expect(msg).toMatch(/couldn't read the whole label/i);
+    expect(msg).toMatch(/barcode/i);
   });
 
   it('panel_possibly_incomplete does NOT soften a real violation found in the partial read', async () => {
@@ -622,6 +623,7 @@ describe('handleRebuildFood — image branch B (illegible label, resolved via lo
     expect(verdictCall[1]).toMatch(/Your call/);
     expect(verdictCall[1]).not.toMatch(/✅/);
     expect(verdictCall[1]).toMatch(/couldn't read the whole label/i);
+    expect(verdictCall[1]).toMatch(/barcode/i);
   });
 });
 

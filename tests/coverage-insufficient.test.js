@@ -51,6 +51,10 @@ describe('coverage insufficient — verdict mode (diet set)', () => {
     expect(out.verdict).toBe('uncertain');
     expect(out.uncertain.coverageInsufficient).toBe(true);
     expect(out.uncertain.reason).toContain("couldn't read the whole label");
+    // Offers a clear next step, not just the problem — and a second route
+    // (barcode), same house pattern as branch B's own guided asks.
+    expect(out.uncertain.reason).toContain('clearer picture');
+    expect(out.uncertain.reason).toContain('barcode');
   });
 
   it('keeps a hard ❌ hard', () => {

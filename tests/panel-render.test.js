@@ -3,7 +3,7 @@
 // renderExplainMorePanel (src/verdict.js).
 // ============================================
 import { describe, it, expect } from 'vitest';
-import { renderExplainMorePanel } from '../src/verdict.js';
+import { renderExplainMorePanel, pickBtwFact, pickSwapNutrient, swapButtonApplies } from '../src/verdict.js';
 import { computePanelFacts } from '../src/panel-facts.js';
 import { evaluateVerdict, explainIngredients } from '../src/verdict-eval.js';
 
@@ -227,5 +227,201 @@ describe('renderExplainMorePanel — end to end, the shape commands.js actually 
         profileLabel: profile.profileLabel, profileParts: evald.profileParts,
       });
     }).not.toThrow();
+  });
+});
+
+// ============================================
+// pickBtwFact / pickSwapNutrient / swapButtonApplies —
+// INGREDIENT_ENGINE_SPEC.md build step 11. Direct unit tests for the three
+// functions that replaced btwNutritionLine + visibleNutrient — this is
+// exactly where the real bugs were caught during review (severity/symbol
+// mismatch, the swap-button inversion), so each of those gets its own
+// explicit, isolated test here rather than only indirect coverage through
+// renderVerdict/renderExplainMorePanel.
+// ============================================
+describe('pickBtwFact — severity must match the verdict symbol', () => {
+  it('❌ only picks RED/MAYBE facts, never a GREEN one', () => {
+    const panel = computePanelFacts({ ingredients: [], nutriments: { satfat: 2 } }); // FAT-SATFAT-OK, GREEN
+    const evald = { mode: 'verdict', verdict: 'not_safe', deciding: { name: 'Egg', tag: 'egg' } };
+    expect(pickBtwFact(panel, evald)).toBeNull();
+  });
+
+  it('✅ only picks GREEN facts, never a RED/MAYBE one', () => {
+    const panel = computePanelFacts({ ingredients: [], nutriments: { sugars: 60, fiber: 1 } }); // SUGAR-NO-FIBRE, RED
+    const evald = { mode: 'verdict', verdict: 'safe' };
+    expect(pickBtwFact(panel, evald)).toBeNull();
+  });
+
+  it('✅ WITH a real green fact picks it', () => {
+    const panel = computePanelFacts({ ingredients: [], nutriments: { satfat: 2 } }); // FAT-SATFAT-OK, GREEN
+    const evald = { mode: 'verdict', verdict: 'safe' };
+    const picked = pickBtwFact(panel, evald);
+    expect(picked).not.toBeNull();
+    expect(picked.positive).toBe(true);
+    expect(picked.text).toContain('no trans fat');
+  });
+
+  it('❓ (uncertain) picks RED/MAYBE facts too, per the spec table', () => {
+    const panel = computePanelFacts({ ingredients: [], nutriments: { sugars: 60, fiber: 1 } });
+    const evald = { mode: 'verdict', verdict: 'uncertain', uncertain: { name: 'Glycerin', tag: 'glycerin' } };
+    const picked = pickBtwFact(panel, evald);
+    expect(picked).not.toBeNull();
+    expect(picked.positive).toBe(false);
+  });
+
+  it('disclosure mode reads vegCall.verdict, not v.verdict', () => {
+    const panel = computePanelFacts({ ingredients: [], nutriments: { satfat: 2 } });
+    const evald = { mode: 'disclosure', vegCall: { verdict: 'safe' } };
+    expect(pickBtwFact(panel, evald)?.positive).toBe(true);
+  });
+
+  it('an unrecognised verdict state returns null rather than guessing a severity', () => {
+    const panel = computePanelFacts({ ingredients: [], nutriments: { sugars: 60, fiber: 1 } });
+    expect(pickBtwFact(panel, { mode: 'verdict', verdict: 'something_new' })).toBeNull();
+  });
+});
+
+describe('pickBtwFact — the measured bar, not the ordinary HIGH threshold', () => {
+  it('does not fire at the ordinary 21g sugar bar — only at the measured 50g Btw bar', () => {
+    const panel = computePanelFacts({ ingredients: [], nutriments: { sugars: 30, fiber: 8 } }); // HIGH but not >=50, real fibre so SUGAR-WITH-FIBRE
+    const evald = { mode: 'verdict', verdict: 'not_safe', deciding: { name: 'Egg', tag: 'egg' } };
+    expect(pickBtwFact(panel, evald)).toBeNull();
+  });
+
+  it('fires once sugars clears 50g/100g', () => {
+    const panel = computePanelFacts({ ingredients: [], nutriments: { sugars: 55, fiber: 8 } });
+    const evald = { mode: 'verdict', verdict: 'not_safe', deciding: { name: 'Egg', tag: 'egg' } };
+    expect(pickBtwFact(panel, evald)?.text).toContain('over half of this is sugar');
+  });
+
+  it('trans fat is Btw-eligible at ANY amount — the one fact with no measured bar', () => {
+    const panel = computePanelFacts({ ingredients: [{ name: 'Vanaspati', tag: 'vanaspati' }], nutriments: {} });
+    const evald = { mode: 'verdict', verdict: 'not_safe', deciding: { name: 'Vanaspati', tag: 'vanaspati' } };
+    // The deciding ingredient IS the trans-fat one, so it's dropped as
+    // already-stated — use a DIFFERENT violator to isolate the bar check.
+    const evald2 = { mode: 'verdict', verdict: 'not_safe', deciding: { name: 'Egg', tag: 'egg' } };
+    expect(pickBtwFact(panel, evald2)?.text).toContain('trans fat');
+  });
+});
+
+describe('pickBtwFact — drops what the verdict already said', () => {
+  it('never repeats the deciding ingredient', () => {
+    const panel = computePanelFacts({
+      ingredients: [{ name: 'Chaat Masala', tag: 'chaat_masala' }],
+      nutriments: {},
+    });
+    const evald = { mode: 'verdict', verdict: 'not_safe', deciding: { name: 'Chaat Masala', tag: 'chaat_masala' } };
+    // SALT-TRIGGER has no btwText (not Btw-eligible at all — see panel-facts.js),
+    // so this exercises the "nothing left" path cleanly.
+    expect(pickBtwFact(panel, evald)).toBeNull();
+  });
+
+  it('never repeats an allergen already on the Heads-up line', () => {
+    const panel = computePanelFacts({
+      ingredients: [{ name: 'Vanaspati', tag: 'vanaspati' }],
+      nutriments: { sugars: 60, fiber: 1 },
+    });
+    const evald = {
+      mode: 'verdict', verdict: 'not_safe',
+      deciding: { name: 'Vanaspati', tag: 'vanaspati' },
+      allergens: [{ name: 'Vanaspati', tag: 'vanaspati' }],
+    };
+    // trans fat is rank 1 but already-named twice over; the sugar combo
+    // (rank 2, untouched) should win instead.
+    const picked = pickBtwFact(panel, evald);
+    expect(picked.text).not.toContain('trans fat');
+    expect(picked.text).toContain('sugar');
+  });
+});
+
+describe('pickBtwFact — one or two facts, then "And more."', () => {
+  it('joins exactly two facts with "and", no more', () => {
+    const panel = computePanelFacts({
+      ingredients: [],
+      nutriments: { sugars: 60, satfat: 40, sodium: 3.0 }, // sugar (rank2/3) + satfat (rank5) + salt (rank4) all fire
+    });
+    const evald = { mode: 'verdict', verdict: 'not_safe', deciding: { name: 'Egg', tag: 'egg' } };
+    const picked = pickBtwFact(panel, evald);
+    expect(picked.facts).toHaveLength(2);
+    expect(picked.text).toMatch(/, and /);
+    expect(picked.text).toContain('And more.');
+  });
+
+  it('a single eligible fact needs no join and no "And more."', () => {
+    const panel = computePanelFacts({ ingredients: [], nutriments: { sugars: 55, fiber: 8 } });
+    const evald = { mode: 'verdict', verdict: 'not_safe', deciding: { name: 'Egg', tag: 'egg' } };
+    const picked = pickBtwFact(panel, evald);
+    expect(picked.facts).toHaveLength(1);
+    expect(picked.text).not.toContain('And more.');
+    expect(picked.text).not.toMatch(/, and /);
+  });
+});
+
+describe('pickSwapNutrient — structured lookup, not text-sniffing', () => {
+  it('preserves the ORDINARY-bar sugar+fibre case even when nothing clears the Btw bar', () => {
+    // 30g sugar clears the ordinary 21g bar with REAL fibre present
+    // (SUGAR-WITH-FIBRE, MAYBE) but not the measured 50g Btw bar —
+    // visibleNutrient's old sugarClaim+fiberClaim special case existed for
+    // exactly this: the swap engine should still work here even with no
+    // Btw line at all.
+    const panel = computePanelFacts({ ingredients: [], nutriments: { sugars: 30, fiber: 8 } });
+    expect(pickBtwFact(panel, { mode: 'verdict', verdict: 'not_safe', deciding: { name: 'Egg', tag: 'egg' } })).toBeNull();
+    expect(pickSwapNutrient(panel)).toBe('sugars');
+  });
+
+  it('reads the top-ranked RED/MAYBE nutrient-bearing fact', () => {
+    const panel = computePanelFacts({ ingredients: [], nutriments: { sugars: 60, fiber: 1, sodium: 3 } });
+    expect(pickSwapNutrient(panel)).toBe('sugars'); // rank 2, beats salt at rank 4
+  });
+
+  it('trans fat is NOT mapped — swap-discovery has no candidate-scoring mode for it', () => {
+    const panel = computePanelFacts({ ingredients: [{ name: 'Vanaspati', tag: 'vanaspati' }], nutriments: {} });
+    expect(pickSwapNutrient(panel)).toBeNull();
+  });
+
+  it('an ingredient-named fact with no nutrient mapping returns null, never a guessed default', () => {
+    const panel = computePanelFacts({ ingredients: [{ name: 'Chaat Masala', tag: 'chaat_masala' }], nutriments: {} });
+    expect(pickSwapNutrient(panel)).toBeNull();
+  });
+
+  it('returns null on a genuinely clean product', () => {
+    const panel = computePanelFacts({ ingredients: [], nutriments: { sugars: 5, satfat: 1, sodium: 0.1 } });
+    expect(pickSwapNutrient(panel)).toBeNull();
+  });
+});
+
+describe('swapButtonApplies — the ✅/GREEN-Btw bug caught in review', () => {
+  it('a GREEN Btw line on its own is NOT a reason to show the swap button', () => {
+    // Before the fix: any truthy v.btw made the button appear, so a
+    // genuinely clean product ("no additives or preservatives in this
+    // one") would have shown "Find a swap" — backwards.
+    expect(swapButtonApplies({
+      verdict: 'safe', btw: 'no additives or preservatives in this one.', btwPositive: true, swap: {},
+    })).toBe(false);
+  });
+
+  it('a RED/MAYBE Btw line still shows the button on a ✅ (a real reason to swap)', () => {
+    expect(swapButtonApplies({
+      verdict: 'safe', btw: 'over half of this is sugar.', btwPositive: false, swap: {},
+    })).toBe(true);
+  });
+
+  it('a footnote-sourced aside (palm oil, Red 40) still counts even when btwPositive is true', () => {
+    // btwPositive only guards the NUTRITION line; a footnote is never a
+    // positive claim in the first place, so it must not be swept up by
+    // the same guard.
+    expect(swapButtonApplies({
+      verdict: 'safe', btw: null, btwPositive: false,
+      footnotes: [{ tag: 'palm_oil', name: 'Palm Oil' }], swap: {},
+    })).toBe(true);
+  });
+
+  it('❌/❓ always show the button when a swap exists, regardless of the aside', () => {
+    expect(swapButtonApplies({ verdict: 'not_safe', btw: null, swap: {} })).toBe(true);
+    expect(swapButtonApplies({ verdict: 'uncertain', btw: null, swap: {} })).toBe(true);
+  });
+
+  it('no swap candidate at all means no button, no matter what the aside says', () => {
+    expect(swapButtonApplies({ verdict: 'safe', btw: 'over half of this is sugar.', swap: null })).toBe(false);
   });
 });

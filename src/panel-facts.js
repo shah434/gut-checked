@@ -44,7 +44,7 @@
 // ['dye']` directly yet.
 // ============================================
 import { TAGS } from './watchlist.js';
-import { HIGH_SOLID, HIGH_LIQUID, LOW_FIBER_SOLID, evaluateClaims } from './nutrition-claims.js';
+import { HIGH_SOLID, HIGH_LIQUID, LOW_FIBER_SOLID, evaluateClaims, BTW_BAR, SALT_BANDS, saltFromSodium, teaspoons, plainMultiple } from './nutrition-claims.js';
 import { POSITION_BUCKET } from './ingredient-split.js';
 
 export const SECTION = { BLOOD_SUGAR: 'blood_sugar', SUGAR: 'sugar', FAT: 'fat', PROCESSING: 'processing', SALT: 'salt' };
@@ -101,8 +101,21 @@ function withAttribute(ingredients, attribute) {
   return (ingredients || []).filter((i) => i.tag && attributesOf(i.tag, i.name).has(attribute));
 }
 
-function fact({ ruleId, section, attribute, severity, reasonType, text, evidence, confidence, basis, rank }) {
-  return { ruleId, section, attribute, severity, reasonType, text, evidence, confidence, basis, rank };
+function fact({ ruleId, section, attribute, severity, reasonType, text, evidence, confidence, basis, rank, btwText }) {
+  // btwText (2026-08-16, build step 11) — the SAME fact worded for the
+  // one-line Btw teaser, or absent when this fact is not Btw-eligible.
+  //
+  // Eligibility is deliberately NOT "any fact that fired". §"Btw has its
+  // own, higher bar": the panel's own HIGH thresholds are tuned for explain
+  // more, where the reader already asked for detail, and most packaged
+  // snacks clear them — ranking straight off those would put a line on
+  // nearly every product. Only facts clearing the MEASURED bars (BTW_BAR /
+  // SALT_BANDS, backtested on 599 real products) set this.
+  //
+  // Lowercase initial, no trailing context: the caller renders it as
+  // `Btw, ${text}` — a capital mid-sentence after a comma was a real
+  // shipped bug in the function this replaces.
+  return { ruleId, section, attribute, severity, reasonType, text, evidence, confidence, basis, rank, btwText: btwText || null };
 }
 
 // ── Pillar 2 — Fat ───────────────────────────────────────────────────────
@@ -117,6 +130,11 @@ function transFatFacts(ingredients) {
     text: `Contains ${hits[0].name.toLowerCase()}, a source of trans fat`,
     evidence: { ingredient: hits[0].name, tag: hits[0].tag, source: 'dictionary' },
     confidence: 'HIGH', basis: 'ingredient',
+    // Btw-eligible at ANY amount, and the one fact here with no measured
+    // bar to clear — §clinical order rank 1: "no safe level; WHO wants it
+    // eliminated". It had no historical Btw bar because it wasn't a Btw
+    // candidate before this step; it needs none.
+    btwText: `this has ${hits[0].name.toLowerCase()} — that means trans fat.`,
   })];
 }
 
@@ -183,14 +201,27 @@ function fatFacts(ingredients, nutriments, isLiquid) {
 
   if (satfatHigh) {
     const namedFat = stableFatHits[0];
+    // The multiple, spelled in words — restored 2026-08-16 (build step 11
+    // found the gap; see the matching note in sugarFacts above). No spoon
+    // measure exists for fat, so the multiple is the only unit that lets a
+    // reader compare the amount to the bar without doing arithmetic.
+    const times = plainMultiple(satfat, HIGH.satfat);
+    // Named ONCE, in kitchen terms — the section header already says
+    // "FAT" but the line itself says "saturated fat", so this states what
+    // that actually means without the reader having to already know.
+    const gloss = 'the kind in ghee, coconut oil and palm oil, which is what most Indian snacks are fried in';
     out.push(fact({
       ruleId: 'FAT-SATFAT', section: SECTION.FAT, attribute: 'satfat',
       severity: SEVERITY.RED, reasonType: 'MODERATE_CONCERN', rank: 5,
       text: namedFat
         ? `High in saturated fat — mostly from ${namedFat.name.toLowerCase()}`
-        : 'High in saturated fat',
+        : `High in saturated fat — ${gloss}${times ? `, ${times}` : ''}`,
       evidence: { field: 'satfat_100g', value: satfat, threshold: HIGH.satfat, source: 'nutriments' },
       confidence: 'HIGH', basis: 'per_100g',
+      // The measured bar (33g/100g, fired on 0.8% of 599 products), NOT
+      // the HIGH threshold this fact itself fires on (5g) — "a third of
+      // this is fat" has to be literally true of the packet.
+      btwText: satfat >= BTW_BAR.satfat ? 'a third of this is fat.' : null,
     }));
     // 3b: the stable_fat ingredient just named in the RED line above does
     // not also get its own GREEN. Any OTHER stable_fat ingredient still can.
@@ -209,6 +240,7 @@ function fatFacts(ingredients, nutriments, isLiquid) {
       text: `Contains ${hit.name.toLowerCase()}, a source of omega-3`,
       evidence: { ingredient: hit.name, tag: hit.tag, source: 'dictionary' },
       confidence: 'MEDIUM', basis: 'ingredient',
+      btwText: `this has ${hit.name.toLowerCase()}, a real source of omega-3.`,
     }));
   }
 
@@ -219,6 +251,7 @@ function fatFacts(ingredients, nutriments, isLiquid) {
       text: 'No trans fat',
       evidence: { field: 'satfat_100g', value: satfat, threshold: HIGH.satfat, source: 'nutriments' },
       confidence: 'MEDIUM', basis: 'per_100g',
+      btwText: 'there\'s no trans fat in this one.',
     }));
   }
 
@@ -232,6 +265,7 @@ function stableFatGreen(hit) {
     text: `${hit.name} — a stable fat, not a refined seed oil`,
     evidence: { ingredient: hit.name, tag: hit.tag, source: 'dictionary' },
     confidence: 'MEDIUM', basis: 'ingredient',
+    btwText: `the fat here is ${hit.name.toLowerCase()}, not a refined seed oil.`,
   });
 }
 
@@ -247,29 +281,58 @@ function sugarFacts(ingredients, nutriments, isLiquid) {
 
   const addedSugarHits = withAttribute(ingredients, 'added_sugar');
 
+  // §"Saying the number in a way a person can act on" — restored 2026-08-16
+  // (build step 11 found the gap: panel-facts.js's own sugar facts, built
+  // in step 9, never carried this discipline over from the old
+  // nutrientSection at all). Teaspoons, not grams — "62g" means nothing to
+  // someone holding a packet; "about 8 teaspoons" is checkable against the
+  // spoon drawer. Only shown when it rounds to something worth saying (2+;
+  // teaspoons() itself returns null for a non-sugar nutrient, unused here).
+  const sugarTsp = sugarsHigh ? teaspoons('sugars', sugars) : null;
+  const tspClause = sugarTsp >= 2 ? ` (about ${sugarTsp} teaspoons per 100g)` : '';
+
   if (sugarsHigh && fiberKnown && fiberLow) {
     out.push(fact({
       ruleId: 'SUGAR-NO-FIBRE', section: SECTION.SUGAR, attribute: 'added_sugar',
       severity: SEVERITY.RED, reasonType: 'MODERATE_CONCERN', rank: 2,
-      text: 'High in sugar, with almost no fibre to slow it down',
+      text: `High in sugar${tspClause}, and not much fibre, so it hits your body fast`,
       evidence: { field: 'sugars_100g', value: sugars, threshold: HIGH.sugars, source: 'nutriments' },
       confidence: 'HIGH', basis: 'per_100g',
+      // The ONE Btw-eligible fact that fires at the ORDINARY bar rather
+      // than a measured higher one — carried over exactly as it shipped in
+      // btwNutritionLine, including its own documented caveat: requiring
+      // BOTH conditions should make it rarer than either alone, but that
+      // is reasoning, not a measurement. Build step 13 re-measures it.
+      btwText: 'this is mostly sugar with little fibre, so it hits your body fast.',
     }));
   } else if (sugarsHigh && fiberKnown && !fiberLow) {
     out.push(fact({
       ruleId: 'SUGAR-WITH-FIBRE', section: SECTION.SUGAR, attribute: 'added_sugar',
       severity: SEVERITY.MAYBE, reasonType: 'MODERATE_CONCERN', rank: 3,
-      text: 'High in sugar, but real fibre too',
+      text: `High in sugar${tspClause}, but real fibre too`,
       evidence: { field: 'sugars_100g', value: sugars, threshold: HIGH.sugars, source: 'nutriments' },
       confidence: 'HIGH', basis: 'per_100g',
+      btwText: sugars >= BTW_BAR.sugars ? 'over half of this is sugar.' : null,
     }));
   } else if (sugarsHigh) {
+    // The bar, in the SAME unit as the amount — "high starts at 5
+    // teaspoons; this has about three times that" is a comparison a reader
+    // can do in their head. "62g vs. 21g" is not, even though both are
+    // true; see this file's own historical note on why that shipped wrong
+    // once already (nutrition-claims.js's teaspoons/plainMultiple header).
+    const bar = teaspoons('sugars', HIGH.sugars);
+    const times = plainMultiple(sugars, HIGH.sugars);
     out.push(fact({
       ruleId: 'SUGAR-HIGH', section: SECTION.SUGAR, attribute: 'added_sugar',
       severity: SEVERITY.RED, reasonType: 'MODERATE_CONCERN', rank: 3,
-      text: 'High in sugar',
+      text: times
+        ? `High in sugar${tspClause} — called high at ${bar} teaspoons per 100g, this has ${times}`
+        : `High in sugar${tspClause}`,
       evidence: { field: 'sugars_100g', value: sugars, threshold: HIGH.sugars, source: 'nutriments' },
       confidence: 'HIGH', basis: 'per_100g',
+      // 50g/100g, the measured bar (3.2% of 599 products) — not the 21g
+      // HIGH threshold this fact fires on. "Over half" must be true.
+      btwText: sugars >= BTW_BAR.sugars ? 'over half of this is sugar.' : null,
     }));
   } else if (sugars != null && sugars <= HIGH.sugars && addedSugarHits.length) {
     // Not high enough to flag on its own, but the sweetener is still named —
@@ -327,6 +390,9 @@ function bloodSugarFacts(ingredients, nutriments) {
       text: `Contains ${wholeGrainHits[0].name.toLowerCase()}, a whole grain`,
       evidence: { ingredient: wholeGrainHits[0].name, tag: wholeGrainHits[0].tag, source: 'dictionary' },
       confidence: 'MEDIUM', basis: 'ingredient',
+      // §"On ✅ the same cap applies to 🟢 lines, strongest first" names
+      // "whole grains" explicitly.
+      btwText: `this has ${wholeGrainHits[0].name.toLowerCase()}, a whole grain.`,
     }));
   }
 
@@ -380,6 +446,19 @@ function bloodSugarFacts(ingredients, nutriments) {
 // HIGH_SOLID.sodium bar (0.45g/100g) would silently under-fire on most of
 // the products this section is meant to cover, per that file's own
 // documented warning against exactly this mistake.
+// The salt Btw line, carried over from btwNutritionLine unchanged (build
+// step 11). Bands rather than a single bar so the line never claims
+// precision it doesn't have, and a DRINK drops the figure entirely: 100g of
+// a drink is not a thing anyone can picture, so a vague true sentence beats
+// a precise misleading one — the number is one tap away in explain more.
+function saltBtwText(sodium, isLiquid) {
+  if (typeof sodium !== 'number') return null;
+  const salt = saltFromSodium(sodium);
+  if (isLiquid) return salt >= 2.25 ? 'this is seriously salty.' : null;
+  for (const band of SALT_BANDS) if (salt >= band.min) return band.line;
+  return null;
+}
+
 function saltFacts(ingredients, nutriments, isLiquid) {
   const sodiumTriggerHits = withAttribute(ingredients, 'sodium_trigger');
   if (sodiumTriggerHits.length) {
@@ -412,6 +491,7 @@ function saltFacts(ingredients, nutriments, isLiquid) {
     text: `High in salt — ${dayWords}`,
     evidence: { field: 'sodium_100g', value: claim.value, threshold: claim.threshold, source: 'nutriments' },
     confidence: 'HIGH', basis: 'per_100g',
+    btwText: saltBtwText(claim.value, isLiquid),
   })];
 }
 
@@ -469,10 +549,18 @@ function countFacts(ingredients) {
     counts: { ingredients: total, additives: additiveCount },
     fact: fact({
       ruleId: 'PROCESSING-COUNT', section: SECTION.PROCESSING, attribute: null,
-      severity: SEVERITY.MAYBE, reasonType: 'MODERATE_CONCERN', rank: 7,
+      // GREEN at zero (2026-08-16, build step 11): "0 additives out of 8
+      // ingredients" is good news, and rendering it 🟡 alongside genuine
+      // concerns said the opposite. §"On ✅ the same cap applies to 🟢
+      // lines, strongest first" names "no additives at all" as the
+      // STRONGEST reassurance available, so it also has to be reachable as
+      // a Btw line — a ✅ can carry no other kind.
+      severity: additiveCount === 0 && total > 0 ? SEVERITY.GREEN : SEVERITY.MAYBE,
+      reasonType: 'MODERATE_CONCERN', rank: 7,
       text: `${additiveCount} additive${additiveCount === 1 ? '' : 's'} out of ${total} ingredient${total === 1 ? '' : 's'}`,
       evidence: { additiveCount, total },
       confidence: 'HIGH', basis: 'count',
+      btwText: additiveCount === 0 && total > 0 ? 'no additives or preservatives in this one.' : null,
     }),
   };
 }

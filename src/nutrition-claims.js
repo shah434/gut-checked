@@ -229,7 +229,9 @@ const CONCENTRATE_QUALIFIER = ', as sold — diluted strength is lower';
 // The FSA cutoff and most package copy talk in SALT, so the rendered figure
 // converts back — reporting "0.24g sodium" invites the reader to compare it to
 // a salt number and conclude the product is low. Sodium × 2.5 = salt.
-function saltFromSodium(sodium) {
+// Exported 2026-08-16 (build step 11) so panel-facts.js converts sodium to
+// salt with this exact function rather than a second hand-typed 2.5.
+export function saltFromSodium(sodium) {
   return sodium * 2.5;
 }
 
@@ -393,7 +395,16 @@ export function evaluateClaims(nutriments, opts = {}) {
 //
 // Measured firing rates on the same sample: sugar 3.2%, satfat 0.8%,
 // salt 7.0%, any 10.9%.
-const BTW_BAR = {
+//
+// EXPORTED 2026-08-16 (INGREDIENT_ENGINE_SPEC.md build step 11). The
+// DISPATCH that used to live below this (btwNutritionLine) is gone — the
+// Btw line is now chosen from panel-facts.js's own clinical ranking, so
+// there is one ordering for the teaser and the explain-more detail instead
+// of two that could disagree. These NUMBERS survive that move unchanged and
+// stay here, because they are measured facts about 599 real products, not
+// panel-engine logic: panel-facts.js imports them rather than restating
+// them, so the backtest that produced them still governs what fires.
+export const BTW_BAR = {
   // Share of the product. Both work as a share because both are bulk
   // ingredients — you can meaningfully say a biscuit is "half sugar".
   sugars: 50,
@@ -408,102 +419,28 @@ const BTW_BAR = {
 };
 
 // Salt bands, so the line never claims precision it doesn't have.
-const SALT_BANDS = [
+// Exported alongside BTW_BAR above, for the same reason.
+export const SALT_BANDS = [
   { min: 6.25, line: `100g of this is more than a day's salt.` },
   { min: 3.75, line: `100g of this is a whole day's salt.` },
   { min: 2.25, line: `100g of this is about half your salt for the day.` },
 ];
 
-// Returns ONE line, or null. Never two — §4 allows a single `Btw,` per
-// message, and a message that lists three nutrients is a nutrition panel
-// rather than an aside.
+// btwNutritionLine() and visibleNutrient() were DELETED here 2026-08-16
+// (INGREDIENT_ENGINE_SPEC.md build step 11 / Cleanup C5).
 //
-// Order is by how surprising the claim is, not by harm: "over half of this is
-// sugar" is a more arresting fact than a salt figure, and the salt line is the
-// most likely of the three to fire.
+// btwNutritionLine picked the Btw line with its OWN priority order (sugar
+// -> satfat -> salt -> the sugar+fibre combo). panel-facts.js now ranks
+// every fact by the spec's clinical order, and the Btw line is simply the
+// top-ranked eligible fact — so the one-line teaser and the explain-more
+// detail two taps below it read off ONE ranking and cannot contradict each
+// other. The measured BARS that governed it live on above (BTW_BAR,
+// SALT_BANDS), imported by panel-facts.js, so the 599-product backtest
+// still decides what is surprising enough to fire.
 //
-// LOWERCASE INITIAL, because the caller renders it as `Btw, ${line}` and
-// "Btw, Over half of this is sugar." was what actually shipped — a capital
-// mid-sentence, one clause after a comma. The PRD's own example (§6) is
-// lowercase and so is the test that pins the rendered line; the generator was
-// the odd one out. renderWhyExplanation re-capitalizes when it uses the same
-// sentence as a section opener, which is the correct place to decide that.
-export function btwNutritionLine(nutriments, opts = {}) {
-  const n = nutriments || {};
-  const num = (v) => (typeof v === 'number' && !Number.isNaN(v) ? v : null);
-
-  const sugars = num(n.sugars);
-  if (sugars != null && sugars >= BTW_BAR.sugars && sugars <= PLAUSIBLE.sugars[1]) {
-    return `over half of this is sugar.`;
-  }
-
-  const satfat = num(n.satfat);
-  if (satfat != null && satfat >= BTW_BAR.satfat && satfat <= PLAUSIBLE.satfat[1]) {
-    return `a third of this is fat.`;
-  }
-
-  const sodium = num(n.sodium);
-  if (sodium != null && sodium >= 0 && sodium <= PLAUSIBLE.sodium[1]) {
-    const salt = saltFromSodium(sodium);
-    // A drink: 100 g of it is not a thing anyone can picture, so the number is
-    // dropped rather than made up. A vague true sentence beats a precise
-    // misleading one; the figure is one tap away under Explain more.
-    if (opts.isLiquid) {
-      return salt >= 2.25 ? `this is seriously salty.` : null;
-    }
-    for (const band of SALT_BANDS) if (salt >= band.min) return band.line;
-  }
-
-  // High sugar AND low fiber together (2026-08-14) — checked LAST, only when
-  // nothing above already filled this message's one FYI slot: "if relevant,
-  // and we need one." Reuses the SAME "high sugar, low fiber" definition the
-  // rest of the app already uses (evaluateClaims' own HIGH_SOLID.sugars /
-  // LOW_FIBER_SOLID bars) rather than a third set of numbers.
-  //
-  // CALIBRATION CAVEAT, stated plainly because this file has a real history
-  // here: an earlier version of this whole function was rejected after
-  // backtesting fired on 29.4% of 599 real products against a 15%
-  // guardrail (see this function's own header). The three checks above were
-  // recalibrated against that same sample and fire rarely (sugar 3.2%,
-  // satfat 0.8%, salt 7.0%). This new check reuses the ORDINARY claim bars
-  // (21g sugar, not the ~50%-share bar sugar uses above), which are far more
-  // common individually — it has NOT been run against a real sample the way
-  // the others have. Requiring BOTH conditions together should make it
-  // rarer than either alone, but that is reasoning, not a measurement — the
-  // firing rate on real traffic should be checked once there's data, the
-  // same discipline already applied to everything above it.
-  if (!opts.isLiquid) {
-    const fiber = num(n.fiber);
-    if (sugars != null && sugars > HIGH_SOLID.sugars && fiber != null && fiber < LOW_FIBER_SOLID) {
-      return 'this is mostly sugar with little fiber, so it hits your body fast.';
-    }
-  }
-
-  return null;
-}
-
-// The ONE nutrient (if any) THIS scan will actually show the user this turn —
-// via the Btw line, or the sugar+fiber combo section in Explain More
-// (verdict.js's nutrientSection, which renders on that combo even when btw
-// itself is null). Shared by nutrientSection and rebuild-food.js's swap
-// pipeline so a swap suggestion can never cite a claim the verdict and
-// Explain More both stayed silent on.
-//
-// `evaluateClaims`'s own HIGH bar is deliberately much easier to cross than
-// btwNutritionLine's "make the sentence literally true" bar (see that
-// function's header) — evaluateClaims exists to feed OTHER things (like this
-// combo check) at a looser threshold, not to be read as "what we told the
-// user" on its own. Found live 2026-08-15: "Find a swap" recommended a
-// lower-sugar alternative on a scan whose verdict AND Explain More both said
-// nothing about sugar at all — evaluateClaims had a sugar claim (low bar),
-// but nothing crossed the much higher bar that actually put it on screen.
-export function visibleNutrient(claims, btw) {
-  const list = claims || [];
-  const sugarClaim = list.find((c) => c?.nutrient === 'sugars');
-  const fiberClaim = list.find((c) => c?.nutrient === 'fiber');
-  if (sugarClaim && fiberClaim) return 'sugars';
-  if (!btw) return null;
-  if (/sugar/i.test(btw)) return 'sugars';
-  if (/salt/i.test(btw)) return 'sodium';
-  return 'satfat';
-}
+// visibleNutrient decided which nutrient a scan had actually shown by
+// REGEXING the rendered English sentence (/sugar/i -> 'sugars', /salt/i ->
+// 'sodium', else 'satfat'). Its real consumer was the swap engine, deciding
+// which nutrient to try to improve. Facts now carry `section` and
+// `attribute` as structured data, so pickSwapNutrient (verdict.js) reads a
+// field instead of parsing prose.

@@ -10,7 +10,7 @@
 // Fixtures are the real OFF/USDA records probed 2026-08-10.
 // ============================================
 import { describe, it, expect } from 'vitest';
-import { normalizeOff, normalizeUsda, evaluateClaims, btwNutritionLine, visibleNutrient, fibreCarbRatio } from '../src/nutrition-claims.js';
+import { normalizeOff, normalizeUsda, evaluateClaims, fibreCarbRatio } from '../src/nutrition-claims.js';
 
 const claims = (n) => evaluateClaims(n).map((c) => c.nutrient);
 
@@ -293,160 +293,15 @@ describe('evaluateClaims — concentrate qualifier', () => {
   });
 });
 
-// ============================================
-// The `Btw,` line (PRD-verdict-message.md §6)
-//
-// A second, much higher bar than HIGH. The threshold IS whatever makes the
-// sentence true — which is the point: an earlier "2× the HIGH bar" proposal
-// fired on 29.4% of real Indian products against a 15% guardrail, AND made the
-// copy false (a 10g satfat bar saying "a third of this is fat").
-// ============================================
-describe('btwNutritionLine (§6)', () => {
-  it('fires on sugar only when the sentence is true', () => {
-    expect(btwNutritionLine({ sugars: 50 })).toBe('over half of this is sugar.');
-    expect(btwNutritionLine({ sugars: 72 })).toBe('over half of this is sugar.');
-    expect(btwNutritionLine({ sugars: 49.9 })).toBeNull();
-  });
-
-  it('does NOT fire at the old 2x bar — an Oreo must land under it', () => {
-    // 2x sugar was 42g. A biscuit at 42g is not "over half sugar", and saying
-    // so would be a false statement in the one line that has to be checkable.
-    expect(btwNutritionLine({ sugars: 42 })).toBeNull();
-  });
-
-  it('fires on saturated fat only at a genuine third', () => {
-    expect(btwNutritionLine({ satfat: 33 })).toBe('a third of this is fat.');
-    // The bug the sentence-derived bar exists to prevent: 2x HIGH was 10g.
-    expect(btwNutritionLine({ satfat: 10 })).toBeNull();
-    expect(btwNutritionLine({ satfat: 20 })).toBeNull();
-  });
-
-  it('bands salt against the daily limit, never as a share of the product', () => {
-    // 2.8g/100g salt as a share reads "2.8% salt", which lands as nothing.
-    // Against the WHO 5g day it is a real, actionable number.
-    expect(btwNutritionLine({ sodium: 1.0 })).toBe('100g of this is about half your salt for the day.');
-    expect(btwNutritionLine({ sodium: 1.6 })).toBe(`100g of this is a whole day's salt.`);
-    expect(btwNutritionLine({ sodium: 3.0 })).toBe(`100g of this is more than a day's salt.`);
-    expect(btwNutritionLine({ sodium: 0.5 })).toBeNull();
-  });
-
-  it('drops the number for a drink — 100g of a drink is unpicturable', () => {
-    expect(btwNutritionLine({ sodium: 1.6 }, { isLiquid: true })).toBe('this is seriously salty.');
-    expect(btwNutritionLine({ sodium: 0.5 }, { isLiquid: true })).toBeNull();
-  });
-
-  it('returns ONE line, never a nutrition panel', () => {
-    // Sugar wins: the most arresting of the three, and salt is the most
-    // likely to fire, so ordering by surprise keeps the line interesting.
-    expect(btwNutritionLine({ sugars: 60, satfat: 40, sodium: 3.0 }))
-      .toBe('over half of this is sugar.');
-  });
-
-  it('ignores implausible values rather than reporting garbage', () => {
-    // Same guard evaluateClaims uses — OFF has unit-confusion errors, and a
-    // garbage HIGH is worse than a missed one on the line that must be
-    // checkable against the packet.
-    expect(btwNutritionLine({ sugars: 400 })).toBeNull();
-    expect(btwNutritionLine({ sodium: 900 })).toBeNull();
-  });
-
-  it('survives missing, null and non-numeric input', () => {
-    expect(btwNutritionLine(null)).toBeNull();
-    expect(btwNutritionLine({})).toBeNull();
-    expect(btwNutritionLine({ sugars: null, satfat: undefined, sodium: 'lots' })).toBeNull();
-  });
-
-  it('leaves the existing HIGH claims untouched — they serve Explain more', () => {
-    // The two bars answer different questions and both are wanted.
-    const claims = evaluateClaims({ sugars: 24 });
-    expect(claims).toHaveLength(1);
-    expect(btwNutritionLine({ sugars: 24 })).toBeNull();
-  });
-});
-
-describe('btwNutritionLine — high sugar + low fiber, BOTH required (2026-08-14)', () => {
-  it('fires on the ORDINARY claim bars — 24g sugar alone (via the first test above) says nothing, but paired with low fiber it does', () => {
-    expect(btwNutritionLine({ sugars: 24, fiber: 1 })).toBe('this is mostly sugar with little fiber, so it hits your body fast.');
-  });
-
-  it('stays silent on high sugar alone — fiber must also be low', () => {
-    expect(btwNutritionLine({ sugars: 24, fiber: 8 })).toBeNull();
-  });
-
-  it('stays silent on low fiber alone — sugar must also be high', () => {
-    expect(btwNutritionLine({ sugars: 5, fiber: 1 })).toBeNull();
-  });
-
-  it('holds the exact ordinary bars — 21g sugar, 3g fiber', () => {
-    expect(btwNutritionLine({ sugars: 21, fiber: 2.9 })).toBeNull(); // sugar must be OVER 21, not at it
-    expect(btwNutritionLine({ sugars: 21.1, fiber: 2.9 })).toBe('this is mostly sugar with little fiber, so it hits your body fast.');
-    expect(btwNutritionLine({ sugars: 21.1, fiber: 3.0 })).toBeNull(); // fiber must be UNDER 3
-  });
-
-  it('is the LOWEST priority — any of the three existing checks wins first', () => {
-    // 55g sugar clears the ~50%-share bar, so the existing sugar check
-    // fires before this one is even reached.
-    expect(btwNutritionLine({ sugars: 55, fiber: 1 })).toBe('over half of this is sugar.');
-    // A genuinely salty product wins over the sugar+fiber combo too.
-    expect(btwNutritionLine({ sugars: 24, fiber: 1, sodium: 3.0 }))
-      .toBe(`100g of this is more than a day's salt.`);
-  });
-
-  it('is skipped for drinks, same scoping as the fiber claim itself', () => {
-    expect(btwNutritionLine({ sugars: 24, fiber: 1 }, { isLiquid: true })).toBeNull();
-  });
-
-  it('survives missing fiber data — never a claim on absent data', () => {
-    expect(btwNutritionLine({ sugars: 24 })).toBeNull();
-  });
-});
-
-// Live bug (2026-08-15): "Find a swap" recommended a lower-sugar alternative
-// on a scan whose verdict AND Explain More both said nothing about sugar —
-// evaluateClaims' own HIGH-bar sugar claim existed, but nothing crossed the
-// much higher bar that actually puts a nutrient on screen. visibleNutrient is
-// the ONE gate both the verdict's nutrient section and the swap pipeline now
-// share, so they can't drift apart again.
-describe('visibleNutrient — the one nutrient a scan actually shows the user', () => {
-  it('is null with no claims and no btw line — nothing to show, nothing to swap for', () => {
-    expect(visibleNutrient([], null)).toBeNull();
-  });
-
-  it('is null when a claim exists (the low HIGH bar) but btw never fired (the high, "surprising" bar)', () => {
-    // This is exactly the live bug: a sugar claim from evaluateClaims with no
-    // btw line, e.g. sugar over the ordinary 21g bar but under the ~50%-share
-    // Btw bar.
-    const claims = [{ nutrient: 'sugars', value: 25, threshold: 21, text: 'high in sugar (25g per 100g)' }];
-    expect(visibleNutrient(claims, null)).toBeNull();
-  });
-
-  it('is null for an UNRELATED claim on a verdict whose only problem is safety, not nutrition', () => {
-    // e.g. a peanut cross-contamination "Better skip this" with an incidental
-    // fiber claim that was never surfaced anywhere.
-    expect(visibleNutrient([{ nutrient: 'fiber', value: 1, threshold: 3, text: 'low in fiber' }], null)).toBeNull();
-  });
-
-  it('follows the btw line when one fired, regardless of claim order', () => {
-    const claims = [
-      { nutrient: 'fiber', value: 1 },
-      { nutrient: 'sugars', value: 55 },
-    ];
-    expect(visibleNutrient(claims, 'over half of this is sugar.')).toBe('sugars');
-  });
-
-  it('reads sodium and satfat out of the btw sentence too', () => {
-    expect(visibleNutrient([], `100g of this is more than a day's salt.`)).toBe('sodium');
-    expect(visibleNutrient([], 'a third of this is fat.')).toBe('satfat');
-  });
-
-  it('the sugar+fiber combo counts as visible even with no btw line at all', () => {
-    const claims = [
-      { nutrient: 'sugars', value: 25, text: 'high in sugar' },
-      { nutrient: 'fiber', value: 1, text: 'low in fiber' },
-    ];
-    expect(visibleNutrient(claims, null)).toBe('sugars');
-  });
-});
+// btwNutritionLine and visibleNutrient were DELETED 2026-08-16
+// (INGREDIENT_ENGINE_SPEC.md build step 11 / Cleanup C5) along with these
+// tests. Both functions are gone from nutrition-claims.js — the Btw line
+// is now picked from panel-facts.js's own ranked facts (pickBtwFact,
+// verdict.js), reusing the SAME measured bars (BTW_BAR, SALT_BANDS,
+// exported from this file, imported there) rather than restating them.
+// See tests/panel-facts.test.js (the btwEligible/btwText fields) and
+// tests/panel-render.test.js (pickBtwFact, pickSwapNutrient) for the
+// successor coverage.
 
 // INGREDIENT_ENGINE_SPEC.md build step 8 — carbs/energy captured on the
 // normalized shape, not consumed by evaluateClaims/renderVerdict yet

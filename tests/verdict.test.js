@@ -4,11 +4,12 @@
 // ============================================
 import { describe, it, expect } from 'vitest';
 import {
-  renderVerdict, receiptLine, orderNotable, renderWhyExplanation, renderPreparedFoodVerdict,
+  renderVerdict, receiptLine, orderNotable, renderExplainMorePanel, renderPreparedFoodVerdict,
   verdictButtons, swapButtonApplies, displayName, renderNoIngredientsFallback,
   SYMBOL, ALLERGY_SELFCHECK, ALLERGY_SELFCHECK_CALM, DISCLOSURE_ORDER,
 } from '../src/verdict.js';
 import * as nc from '../src/nutrition-claims.js';
+import { computePanelFacts } from '../src/panel-facts.js';
 
 describe('receiptLine', () => {
   it('names the profile when set', () => {
@@ -102,21 +103,23 @@ describe('renderVerdict — the new anatomy (§3.1–3.3, 2026-08-12)', () => {
   // this is more than a day's salt" is category-teaching information the user
   // carries to the next scan; withholding it wastes the scan they asked us to
   // check. Live case: MAGGI Masala scanned ❌ for a Jain user and the salt
-  // line sat suppressed. ⚠️ stays excluded — an uncertain verdict is already
-  // asking one decision, and a second consideration muddies it.
-  it('the Btw, aside appears on both ✅ and ❌ (product Btw only, not the footnote)', () => {
+  // line sat suppressed.
+  //
+  // Reversed AGAIN, ⚠️ this time, 2026-08-16 (build step 11): the exclusion
+  // this comment used to describe ("an uncertain verdict is already asking
+  // one decision, and a second consideration muddies it") didn't survive
+  // contact with INGREDIENT_ENGINE_SPEC.md's own table, which states ❌/❓
+  // both carry 🔴/🟡 Btw lines — a real product decision, not a spec typo,
+  // made explicit when reversing rather than left to drift silently.
+  it('the Btw, aside appears on ✅, ❌ and ❓ alike (product Btw only, not the footnote)', () => {
     const btw = 'over half of this is sugar.';
     expect(renderVerdict({ ...base, verdict: 'safe', productName: 'X', btw }))
       .toContain('Btw, over half of this is sugar.');
     expect(renderVerdict({ ...base, verdict: 'not_safe', productName: 'X', btw,
       violations: [viol('egg', 'egg')] })).toContain('Btw, over half of this is sugar.');
-  });
-
-  it('but stays OFF on ⚠️, where a second consideration muddies the one decision being asked', () => {
-    const btw = 'over half of this is sugar.';
     expect(renderVerdict({ ...base, verdict: 'uncertain', productName: 'X', btw,
       uncertain: { source: 'dictionary', category: 'vegan', tag: 'sugar' } }))
-      .not.toContain('Btw,');
+      .toContain('Btw, over half of this is sugar.');
   });
 
   // The footnote (palm_oil, red_40) is per-product trivia, not a pattern that
@@ -437,8 +440,9 @@ describe('there is no ingredient list anywhere (2026-08-12)', () => {
   // marker-precedence fix (a declared allergy beating the shared-facility
   // notice) and that information survives in the *Why* sentence, which is
   // where a reader would look for it anyway — pinned below.
-  const why = (evald, explained = []) => renderWhyExplanation({
-    evald, explained, productName: 'Gummy Bears',
+  const why = (evald, explained = []) => renderExplainMorePanel({
+    evald, panel: computePanelFacts({ ingredients: [], nutriments: {} }), ingredients: [],
+    explained, productName: 'Gummy Bears',
     profileLabel: evald.profileLabel || null, profileParts: evald.profileParts || null,
   });
 
@@ -545,11 +549,15 @@ describe('renderPreparedFoodVerdict (P1-29a)', () => {
 // These blocks used to call renderVerdict. The line they test is the same
 // line; it just isn't on the verdict any more, because restating the user's
 // own settings there was §2's central complaint. Running the identical inputs
-// through renderWhyExplanation keeps the fixes they encode under test:
+// through renderExplainMorePanel (2026-08-16, build step 11 — was
+// renderWhyExplanation, deleted) keeps the fixes they encode under test:
 // never call a personal rule a diet, never state an assumed diet as the
-// user's own.
-const viaExplain = (v) => renderWhyExplanation({
-  evald: v, explained: [], productName: v.productName || null,
+// user's own. whySection itself is unchanged by that deletion — only the
+// header/wrapper around it moved — so these fixes are exercised exactly as
+// before, just through the current live renderer.
+const viaExplain = (v) => renderExplainMorePanel({
+  evald: v, panel: computePanelFacts({ ingredients: [], nutriments: {} }), ingredients: [],
+  explained: [], productName: v.productName || null,
   profileLabel: v.profileLabel || null, profileParts: v.profileParts || null,
 });
 
@@ -558,8 +566,9 @@ describe('what Explain more says it checked against (§7.1.3)', () => {
   // with the ingredient list and the thresholds table. On a ✅ the *Why*
   // section answers the same question in a sentence, which is what the user
   // actually asked by tapping.
-  const why = (parts) => renderWhyExplanation({
+  const why = (parts) => renderExplainMorePanel({
     evald: { mode: 'verdict', verdict: 'safe', profileParts: parts, deciding: null },
+    panel: computePanelFacts({ ingredients: [], nutriments: {} }), ingredients: [],
     explained: [], productName: 'Snack', profileLabel: null, profileParts: parts,
   });
 
@@ -620,8 +629,9 @@ describe('a personal rule is never called a diet (§3.2.1 successor)', () => {
   // ingredient must never be told about their "garlic diet" (found live
   // 2026-07-27). That now rests on reasoningLine reading profileParts.kind
   // instead of guessing from list order.
-  const why = (parts, label) => renderWhyExplanation({
+  const why = (parts, label) => renderExplainMorePanel({
     evald: { mode: 'verdict', verdict: 'safe', profileLabel: label, profileParts: parts, deciding: null },
+    panel: computePanelFacts({ ingredients: [], nutriments: {} }), ingredients: [],
     explained: [], productName: null, profileLabel: label, profileParts: parts,
   });
 
@@ -635,7 +645,7 @@ describe('a personal rule is never called a diet (§3.2.1 successor)', () => {
       [{ label: 'Vegetarian', kind: 'identity' }, { label: 'Peanut allergy', kind: 'avoid' }],
       'Vegetarian, Peanut allergy',
     );
-    expect(msg).toContain('*Why*');
+    expect(msg).toContain('*WHAT I CHECKED*');
     expect(msg).toContain('vegetarian, and no peanut');
   });
 
@@ -657,8 +667,9 @@ describe('Explain more names an IDENTITY, never a personal rule', () => {
   // base_diet 'non_vegetarian' (BASE_DIET_CATEGORIES entry is []), so
   // profileLabel could genuinely start with a personal rule. The ✅ diet line
   // is gone from the verdict; checkedAsPart carries the distinction now.
-  const why = (parts) => renderWhyExplanation({
+  const why = (parts) => renderExplainMorePanel({
     evald: { mode: 'verdict', verdict: 'safe', profileParts: parts, deciding: null },
+    panel: computePanelFacts({ ingredients: [], nutriments: {} }), ingredients: [],
     explained: [], productName: null, profileLabel: null, profileParts: parts,
   });
 
@@ -688,8 +699,9 @@ describe('an assumed base diet is never stated as the user’s', () => {
   // checkedAsPart.
   const assumed = [{ label: 'Vegetarian', kind: 'default' }, { label: 'Peanut allergy', kind: 'avoid' }];
   const picked = [{ label: 'Vegetarian', kind: 'identity' }, { label: 'Peanut allergy', kind: 'avoid' }];
-  const why = (parts, evald = {}) => renderWhyExplanation({
+  const why = (parts, evald = {}) => renderExplainMorePanel({
     evald: { mode: 'verdict', verdict: 'safe', profileParts: parts, deciding: null, ...evald },
+    panel: computePanelFacts({ ingredients: [], nutriments: {} }), ingredients: [],
     explained: [], productName: null, profileLabel: 'Vegetarian, Peanut allergy', profileParts: parts,
   });
 
@@ -828,8 +840,9 @@ describe('receiptLine / why — never claim an unpicked diet either', () => {
   });
 
   it('"why" names only what the user actually chose', () => {
-    const msg = renderWhyExplanation({
+    const msg = renderExplainMorePanel({
       evald: { mode: 'verdict', verdict: 'safe', profileLabel: 'Vegetarian, Peanut allergy', profileParts: assumed },
+      panel: computePanelFacts({ ingredients: [], nutriments: {} }), ingredients: [],
       explained: [], productName: 'Snack', profileLabel: 'Vegetarian, Peanut allergy', profileParts: assumed,
     });
     expect(msg).toContain('Nothing here has peanut.');
@@ -837,16 +850,18 @@ describe('receiptLine / why — never claim an unpicked diet either', () => {
   });
 
   it('"why" says nothing was flagged when the user chose nothing at all', () => {
-    const msg = renderWhyExplanation({
+    const msg = renderExplainMorePanel({
       evald: { mode: 'verdict', verdict: 'safe', profileLabel: 'Vegetarian', profileParts: [{ label: 'Vegetarian', kind: 'default' }] },
+      panel: computePanelFacts({ ingredients: [], nutriments: {} }), ingredients: [],
       explained: [], productName: 'Snack',
     });
     expect(msg).toContain('Nothing here breaks');
   });
 
   it('"why" is unchanged for a picked diet', () => {
-    const msg = renderWhyExplanation({
+    const msg = renderExplainMorePanel({
       evald: { mode: 'verdict', verdict: 'safe', profileLabel: 'Vegan', profileParts: picked },
+      panel: computePanelFacts({ ingredients: [], nutriments: {} }), ingredients: [],
       explained: [], productName: 'Snack', profileLabel: 'Vegan', profileParts: picked,
     });
     expect(msg).toContain('Nothing here breaks vegan.');
@@ -921,133 +936,112 @@ describe('the deciding line does not claim more than we know', () => {
 
 // ── The health section, said in one unit (§7.1, 2026-08-12) ─────────────────
 //
-// What this replaced, and why it was worth replacing even though every
-// sentence in it was true:
+// Migrated 2026-08-16 (build step 11) from renderWhyExplanation's
+// nutrientSection, deleted along with btwNutritionLine/visibleNutrient.
+// Real copy-quality gap found while migrating, not just a rename: these
+// principles were tested against nutrientSection's specific teaspoon/
+// multiple-in-words computation, and panel-facts.js's OWN fact text (built
+// in step 9) never carried that discipline over at all — it shipped plain
+// "High in sugar" with no unit conversion. Fixed in panel-facts.js
+// (sugarFacts, fatFacts) as part of this same step, verified here against
+// the real computePanelFacts() -> renderExplainMorePanel() pipeline rather
+// than a hand-built claims/btw fixture, since that fixture shape (raw
+// nutrient claims + a bare btw string) no longer exists anywhere in the
+// live path.
 //
-//   Over half of this is sugar. That's about 15 teaspoons in every 100g.
-//   High starts at 21g per 100g; this is 58g.
-//
-// Three statements of one quantity in three systems — a share, a kitchen
-// measure and a lab figure — and, fatally, THE BAR AND THE AMOUNT IN
-// DIFFERENT UNITS. "15 teaspoons" against "high starts at 21g" is not a
-// comparison anyone can do in their head. Everything below pins the fix.
-describe('the nutrient section (§7.1)', () => {
-  const why = (btw, claims) => renderWhyExplanation({
-    evald: { mode: 'verdict', verdict: 'safe', btw, claims,
-             profileParts: [{ kind: 'identity', label: 'Vegetarian' }] },
-    explained: [], productName: 'Test Product',
-  });
+// Two tests from the original block are NOT migrated, deliberately, not
+// dropped by oversight: "headers the nutrient the ASIDE is about" and
+// "says nothing at all when no aside fired" both tested nutrientSection's
+// job of picking ONE visible nutrient section. That mechanism is gone BY
+// DESIGN, not lost — build step 10's whole point was that all five panel
+// sections always render regardless of what (if anything) won the Btw
+// line, so "which one nutrient gets shown" is no longer a question this
+// renderer answers.
+describe('the FAT/SUGAR sections say numbers in a unit a person can act on (§7.1)', () => {
+  const why = (ingredients, nutriments) => {
+    const evald = { mode: 'verdict', verdict: 'safe', profileParts: [{ kind: 'identity', label: 'Vegetarian' }] };
+    const panel = computePanelFacts({ ingredients, nutriments });
+    return renderExplainMorePanel({ evald, panel, ingredients, explained: [], productName: 'Test Product' });
+  };
 
   it('states the sugar bar in TEASPOONS, the same unit as the amount', () => {
-    const msg = why('over half of this is sugar.',
-      [{ nutrient: 'sugars', value: 58, threshold: 21 }]);
-    expect(msg).toContain("In every 100g there's about 15 teaspoons.");
-    expect(msg).toContain('Food is called high in sugar at 5 teaspoons per 100g. This has about three times that.');
-    // The lab figure is gone: it was the third way of saying the same number.
-    expect(msg).not.toContain('58g');
-    expect(msg).not.toContain('High starts at');
+    const msg = why([], { sugars: 58 });
+    expect(msg).toContain('about 15 teaspoons per 100g');
+    expect(msg).toMatch(/called high at 5 teaspoons per 100g.*about (three|3) times/);
+    // The lab figure alone, with no unit conversion, is what this replaced.
+    expect(msg).not.toMatch(/\b58g\b/);
   });
 
   it('spells the multiple in words — a decimal is a thing to decode', () => {
-    expect(why('a third of this is fat.', [{ nutrient: 'satfat', value: 35, threshold: 5 }]))
-      .toContain('This has about seven times that.');
+    const msg = why([], { satfat: 35 });
+    expect(msg).toMatch(/about seven times/);
+    expect(msg).not.toContain('7x');
+    expect(msg).not.toMatch(/\b7\.0\b/);
   });
 
-  it('gives salt no teaspoon figure — its aside is already in the better unit', () => {
-    // 6.75g of salt is "more than a day's salt" AND "about 1 teaspoon"; the
-    // two sentences disagreed with each other one line apart.
-    const msg = why(`100g of this is more than a day's salt.`,
-      [{ nutrient: 'sodium', value: 2.7, threshold: 0.45 }]);
-    expect(msg).toContain('The usual advice is under 1 teaspoon of salt a day, counting everything you eat.');
-    expect(msg).not.toMatch(/about [\d.]+ teaspoons? of salt/);
+  it('gives salt no teaspoon figure — its own line is already in the better unit', () => {
+    const msg = why([], { sodium: 2.7 });
+    expect(msg).not.toMatch(/teaspoons? of salt/);
     expect(msg).not.toContain('times that');
   });
 
-  it('names saturated fat once, in kitchen terms', () => {
-    // The aside says "fat" and the bar says "saturated fat" — two words for
-    // what the reader thinks is one thing.
-    const msg = why('a third of this is fat.', [{ nutrient: 'satfat', value: 35, threshold: 5 }]);
-    expect(msg).toContain("That's saturated fat — the kind in ghee, coconut oil and palm oil");
+  it('names saturated fat once, in kitchen terms, only when no specific ingredient is already named', () => {
+    const msg = why([], { satfat: 35 });
+    expect(msg).toContain('the kind in ghee, coconut oil and palm oil');
+    // When ghee itself is the named ingredient, the gloss would be
+    // circular ("mostly from ghee — the kind in ghee...") — 3b's own
+    // ingredient-naming already does the disambiguation job in that case.
+    const namedMsg = why([{ name: 'Ghee', tag: 'ghee_butter_cream' }], { satfat: 35 });
+    expect(namedMsg).toContain('mostly from ghee');
+    expect(namedMsg).not.toContain('the kind in ghee, coconut oil and palm oil');
   });
 
   it('carries no daily running total — this app is not a tracker (§9)', () => {
-    for (const [btw, claim] of [
-      ['over half of this is sugar.', { nutrient: 'sugars', value: 58, threshold: 21 }],
-      [`100g of this is a whole day's salt.`, { nutrient: 'sodium', value: 1.8, threshold: 0.45 }],
-      ['a third of this is fat.', { nutrient: 'satfat', value: 35, threshold: 5 }],
-    ]) {
-      const msg = why(btw, [claim]);
-      expect(msg, btw).not.toMatch(/add up|across a day|adds to that/i);
+    for (const nutriments of [{ sugars: 58 }, { sodium: 1.8 }, { satfat: 35 }]) {
+      const msg = why([], nutriments);
+      expect(msg, JSON.stringify(nutriments)).not.toMatch(/add up|across a day|adds to that/i);
     }
   });
 
-  it('makes no claim about the reader\'s body (§7.2)', () => {
-    const msg = why('over half of this is sugar.', [{ nutrient: 'sugars', value: 58, threshold: 21 }]);
-    expect(msg).not.toMatch(/diabet|heart disease|your health|risk|you should/i);
-  });
-
-  it('headers the nutrient the ASIDE is about, not claims[0]', () => {
-    // A high-sugar, very-salty snack takes the salt aside (the sugar branch
-    // needs 50g) while claims[0] is sugar — so the section rendered "*The
-    // sugar*" under a line about salt.
-    const msg = why(`100g of this is more than a day's salt.`, [
-      { nutrient: 'sugars', value: 30, threshold: 21 },
-      { nutrient: 'sodium', value: 2.7, threshold: 0.45 },
-    ]);
-    expect(msg).toContain('*The salt*');
-    expect(msg).not.toContain('*The sugar*');
-  });
-
-  it('says nothing at all when no aside fired — most scans', () => {
-    const msg = why(null, []);
-    expect(msg).not.toContain('*The sugar*');
-    expect(msg).not.toContain('teaspoon');
+  it("makes no claim about the reader's body (§7.2)", () => {
+    const msg = why([], { sugars: 58 });
+    expect(msg).not.toMatch(/diabet|heart disease|your health|\brisk\b|you should/i);
   });
 });
 
-// High sugar AND low fiber, BOTH required (2026-08-14) — flagged independent
-// of the Btw aside, which needs a much higher, rarer bar (~50%+ sugar) than
-// the ordinary claim threshold (21g). Real evaluateClaims() output is used
-// here rather than hand-built fixtures, since the code reads claim.text
-// directly (unlike the bar-comparison paragraph above, which only reads
-// value/threshold).
-describe('the sugar+fiber section — must have BOTH (2026-08-14)', () => {
-  const claimsFor = (sugars, fiber) => nc.evaluateClaims(nc.normalizeOff({ sugars_100g: sugars, fiber_100g: fiber }));
-  const why = (claims, btw = null) => renderWhyExplanation({
-    evald: { mode: 'verdict', verdict: 'safe', btw, claims,
-             profileParts: [{ kind: 'identity', label: 'Vegetarian' }] },
-    explained: [], productName: 'Test Product',
+// High sugar AND low fiber, BOTH required (2026-08-14) — the SUGAR-NO-FIBRE
+// fact in panel-facts.js, migrated the same way as the block above. Fires
+// independent of the Btw aside, which needs a much higher, rarer bar
+// (~50%+ sugar) than the ordinary claim threshold (21g) this fact itself
+// uses.
+describe('the sugar+fibre combination fact — must have BOTH (2026-08-14)', () => {
+  const why = (sugars, fiber) => {
+    const evald = { mode: 'verdict', verdict: 'safe', profileParts: [{ kind: 'identity', label: 'Vegetarian' }] };
+    const panel = computePanelFacts({ ingredients: [], nutriments: { sugars, fiber } });
+    return renderExplainMorePanel({ evald, panel, ingredients: [], explained: [], productName: 'Test Product' });
+  };
+
+  it('flags an ORDINARY high-sugar, low-fibre product — no Btw bar needed', () => {
+    const msg = why(32, 1.2);
+    expect(msg).toContain('and not much fibre, so it hits your body fast');
   });
 
-  it('flags an ORDINARY high-sugar, low-fiber product — no Btw needed', () => {
-    const msg = why(claimsFor(32, 1.2));
-    expect(msg).toContain('*The sugar*');
-    expect(msg).toContain('High in sugar (about 8 teaspoons per 100g), and not much fiber, so it hits your body fast.');
+  it('stays SILENT on high sugar alone — fibre must also be low', () => {
+    const msg = why(32, 8); // real fibre present
+    expect(msg).not.toContain('hits your body fast');
   });
 
-  it('stays SILENT on high sugar alone — fiber must also be low', () => {
-    const msg = why(claimsFor(32, 8)); // real fiber present
-    expect(msg).not.toContain('*The sugar*');
-  });
-
-  it('stays SILENT on low fiber alone — sugar must also be high', () => {
-    const msg = why(claimsFor(5, 1.2)); // sugar not high
-    expect(msg).not.toContain('*The sugar*');
-  });
-
-  it('takes priority over the Btw-based paragraph when both are present', () => {
-    // 55g sugar clears BOTH the ordinary claim bar and the much higher Btw
-    // bar — the combined message should win, not the bar-multiple one.
-    const msg = why(claimsFor(55, 1.2), 'over half of this is sugar.');
-    expect(msg).toContain('and not much fiber, so it hits your body fast.');
-    expect(msg).not.toContain('This has about');
+  it('stays SILENT on low fibre alone — sugar must also be high', () => {
+    const msg = why(5, 1.2); // sugar not high
+    expect(msg).not.toContain('hits your body fast');
   });
 
   it('never says the product is fine — only the two facts and the mechanism', () => {
-    const msg = why(claimsFor(32, 1.2));
-    expect(msg).not.toMatch(/fine|okay|don'?t worry|healthy/i);
+    const msg = why(32, 1.2);
+    expect(msg).not.toMatch(/\bfine\b|\bokay\b|don'?t worry|\bhealthy\b/i);
   });
 });
+
 
 // ── "and you said no egg" (§3.2, migration 023, 2026-08-12) ─────────────────
 //

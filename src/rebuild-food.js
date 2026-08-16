@@ -36,9 +36,10 @@ import { parseContainsStatement } from './contains-statement.js';
 import { findTagByExactAlias } from './watchlist.js';
 import { evaluateVerdict } from './verdict-eval.js';
 import { takeFirstHit } from './profile-edit.js';
-import { renderVerdict, renderPreparedFoodVerdict, verdictButtons, renderNoIngredientsFallback, BUTTON, swapButtonApplies, asideLine } from './verdict.js';
+import { renderVerdict, renderPreparedFoodVerdict, verdictButtons, renderNoIngredientsFallback, BUTTON, swapButtonApplies, asideLine, pickBtwFact, pickSwapNutrient } from './verdict.js';
 import { lookupFatsecretFlags } from './fatsecret-lookup.js';
-import { normalizeOff, normalizeUsda, evaluateClaims, btwNutritionLine, visibleNutrient } from './nutrition-claims.js';
+import { normalizeOff, normalizeUsda, evaluateClaims } from './nutrition-claims.js';
+import { computePanelFacts } from './panel-facts.js';
 import { suggestSwap, verifiedSwap } from './swap-suggestions.js';
 import { pickSwapCategory, readCachedCandidates, warmCategoryCache, chooseSaferCandidate, candidateLabel } from './swap-discovery.js';
 import { logScanHistory } from './scan-history.js';
@@ -1325,23 +1326,41 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
 
     // §6: the one-line aside. Hoisted up from where it used to sit (further
     // below, computed only for rendering) so the swap pipeline immediately
-    // below can gate on the SAME thing the verdict actually shows —
-    // evaluateClaims' own "HIGH" bar (productClaims) is deliberately much
-    // easier to cross than this one (see btwNutritionLine's header), so
-    // reading productClaims[0] directly let a swap suggestion cite a nutrient
-    // the verdict never mentioned (see visibleNutrient's doc comment,
-    // nutrition-claims.js — found live 2026-08-15).
-    const btwLine = (productNutriments && labelIngredientCount !== 1)
-      ? btwNutritionLine(normalizedNutriments, { isLiquid: productIsLiquid })
+    // below can gate on the SAME thing the verdict actually shows.
+    //
+    // build step 11 (2026-08-16): btwNutritionLine + visibleNutrient
+    // (nutrition-claims.js, both deleted) replaced by panelForBtw +
+    // pickBtwFact (verdict.js) — the Btw line is now the top-ranked
+    // ELIGIBLE fact out of panel-facts.js's own clinical ranking, matched
+    // to the verdict's ❌/❓/✅ symbol (never a green line under a red
+    // verdict, never a red line under a green one — the real bug the old
+    // mechanism had no way to prevent, since it had no notion of severity
+    // at all). Same labelIngredientCount suppression as productClaims
+    // above, preserved unchanged — panel-facts.js's OWN explain-more
+    // section rendering does NOT have this guard yet (build step 12's
+    // job), but the Btw teaser line, arguably the most-read line in the
+    // whole message, keeps it.
+    const panelForBtw = (productNutriments && labelIngredientCount !== 1)
+      ? computePanelFacts({ ingredients: taggedIngredients, nutriments: normalizedNutriments, isLiquid: productIsLiquid })
       : null;
+    const btwPick = panelForBtw ? pickBtwFact(panelForBtw, evald) : null;
+    const btwLine = btwPick?.text || null;
+    // Read by rebuild-food.js's own renderVerdict call further down —
+    // see swapWorthyAside's comment in verdict.js for why a GREEN Btw line
+    // must never be treated as a reason to swap.
+    const btwPositive = !!btwPick?.positive;
 
     // The one nutrient (if any) this scan will actually show the user —
-    // whether via the Btw line above or the sugar+fiber combo Explain More
-    // renders on its own. Everything downstream that talks about a nutrient
-    // — swap discovery, the generic swap line — is scoped to this ONE
-    // nutrient, never the raw (looser) productClaims list, so a swap can
-    // never point at something silent everywhere else in the reply.
-    const swapNutrient = visibleNutrient(productClaims, btwLine);
+    // via the Btw line, or (unchanged) the ordinary-bar sugar+fibre
+    // combination fact, which fires and is swap-scoped even when nothing
+    // clears the Btw line's own higher bar. pickSwapNutrient reads
+    // panelForBtw.facts directly — a structured lookup on each fact's own
+    // `attribute`, replacing visibleNutrient's regex sniff of rendered
+    // English. Everything downstream that talks about a nutrient — swap
+    // discovery, the generic swap line — is scoped to this ONE nutrient,
+    // never the raw (looser) productClaims list, so a swap can never point
+    // at something silent everywhere else in the reply.
+    const swapNutrient = panelForBtw ? pickSwapNutrient(panelForBtw) : null;
     const swapClaim = swapNutrient ? productClaims.find((c) => c?.nutrient === swapNutrient) || null : null;
 
     // -- Swap discovery (2026-08-11) ---------------------------------------
@@ -1633,7 +1652,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // — treated the same as ignoring it, so it still returns on a later scan
     // through the normal schedule.
     if (ask?.kind === 'variance_pick') {
-      if (swapButtonApplies({ ...evald, btw: btwLine, swap: swapSuggestion })) {
+      if (swapButtonApplies({ ...evald, btw: btwLine, btwPositive, swap: swapSuggestion })) {
         const rec = serializePending({ need: 'variance_pick', intent, tag: ask.key, swap: swapSuggestion });
         if (rec) {
           ask.pending = rec;
@@ -1644,7 +1663,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     }
 
     const verdictMsg = imageIntro + renderVerdict({
-      ...evald, productName, claims: productClaims, btw: btwLine,
+      ...evald, productName, claims: productClaims, btw: btwLine, btwPositive,
       swap: swapOfferActive ? swapSuggestion : null,
       askRiding: !!ask, firstHitRuleId: firstHit.ruleId,
       // No footer hint when an ask is riding this same message
@@ -1741,7 +1760,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // a rule_add_offer pending to resolve against, and nothing arms one here.
     // verdictButtons enforces that coupling rather than trusting it.
     const verdictRow = verdictButtons({
-      ...evald, btw: btwLine, swap: swapOfferActive ? swapSuggestion : null, askRiding: !!ask,
+      ...evald, btw: btwLine, btwPositive, swap: swapOfferActive ? swapSuggestion : null, askRiding: !!ask,
     });
     const askFiredThisTurn = await sendVerdictWithAsk({
       phone, verdictMsg: bodyToSend, ask, env, offerDietButton, buttons: verdictRow,

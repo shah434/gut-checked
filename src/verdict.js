@@ -1590,11 +1590,21 @@ function pickSectionFacts(facts, cap = 3) {
 
 // "Every section always appears, even when it finds nothing" — an empty
 // section is one line: "🟢 Nothing to flag".
-function renderPanelSection(meta, allFacts) {
+//
+// coverageInsufficient (2026-08-16, INGREDIENT_ENGINE_SPEC.md's
+// coverage.insufficient — the panel half; the verdict half, evaluateVerdict's
+// ✅→❓ downgrade, shipped separately) — an EMPTY section from a partially
+// read label is not evidence the section is clean, only that nothing in
+// that category turned up in the PART that was read. "🟢 Nothing to flag"
+// asserts the whole thing was checked; this says what actually happened
+// instead. Only changes the EMPTY case — a section that found something
+// still reports it (finding something in a partial read is still proof
+// it's there, same reasoning as the verdict half).
+function renderPanelSection(meta, allFacts, coverageInsufficient) {
   const inSection = (allFacts || []).filter((f) => f.section === meta.key);
   const lines = [`${meta.emoji} ${meta.title}`];
   if (!inSection.length) {
-    lines.push('🟢 Nothing to flag');
+    lines.push(coverageInsufficient ? "Couldn't read enough of the label to check" : '🟢 Nothing to flag');
     return lines;
   }
   for (const f of pickSectionFacts(inSection)) lines.push(`${PANEL_SEVERITY_EMOJI[f.severity]} ${f.text}`);
@@ -1622,7 +1632,7 @@ function sourcingLine(panel) {
  * caller-level concern (same as it already is for the verdict message and
  * for renderWhyExplanation above); this function returns text only.
  */
-export function renderExplainMorePanel({ evald, panel, ingredients, explained, productName, profileLabel, profileParts = evald?.profileParts || null }) {
+export function renderExplainMorePanel({ evald, panel, ingredients, explained, productName, profileLabel, profileParts = evald?.profileParts || null, coverageInsufficient = false }) {
   const v = { ...evald, profileLabel, profileParts };
   const out = [];
 
@@ -1658,7 +1668,7 @@ export function renderExplainMorePanel({ evald, panel, ingredients, explained, p
   const spine = buildSpine(ingredients);
   if (spine) out.push('', '*What this is*', spine);
 
-  for (const meta of SECTION_DISPLAY) out.push('', ...renderPanelSection(meta, panel?.facts));
+  for (const meta of SECTION_DISPLAY) out.push('', ...renderPanelSection(meta, panel?.facts, coverageInsufficient));
 
   const sourcing = sourcingLine(panel);
   if (sourcing) out.push('', sourcing);

@@ -1387,7 +1387,14 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           singleIngredient: labelIngredientCount === 1,
         })
       : null;
-    const btwPick = panelForBtw ? pickBtwFact(panelForBtw, evald) : null;
+    // coverage.insufficient, panel half (2026-08-16) — "unless the fact came
+    // from something actually read" (INGREDIENT_ENGINE_SPEC.md). Every
+    // Btw-eligible fact is sourced from either a nutriment reading or a
+    // tagged ingredient, and coverageInsufficient can mean either the
+    // ingredient list or the nutrition panel was only partly captured —
+    // conservative choice: suppress wholesale rather than trying to prove
+    // which specific fact's source data was the incomplete part.
+    const btwPick = panelForBtw && !coverageInsufficient ? pickBtwFact(panelForBtw, evald) : null;
     const btwLine = btwPick?.text || null;
     // Read by rebuild-food.js's own renderVerdict call further down —
     // see swapWorthyAside's comment in verdict.js for why a GREEN Btw line
@@ -1783,6 +1790,10 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       productName, taggedIngredients, claims: productClaims, btw: btwLine,
       nutriments: normalizedNutriments, isLiquid: productIsLiquid,
       singleIngredient: labelIngredientCount === 1,
+      // coverage.insufficient, panel half — "why" must suppress the same
+      // sections/Btw line THIS scan's own verdict did, not re-derive it
+      // later from data that's since moved on.
+      coverageInsufficient,
       profile: { hasProfile: profile.hasProfile, profileLabel: profile.profileLabel, restrictions: profile.restrictions, overrides: profile.overrides },
     });
 

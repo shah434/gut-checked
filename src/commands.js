@@ -524,6 +524,11 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
     const msg = renderExplainMorePanel({
       evald, panel, ingredients: snapshot.taggedIngredients, explained, productName: snapshot.productName,
       profileLabel: snapshot.profile?.profileLabel, profileParts: snapshot.profile?.profileParts,
+      // coverage.insufficient, panel half (2026-08-16) — absent (undefined)
+      // on any snapshot written before this change, same graceful-degrade
+      // contract as singleIngredient above: computePanelFacts treats it as
+      // false/no-suppression.
+      coverageInsufficient: !!snapshot.coverageInsufficient,
     });
     await sendMessage(phone, msg, env);
     return true;

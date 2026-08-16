@@ -130,6 +130,29 @@ describe('renderExplainMorePanel — the five sections, always present', () => {
     expect(msg).toContain('0 additives out of 0 ingredients');
   });
 
+  it('coverageInsufficient replaces "Nothing to flag" with an honest "couldn\'t check" line, on empty sections only', () => {
+    const panel = computePanelFacts({ ingredients: [], nutriments: {} });
+    const msg = renderExplainMorePanel({
+      evald: { mode: 'verdict', verdict: 'safe' },
+      panel, ingredients: [], productName: 'Plain Water',
+      coverageInsufficient: true,
+    });
+    expect(msg).not.toContain('Nothing to flag');
+    expect((msg.match(/Couldn't read enough of the label to check/g) || []).length).toBe(4);
+    // PROCESSING isn't an empty section (the count fact always fires) —
+    // unaffected either way, still shows the real count.
+    expect(msg).toContain('0 additives out of 0 ingredients');
+  });
+
+  it('coverageInsufficient defaults to false — unchanged behaviour when the caller omits it', () => {
+    const panel = computePanelFacts({ ingredients: [], nutriments: {} });
+    const msg = renderExplainMorePanel({
+      evald: { mode: 'verdict', verdict: 'safe' },
+      panel, ingredients: [], productName: 'Plain Water',
+    });
+    expect(msg).not.toContain("Couldn't read enough");
+  });
+
   it('a real fact appears under its own section header', () => {
     const panel = computePanelFacts({
       ingredients: [ing('Vanaspati', 'vanaspati')],

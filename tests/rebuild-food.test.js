@@ -625,5 +625,44 @@ describe('handleRebuildFood — image branch B (illegible label, resolved via lo
     expect(verdictCall[1]).toMatch(/couldn't read the whole label/i);
     expect(verdictCall[1]).toMatch(/barcode/i);
   });
+
+  it('coverage.insufficient suppresses the Btw line even when the underlying nutrition data would otherwise qualify — panel half', async () => {
+    const env = makeEnv();
+    const context = makeImageContext();
+    const intent = makeIntent();
+    const user = makeUser({ confirmed_profiles: ['vegetarian'] });
+    identifyImage.mockResolvedValue(illegibleScan({ barcode: VALID_UPC }));
+    lookupByUpc.mockResolvedValue({
+      productName: 'Test Snack', brands: 'Test Brand',
+      ingredientsText: 'Gelatin, Salt, Mono-', // fragment_hyphen -> coverageInsufficient
+      // sodium_serving clears the FDA 460mg bar (build step 13) -- would be
+      // Btw-eligible on its own, if coverage were complete.
+      nutriments: { sodium_serving: 0.7 },
+      isLiquid: false, isConcentrate: false,
+      additivesTags: null, allergensTags: null, categoriesTags: null,
+    });
+    extractIngredientsFromLookup.mockResolvedValue({
+      productName: null,
+      ingredients: [
+        { name: 'Gelatin', tag: 'gelatin', confidence: 0.9 },
+        { name: 'Salt', tag: null, confidence: null },
+        { name: 'Mono-', tag: null, confidence: null },
+      ],
+    });
+
+    await handleRebuildFood('919999999999', '', user, intent, env, context);
+
+    // A real violation (gelatin) is found even in the partial read, so this
+    // stays a real ❌ -- the verdict half is untouched (finding something
+    // in half a list is still proof it's there).
+    const verdictCall = sendButtons.mock.calls.at(-1) || sendMessage.mock.calls.at(-1);
+    expect(verdictCall[1]).toMatch(/❌/);
+    // But the Btw line -- sourced from nutrition data the partial read
+    // can't vouch for -- must not ride along.
+    expect(verdictCall[1]).not.toMatch(/day's sodium/i);
+
+    const snapshot = JSON.parse(await env.KV.get('why:919999999999'));
+    expect(snapshot.coverageInsufficient).toBe(true);
+  });
 });
 

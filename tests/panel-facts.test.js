@@ -139,20 +139,22 @@ describe('blood sugar section', () => {
   });
 });
 
-describe('sodium — Priority 3', () => {
+describe('salt — Priority 3, its own explain-more section', () => {
   it('an ingredient-based sodium trigger fires with no nutrition panel at all', () => {
     const out = computePanelFacts({ ingredients: [ing('Chaat Masala', 'chaat_masala')], nutriments: {} });
-    const f = out.facts.find((x) => x.ruleId === 'PROCESSING-SODIUM-TRIGGER');
+    const f = out.facts.find((x) => x.ruleId === 'SALT-TRIGGER');
     expect(f.severity).toBe(SEVERITY.RED);
-    expect(f.section).toBe(SECTION.PROCESSING);
+    expect(f.section).toBe(SECTION.SALT);
     // No per-100g number attached — condiments are eaten by the gram.
     expect(f.evidence.value).toBeUndefined();
   });
 
-  it('falls back to the per-100g nutrition threshold when no trigger ingredient is present', () => {
+  it('falls back to the per-100g nutrition threshold when no trigger ingredient is present, reusing the app\'s existing salt-day wording', () => {
     const out = computePanelFacts({ ingredients: [], nutriments: { sodium: 1.2 } });
-    const f = out.facts.find((x) => x.ruleId === 'PROCESSING-SODIUM-HIGH');
+    const f = out.facts.find((x) => x.ruleId === 'SALT-HIGH');
     expect(f.severity).toBe(SEVERITY.RED);
+    expect(f.section).toBe(SECTION.SALT);
+    expect(f.text).toMatch(/salt/i);
   });
 
   it('a sodium-trigger ingredient takes priority over the nutrition threshold, not both', () => {
@@ -160,7 +162,7 @@ describe('sodium — Priority 3', () => {
       ingredients: [ing('Chaat Masala', 'chaat_masala')],
       nutriments: { sodium: 1.2 },
     });
-    expect(out.facts.filter((f) => f.section === SECTION.PROCESSING && f.rank === 4)).toHaveLength(1);
+    expect(out.facts.filter((f) => f.section === SECTION.SALT && f.rank === 4)).toHaveLength(1);
   });
 });
 
@@ -211,7 +213,7 @@ describe('ranking — the clinical order, not "furthest over the limit"', () => 
     });
     const ranks = out.facts.map((f) => f.ruleId);
     expect(ranks.indexOf('FAT-TRANS')).toBeLessThan(ranks.indexOf('SUGAR-NO-FIBRE'));
-    expect(ranks.indexOf('SUGAR-NO-FIBRE')).toBeLessThan(ranks.indexOf('PROCESSING-SODIUM-HIGH'));
+    expect(ranks.indexOf('SUGAR-NO-FIBRE')).toBeLessThan(ranks.indexOf('SALT-HIGH'));
   });
 
   it('sources names only the standards actually used', () => {

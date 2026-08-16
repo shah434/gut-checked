@@ -44,10 +44,10 @@
 // ['dye']` directly yet.
 // ============================================
 import { TAGS } from './watchlist.js';
-import { HIGH_SOLID, HIGH_LIQUID, LOW_FIBER_SOLID } from './nutrition-claims.js';
+import { HIGH_SOLID, HIGH_LIQUID, LOW_FIBER_SOLID, evaluateClaims } from './nutrition-claims.js';
 import { POSITION_BUCKET } from './ingredient-split.js';
 
-export const SECTION = { BLOOD_SUGAR: 'blood_sugar', SUGAR: 'sugar', FAT: 'fat', PROCESSING: 'processing' };
+export const SECTION = { BLOOD_SUGAR: 'blood_sugar', SUGAR: 'sugar', FAT: 'fat', PROCESSING: 'processing', SALT: 'salt' };
 export const SEVERITY = { RED: 'RED', MAYBE: 'MAYBE', GREEN: 'GREEN' };
 
 // footnoteGroup id → the attribute vocabulary this file (and eventually
@@ -332,15 +332,61 @@ function bloodSugarFacts(ingredients, nutriments) {
   return out;
 }
 
-// ── Pillar 3 — Additives & processing, and sodium (Priority 3) ─────────
+// ── Salt (Priority 3) — its own explain-more section, not folded into
+// PROCESSING ───────────────────────────────────────────────────────────
 //
-// High sodium has no section of its own in the explain-more section map
-// (§"Section map" lists only BLOOD_SUGAR/SUGAR/FAT/PROCESSING — sodium
-// isn't in it, even though "Priority 3 — Sodium & ingredient count" is its
-// own pillar with a real, built threshold). Placed in PROCESSING here,
-// matching that pillar's own name-pairing with ingredient count — but this
-// is a real spec gap, not a design call this file is confident is right.
-// Flagged in the spec's build-order retrospective for confirmation.
+// Confirmed 2026-08-16: the LIVE product already treats salt as its own,
+// separately-headed topic — verdict.js's nutrientSection renders a
+// standalone `*The salt*` header today, with its own voice (no teaspoon
+// math, no bar comparison, just the WHO daily-limit sentence), never
+// grouped with additives. A PROCESSING placement would have contradicted
+// that existing voice for no reason. `evaluateClaims`'s own sodium claim
+// text is reused for the per-100g case rather than re-worded here —
+// "about half a day's salt in every 100g" is the phrase this app has
+// already spoken to users for a while; inventing a second version of it
+// would be exactly the kind of drift this file's own header warns about.
+//
+// NOT `SALT_BANDS`/`saltDayWords` from the Btw line (nutrition-claims.js).
+// Those are calibrated to the Btw line's much-higher "surprising" bar
+// (starts at 2.25g salt/100g) — reusing them at this file's ordinary
+// HIGH_SOLID.sodium bar (0.45g/100g) would silently under-fire on most of
+// the products this section is meant to cover, per that file's own
+// documented warning against exactly this mistake.
+function saltFacts(ingredients, nutriments, isLiquid) {
+  const sodiumTriggerHits = withAttribute(ingredients, 'sodium_trigger');
+  if (sodiumTriggerHits.length) {
+    // No per-100g number paired with this — §Priority 3: per-100g is
+    // meaningless on condiments eaten by the gram, so the ingredient name
+    // alone is the honest signal here, not a number that would mislead.
+    return [fact({
+      ruleId: 'SALT-TRIGGER', section: SECTION.SALT, attribute: 'sodium_trigger',
+      severity: SEVERITY.RED, reasonType: 'MODERATE_CONCERN', rank: 4,
+      text: `Contains ${sodiumTriggerHits[0].name.toLowerCase()} — a concentrated source of salt`,
+      evidence: { ingredient: sodiumTriggerHits[0].name, tag: sodiumTriggerHits[0].tag, source: 'dictionary' },
+      confidence: 'HIGH', basis: 'ingredient',
+    })];
+  }
+
+  const claim = evaluateClaims(nutriments, { isLiquid }).find((c) => c.nutrient === 'sodium');
+  if (!claim) return [];
+  // claim.text says "high in sodium (...)" — evaluateClaims' own generic
+  // wording, shared across callers that DO say "sodium". The live
+  // explain-more voice for this nutrient never says the word "sodium" to a
+  // user (NUTRIENT_HEADER, verdict.js:1328, is "*The salt*"; its body says
+  // "seriously salty", "salt for the day"). Keep evaluateClaims' number and
+  // its saltDayWords phrasing — "about half a day's salt in every 100g" is
+  // the reusable part — but say "salt", matching what this app has already
+  // been telling users, not a second word for the same thing.
+  const dayWords = claim.text.match(/\((.+)\)/)?.[1] || claim.text;
+  return [fact({
+    ruleId: 'SALT-HIGH', section: SECTION.SALT, attribute: 'sodium',
+    severity: SEVERITY.RED, reasonType: 'MODERATE_CONCERN', rank: 4,
+    text: `High in salt — ${dayWords}`,
+    evidence: { field: 'sodium_100g', value: claim.value, threshold: claim.threshold, source: 'nutriments' },
+    confidence: 'HIGH', basis: 'per_100g',
+  })];
+}
+
 const NAME_ONLY_ATTRIBUTES = [
   ['preservative', 'PROCESSING-PRESERVATIVE', 'a preservative'],
   ['emulsifier', 'PROCESSING-EMULSIFIER', 'an emulsifier'],
@@ -349,7 +395,7 @@ const NAME_ONLY_ATTRIBUTES = [
   ['dye', 'PROCESSING-DYE', 'a synthetic dye'],
 ];
 
-function processingFacts(ingredients, nutriments, isLiquid) {
+function processingFacts(ingredients) {
   const out = [];
 
   for (const [attribute, ruleId, label] of NAME_ONLY_ATTRIBUTES) {
@@ -376,32 +422,6 @@ function processingFacts(ingredients, nutriments, isLiquid) {
       evidence: { ingredient: fermentedHits[0].name, tag: fermentedHits[0].tag, source: 'dictionary' },
       confidence: 'MEDIUM', basis: 'ingredient',
     }));
-  }
-
-  const sodiumTriggerHits = withAttribute(ingredients, 'sodium_trigger');
-  if (sodiumTriggerHits.length) {
-    // No per-100g number paired with this — §Priority 3: per-100g is
-    // meaningless on condiments eaten by the gram, so the ingredient name
-    // alone is the honest signal here, not a number that would mislead.
-    out.push(fact({
-      ruleId: 'PROCESSING-SODIUM-TRIGGER', section: SECTION.PROCESSING, attribute: 'sodium_trigger',
-      severity: SEVERITY.RED, reasonType: 'MODERATE_CONCERN', rank: 4,
-      text: `Contains ${sodiumTriggerHits[0].name.toLowerCase()} — a concentrated sodium source`,
-      evidence: { ingredient: sodiumTriggerHits[0].name, tag: sodiumTriggerHits[0].tag, source: 'dictionary' },
-      confidence: 'HIGH', basis: 'ingredient',
-    }));
-  } else {
-    const HIGH = isLiquid ? HIGH_LIQUID : HIGH_SOLID;
-    const sodium = nutriments?.sodium;
-    if (typeof sodium === 'number' && sodium > HIGH.sodium) {
-      out.push(fact({
-        ruleId: 'PROCESSING-SODIUM-HIGH', section: SECTION.PROCESSING, attribute: 'sodium',
-        severity: SEVERITY.RED, reasonType: 'MODERATE_CONCERN', rank: 4,
-        text: 'High in sodium',
-        evidence: { field: 'sodium_100g', value: sodium, threshold: HIGH.sodium, source: 'nutriments' },
-        confidence: 'HIGH', basis: 'per_100g',
-      }));
-    }
   }
 
   return out;
@@ -449,7 +469,8 @@ export function computePanelFacts({ ingredients, nutriments, isLiquid } = {}) {
     ...sugarFacts(ings, nuts, isLiquid),
     ...bloodSugarFacts(ings, nuts),
     ...fatFacts(ings, nuts, isLiquid),
-    ...processingFacts(ings, nuts, isLiquid),
+    ...processingFacts(ings),
+    ...saltFacts(ings, nuts, isLiquid),
     countFact,
   ].sort((a, b) => (a.rank - b.rank) || (SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]));
 

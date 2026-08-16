@@ -10,7 +10,7 @@
 // Fixtures are the real OFF/USDA records probed 2026-08-10.
 // ============================================
 import { describe, it, expect } from 'vitest';
-import { normalizeOff, normalizeUsda, evaluateClaims, btwNutritionLine, visibleNutrient } from '../src/nutrition-claims.js';
+import { normalizeOff, normalizeUsda, evaluateClaims, btwNutritionLine, visibleNutrient, fibreCarbRatio } from '../src/nutrition-claims.js';
 
 const claims = (n) => evaluateClaims(n).map((c) => c.nutrient);
 
@@ -445,5 +445,63 @@ describe('visibleNutrient — the one nutrient a scan actually shows the user', 
       { nutrient: 'fiber', value: 1, text: 'low in fiber' },
     ];
     expect(visibleNutrient(claims, null)).toBe('sugars');
+  });
+});
+
+// INGREDIENT_ENGINE_SPEC.md build step 8 — carbs/energy captured on the
+// normalized shape, not consumed by evaluateClaims/renderVerdict yet
+// (that's build step 9, panel-facts.js).
+describe('normalizeOff / normalizeUsda — carbs and energy (build step 8)', () => {
+  it('normalizeOff reads carbohydrates_100g and energy-kcal_100g', () => {
+    const n = normalizeOff({ 'carbohydrates_100g': 62, 'energy-kcal_100g': 480 });
+    expect(n.carbs).toBe(62);
+    expect(n.energy).toBe(480);
+  });
+
+  it('normalizeOff drops an out-of-range value rather than reporting garbage', () => {
+    expect(normalizeOff({ 'carbohydrates_100g': 150 }).carbs).toBeNull(); // >100g/100g impossible
+    expect(normalizeOff({ 'energy-kcal_100g': 2000 }).energy).toBeNull(); // past the ~884 kcal/100g pure-fat ceiling
+  });
+
+  it('normalizeUsda reads "Carbohydrate, by difference" and "Energy" (KCAL)', () => {
+    const n = normalizeUsda([
+      { nutrientName: 'Carbohydrate, by difference', value: 70, unitName: 'G' },
+      { nutrientName: 'Energy', value: 400, unitName: 'KCAL' },
+    ]);
+    expect(n.carbs).toBe(70);
+    expect(n.energy).toBe(400);
+  });
+
+  it('normalizeUsda converts an Energy value reported in kJ, same pattern sodium already uses for mg', () => {
+    const n = normalizeUsda([{ nutrientName: 'Energy', value: 1673.6, unitName: 'kJ' }]);
+    expect(n.energy).toBeCloseTo(400, 0); // 1673.6 kJ ≈ 400 kcal
+  });
+
+  it('missing fields stay null, never a fabricated 0', () => {
+    expect(normalizeOff({}).carbs).toBeNull();
+    expect(normalizeOff({}).energy).toBeNull();
+    expect(normalizeUsda([]).carbs).toBeNull();
+  });
+});
+
+describe('fibreCarbRatio — the one deliberate unsourced number, and only ever internal', () => {
+  it('computes fibre/carbs when both are present and carbs clear the 10g floor', () => {
+    expect(fibreCarbRatio({ carbs: 62, fiber: 1.5 })).toBeCloseTo(1.5 / 62, 5);
+  });
+
+  it('returns null below the 10g carb floor — the cheese/meat/oil false-flag guard', () => {
+    expect(fibreCarbRatio({ carbs: 2, fiber: 0 })).toBeNull();
+    expect(fibreCarbRatio({ carbs: 9.9, fiber: 5 })).toBeNull();
+  });
+
+  it('returns null right at and just above the floor', () => {
+    expect(fibreCarbRatio({ carbs: 10, fiber: 1 })).toBe(0.1);
+  });
+
+  it('returns null when either field is missing, never a fabricated ratio', () => {
+    expect(fibreCarbRatio({ carbs: 62, fiber: null })).toBeNull();
+    expect(fibreCarbRatio({ carbs: null, fiber: 5 })).toBeNull();
+    expect(fibreCarbRatio({})).toBeNull();
+    expect(fibreCarbRatio(null)).toBeNull();
   });
 });

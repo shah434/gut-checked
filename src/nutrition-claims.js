@@ -241,9 +241,22 @@ function clean(value, [lo, hi]) {
   return n;
 }
 
+// carbs/energy plausibility bounds (2026-08-15, INGREDIENT_ENGINE_SPEC.md
+// build step 8). 100 is the physical ceiling for carbs (pure sugar/starch).
+// 900 kcal/100g is the physical ceiling for energy — pure fat is ~884
+// kcal/100g, so 900 catches unit-confusion garbage (a kJ value entered into
+// a kcal field, which would read ~4x too high) without dropping a real
+// high-fat product.
+const PLAUSIBLE_CARBS = [0, 100];
+const PLAUSIBLE_ENERGY_KCAL = [0, 900];
+
 // OFF `nutriments` → the normalized per-100g shape. OFF reports sodium in
 // GRAMS already (sodium_100g), and salt separately; prefer sodium, fall back
 // to salt/2.5 when only salt is present.
+//
+// carbs/energy added (build step 8) — captured for the fibre-to-carb ratio
+// and the EU "high protein" (20% of energy) definition. Not consumed by
+// evaluateClaims/renderVerdict yet; that's build step 9, panel-facts.js.
 export function normalizeOff(nutriments) {
   const n = nutriments || {};
   const sodium = clean(n.sodium_100g, PLAUSIBLE.sodium)
@@ -253,12 +266,18 @@ export function normalizeOff(nutriments) {
     sodium,
     satfat: clean(n['saturated-fat_100g'], PLAUSIBLE.satfat),
     fiber: clean(n.fiber_100g, [0, 100]),
+    carbs: clean(n.carbohydrates_100g, PLAUSIBLE_CARBS),
+    energy: clean(n['energy-kcal_100g'], PLAUSIBLE_ENERGY_KCAL),
   };
 }
 
 // USDA `foodNutrients[]` (per 100g) → the same shape. Sodium arrives in MG;
 // convert to grams. Nutrient names are matched loosely because USDA uses
 // several ("Sugars, total including NLEA", "Total Sugars").
+//
+// carbs/energy added (build step 8), same reasoning as normalizeOff above.
+// USDA's "Energy" entry is normally already KCAL — the mJ/kJ guard mirrors
+// sodium's own mg-to-g conversion above rather than assuming the unit.
 export function normalizeUsda(foodNutrients) {
   const list = Array.isArray(foodNutrients) ? foodNutrients : [];
   const find = (re) => list.find((f) => re.test(f?.nutrientName || ''));
@@ -268,12 +287,36 @@ export function normalizeUsda(foodNutrients) {
   let sodium = val(sodiumRaw);
   if (sodium != null && /mg/i.test(sodiumRaw?.unitName || '')) sodium = sodium / 1000;
 
+  const energyRaw = find(/^energy$/i);
+  let energy = val(energyRaw);
+  if (energy != null && /kj/i.test(energyRaw?.unitName || '')) energy = energy / 4.184;
+
   return {
     sugars: clean(val(find(/total sugars|sugars, total/i)), PLAUSIBLE.sugars),
     sodium: clean(sodium, PLAUSIBLE.sodium),
     satfat: clean(val(find(/fatty acids, total saturated|saturated fat/i)), PLAUSIBLE.satfat),
     fiber: clean(val(find(/fiber, total/i)), [0, 100]),
+    carbs: clean(val(find(/carbohydrate, by difference|total carbohydrate/i)), PLAUSIBLE_CARBS),
+    energy: clean(energy, PLAUSIBLE_ENERGY_KCAL),
   };
+}
+
+// Fibre-to-carb ratio (§Pillar 1, "Fibre-to-carb ratio"). NOT a published
+// standard — the spec's own §0 rule 7 forbids shipping an unsourced number
+// as a threshold, so this is the ONE deliberate exception: it never appears
+// as its own line, only to decide which quadrant of the sugar 2×2 a product
+// sits in (build step 9). Floored at 10g carbs/100g — below that the
+// denominator is too small for the ratio to mean anything (a product with
+// 2g carbs and 0g fibre would score 0 and read as a problem it doesn't
+// have; cheese, meat, oils and most drinks all sit under this floor).
+// Returns null whenever either field is missing or the floor isn't met —
+// silence, never a misleading number.
+const CARB_FLOOR_FOR_RATIO = 10;
+export function fibreCarbRatio(nutriments) {
+  const n = nutriments || {};
+  if (n.carbs == null || n.fiber == null) return null;
+  if (n.carbs < CARB_FLOOR_FOR_RATIO) return null;
+  return n.fiber / n.carbs;
 }
 
 // The evaluation. Normalized nutriments → the HIGH claims that hold, in a fixed

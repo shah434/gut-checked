@@ -4,7 +4,7 @@
 // ============================================
 import { describe, it, expect } from 'vitest';
 import { renderExplainMorePanel, pickBtwFact, pickSwapNutrient, swapButtonApplies } from '../src/verdict.js';
-import { computePanelFacts } from '../src/panel-facts.js';
+import { computePanelFacts, SEVERITY } from '../src/panel-facts.js';
 import { evaluateVerdict, explainIngredients } from '../src/verdict-eval.js';
 
 function ing(name, tag, extra = {}) {
@@ -328,6 +328,28 @@ describe('pickBtwFact — salt uses ONLY the FDA >=20% DV-per-serving rule (buil
     const panel = computePanelFacts({ ingredients: [], nutriments: { sodium: 3, sodiumServingMg: 500 } });
     const evald = { mode: 'verdict', verdict: 'not_safe', deciding: { name: 'Egg', tag: 'egg' } };
     expect(pickBtwFact(panel, evald)?.text).toContain('sodium');
+  });
+});
+
+describe('pickBtwFact — SUGAR-NO-FIBRE now needs the measured 50g bar too (build step 13 re-measurement)', () => {
+  it('does not fire at the ordinary 21g bar, even with low fibre — was the biggest single contributor before this fix', () => {
+    const panel = computePanelFacts({ ingredients: [], nutriments: { sugars: 30, fiber: 1 } }); // high sugar, low fibre, but < 50g
+    const evald = { mode: 'verdict', verdict: 'not_safe', deciding: { name: 'Egg', tag: 'egg' } };
+    expect(pickBtwFact(panel, evald)).toBeNull();
+  });
+
+  it('fires once it clears the measured 50g bar too', () => {
+    const panel = computePanelFacts({ ingredients: [], nutriments: { sugars: 55, fiber: 1 } });
+    const evald = { mode: 'verdict', verdict: 'not_safe', deciding: { name: 'Egg', tag: 'egg' } };
+    expect(pickBtwFact(panel, evald)?.text).toContain('mostly sugar');
+  });
+
+  it('the ordinary RED fact still fires below 50g — only the Btw teaser is gated, not the explain-more fact itself', () => {
+    const panel = computePanelFacts({ ingredients: [], nutriments: { sugars: 30, fiber: 1 } });
+    const f = panel.facts.find((x) => x.ruleId === 'SUGAR-NO-FIBRE');
+    expect(f).toBeDefined();
+    expect(f.severity).toBe(SEVERITY.RED);
+    expect(f.btwText).toBeNull();
   });
 });
 

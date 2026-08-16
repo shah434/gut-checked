@@ -302,12 +302,18 @@ function sugarFacts(ingredients, nutriments, isLiquid) {
       text: `High in sugar${tspClause}, and not much fibre, so it hits your body fast`,
       evidence: { field: 'sugars_100g', value: sugars, threshold: HIGH.sugars, source: 'nutriments' },
       confidence: 'HIGH', basis: 'per_100g',
-      // The ONE Btw-eligible fact that fires at the ORDINARY bar rather
-      // than a measured higher one — carried over exactly as it shipped in
-      // btwNutritionLine, including its own documented caveat: requiring
-      // BOTH conditions should make it rarer than either alone, but that
-      // is reasoning, not a measurement. Build step 13 re-measures it.
-      btwText: 'this is mostly sugar with little fibre, so it hits your body fast.',
+      // Gated on BTW_BAR.sugars, same as SUGAR-HIGH/SUGAR-WITH-FIBRE below
+      // — changed 2026-08-16 (build step 13's own re-measurement). Used to
+      // fire at just the ordinary bar, on the documented reasoning that
+      // requiring BOTH high sugar AND low fibre would make it rarer than
+      // either alone — that was a guess, never measured, and the 2026-08-16
+      // OFF re-sample proved it wrong: this was the single largest
+      // contributor to the Btw rate (~11%, more than every other RED/MAYBE
+      // fact combined), because low fibre and high sugar are CORRELATED in
+      // packaged snacks, not independent — requiring both barely thins the
+      // ordinary-bar population at all. Now genuinely rare, like its
+      // siblings.
+      btwText: sugars >= BTW_BAR.sugars ? 'this is mostly sugar with little fibre, so it hits your body fast.' : null,
     }));
   } else if (sugarsHigh && fiberKnown && !fiberLow) {
     out.push(fact({

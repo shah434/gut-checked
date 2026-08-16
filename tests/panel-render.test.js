@@ -290,6 +290,11 @@ describe('the spine — plainName coverage (build step, 2026-08-16)', () => {
     expect(spine([ing('Sugar', null), ing('Vanaspati', 'vanaspati')])).toBe('Sugar and vanaspati.');
   });
 
+  it('asafoetida (the scientific name) resolves to hing — what this audience actually recognizes', () => {
+    expect(spine([ing('Sugar', null), ing('Asafoetida', 'hing_compounded')])).toBe('Sugar and hing.');
+    expect(spine([ing('Sugar', null), ing('Hing', 'hing_compounded')])).toBe('Sugar and hing.');
+  });
+
   it('does NOT conflate genuinely distinct compounds sharing one tag', () => {
     // magnesium/calcium stearate are real, different salts from stearic
     // acid — left unmapped on purpose, must print as themselves.

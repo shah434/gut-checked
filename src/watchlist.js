@@ -260,7 +260,12 @@ export const TAG_LIST = [
     aliases: ['ginger', 'turmeric', 'ginger powder', 'turmeric powder', 'dried ginger',
               'sonth', 'sunth', 'saunth', 'haldi'],
     category: [], optIn: ['jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
+  // 'asafoetida' is the scientific/Western name; this app's India-focused
+  // audience overwhelmingly recognizes 'hing' instead (plainName coverage,
+  // 2026-08-16) — same reasoning as vanaspati above, translate toward what
+  // the actual audience knows, not toward a more clinical term.
   { id: 'hing_compounded', aliases: ['asafoetida', 'hing', 'compounded hing'],
+    aliasPlainNames: { asafoetida: 'hing' },
     category: ['jain', 'gluten_free'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT,
     note: 'Compounded hing is usually cut on a wheat or rice base — the base is the flag carrier for both the Jain hing identity and gluten, not hing itself.' },
   { id: 'mushroom', aliases: ['fungi', 'mushroom extract'],

@@ -139,12 +139,40 @@ function seedOilPositionFact(ingredients) {
   })];
 }
 
+// Palm oil (2026-08-16, build step 10 finding) — carries no `stable_fat`
+// (this file reserves that framing for oils described as a GOOD stable fat
+// — EVOO, coconut, ghee) and no `seed_oil` (pressed from the fruit, not the
+// seed). Matches the spec's own worked FAT-section example exactly: "Palm
+// oil in the top 3 — high in saturated fat" when positioned, a plainer
+// naming otherwise. MAYBE, not GREEN, when not positioned — unlike seed
+// oil's "evidence is contested, no health claim attached" framing, palm
+// oil's saturated-fat content is an established measured fact, not a
+// contested one, so a neutral GREEN here would be a false reassurance.
+function palmOilFact(ingredients) {
+  const hits = withAttribute(ingredients, 'palm_oil');
+  if (!hits.length) return [];
+  const positioned = hits.find((i) => i.bucket === POSITION_BUCKET.PRIMARY);
+  const named = positioned || hits[0];
+  const hasPosition = named.position != null;
+  return [fact({
+    ruleId: 'FAT-PALM-OIL', section: SECTION.FAT, attribute: 'palm_oil',
+    severity: positioned ? SEVERITY.RED : SEVERITY.MAYBE, reasonType: 'MODERATE_CONCERN', rank: 5,
+    text: positioned
+      ? `${named.name} in the top 3 — high in saturated fat`
+      : `Contains ${named.name.toLowerCase()}, high in saturated fat`,
+    evidence: hasPosition
+      ? { ingredient: named.name, position: named.position, bucket: named.bucket, tag: named.tag }
+      : { ingredient: named.name, tag: named.tag, source: 'dictionary' },
+    confidence: hasPosition ? 'HIGH' : 'MEDIUM', basis: hasPosition ? 'position' : 'ingredient',
+  })];
+}
+
 // Ghee/coconut oil are `stable_fat` AND drive the saturated-fat number —
 // §"line rule 3b": both facts are true but must not both print. When
 // satfat is high, name the stable-fat ingredient IN the satfat line and
 // suppress the separate GREEN stable_fat fact for that ingredient.
 function fatFacts(ingredients, nutriments, isLiquid) {
-  const out = [...transFatFacts(ingredients), ...seedOilPositionFact(ingredients)];
+  const out = [...transFatFacts(ingredients), ...seedOilPositionFact(ingredients), ...palmOilFact(ingredients)];
 
   const stableFatHits = withAttribute(ingredients, 'stable_fat');
   const omega3Hits = withAttribute(ingredients, 'omega3');

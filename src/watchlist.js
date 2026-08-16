@@ -696,8 +696,19 @@ export const TAG_LIST = [
   // genuinely wider than the common name; a tag whose aliases all say
   // themselves (phosphoric_acid) must not have one, or the aside repeats
   // itself.
+  // `attributes: ['palm_oil']` (2026-08-16, build step 10) — found testing
+  // the spine builder against this spec's own worked example ("held
+  // together with palm oil"): palm oil carried no fat-related attribute at
+  // all before this. It correctly does NOT get `seed_oil` (see the comment
+  // above — pressed from the fruit, not the seed) and does not fit
+  // `stable_fat` either, which this file reserves for oils described as a
+  // GOOD stable fat (EVOO, coconut, ghee) — palm oil is the opposite of
+  // that framing everywhere else in this spec (its own worked FAT-section
+  // example reads "Palm oil in the top 3 — high in saturated fat", the same
+  // satfat-driver role ghee/coconut play in the 3b suppression rule). Its
+  // own attribute id, not folded into either existing group.
   { id: 'palm_oil', aliases: ['palm oil', 'palm kernel oil', 'palm olein', 'palmolein'],
-    footnoteLabel: 'palm oil',
+    footnoteLabel: 'palm oil', attributes: ['palm_oil'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
 
   // Additional footnote groups (2026-08-10), every entry verified against

@@ -1472,6 +1472,206 @@ export function renderWhyExplanation({ evald, explained, productName, profileLab
   return assemble([out.join('\n')]);
 }
 
+// ============================================
+// renderExplainMorePanel — INGREDIENT_ENGINE_SPEC.md build step 10.
+//
+// The four/five-section explain-more format: safety recap, a per-state
+// header, the spine, then BLOOD SUGAR / SUGAR / FAT / PROCESSING / SALT,
+// each always rendering, then the sourcing footer. Pure, no I/O.
+//
+// Deliberately a NEW function, not a rewrite of renderWhyExplanation above —
+// that one is LIVE today and stays untouched. This is built and tested in
+// isolation, same "nothing user-visible until wired" discipline as every
+// prior build step. Wiring it in means solving how the caller (commands.js)
+// assembles `panel` (computePanelFacts' output) and `ingredients` (for the
+// spine) at the point explain-more is requested — real, separate work, not
+// done here.
+//
+// Reuses whySection/recapLine directly (same file, no export needed) rather
+// than duplicating their logic — §"The verdict message — what changes" is
+// explicit that "everything else... is untouched", and that includes the
+// weak-source disclosure special case below, copied verbatim from
+// renderWhyExplanation so the two paths cannot silently diverge on it.
+// ============================================
+
+// §"The three verdict states, and the one with no profile" — the table this
+// spec's own retrospective called "missing entirely" until this step.
+function explainMoreHeader(evald) {
+  if (evald?.mode === 'disclosure') return "WHAT I CAN TELL YOU";
+  if (evald?.verdict === 'not_safe') return 'WHY THIS IS ❌';
+  if (evald?.verdict === 'uncertain') return "WHY I'M NOT SURE";
+  if (evald?.verdict === 'safe') return 'WHAT I CHECKED';
+  return null;
+}
+
+// §"The spine" — plainName wins, aliasPlainNames wins over that when the
+// matched alias carries its own override (same containment check
+// panel-facts.js's attributesOf uses for aliasAttributes — re-deriving the
+// alias that matched rather than assuming a plain tag-id lookup, for the
+// same reason: retagAgainstWatchlist's output never keeps which alias hit).
+function plainNameOf(ingredient) {
+  const tag = TAGS[ingredient?.tag];
+  const name = typeof ingredient?.name === 'string' ? ingredient.name : '';
+  if (tag?.aliasPlainNames) {
+    const lower = name.toLowerCase();
+    for (const [alias, plain] of Object.entries(tag.aliasPlainNames)) {
+      if (new RegExp(`\\b${alias.toLowerCase()}\\b`).test(lower)) return plain;
+    }
+  }
+  if (tag?.plainName) return tag.plainName;
+  // No tag, or a tag with no plainName yet (plainName coverage is scoped to
+  // `wheat` only as of build step 5) — falls back to the label text itself,
+  // lowercased, exactly as §"The spine" specifies.
+  return name.toLowerCase();
+}
+
+// "Is a fat" (§"The spine") — whether the third ingredient carries
+// seed_oil/stable_fat/trans_fat, which flips the template to "held together
+// with {c}". Bridges footnoteGroup:'seed_oil' the same way panel-facts.js's
+// attributesOf does, since most seed-oil tags still only carry it that way.
+const SPINE_FAT_ATTRS = new Set(['seed_oil', 'stable_fat', 'trans_fat', 'palm_oil']);
+function isFatLikeIngredient(ingredient) {
+  const tag = TAGS[ingredient?.tag];
+  if (!tag) return false;
+  const attrs = new Set(tag.attributes || []);
+  if (tag.footnoteGroup === 'seed_oil') attrs.add('seed_oil');
+  for (const a of attrs) if (SPINE_FAT_ATTRS.has(a)) return true;
+  return false;
+}
+
+function buildSpine(ingredients) {
+  const first3 = (ingredients || []).slice(0, 3).filter((i) => i && typeof i.name === 'string' && i.name.trim());
+  // "If fewer than two resolve, the spine is omitted rather than guessed."
+  if (first3.length < 2) return null;
+
+  const plainNames = first3.map(plainNameOf);
+  const seen = new Set();
+  const distinct = [];
+  for (const p of plainNames) {
+    const key = p.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    distinct.push(p);
+  }
+  if (distinct.length < 2) return null;
+
+  const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  if (distinct.length >= 3) {
+    const [a, b, c] = distinct;
+    if (isFatLikeIngredient(first3[2])) return `${cap(a)} and ${b}, held together with ${c}.`;
+    return `${cap(a)}, ${b} and ${c}.`;
+  }
+  const [a, b] = distinct;
+  return `${cap(a)} and ${b}.`;
+}
+
+// §"Section map" — display order fixed here; panel-facts.js's own SECTION
+// constants are the source of truth for the section KEY, this only decides
+// how each one is titled and emoji'd on screen.
+const SECTION_DISPLAY = [
+  { key: 'blood_sugar', emoji: '🩸', title: 'BLOOD SUGAR' },
+  { key: 'sugar', emoji: '🍬', title: 'SUGAR' },
+  { key: 'fat', emoji: '🫀', title: 'FAT' },
+  { key: 'processing', emoji: '🏭', title: 'PROCESSING' },
+  { key: 'salt', emoji: '🧂', title: 'SALT' },
+];
+
+const PANEL_SEVERITY_EMOJI = { RED: '🔴', MAYBE: '🟡', GREEN: '🟢' };
+const PANEL_SEVERITY_ORDER = { RED: 0, MAYBE: 1, GREEN: 2 };
+
+// §"Line rules" — max 3 bullets, RED → MAYBE → GREEN, and "the cap wins on
+// total count; the 🟢 wins on which line gets cut": a section with 4 RED and
+// 1 GREEN prints 2 RED then the GREEN, never 3 RED with the GREEN dropped.
+function pickSectionFacts(facts, cap = 3) {
+  const sorted = [...facts].sort((a, b) => PANEL_SEVERITY_ORDER[a.severity] - PANEL_SEVERITY_ORDER[b.severity]);
+  if (sorted.length <= cap) return sorted;
+  const hasGreen = sorted.some((f) => f.severity === 'GREEN');
+  const picked = sorted.slice(0, cap);
+  if (hasGreen && !picked.some((f) => f.severity === 'GREEN')) {
+    const green = sorted.find((f) => f.severity === 'GREEN');
+    picked[picked.length - 1] = green;
+  }
+  return picked;
+}
+
+// "Every section always appears, even when it finds nothing" — an empty
+// section is one line: "🟢 Nothing to flag".
+function renderPanelSection(meta, allFacts) {
+  const inSection = (allFacts || []).filter((f) => f.section === meta.key);
+  const lines = [`${meta.emoji} ${meta.title}`];
+  if (!inSection.length) {
+    lines.push('🟢 Nothing to flag');
+    return lines;
+  }
+  for (const f of pickSectionFacts(inSection)) lines.push(`${PANEL_SEVERITY_EMOJI[f.severity]} ${f.text}`);
+  return lines;
+}
+
+// §"The footer" — sourcing line. "Name only the standards actually used" —
+// panel.sources is already gated on that by computePanelFacts (empty unless
+// a per-100g fact fired), so this only has to format it, never decide it.
+const SOURCE_NAME = { FSSAI: 'FSSAI (India)', FSA: 'FSA (UK)' };
+function sourcingLine(panel) {
+  const sources = panel?.sources;
+  if (!sources?.length) return null;
+  return `Thresholds from ${sources.map((s) => SOURCE_NAME[s] || s).join(' and ')}.`;
+}
+
+/**
+ * evald — evaluateVerdict's output. panel — computePanelFacts' output
+ * ({facts, counts, sources}). ingredients — the SAME array passed into
+ * computePanelFacts, reused here only for the spine. explained — used only
+ * by the weak-source disclosure special case, same as renderWhyExplanation.
+ *
+ * The swap button is NOT rendered here — §"The footer" says it "reuses
+ * BUTTON.swap and the existing swapButtonApplies gate", which is a
+ * caller-level concern (same as it already is for the verdict message and
+ * for renderWhyExplanation above); this function returns text only.
+ */
+export function renderExplainMorePanel({ evald, panel, ingredients, explained, productName, profileLabel, profileParts = evald?.profileParts || null }) {
+  const v = { ...evald, profileLabel, profileParts };
+  const out = [];
+
+  const recap = recapLine(v, productName);
+  if (recap) out.push(recap);
+
+  // Weak-source disclosure — copied verbatim from renderWhyExplanation, not
+  // reimplemented, so the two paths cannot silently diverge on this case. A
+  // partly-sourced, unread-panel scan gets none of the spine/panel-sections
+  // treatment below — there is nothing reliable to build them from.
+  if (v.mode === 'disclosure' && v.vegCall?.weakSource) {
+    out.push('', '*What I could check*',
+      'I have an ingredient list from an online database — not from your packet, and recipes change.');
+    const names = (explained || []).map((i) => i.name).filter(Boolean);
+    if (names.length) out.push('', '*What that list says*', names.join(', ') + '.');
+    out.push('', "Send a photo of the ingredients and I'll check properly.");
+    return assemble([out.join('\n')]);
+  }
+
+  const header = explainMoreHeader(v);
+  const why = whySection(v);
+  if (header) {
+    out.push('', `*${header}*`);
+    if (why) out.push(why);
+    // mode === 'disclosure' means no profile is set, by construction
+    // (evaluateVerdict dispatches here only when !profile.hasProfile) — the
+    // ask always applies, no extra condition to get wrong.
+    if (v.mode === 'disclosure') {
+      out.push("I don't know your rules yet — tell me what you eat (vegetarian, vegan, allergies) and I'll check for you.");
+    }
+  }
+
+  const spine = buildSpine(ingredients);
+  if (spine) out.push('', '*What this is*', spine);
+
+  for (const meta of SECTION_DISPLAY) out.push('', ...renderPanelSection(meta, panel?.facts));
+
+  const sourcing = sourcingLine(panel);
+  if (sourcing) out.push('', sourcing);
+
+  return assemble([out.join('\n')]);
+}
+
 // ── Prepared-food photos (P1-29a) ────────────────────────────────────────────
 // Deterministic by construction: this NEVER calls evaluateVerdict, so there is
 // no code path by which a confidently-tagged typical ingredient could produce

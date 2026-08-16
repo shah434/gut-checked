@@ -63,6 +63,25 @@ describe('seed oil position', () => {
   });
 });
 
+describe('palm oil (build step 10 finding — no stable_fat, no seed_oil, needed its own attribute)', () => {
+  it('MAYBE, not GREEN, when not positioned — its satfat content is established, not contested', () => {
+    const out = computePanelFacts({ ingredients: [ing('Palm Oil', 'palm_oil')], nutriments: {} });
+    const f = out.facts.find((x) => x.ruleId === 'FAT-PALM-OIL');
+    expect(f.severity).toBe(SEVERITY.MAYBE);
+    expect(f.text).toMatch(/high in saturated fat/);
+  });
+
+  it('RED with the spec\'s own worked wording when positioned PRIMARY', () => {
+    const out = computePanelFacts({
+      ingredients: [ing('Edible Vegetable Oil (Palm Oil)', 'palm_oil', { position: 1, bucket: 'PRIMARY' })],
+      nutriments: {},
+    });
+    const f = out.facts.find((x) => x.ruleId === 'FAT-PALM-OIL');
+    expect(f.severity).toBe(SEVERITY.RED);
+    expect(f.text).toBe('Edible Vegetable Oil (Palm Oil) in the top 3 — high in saturated fat');
+  });
+});
+
 describe('ghee/stable fat — 3b suppression', () => {
   it('when satfat is high, names the stable-fat ingredient IN the red line, no separate green', () => {
     const out = computePanelFacts({

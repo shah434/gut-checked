@@ -32,6 +32,7 @@ import { parseIngredientsJson, parseProductNameLine, retagAgainstWatchlist,
          verifySplitPreservesTags, rawLabelReason, buildExtractionInput, tagsFromOffAdditives,
          tagsFromClassLabeledAdditives } from './ingredient-tagging.js';
 import { splitIngredientText } from './ingredient-split.js';
+import { parseContainsStatement } from './contains-statement.js';
 import { findTagByExactAlias } from './watchlist.js';
 import { evaluateVerdict } from './verdict-eval.js';
 import { takeFirstHit } from './profile-edit.js';
@@ -1158,6 +1159,25 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     if (fromClassLabels.length) {
       taggedIngredients.push(...fromClassLabels);
       console.log(`[additives] class_labeled added=${fromClassLabels.map((a) => a.tag).join(',')}`);
+    }
+  }
+  // "Contains:" declaration (INGREDIENT_ENGINE_SPEC.md build step 8a) — a
+  // LEGAL statement about THIS product's packaging, the highest-confidence
+  // allergen source available, higher than any tag matched off the
+  // ingredient names themselves. Scoped to the structured (OFF/USDA) path
+  // only, same condition that already gates the two additive merges above:
+  // productRawIngredientsText is only set when `structured` is true — Brave
+  // text is arbitrary web copy that might not even be for this product, so
+  // it doesn't earn the same certainty a real CONTAINS line does. Runs last
+  // so it never overrides a tag already found a different way.
+  if (taggedIngredients && productRawIngredientsText) {
+    const already = new Set(taggedIngredients.map((t) => t.tag).filter(Boolean));
+    const declared = parseContainsStatement(productRawIngredientsText).allergens
+      .filter((a) => !already.has(a.tag))
+      .map((a) => ({ name: a.name, tag: a.tag, confidence: 1, source: 'dictionary', conflict: false }));
+    if (declared.length) {
+      taggedIngredients.push(...declared);
+      console.log(`[allergens] contains_statement added=${declared.map((a) => a.tag).join(',')}`);
     }
   }
   if (taggedIngredients?.length) {

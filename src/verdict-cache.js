@@ -114,7 +114,15 @@ function profileFingerprint(profile) {
 // same self-invalidating effect a bump exists to create. CACHE_SCHEMA_VERSION
 // stays reserved for changes to the cached evald object's shape, per the
 // full changelog above.
-const CACHE_SCHEMA_VERSION = 'v9';
+// v9 → v10 (2026-08-16): rebuild-food.js now merges a "Contains:" label
+// declaration (parseContainsStatement, INGREDIENT_ENGINE_SPEC.md build step
+// 8a) into taggedIngredients before evaluateVerdict runs. This is new CODE
+// in the merge sequence, not new watchlist.js data — ruleSetVersion's hash
+// (TAG_LIST + thresholds only) does not move for it, so without this bump a
+// product cached the day before this ships would keep serving its
+// pre-declaration verdict for up to the 90-day TTL, same failure every
+// bump above exists to prevent.
+const CACHE_SCHEMA_VERSION = 'v10';
 
 export async function buildCacheKey(productName, taggedIngredients, profile) {
   const identity = await sha256Hex(productIdentity(productName, taggedIngredients));

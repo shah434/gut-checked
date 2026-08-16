@@ -1,0 +1,460 @@
+// ============================================
+// panel-facts.js — INGREDIENT_ENGINE_SPEC.md build step 9.
+//
+// A pure function: tagged ingredients + normalized nutriments in, a ranked
+// list of PANEL facts out. Never touches safety. Nothing here may change a
+// ❌/❓/✅, add a score, or gate on anything a profile didn't set — §0 rule 1.
+// Not wired into rebuild-food.js yet and not displayed anywhere; that's
+// build steps 10 (explain more) and 11 (the Btw line). This step only
+// computes and ranks — "pure function, ranked output, not displayed" is
+// this file's whole job, per the spec's own build-order row.
+//
+// Input contract, and why it's shaped this way:
+//
+//   computePanelFacts({ ingredients, nutriments, isLiquid })
+//
+//   ingredients — [{ name, tag, position?, bucket? }]. The same shape
+//   retagAgainstWatchlist already returns, PLUS optional position/bucket.
+//   Optional because the live pipeline does not carry position through to
+//   taggedIngredients today (rebuild-food.js:1045-1047 drops it on the
+//   structured-extraction path, and the Claude-JSON path never had it at
+//   all) — a real, separate wiring gap, the same shape as build step 8's
+//   parseContainsStatement before 8a. Position-dependent facts below simply
+//   don't fire when the field is absent, rather than this function assuming
+//   a wiring that doesn't exist yet.
+//
+//   nutriments — the already-normalized shape from normalizeOff/
+//   normalizeUsda in nutrition-claims.js: { sugars, sodium, satfat, fiber,
+//   carbs, energy }. This file does not read raw OFF/USDA shapes itself —
+//   one normalizer, reused, not a second copy of its unit-conversion logic.
+//
+// A real finding made while building this: TAG_LIST carries TWO separate
+// "this ingredient is notable" vocabularies that predate each other.
+// `attributes`/`aliasAttributes` (build step 5/7) is the newer, panel-
+// specific one this spec defined. `footnoteGroup` (older, already live —
+// it drives verdict.js's own footnote aside today) covers seed oils, dyes,
+// sweeteners, preservatives, antioxidants and flavour enhancers, but under
+// different ids and inconsistent spelling (`flavor_enhancer` vs this file's
+// `flavour_enhancer`). Rather than leaving seed-oil and dye facts unbuilt
+// until every tag gets a second, redundant `attributes` entry, this file
+// bridges the two for the groups that map cleanly (see
+// FOOTNOTE_GROUP_BRIDGE below). `antioxidant` has no bridge — it doesn't
+// map to any attribute this spec defines — and is left alone; a `dye` fact
+// depends entirely on this bridge, since no tag carries `attributes:
+// ['dye']` directly yet.
+// ============================================
+import { TAGS } from './watchlist.js';
+import { HIGH_SOLID, HIGH_LIQUID, LOW_FIBER_SOLID } from './nutrition-claims.js';
+import { POSITION_BUCKET } from './ingredient-split.js';
+
+export const SECTION = { BLOOD_SUGAR: 'blood_sugar', SUGAR: 'sugar', FAT: 'fat', PROCESSING: 'processing' };
+export const SEVERITY = { RED: 'RED', MAYBE: 'MAYBE', GREEN: 'GREEN' };
+
+// footnoteGroup id → the attribute vocabulary this file (and eventually
+// panel display) actually reads. Older mechanism bridged onto the newer
+// one, not replaced — see the file header.
+const FOOTNOTE_GROUP_BRIDGE = {
+  seed_oil: 'seed_oil',
+  color: 'dye',
+  sweetener: 'sweetener',
+  preservative: 'preservative',
+  flavor_enhancer: 'flavour_enhancer',
+};
+
+// The full set of attributes an ingredient carries, from whichever
+// mechanism names it — attributes/aliasAttributes ∪ the footnoteGroup
+// bridge above. aliasAttributes intentionally not consulted here: it's
+// keyed by literal alias STRING (e.g. "potato starch"), and retagged
+// ingredients only carry a resolved tag id, not which alias string matched
+// — the same information retagAgainstWatchlist's own output already
+// discards. Recovering it would mean re-running findTagByAlias here, a
+// second tagging pass this function has no reason to own.
+// `name` is optional and only used to check `aliasAttributes` — a tag-id-
+// keyed lookup would miss it entirely, since aliasAttributes is keyed by
+// the literal alias STRING that matched (e.g. ghee_butter_cream's own
+// `attributes` is empty; `aliasAttributes: { ghee: ['stable_fat'] }` is
+// where "ghee is a stable fat" actually lives). retagAgainstWatchlist's
+// output only carries the ingredient's raw name and resolved tag id, never
+// which alias matched — so this re-derives it with the same whole-word
+// containment check findTagByAlias already used to resolve the tag in the
+// first place, not a new or looser source of ambiguity.
+function attributesOf(tagId, name) {
+  const tag = TAGS[tagId];
+  if (!tag) return new Set();
+  const attrs = new Set(tag.attributes || []);
+  const bridged = FOOTNOTE_GROUP_BRIDGE[tag.footnoteGroup];
+  if (bridged) attrs.add(bridged);
+  if (name && tag.aliasAttributes) {
+    const lower = name.toLowerCase();
+    for (const [alias, aliasAttrs] of Object.entries(tag.aliasAttributes)) {
+      if (new RegExp(`\\b${alias.toLowerCase()}\\b`).test(lower)) {
+        for (const a of aliasAttrs) attrs.add(a);
+      }
+    }
+  }
+  return attrs;
+}
+
+// Ingredients carrying a given attribute, in list order. Each entry keeps
+// the ingredient's own name (for evidence / naming) and tag id.
+function withAttribute(ingredients, attribute) {
+  return (ingredients || []).filter((i) => i.tag && attributesOf(i.tag, i.name).has(attribute));
+}
+
+function fact({ ruleId, section, attribute, severity, reasonType, text, evidence, confidence, basis, rank }) {
+  return { ruleId, section, attribute, severity, reasonType, text, evidence, confidence, basis, rank };
+}
+
+// ── Pillar 2 — Fat ───────────────────────────────────────────────────────
+function transFatFacts(ingredients) {
+  const hits = withAttribute(ingredients, 'trans_fat');
+  if (!hits.length) return [];
+  // "Any amount. No safe level" (§ clinical order, rank 1) — no threshold,
+  // presence alone qualifies.
+  return [fact({
+    ruleId: 'FAT-TRANS', section: SECTION.FAT, attribute: 'trans_fat',
+    severity: SEVERITY.RED, reasonType: 'MODERATE_CONCERN', rank: 1,
+    text: `Contains ${hits[0].name.toLowerCase()}, a source of trans fat`,
+    evidence: { ingredient: hits[0].name, tag: hits[0].tag, source: 'dictionary' },
+    confidence: 'HIGH', basis: 'ingredient',
+  })];
+}
+
+function seedOilPositionFact(ingredients) {
+  const hits = withAttribute(ingredients, 'seed_oil');
+  if (!hits.length) return [];
+  const positioned = hits.find((i) => i.bucket === POSITION_BUCKET.PRIMARY);
+  const named = positioned || hits[0];
+  const hasPosition = named.position != null;
+  return [fact({
+    ruleId: 'FAT-SEED-OIL', section: SECTION.FAT, attribute: 'seed_oil',
+    severity: positioned ? SEVERITY.MAYBE : SEVERITY.GREEN, reasonType: 'MODERATE_CONCERN', rank: 5,
+    text: positioned
+      ? `${named.name} in the top 3 — a refined seed oil`
+      : `Contains ${named.name.toLowerCase()}, a refined seed oil`,
+    evidence: hasPosition
+      ? { ingredient: named.name, position: named.position, bucket: named.bucket, tag: named.tag }
+      : { ingredient: named.name, tag: named.tag, source: 'dictionary' },
+    confidence: hasPosition ? 'HIGH' : 'MEDIUM', basis: hasPosition ? 'position' : 'ingredient',
+  })];
+}
+
+// Ghee/coconut oil are `stable_fat` AND drive the saturated-fat number —
+// §"line rule 3b": both facts are true but must not both print. When
+// satfat is high, name the stable-fat ingredient IN the satfat line and
+// suppress the separate GREEN stable_fat fact for that ingredient.
+function fatFacts(ingredients, nutriments, isLiquid) {
+  const out = [...transFatFacts(ingredients), ...seedOilPositionFact(ingredients)];
+
+  const stableFatHits = withAttribute(ingredients, 'stable_fat');
+  const omega3Hits = withAttribute(ingredients, 'omega3');
+
+  const HIGH = isLiquid ? HIGH_LIQUID : HIGH_SOLID;
+  const satfat = nutriments?.satfat;
+  const satfatHigh = typeof satfat === 'number' && satfat > HIGH.satfat;
+
+  if (satfatHigh) {
+    const namedFat = stableFatHits[0];
+    out.push(fact({
+      ruleId: 'FAT-SATFAT', section: SECTION.FAT, attribute: 'satfat',
+      severity: SEVERITY.RED, reasonType: 'MODERATE_CONCERN', rank: 5,
+      text: namedFat
+        ? `High in saturated fat — mostly from ${namedFat.name.toLowerCase()}`
+        : 'High in saturated fat',
+      evidence: { field: 'satfat_100g', value: satfat, threshold: HIGH.satfat, source: 'nutriments' },
+      confidence: 'HIGH', basis: 'per_100g',
+    }));
+    // 3b: the stable_fat ingredient just named in the RED line above does
+    // not also get its own GREEN. Any OTHER stable_fat ingredient still can.
+    for (const hit of stableFatHits) {
+      if (hit === namedFat) continue;
+      out.push(stableFatGreen(hit));
+    }
+  } else {
+    for (const hit of stableFatHits) out.push(stableFatGreen(hit));
+  }
+
+  for (const hit of omega3Hits) {
+    out.push(fact({
+      ruleId: 'FAT-OMEGA3', section: SECTION.FAT, attribute: 'omega3',
+      severity: SEVERITY.GREEN, reasonType: 'MODERATE_CONCERN', rank: 7,
+      text: `Contains ${hit.name.toLowerCase()}, a source of omega-3`,
+      evidence: { ingredient: hit.name, tag: hit.tag, source: 'dictionary' },
+      confidence: 'MEDIUM', basis: 'ingredient',
+    }));
+  }
+
+  if (!satfatHigh && satfat != null && !stableFatHits.length) {
+    out.push(fact({
+      ruleId: 'FAT-SATFAT-OK', section: SECTION.FAT, attribute: 'satfat',
+      severity: SEVERITY.GREEN, reasonType: 'MODERATE_CONCERN', rank: 7,
+      text: 'No trans fat',
+      evidence: { field: 'satfat_100g', value: satfat, threshold: HIGH.satfat, source: 'nutriments' },
+      confidence: 'MEDIUM', basis: 'per_100g',
+    }));
+  }
+
+  return out;
+}
+
+function stableFatGreen(hit) {
+  return fact({
+    ruleId: 'FAT-STABLE', section: SECTION.FAT, attribute: 'stable_fat',
+    severity: SEVERITY.GREEN, reasonType: 'MODERATE_CONCERN', rank: 7,
+    text: `${hit.name} — a stable fat, not a refined seed oil`,
+    evidence: { ingredient: hit.name, tag: hit.tag, source: 'dictionary' },
+    confidence: 'MEDIUM', basis: 'ingredient',
+  });
+}
+
+// ── Pillar 1 — Blood sugar & sugar ──────────────────────────────────────
+function sugarFacts(ingredients, nutriments, isLiquid) {
+  const out = [];
+  const HIGH = isLiquid ? HIGH_LIQUID : HIGH_SOLID;
+  const sugars = nutriments?.sugars;
+  const fiber = nutriments?.fiber;
+  const sugarsHigh = typeof sugars === 'number' && sugars > HIGH.sugars;
+  const fiberLow = typeof fiber === 'number' && fiber < LOW_FIBER_SOLID;
+  const fiberKnown = fiber != null;
+
+  const addedSugarHits = withAttribute(ingredients, 'added_sugar');
+
+  if (sugarsHigh && fiberKnown && fiberLow) {
+    out.push(fact({
+      ruleId: 'SUGAR-NO-FIBRE', section: SECTION.SUGAR, attribute: 'added_sugar',
+      severity: SEVERITY.RED, reasonType: 'MODERATE_CONCERN', rank: 2,
+      text: 'High in sugar, with almost no fibre to slow it down',
+      evidence: { field: 'sugars_100g', value: sugars, threshold: HIGH.sugars, source: 'nutriments' },
+      confidence: 'HIGH', basis: 'per_100g',
+    }));
+  } else if (sugarsHigh && fiberKnown && !fiberLow) {
+    out.push(fact({
+      ruleId: 'SUGAR-WITH-FIBRE', section: SECTION.SUGAR, attribute: 'added_sugar',
+      severity: SEVERITY.MAYBE, reasonType: 'MODERATE_CONCERN', rank: 3,
+      text: 'High in sugar, but real fibre too',
+      evidence: { field: 'sugars_100g', value: sugars, threshold: HIGH.sugars, source: 'nutriments' },
+      confidence: 'HIGH', basis: 'per_100g',
+    }));
+  } else if (sugarsHigh) {
+    out.push(fact({
+      ruleId: 'SUGAR-HIGH', section: SECTION.SUGAR, attribute: 'added_sugar',
+      severity: SEVERITY.RED, reasonType: 'MODERATE_CONCERN', rank: 3,
+      text: 'High in sugar',
+      evidence: { field: 'sugars_100g', value: sugars, threshold: HIGH.sugars, source: 'nutriments' },
+      confidence: 'HIGH', basis: 'per_100g',
+    }));
+  } else if (sugars != null && sugars <= HIGH.sugars && addedSugarHits.length) {
+    // Not high enough to flag on its own, but the sweetener is still named —
+    // "sweetened with jaggery — still sugar" per §Pillar 1's worked example.
+    // No fact at all when nothing is notable — silence, never padding.
+    out.push(fact({
+      ruleId: 'SUGAR-OK', section: SECTION.SUGAR, attribute: 'added_sugar',
+      severity: SEVERITY.GREEN, reasonType: 'MODERATE_CONCERN', rank: 7,
+      text: `Sweetened with ${addedSugarHits[0].name.toLowerCase()} — still sugar`,
+      evidence: { field: 'sugars_100g', value: sugars, threshold: HIGH.sugars, source: 'nutriments' },
+      confidence: 'HIGH', basis: 'per_100g',
+    }));
+  }
+
+  // Names the sweetener even when there's no nutrition panel to size it at
+  // all. Only when nothing above already named this same ingredient.
+  if (addedSugarHits.length && !out.some((f) => f.evidence?.ingredient === addedSugarHits[0].name)) {
+    out.push(fact({
+      ruleId: 'SUGAR-NAMED', section: SECTION.SUGAR, attribute: 'added_sugar',
+      severity: SEVERITY.MAYBE, reasonType: 'MODERATE_CONCERN', rank: 3,
+      text: `Sweetened with ${addedSugarHits[0].name.toLowerCase()} — still sugar`,
+      evidence: { ingredient: addedSugarHits[0].name, tag: addedSugarHits[0].tag, source: 'dictionary' },
+      confidence: 'HIGH', basis: 'ingredient',
+    }));
+  }
+
+  return out;
+}
+
+function bloodSugarFacts(ingredients, nutriments) {
+  const out = [];
+
+  const refinedHits = withAttribute(ingredients, 'refined_starch');
+  if (refinedHits.length) {
+    const positioned = refinedHits.find((i) => i.bucket === POSITION_BUCKET.PRIMARY);
+    const named = positioned || refinedHits[0];
+    out.push(fact({
+      ruleId: 'BLOODSUGAR-REFINED-STARCH', section: SECTION.BLOOD_SUGAR, attribute: 'refined_starch',
+      severity: positioned ? SEVERITY.RED : SEVERITY.MAYBE, reasonType: 'MODERATE_CONCERN', rank: 6,
+      text: positioned
+        ? `Mostly ${named.name.toLowerCase()} — fibre stripped out`
+        : `Contains ${named.name.toLowerCase()}, a refined starch`,
+      evidence: named.position != null
+        ? { ingredient: named.name, position: named.position, bucket: named.bucket, tag: named.tag }
+        : { ingredient: named.name, tag: named.tag, source: 'dictionary' },
+      confidence: named.position != null ? 'HIGH' : 'MEDIUM', basis: named.position != null ? 'position' : 'ingredient',
+    }));
+  }
+
+  const wholeGrainHits = withAttribute(ingredients, 'whole_grain');
+  if (wholeGrainHits.length) {
+    out.push(fact({
+      ruleId: 'BLOODSUGAR-WHOLE-GRAIN', section: SECTION.BLOOD_SUGAR, attribute: 'whole_grain',
+      severity: SEVERITY.GREEN, reasonType: 'MODERATE_CONCERN', rank: 7,
+      text: `Contains ${wholeGrainHits[0].name.toLowerCase()}, a whole grain`,
+      evidence: { ingredient: wholeGrainHits[0].name, tag: wholeGrainHits[0].tag, source: 'dictionary' },
+      confidence: 'MEDIUM', basis: 'ingredient',
+    }));
+  }
+
+  const pseudoFibreHits = withAttribute(ingredients, 'pseudo_fibre');
+  if (pseudoFibreHits.length) {
+    out.push(fact({
+      ruleId: 'BLOODSUGAR-PSEUDO-FIBRE', section: SECTION.BLOOD_SUGAR, attribute: 'pseudo_fibre',
+      severity: SEVERITY.MAYBE, reasonType: 'MODERATE_CONCERN', rank: 6,
+      text: `Contains ${pseudoFibreHits[0].name.toLowerCase()} — not the same as fibre from whole food`,
+      evidence: { ingredient: pseudoFibreHits[0].name, tag: pseudoFibreHits[0].tag, source: 'dictionary' },
+      confidence: 'MEDIUM', basis: 'ingredient',
+    }));
+  }
+
+  // fibreCarbRatio() (nutrition-claims.js, build step 8) is NOT consumed
+  // here — this uses the same plain LOW_FIBER_SOLID threshold evaluateClaims
+  // already applies elsewhere in the app. Wiring in the ratio for a genuine
+  // sugar 2×2 read is real, deferred work — see this step's retrospective.
+  const fiber = nutriments?.fiber;
+  if (typeof fiber === 'number' && fiber < LOW_FIBER_SOLID
+      && !out.some((f) => f.ruleId === 'BLOODSUGAR-REFINED-STARCH' && f.severity === SEVERITY.RED)) {
+    out.push(fact({
+      ruleId: 'BLOODSUGAR-LOW-FIBRE', section: SECTION.BLOOD_SUGAR, attribute: 'fiber',
+      severity: SEVERITY.MAYBE, reasonType: 'MODERATE_CONCERN', rank: 6,
+      text: `Only ${fiber}g fibre per 100g`,
+      evidence: { field: 'fiber_100g', value: fiber, threshold: LOW_FIBER_SOLID, source: 'nutriments' },
+      confidence: 'HIGH', basis: 'per_100g',
+    }));
+  }
+
+  return out;
+}
+
+// ── Pillar 3 — Additives & processing, and sodium (Priority 3) ─────────
+//
+// High sodium has no section of its own in the explain-more section map
+// (§"Section map" lists only BLOOD_SUGAR/SUGAR/FAT/PROCESSING — sodium
+// isn't in it, even though "Priority 3 — Sodium & ingredient count" is its
+// own pillar with a real, built threshold). Placed in PROCESSING here,
+// matching that pillar's own name-pairing with ingredient count — but this
+// is a real spec gap, not a design call this file is confident is right.
+// Flagged in the spec's build-order retrospective for confirmation.
+const NAME_ONLY_ATTRIBUTES = [
+  ['preservative', 'PROCESSING-PRESERVATIVE', 'a preservative'],
+  ['emulsifier', 'PROCESSING-EMULSIFIER', 'an emulsifier'],
+  ['solvent', 'PROCESSING-SOLVENT', 'a processing solvent'],
+  ['flavour_enhancer', 'PROCESSING-FLAVOUR-ENHANCER', 'a flavour enhancer'],
+  ['dye', 'PROCESSING-DYE', 'a synthetic dye'],
+];
+
+function processingFacts(ingredients, nutriments, isLiquid) {
+  const out = [];
+
+  for (const [attribute, ruleId, label] of NAME_ONLY_ATTRIBUTES) {
+    const hits = withAttribute(ingredients, attribute);
+    if (!hits.length) continue;
+    // Name only, never characterise — §"Line rules" 3a. One fact per
+    // attribute naming every distinct ingredient found, not one per hit.
+    const names = [...new Set(hits.map((h) => h.name))];
+    out.push(fact({
+      ruleId, section: SECTION.PROCESSING, attribute,
+      severity: SEVERITY.MAYBE, reasonType: 'MODERATE_CONCERN', rank: 7,
+      text: `Contains ${names.join(', ')} — ${label}${names.length > 1 ? 's' : ''}`,
+      evidence: { ingredients: names, tags: hits.map((h) => h.tag), source: 'dictionary' },
+      confidence: 'HIGH', basis: 'ingredient',
+    }));
+  }
+
+  const fermentedHits = withAttribute(ingredients, 'fermented');
+  if (fermentedHits.length) {
+    out.push(fact({
+      ruleId: 'PROCESSING-FERMENTED', section: SECTION.PROCESSING, attribute: 'fermented',
+      severity: SEVERITY.GREEN, reasonType: 'MODERATE_CONCERN', rank: 7,
+      text: `Contains ${fermentedHits[0].name.toLowerCase()}, a fermented ingredient`,
+      evidence: { ingredient: fermentedHits[0].name, tag: fermentedHits[0].tag, source: 'dictionary' },
+      confidence: 'MEDIUM', basis: 'ingredient',
+    }));
+  }
+
+  const sodiumTriggerHits = withAttribute(ingredients, 'sodium_trigger');
+  if (sodiumTriggerHits.length) {
+    // No per-100g number paired with this — §Priority 3: per-100g is
+    // meaningless on condiments eaten by the gram, so the ingredient name
+    // alone is the honest signal here, not a number that would mislead.
+    out.push(fact({
+      ruleId: 'PROCESSING-SODIUM-TRIGGER', section: SECTION.PROCESSING, attribute: 'sodium_trigger',
+      severity: SEVERITY.RED, reasonType: 'MODERATE_CONCERN', rank: 4,
+      text: `Contains ${sodiumTriggerHits[0].name.toLowerCase()} — a concentrated sodium source`,
+      evidence: { ingredient: sodiumTriggerHits[0].name, tag: sodiumTriggerHits[0].tag, source: 'dictionary' },
+      confidence: 'HIGH', basis: 'ingredient',
+    }));
+  } else {
+    const HIGH = isLiquid ? HIGH_LIQUID : HIGH_SOLID;
+    const sodium = nutriments?.sodium;
+    if (typeof sodium === 'number' && sodium > HIGH.sodium) {
+      out.push(fact({
+        ruleId: 'PROCESSING-SODIUM-HIGH', section: SECTION.PROCESSING, attribute: 'sodium',
+        severity: SEVERITY.RED, reasonType: 'MODERATE_CONCERN', rank: 4,
+        text: 'High in sodium',
+        evidence: { field: 'sodium_100g', value: sodium, threshold: HIGH.sodium, source: 'nutriments' },
+        confidence: 'HIGH', basis: 'per_100g',
+      }));
+    }
+  }
+
+  return out;
+}
+
+// Additive count — §"Additives & processing": count of tags carrying an
+// additive attribute, excluding nutrient_fortification (no tag carries that
+// attribute yet, so the exclusion is currently a no-op, kept for when one
+// does). Always fires — "no threshold, print the number" per Priority 3.
+const ADDITIVE_ATTRIBUTES = ['preservative', 'emulsifier', 'solvent', 'flavour_enhancer', 'dye'];
+function countFacts(ingredients) {
+  const additiveCount = (ingredients || [])
+    .filter((i) => i.tag && [...attributesOf(i.tag, i.name)].some((a) => ADDITIVE_ATTRIBUTES.includes(a) && a !== 'nutrient_fortification'))
+    .length;
+  const total = (ingredients || []).length;
+  return {
+    counts: { ingredients: total, additives: additiveCount },
+    fact: fact({
+      ruleId: 'PROCESSING-COUNT', section: SECTION.PROCESSING, attribute: null,
+      severity: SEVERITY.MAYBE, reasonType: 'MODERATE_CONCERN', rank: 7,
+      text: `${additiveCount} additive${additiveCount === 1 ? '' : 's'} out of ${total} ingredient${total === 1 ? '' : 's'}`,
+      evidence: { additiveCount, total },
+      confidence: 'HIGH', basis: 'count',
+    }),
+  };
+}
+
+const SEVERITY_ORDER = { RED: 0, MAYBE: 1, GREEN: 2 };
+
+/**
+ * Pure. ingredients: [{name, tag, position?, bucket?}]; nutriments: the
+ * normalizeOff/normalizeUsda shape; isLiquid: bool. Returns
+ * { facts, counts, sources }, facts ranked by the clinical order (§"How the
+ * fact is chosen"), severity as tie-break within a rank. Does NOT apply the
+ * Btw-line's own higher eligibility bar — that's step 11, layered on top of
+ * this ranking, not part of computing it.
+ */
+export function computePanelFacts({ ingredients, nutriments, isLiquid } = {}) {
+  const ings = ingredients || [];
+  const nuts = nutriments || {};
+
+  const { counts, fact: countFact } = countFacts(ings);
+
+  const facts = [
+    ...sugarFacts(ings, nuts, isLiquid),
+    ...bloodSugarFacts(ings, nuts),
+    ...fatFacts(ings, nuts, isLiquid),
+    ...processingFacts(ings, nuts, isLiquid),
+    countFact,
+  ].sort((a, b) => (a.rank - b.rank) || (SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]));
+
+  const sources = [];
+  if (facts.some((f) => f.basis === 'per_100g')) sources.push('FSSAI', 'FSA');
+
+  return { facts, counts, sources };
+}

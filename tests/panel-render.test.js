@@ -316,6 +316,19 @@ describe('the spine — plainName coverage (build step, 2026-08-16)', () => {
     // documented, not silently.
     expect(spine([ing('Sugar', null), ing('Interesterified Fat', 'interesterified_fat')])).toBe('Sugar and interesterified fat.');
   });
+
+  it('an alias containing a literal period matches only that literal text — regex-escaping fix, 2026-08-16', () => {
+    // Before the fix, the unescaped "." in "red no. 40" acted as "any
+    // character" in the matching regex — harmless in practice (no real
+    // label reads "red noX40"), but not what the code looked like it did.
+    // The real, meaningful check: it must NOT match a stray same-length
+    // string that only an unescaped "." would let through.
+    expect(spine([ing('Sugar', null), ing('FD&C Red No. 40', 'dye_red_40')])).toBe('Sugar and Red 40.');
+    // Same length, period swapped for a different single character, space
+    // kept — only an UNESCAPED "." (matching "any character") would let
+    // this through as a match too.
+    expect(spine([ing('Sugar', null), ing('FD&C Red NoX 40', 'dye_red_40')])).not.toBe('Sugar and Red 40.');
+  });
 });
 
 // ============================================

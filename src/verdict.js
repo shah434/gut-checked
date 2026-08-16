@@ -1503,13 +1503,20 @@ function explainMoreHeader(evald) {
 // panel-facts.js's attributesOf uses for aliasAttributes — re-deriving the
 // alias that matched rather than assuming a plain tag-id lookup, for the
 // same reason: retagAgainstWatchlist's output never keeps which alias hit).
+// Escapes regex metacharacters so an alias like "Red No. 40" matches its
+// literal period, not "any character" — found 2026-08-16 while adding
+// plainName entries containing one. Pre-existing since step 5 (wheat's own
+// aliasPlainNames never happened to contain a metacharacter, so it never
+// surfaced); fixed here rather than worked around per-alias.
+const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 function plainNameOf(ingredient) {
   const tag = TAGS[ingredient?.tag];
   const name = typeof ingredient?.name === 'string' ? ingredient.name : '';
   if (tag?.aliasPlainNames) {
     const lower = name.toLowerCase();
     for (const [alias, plain] of Object.entries(tag.aliasPlainNames)) {
-      if (new RegExp(`\\b${alias.toLowerCase()}\\b`).test(lower)) return plain;
+      if (new RegExp(`\\b${escapeRegExp(alias.toLowerCase())}\\b`).test(lower)) return plain;
     }
   }
   if (tag?.plainName) return tag.plainName;

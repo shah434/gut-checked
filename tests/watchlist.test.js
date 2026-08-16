@@ -121,8 +121,11 @@ describe('findTagByAlias — false-positive guards (safety-critical)', () => {
   });
 
   it('does NOT flag vegetable ghee (vanaspati, no dairy) as dairy, but still flags real ghee', () => {
-    expect(findTagByAlias('Vegetable Ghee')).toBeNull();
-    expect(findTagByAlias('Hydrogenated Vegetable Ghee')).toBeNull();
+    // Resolved to a real tag (2026-08-15, build step 7) rather than staying
+    // untagged — vanaspati didn't exist when the WORD_GUARDS fix landed in
+    // build step 1; that step's own comment named this as deferred work.
+    expect(findTagByAlias('Vegetable Ghee')?.id).toBe('vanaspati');
+    expect(findTagByAlias('Hydrogenated Vegetable Ghee')?.id).toBe('vanaspati');
     expect(findTagByAlias('Ghee')?.id).toBe('ghee_butter_cream');
     expect(findTagByAlias('Pure Desi Ghee')?.id).toBe('ghee_butter_cream');
   });
@@ -529,7 +532,9 @@ describe('ambiguity glosses (§4)', () => {
   it('says what the thing IS, not only that it is uncertain', () => {
     // "could be animal or plant" is true and useless — it never says what the
     // thing is. Every ambiguous gloss must name a noun the reader knows.
-    const namesAThing = /\b(fat|shine|wax|colour|color|sugar|syrup|softener|booster|vitamin|stomach|bones?|skin|white|anything|soy|egg|milk|oil)\b/i;
+    // fish/shrimp added (2026-08-15, build step 7) for the kimchi gloss —
+    // a real gap in this list, not a reason to reword the gloss around it.
+    const namesAThing = /\b(fat|shine|wax|colour|color|sugar|syrup|softener|booster|vitamin|stomach|bones?|skin|white|anything|soy|egg|milk|oil|fish|shrimp)\b/i;
     for (const t of glossed) {
       expect(namesAThing.test(t.gloss), `${t.id}: "${t.gloss}"`).toBe(true);
     }
@@ -554,7 +559,7 @@ describe('watchlist — panel attributes cannot reach the verdict (build step 5 
     'cross_contamination:soy', 'cross_contamination:tree_nut', 'egg', 'egg_binders',
     'egg_lecithin', 'emulsifier_471_472', 'emulsifier_unspecified', 'fish_derivatives',
     'garlic', 'gelatin', 'ghee_butter_cream', 'ginger_turmeric_fresh', 'glycerin',
-    'hing_compounded', 'honey', 'isinglass', 'l_cysteine', 'lactose', 'lard_tallow',
+    'hing_compounded', 'honey', 'isinglass', 'kimchi', 'l_cysteine', 'lactose', 'lard_tallow',
     'lecithin_unspecified', 'lysozyme', 'mayonnaise', 'meat_stock', 'milk_solids',
     'mushroom', 'natural_flavors_opaque', 'oats_cross_contam', 'omega_3_fish', 'onion',
     'other_root_veg', 'paneer_khoya_curd', 'peanut', 'pepsin_lipase', 'pork', 'potato',
@@ -662,5 +667,71 @@ describe('watchlist — attributes/aliasAttributes data (build step 5)', () => {
   it('wheat carries a plainName + aliasPlainNames — the one tag populated for the spine, per the spec\'s deferred-scope note', () => {
     expect(TAGS.wheat.plainName).toBe('white flour');
     expect(TAGS.wheat.aliasPlainNames['whole wheat']).toBe('whole wheat flour');
+  });
+});
+
+// INGREDIENT_ENGINE_SPEC.md build step 7 (2026-08-15) — the "genuinely new"
+// footnote tags, each individually run through the §3.3 three-part check
+// before landing. This section spot-checks the ones with real judgment
+// calls behind them; the generic "every alias resolves back to its own
+// tag" test above already proves every new alias here is collision-free.
+describe('watchlist — new footnote tags (build step 7)', () => {
+  it('every new tag is footnote tier with an empty category — describes, never decides', () => {
+    const newIds = [
+      'traditional_sugar', 'tapioca_starch', 'corn_starch', 'modified_starch', 'maltodextrin',
+      'flattened_puffed_rice', 'pseudo_fibre_filler', 'kala_namak', 'chaat_masala', 'papad',
+      'whole_grains_misc', 'live_cultures', 'vanaspati', 'interesterified_fat', 'pgpr',
+      'carrageenan', 'polysorbates', 'cmc', 'ssl', 'hexane_solvent', 'tbhq', 'propyl_gallate',
+      'potassium_bromate', 'natural_gums', 'olive_oil', 'avocado_oil', 'coconut_oil', 'flaxseed', 'chia',
+    ];
+    for (const id of newIds) {
+      expect(TAGS[id], `${id} should exist`).toBeTruthy();
+      expect(TAGS[id].category, `${id} category`).toEqual([]);
+      expect(TAGS[id].tier, `${id} tier`).toBe(TIERS.FOOTNOTE);
+    }
+  });
+
+  it('vanaspati is a real tag now and picks up "vegetable ghee" — the step-1 fix\'s deferred work', () => {
+    expect(findTagByAlias('Vanaspati')?.id).toBe('vanaspati');
+    expect(findTagByAlias('Dalda')?.id).toBe('vanaspati');
+    expect(TAGS.vanaspati.attributes).toEqual(['trans_fat']);
+  });
+
+  // Modified starch is deliberately NOT routed to the wheat allergen tag —
+  // see the code comment. A bare, undeclared modified starch relies on
+  // US/CFIA labelling law (a wheat-derived one must say so) the same way
+  // e322 already relies on it for soy.
+  it('modified starch stays off the wheat tag unless wheat is separately declared', () => {
+    expect(findTagByAlias('Modified Food Starch')?.id).toBe('modified_starch');
+    expect(findTagByAlias('Modified Food Starch (Wheat)')?.id).toBe('wheat');
+  });
+
+  it('achar/pickle get sodium_trigger, sauerkraut gets fermented — different attributes on the same Jain tag', () => {
+    expect(TAGS.yeast_fermented.aliasAttributes.achar).toEqual(['sodium_trigger']);
+    expect(TAGS.yeast_fermented.aliasAttributes.pickle).toEqual(['sodium_trigger']);
+    expect(TAGS.yeast_fermented.aliasAttributes.sauerkraut).toEqual(['fermented']);
+    expect(findTagByAlias('Achar')?.id).toBe('yeast_fermented');
+    expect(findTagByAlias('Sauerkraut')?.id).toBe('yeast_fermented');
+  });
+
+  it('kefir and natto land on the existing dairy/soy tags, not new footnote tags — the exact trap §3.3 warns about', () => {
+    expect(findTagByAlias('Kefir')?.id).toBe('milk_solids');
+    expect(TAGS.milk_solids.aliasAttributes.kefir).toEqual(['fermented']);
+    expect(findTagByAlias('Natto')?.id).toBe('soy');
+    expect(TAGS.soy.aliasAttributes.natto).toEqual(['fermented']);
+  });
+
+  it('kimchi is its own tag, POSSIBLY_ANIMAL, not a hard match on fish_derivatives', () => {
+    expect(TAGS.kimchi.vegStatus).toBe(VEG_STATUS.POSSIBLY_ANIMAL);
+    expect(TAGS.kimchi.category).toEqual(['vegetarian', 'vegan']);
+    expect(TAGS.kimchi.tier).toBe(TIERS.RELIGIOUS); // not ALLERGY — see the code comment
+    expect(findTagByAlias('Kimchi')?.id).toBe('kimchi');
+  });
+
+  it('the ethnic sodium-trigger tags resolve independently of any nutrition panel', () => {
+    expect(findTagByAlias('Kala Namak')?.id).toBe('kala_namak');
+    expect(findTagByAlias('Chaat Masala')?.id).toBe('chaat_masala');
+    expect(findTagByAlias('Papad')?.id).toBe('papad');
+    expect(TAGS.kala_namak.attributes).toEqual(['sodium_trigger']);
   });
 });

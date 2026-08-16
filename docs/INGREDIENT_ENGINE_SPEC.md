@@ -879,6 +879,19 @@ When it is true:
 
 Absence of findings is not a finding, and this is the field that enforces it.
 
+**Detecting it — options considered 2026-08-16, not yet built or decided on:**
+
+Two cheap, no-new-infrastructure signals, planned first:
+
+1. **A new `SCAN_TOOL` field** (`identify.js`) asking Claude directly whether the ingredient panel looked cut off, curved out of frame, or continued past what's visible — distinct from `ingredients_legible`, which is binary and already conservative ("when in doubt, false") for genuinely unreadable text. This is the middle case: a real list WAS read, but it might not be the whole list. Targets what's probably the dominant real-world failure mode — a user's photo not capturing the whole label — not a database data-quality issue.
+2. **`rawLabelReason`/`splitGate`** (`ingredient-tagging.js:148`) — already computed today for every OFF/USDA structured-text scan, currently only used for a debug log line. Its `truncated_tail` and `fragment_hyphen` outcomes already detect a source string cut off mid-item, for free. Structured-source only, doesn't cover photographed labels.
+
+**A third option, explicitly deferred, not scoped for the first build:** blur detection via the Laplacian-variance method (convolve the image with a Laplacian operator; sharp photos have high edge variance, blurry ones have low variance — a well-established, cheap CV technique that works even on small images). The appeal: it could run **before** the photo is even sent to Claude, catching an obviously blurry shot for free and asking for a re-shoot without spending a vision call at all — strictly better than the two options above on the cases it catches. The cost: this app runs on Cloudflare Workers, an edge runtime with no native image-processing library, so this means decoding the image and running a real convolution in-Worker — comparable new infrastructure to `barcode-decode.js` (the one existing WASM image-processing piece this app carries), not a quick add. Revisit once 1–2 are live and it's clear how much they're actually catching.
+
+Sources checked: [Blur image detection using Laplacian operator and Open-CV](https://ieeexplore.ieee.org/document/7894491/), [Laplacian and its use in Blur Detection](https://medium.com/@sagardhungel/laplacian-and-its-use-in-blur-detection-fbac689f0f88), [HalalBench: A Multilingual OCR Benchmark for Food Packaging Ingredient Extraction](https://arxiv.org/pdf/2604.22754) (food-label OCR specifically: ingredient text is often 6–8pt, below the pixel-height most recognition models assume, and curved/flexible packaging distorts it further — context for why labels are hard, not a signal for "was the whole thing captured").
+
+Also considered and rejected for now: escalating a flagged-unclear photo to a stronger model for a second vision pass. Technically simple (this app runs one fixed model everywhere, `claude-haiku-4-5-20251001`, no tiering exists), but it's a real cost/latency bet — a second, sequential, pricier-model call specifically on the worst photos, for an accuracy gain that isn't measured. Worth testing against a handful of real bad photos before committing to it, not assuming it helps.
+
 ---
 
 ## Testing

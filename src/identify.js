@@ -137,6 +137,23 @@ export const SCAN_TOOL = {
       // The shortened read dropped the flavour, and the database lookup then
       // matched a generic seed-and-oat bar — a different recipe with a
       // different allergen profile.
+      // Added 2026-08-16 (INGREDIENT_ENGINE_SPEC.md build step 8a, vision
+      // follow-up) — narrow and deliberate, NOT a request to transcribe the
+      // whole panel a second time. The mandatory "Contains:" line is a legal
+      // allergen declaration distinct from the ingredient LIST above (which
+      // already separately captures "May contain..." advisory sentences) —
+      // it needs its own field because it feeds a different, higher-
+      // confidence parser (parseContainsStatement) than the ingredient
+      // array's own per-item `tag` guesses do.
+      contains_statement_text: {
+        type: 'string',
+        description:
+          'If a "Contains:" allergen declaration is visible on the panel, copy it verbatim, ' +
+          'including the word "Contains" — e.g. "Contains: Milk, Wheat, Soy". Omit entirely if ' +
+          'no such line is visible, or if you cannot read it clearly. Do NOT include a "may ' +
+          'contain..." precautionary sentence here — those belong in the ingredients list above, ' +
+          'worded as printed, same as today.',
+      },
       product_name: {
         type: 'string',
         description:
@@ -436,6 +453,7 @@ function normalise(raw, decodedBarcode) {
     variant: str(raw.variant),
     brand: str(raw.brand),
     barcode: barcode && /^\d{8,14}$/.test(barcode) ? barcode : null,
+    containsStatementText: str(raw.contains_statement_text),
     dishName: str(raw.dish_name),
     typicalConcerns: Array.isArray(raw.typical_concerns)
       ? raw.typical_concerns.filter((c) => typeof c === 'string' && c.trim()).map((c) => c.trim())
@@ -504,6 +522,7 @@ export async function identifyImage({ base64, mimeType, caption, env, ctx, onBar
       return {
         kind: 'barcode', ingredientsLegible: false, ingredients: [],
         productName: null, variant: null, brand: null, barcode: decoded,
+        containsStatementText: null,
         dishName: null, typicalConcerns: [], notes: 'vision call failed', empty: false,
       };
     }

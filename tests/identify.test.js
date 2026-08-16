@@ -227,6 +227,28 @@ describe('extractIngredientsFromLookup', () => {
   });
 });
 
+describe('identifyImage — contains_statement_text (build step 8a, vision follow-up)', () => {
+  it('carries a transcribed CONTAINS line through as containsStatementText', async () => {
+    global.fetch.mockResolvedValue(toolReply({
+      kind: 'ingredient_panel',
+      ingredients_legible: true,
+      ingredients: [{ name: 'Wheat Flour', tag: 'wheat' }],
+      contains_statement_text: 'Contains: Wheat, Milk, Soy',
+    }));
+    const out = await identifyImage(args);
+    expect(out.containsStatementText).toBe('Contains: Wheat, Milk, Soy');
+  });
+
+  it('is null when no such line was visible, never an empty string or invented text', async () => {
+    global.fetch.mockResolvedValue(toolReply({
+      kind: 'ingredient_panel', ingredients_legible: true, ingredients: [{ name: 'Salt' }],
+    }));
+    const out = await identifyImage(args);
+    expect(out.containsStatementText).toBeNull();
+  });
+
+});
+
 describe('identifyImage — prepared food', () => {
   it('carries the dish name and concerns through', async () => {
     global.fetch.mockResolvedValue(toolReply({

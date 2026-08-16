@@ -30,7 +30,7 @@ import { dietGapLine } from './diet-counterfactual.js';
 import { identifyImage, extractIngredientsFromLookup } from './identify.js';
 import { parseIngredientsJson, parseProductNameLine, retagAgainstWatchlist,
          verifySplitPreservesTags, rawLabelReason, buildExtractionInput, tagsFromOffAdditives,
-         tagsFromClassLabeledAdditives } from './ingredient-tagging.js';
+         tagsFromClassLabeledAdditives, tagsFromAllergensTags } from './ingredient-tagging.js';
 import { splitIngredientText } from './ingredient-split.js';
 import { parseContainsStatement } from './contains-statement.js';
 import { findTagByExactAlias } from './watchlist.js';
@@ -468,6 +468,11 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // carries no equivalent field. Converted and merged into taggedIngredients
   // below, after retagAgainstWatchlist runs.
   let productAdditives = null;
+  // OFF-only: the raw allergens_tags array (build step 8a follow-up) — OFF's
+  // own pre-structured parse of the product's "Contains:" declaration.
+  // Preferred over parseContainsStatement's regex when present; converted
+  // and merged below, same place and same pattern as productAdditives.
+  let productAllergensTags = null;
   // OFF-only: the category tree used to find swap candidates (swap-discovery.js).
   let productCategories = null;
   // OFF-only: the brand, used to keep a swap candidate to the same product line.
@@ -481,6 +486,11 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // Brave, same reasoning as the splitter: arbitrary web text, and a
   // Brave-sourced verdict is already capped to weakSource/❓ regardless.
   let productRawIngredientsText = null;
+  // Branch A (vision) only — the "Contains:" line as transcribed off the
+  // photo itself, per SCAN_TOOL's contains_statement_text field. Kept
+  // separate from productRawIngredientsText, which is scoped to structured
+  // OFF/USDA sources and deliberately never populated on the vision path.
+  let visionContainsStatementText = null;
   let barcodePresent = false;
   let lookupSource = null;
   let splitGate = null;
@@ -629,6 +639,10 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         // tagging succeeded — the rendered verdict never used it.
         scanBranch = 'A';
         preExtractedIngredients = scan.ingredients;
+        // Vision-path CONTAINS line (build step 8a follow-up) — SCAN_TOOL's
+        // own contains_statement_text field, merged into taggedIngredients
+        // further down alongside the OFF/USDA-path CONTAINS merge.
+        visionContainsStatementText = scan.containsStatementText || null;
         response = '';
         // A barcode read off the same photo is NOT used for the verdict — the
         // label in hand outranks any database. But it is the durable product
@@ -759,6 +773,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             productIsLiquid = !!offResult.isLiquid;
             productIsConcentrate = !!offResult.isConcentrate;
             productAdditives = offResult.additivesTags || null;
+            productAllergensTags = offResult.allergensTags || null;
             productCategories = offResult.categoriesTags || null;
             productBrand = offResult.brands || null;
             upcUsed = barcode;
@@ -866,6 +881,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             productIsLiquid = !!byName.isLiquid;
             productIsConcentrate = !!byName.isConcentrate;
             productAdditives = byName.additivesTags || null;
+            productAllergensTags = byName.allergensTags || null;
             productCategories = byName.categoriesTags || null;
             productBrand = byName.brands || null;
             offNameUsed = true;
@@ -1170,14 +1186,42 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // text is arbitrary web copy that might not even be for this product, so
   // it doesn't earn the same certainty a real CONTAINS line does. Runs last
   // so it never overrides a tag already found a different way.
+  //
+  // OFF's own allergens_tags (build step 8a follow-up) is preferred over the
+  // regex when present — it's OFF's pre-structured parse of the SAME
+  // declaration, no regex-formatting risk. The regex remains the fallback:
+  // many contributor-entered OFF records populate ingredients_text but never
+  // fill in allergens_tags, and USDA carries no equivalent field at all.
   if (taggedIngredients && productRawIngredientsText) {
     const already = new Set(taggedIngredients.map((t) => t.tag).filter(Boolean));
-    const declared = parseContainsStatement(productRawIngredientsText).allergens
+    const fromAllergensTags = tagsFromAllergensTags(productAllergensTags).filter((a) => !already.has(a.tag));
+    if (fromAllergensTags.length) {
+      taggedIngredients.push(...fromAllergensTags.map((a) => ({ ...a, conflict: false })));
+      console.log(`[allergens] off_allergens_tags added=${fromAllergensTags.map((a) => a.tag).join(',')}`);
+    } else {
+      const declared = parseContainsStatement(productRawIngredientsText).allergens
+        .filter((a) => !already.has(a.tag))
+        .map((a) => ({ name: a.name, tag: a.tag, confidence: 1, source: 'dictionary', conflict: false }));
+      if (declared.length) {
+        taggedIngredients.push(...declared);
+        console.log(`[allergens] contains_statement added=${declared.map((a) => a.tag).join(',')}`);
+      }
+    }
+  }
+  // Vision-path CONTAINS line (build step 8a, vision follow-up) — same
+  // parser as above, but keyed off SCAN_TOOL's own contains_statement_text
+  // rather than productRawIngredientsText, since branch A (a photographed
+  // label) never has raw OFF/USDA text to read from. No allergens_tags
+  // equivalent exists for a photo, so this always goes straight to the
+  // regex — there is no "OFF said" to prefer it over.
+  if (taggedIngredients && visionContainsStatementText) {
+    const already = new Set(taggedIngredients.map((t) => t.tag).filter(Boolean));
+    const declared = parseContainsStatement(visionContainsStatementText).allergens
       .filter((a) => !already.has(a.tag))
       .map((a) => ({ name: a.name, tag: a.tag, confidence: 1, source: 'dictionary', conflict: false }));
     if (declared.length) {
       taggedIngredients.push(...declared);
-      console.log(`[allergens] contains_statement added=${declared.map((a) => a.tag).join(',')}`);
+      console.log(`[allergens] vision_contains_statement added=${declared.map((a) => a.tag).join(',')}`);
     }
   }
   if (taggedIngredients?.length) {

@@ -3,7 +3,7 @@
 // parser + dictionary-first retagger (PRD P1-20, P1-82).
 // ============================================
 import { describe, it, expect } from 'vitest';
-import { parseIngredientsJson, parseProductNameLine, retagAgainstWatchlist } from '../src/ingredient-tagging.js';
+import { parseIngredientsJson, parseProductNameLine, retagAgainstWatchlist, tagsFromAllergensTags } from '../src/ingredient-tagging.js';
 
 describe('parseProductNameLine (item 4 — in-session running scan list)', () => {
   it('extracts the name and strips the line, leaving the rest untouched', () => {
@@ -144,5 +144,57 @@ describe('retagAgainstWatchlist — dictionary-first (P1-20, P1-82)', () => {
     expect(out).toEqual([
       { name: 'water', tag: null, confidence: 1, source: null, conflict: false },
     ]);
+  });
+});
+
+// ── tagsFromAllergensTags — OFF's pre-structured allergen declaration ──────
+// INGREDIENT_ENGINE_SPEC.md build step 8a follow-up.
+describe('tagsFromAllergensTags', () => {
+  it('maps every OFF slug this file claims to cover, `en:` prefix stripped', () => {
+    const out = tagsFromAllergensTags([
+      'en:milk', 'en:eggs', 'en:fish', 'en:crustaceans', 'en:molluscs',
+      'en:tree-nuts', 'en:nuts', 'en:peanuts', 'en:soybeans', 'en:sesame-seeds',
+      'en:sulphur-dioxide-and-sulphites',
+    ]);
+    expect(out.map((t) => t.tag).sort()).toEqual(
+      ['egg', 'fish_derivatives', 'milk_solids', 'peanut', 'sesame', 'shellfish', 'soy', 'sulfites', 'tree_nut'].sort()
+    );
+  });
+
+  it('crustaceans and molluscs both resolve to the same shellfish tag, deduped to one entry', () => {
+    const out = tagsFromAllergensTags(['en:crustaceans', 'en:molluscs']);
+    expect(out).toEqual([{ name: 'Crustaceans', tag: 'shellfish', confidence: 1, source: 'dictionary' }]);
+  });
+
+  it('nuts and tree-nuts both resolve to tree_nut, deduped', () => {
+    const out = tagsFromAllergensTags(['en:tree-nuts', 'en:nuts']);
+    expect(out).toHaveLength(1);
+    expect(out[0].tag).toBe('tree_nut');
+  });
+
+  it('gluten, celery, mustard and lupin are silently ignored — no tag to map to, never invented', () => {
+    const out = tagsFromAllergensTags(['en:gluten', 'en:celery', 'en:mustard', 'en:lupin']);
+    expect(out).toEqual([]);
+  });
+
+  it('a real declaration alongside an unmapped one still returns the real one', () => {
+    const out = tagsFromAllergensTags(['en:milk', 'en:gluten']);
+    expect(out.map((t) => t.tag)).toEqual(['milk_solids']);
+  });
+
+  it('null/empty/malformed input never throws', () => {
+    expect(tagsFromAllergensTags(null)).toEqual([]);
+    expect(tagsFromAllergensTags(undefined)).toEqual([]);
+    expect(tagsFromAllergensTags([])).toEqual([]);
+    expect(() => tagsFromAllergensTags(['', null, 42])).not.toThrow();
+  });
+
+  it('every mapped tag id is a real, current watchlist tag — catches a stale id if TAG_LIST ever renames one', async () => {
+    const { TAGS } = await import('../src/watchlist.js');
+    const out = tagsFromAllergensTags([
+      'en:milk', 'en:eggs', 'en:fish', 'en:crustaceans', 'en:tree-nuts',
+      'en:peanuts', 'en:soybeans', 'en:sesame-seeds', 'en:sulphur-dioxide-and-sulphites',
+    ]);
+    for (const t of out) expect(TAGS[t.tag]).toBeDefined();
   });
 });

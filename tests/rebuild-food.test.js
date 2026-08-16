@@ -390,16 +390,38 @@ describe('handleRebuildFood — image branch A (legible label, code-computed ver
     expect(snapshot.taggedIngredients.some((i) => i.tag === 'milk_solids')).toBe(true);
   });
 
-  it('the vision panel_possibly_incomplete signal does not crash the scan (field exists, not yet wired to coverage.insufficient)', async () => {
+  it('panel_possibly_incomplete downgrades a would-be ✅ to ❓ — coverage.insufficient, build step 2026-08-16', async () => {
     const env = makeEnv();
     const context = makeImageContext();
     const intent = makeIntent();
     const user = makeUser({ confirmed_profiles: ['vegetarian'] });
+    // Sugar alone violates nothing — this would render ✅ if the panel were
+    // known-complete. panelIncomplete:true means it might not be the whole
+    // list, so "nothing found" here can't become "nothing is there".
     identifyImage.mockResolvedValue(legibleScan({ panelIncomplete: true }));
 
-    await expect(
-      handleRebuildFood('919999999999', '', user, intent, env, context)
-    ).resolves.toBe(true);
+    await handleRebuildFood('919999999999', '', user, intent, env, context);
+
+    const [, msg] = sendMessage.mock.calls.at(-1);
+    expect(msg).toMatch(/Your call/);
+    expect(msg).not.toMatch(/✅/);
+    expect(msg).toMatch(/couldn't read the whole label/i);
+  });
+
+  it('panel_possibly_incomplete does NOT soften a real violation found in the partial read', async () => {
+    const env = makeEnv();
+    const context = makeImageContext();
+    const intent = makeIntent();
+    const user = makeUser({ confirmed_profiles: ['vegetarian'] });
+    identifyImage.mockResolvedValue(legibleScan({
+      panelIncomplete: true,
+      ingredients: [{ name: 'Gelatin', tag: 'gelatin', confidence: 0.95 }],
+    }));
+
+    await handleRebuildFood('919999999999', '', user, intent, env, context);
+
+    const verdictCall = sendButtons.mock.calls.at(-1) || sendMessage.mock.calls.at(-1);
+    expect(verdictCall[1]).toMatch(/❌/);
   });
 
   it('an illegible panel falls through to branch B (product lookup), never renders a verdict from a guess', async () => {
@@ -569,6 +591,37 @@ describe('handleRebuildFood — image branch B (illegible label, resolved via lo
     const [, msg] = sendMessage.mock.calls.at(-1);
     expect(msg).not.toMatch(/❌|✅/);
     expect(await env.KV.get('why:919999999999')).toBeNull();
+  });
+
+  it('a structured source cut off mid-item (fragment_hyphen) downgrades a would-be ✅ to ❓ — coverage.insufficient via splitGate', async () => {
+    const env = makeEnv();
+    const context = makeImageContext();
+    const intent = makeIntent();
+    const user = makeUser({ confirmed_profiles: ['vegetarian'] });
+    identifyImage.mockResolvedValue(illegibleScan({ barcode: VALID_UPC }));
+    lookupByUpc.mockResolvedValue({
+      productName: 'Test Snack', brands: 'Test Brand',
+      // Trailing hyphen is splitIngredientText's own signature of a
+      // source string cut off mid-item (rawLabelReason: fragment_hyphen).
+      ingredientsText: 'Sugar, Salt, Mono-',
+      nutriments: {}, isLiquid: false, isConcentrate: false,
+      additivesTags: null, allergensTags: null, categoriesTags: null,
+    });
+    extractIngredientsFromLookup.mockResolvedValue({
+      productName: null,
+      ingredients: [
+        { name: 'Sugar', tag: null, confidence: null },
+        { name: 'Salt', tag: null, confidence: null },
+        { name: 'Mono-', tag: null, confidence: null },
+      ],
+    });
+
+    await handleRebuildFood('919999999999', '', user, intent, env, context);
+
+    const verdictCall = sendButtons.mock.calls.at(-1) || sendMessage.mock.calls.at(-1);
+    expect(verdictCall[1]).toMatch(/Your call/);
+    expect(verdictCall[1]).not.toMatch(/✅/);
+    expect(verdictCall[1]).toMatch(/couldn't read the whole label/i);
   });
 });
 

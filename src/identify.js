@@ -131,6 +131,26 @@ export const SCAN_TOOL = {
           required: ['name'],
         },
       },
+      // coverage.insufficient (2026-08-16, INGREDIENT_ENGINE_SPEC.md) —
+      // distinct from ingredients_legible, which is binary and already
+      // conservative ("when in doubt, false") for genuinely UNREADABLE text.
+      // This is the middle case: a real list WAS read (ingredients_legible
+      // is true), but there is reason to think it might not be the WHOLE
+      // list — likely the dominant real-world failure mode (a photo that
+      // doesn't capture the full panel), not a data-quality issue. Only
+      // meaningful when ingredients_legible is true; omit or ignore
+      // otherwise.
+      panel_possibly_incomplete: {
+        type: 'boolean',
+        description:
+          'True if the ingredient panel looked cut off, curved out of frame, continued past ' +
+          'what is visible, or otherwise suggested MORE ingredients exist beyond what you ' +
+          'transcribed — even though what you DID read was legible enough to report. ' +
+          'False when the panel\'s natural end (a period, a closing bracket, "Contains:" or ' +
+          'similar) is visible and nothing suggests more follows. Only meaningful when ' +
+          'ingredients_legible is true. When in doubt, true — a confident verdict from a ' +
+          'partial list is the failure this exists to prevent.',
+      },
       // Completeness here is a safety property, not a nicety. Staging
       // 2026-07-26: the same bar was read as "88 Acres Cookies & Cream Real
       // Food Seed & Oat Bar" on one scan and "88 Acres Seed Bar" on the next.
@@ -449,6 +469,9 @@ function normalise(raw, decodedBarcode) {
     kind: str(raw.kind) || 'unclear',
     ingredientsLegible: legible && ingredients.length > 0,
     ingredients,
+    // Only meaningful alongside a legible read — an illegible panel already
+    // routes to branch B via a different mechanism, not this flag.
+    panelIncomplete: legible && ingredients.length > 0 && raw.panel_possibly_incomplete === true,
     productName: str(raw.product_name),
     variant: str(raw.variant),
     brand: str(raw.brand),

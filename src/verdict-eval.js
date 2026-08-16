@@ -240,6 +240,15 @@ function evaluateDisclosure(taggedIngredients, opts = {}) {
     // "_Vegetarian_". No deciding ingredient — the doubt is about the SOURCE,
     // not about any one thing on the list, and the renderer says so.
     vegCall = { verdict: 'uncertain', deciding: null, weakSource: true };
+  } else if (opts.coverageInsufficient) {
+    // INGREDIENT_ENGINE_SPEC.md's coverage.insufficient (2026-08-16) — same
+    // asymmetry as weakSource, different cause: this time a real label WAS
+    // read, but only PART of it (cut off, curved out of frame, or a
+    // structured source's own text truncated mid-item). A partial read can
+    // still prove presence (anything found IS really there — hardHits/
+    // uncertainHit above already returned), but it cannot prove absence: a
+    // "Vegetarian" claim asserts the WHOLE list was checked.
+    vegCall = { verdict: 'uncertain', deciding: null, coverageInsufficient: true };
   } else {
     vegCall = { verdict: 'safe' };
   }
@@ -447,6 +456,26 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
         reason: "I read this from the web, not the ingredients label",
         nextAction: "Snap the barcode and I'll check the real one 🙏🏾",
         weakSource: true,
+      },
+      cautions, hasAllergyTag, allergens, footnotes,
+    };
+  }
+
+  // COVERAGE INSUFFICIENT (2026-08-16, INGREDIENT_ENGINE_SPEC.md) — a real
+  // label WAS read (unlike weakSource above), but only part of it: cut off,
+  // curved out of frame, or a structured source's own text truncated mid-item
+  // (rawLabelReason's truncated_tail/fragment_hyphen). hardHits/uncertainHit
+  // above already returned for anything actually FOUND — a violation in half
+  // a list is still proof it's there, so a ❌/❓ from a real hit is untouched.
+  // Only a would-be ✅ downgrades: "nothing found" in a partial read is not
+  // evidence nothing is there, only that nothing was found in the part read.
+  if (opts.coverageInsufficient) {
+    return {
+      mode: 'verdict', verdict: 'uncertain', profileLabel: profile.profileLabel, profileParts: profile.profileParts,
+      uncertain: {
+        reason: "I couldn't read the whole label",
+        nextAction: "Send a clearer photo of the full ingredients list and I'll double-check 🙏🏾",
+        coverageInsufficient: true,
       },
       cautions, hasAllergyTag, allergens, footnotes,
     };

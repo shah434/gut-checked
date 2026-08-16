@@ -501,6 +501,12 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   let barcodePresent = false;
   let lookupSource = null;
   let splitGate = null;
+  // coverage.insufficient (build step, 2026-08-16, INGREDIENT_ENGINE_SPEC.md)
+  // — branch A sets this from the vision panel_possibly_incomplete signal;
+  // branch B's own splitGate (below) reports the same thing for a
+  // structured source (truncated_tail/fragment_hyphen), read directly at
+  // the evaluateVerdict call site rather than duplicated into this flag.
+  let panelIncomplete = false;
   let response; // set here for image branch A; set after the block for B and text
 
   // TEXT ONLY, as of 2026-08-11. This used to be built for every message and
@@ -650,6 +656,9 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         // own contains_statement_text field, merged into taggedIngredients
         // further down alongside the OFF/USDA-path CONTAINS merge.
         visionContainsStatementText = scan.containsStatementText || null;
+        // coverage.insufficient — a real list WAS read, but the panel may
+        // have continued past what's visible. Read by evaluateVerdict below.
+        panelIncomplete = scan.panelIncomplete;
         response = '';
         // A barcode read off the same photo is NOT used for the verdict — the
         // label in hand outranks any database. But it is the durable product
@@ -1285,10 +1294,14 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // Brave scan, which is the right asymmetry — real label data already read
     // beats web copy read now.
     const weakSource = lookupSource === 'brave';
+    // coverage.insufficient (2026-08-16) — same NOT-cached reasoning as
+    // weakSource: a downgraded ❓ from a partial read shouldn't stick to a
+    // product a later, fully-read scan could answer with confidence.
+    const coverageInsufficient = panelIncomplete || splitGate === 'truncated_tail' || splitGate === 'fragment_hyphen';
     let evald = await getCachedVerdict(env, cacheKey);
     const cacheHit = !!evald;
     if (!evald) {
-      evald = evaluateVerdict(taggedIngredients, profile, { weakSource });
+      evald = evaluateVerdict(taggedIngredients, profile, { weakSource, coverageInsufficient });
       // Item 2, uncertainty auto-lookup: try OFF corroboration BEFORE asking
       // the user, but only when it's the deciding factor (verdict already
       // fell all the way to uncertain — a hard hit elsewhere means this
@@ -1306,10 +1319,10 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           productName, upc: upcUsed, category: u.category, env,
         });
         if (resolved === 'safe') {
-          evald = evaluateVerdict(taggedIngredients, profile, { resolvedSafe: new Set([u.tag]), weakSource });
+          evald = evaluateVerdict(taggedIngredients, profile, { resolvedSafe: new Set([u.tag]), weakSource, coverageInsufficient });
         }
       }
-      if (!weakSource) await setCachedVerdict(env, cacheKey, evald);
+      if (!weakSource && !coverageInsufficient) await setCachedVerdict(env, cacheKey, evald);
     }
 
     // Normalized once, reused by claims, the Btw line, and (build step 10

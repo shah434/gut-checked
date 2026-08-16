@@ -98,6 +98,43 @@ describe('identifyImage — ingredient trust', () => {
   });
 });
 
+describe('identifyImage — panelIncomplete (coverage.insufficient detection, build step)', () => {
+  it('is true when the model flags it AND the panel was legible', async () => {
+    global.fetch.mockResolvedValue(toolReply({
+      kind: 'ingredient_panel', ingredients_legible: true,
+      ingredients: [{ name: 'Sugar' }], panel_possibly_incomplete: true,
+    }));
+    const out = await identifyImage(args);
+    expect(out.panelIncomplete).toBe(true);
+  });
+
+  it('is false when the model does not flag it', async () => {
+    global.fetch.mockResolvedValue(toolReply({
+      kind: 'ingredient_panel', ingredients_legible: true,
+      ingredients: [{ name: 'Sugar' }], panel_possibly_incomplete: false,
+    }));
+    const out = await identifyImage(args);
+    expect(out.panelIncomplete).toBe(false);
+  });
+
+  it('is false when omitted entirely — defensive default, not a crash', async () => {
+    global.fetch.mockResolvedValue(toolReply({
+      kind: 'ingredient_panel', ingredients_legible: true, ingredients: [{ name: 'Sugar' }],
+    }));
+    const out = await identifyImage(args);
+    expect(out.panelIncomplete).toBe(false);
+  });
+
+  it('is FALSE even if the model says true, when the panel was NOT legible — only meaningful alongside a real read', async () => {
+    global.fetch.mockResolvedValue(toolReply({
+      kind: 'ingredient_panel', ingredients_legible: false, panel_possibly_incomplete: true,
+    }));
+    const out = await identifyImage(args);
+    expect(out.ingredientsLegible).toBe(false);
+    expect(out.panelIncomplete).toBe(false);
+  });
+});
+
 describe('identifyImage — barcode handling', () => {
   it('strips non-digits and keeps a plausible barcode', async () => {
     global.fetch.mockResolvedValue(toolReply({

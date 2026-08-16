@@ -1292,6 +1292,15 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       if (!weakSource) await setCachedVerdict(env, cacheKey, evald);
     }
 
+    // Normalized once, reused by claims, the Btw line, and (build step 10
+    // wiring) the panel-facts snapshot below — was three separate
+    // normalizeOff/normalizeUsda calls on the SAME productNutriments,
+    // harmless (both normalizers are pure) but pointless duplicate work,
+    // and a fourth call site was about to make it worse.
+    const normalizedNutriments = productNutriments
+      ? (String(lookupSource).startsWith('usda') ? normalizeUsda(productNutriments) : normalizeOff(productNutriments))
+      : null;
+
     // Claims-vs-reality (use case #2): product-level and profile-independent,
     // so computed OUTSIDE the profile-fingerprinted verdict cache — the same
     // product yields the same claims for every user. The normalizer is chosen
@@ -1308,12 +1317,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // ingredients where sugar happens to dominate is a genuine finding; a
     // product that IS sugar is not.
     const productClaims = (productNutriments && labelIngredientCount !== 1)
-      ? evaluateClaims(
-          String(lookupSource).startsWith('usda')
-            ? normalizeUsda(productNutriments)
-            : normalizeOff(productNutriments),
-          { isLiquid: productIsLiquid, isConcentrate: productIsConcentrate }
-        )
+      ? evaluateClaims(normalizedNutriments, { isLiquid: productIsLiquid, isConcentrate: productIsConcentrate })
       : [];
     if (productClaims.length) {
       console.log(`[claims] ${productClaims.map((c) => c.nutrient).join(',')} source=${lookupSource}`);
@@ -1328,12 +1332,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // the verdict never mentioned (see visibleNutrient's doc comment,
     // nutrition-claims.js — found live 2026-08-15).
     const btwLine = (productNutriments && labelIngredientCount !== 1)
-      ? btwNutritionLine(
-          String(lookupSource).startsWith('usda')
-            ? normalizeUsda(productNutriments)
-            : normalizeOff(productNutriments),
-          { isLiquid: productIsLiquid },
-        )
+      ? btwNutritionLine(normalizedNutriments, { isLiquid: productIsLiquid })
       : null;
 
     // The one nutrient (if any) this scan will actually show the user —
@@ -1705,8 +1704,14 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // rules"). The write is small and best-effort internally (try/catch,
     // never throws), so awaiting it costs one KV round trip, not a new
     // failure mode.
+    // nutriments/isLiquid ride along too (build step 10 wiring, 2026-08-16)
+    // — computePanelFacts needs the SAME normalized nutriments this scan's
+    // own claims/Btw line already used, not a recomputation, for the same
+    // "why can never show a different reading than the scan being asked
+    // about" reason claims/btw were added here in the first place.
     await writeWhySnapshot(env, phone, t0, {
       productName, taggedIngredients, claims: productClaims, btw: btwLine,
+      nutriments: normalizedNutriments, isLiquid: productIsLiquid,
       profile: { hasProfile: profile.hasProfile, profileLabel: profile.profileLabel, restrictions: profile.restrictions, overrides: profile.overrides },
     });
 

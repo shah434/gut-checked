@@ -5,6 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import { renderExplainMorePanel } from '../src/verdict.js';
 import { computePanelFacts } from '../src/panel-facts.js';
+import { evaluateVerdict, explainIngredients } from '../src/verdict-eval.js';
 
 function ing(name, tag, extra = {}) {
   return { name, tag, ...extra };
@@ -171,5 +172,60 @@ describe('renderExplainMorePanel — the sourcing footer', () => {
       evald: { mode: 'verdict', verdict: 'safe' }, panel: panel2, ingredients: [], productName: 'X',
     });
     expect(msg2).toContain('Thresholds from FSSAI (India) and FSA (UK).');
+  });
+});
+
+// The exact pipeline commands.js's "why"/"details" handler now runs (build
+// step 10 wiring, 2026-08-16): evaluateVerdict + explainIngredients (from
+// the KV snapshot's taggedIngredients/profile) feeding computePanelFacts +
+// renderExplainMorePanel, together — not each piece tested only in
+// isolation, since a shape mismatch between panel-facts.js's expected
+// ingredient shape and verdict-eval.js's own taggedIngredients shape is
+// exactly the kind of bug unit tests of either module alone would miss.
+describe('renderExplainMorePanel — end to end, the shape commands.js actually wires together', () => {
+  it('a ❌ snapshot with real nutrition data renders every section correctly', () => {
+    const taggedIngredients = [
+      { name: 'Refined Wheat Flour (Maida)', tag: 'wheat', confidence: 1, source: 'dictionary', conflict: false },
+      { name: 'Sugar', tag: null, confidence: null, source: null, conflict: false },
+      { name: 'Honey', tag: 'honey', confidence: 1, source: 'dictionary', conflict: false },
+    ];
+    const profile = {
+      hasProfile: true, profileLabel: 'Vegan',
+      restrictions: [{ category: 'vegan', label: 'Vegan', violatingTags: ['honey'] }],
+      overrides: {},
+    };
+    const nutriments = { sugars: 55, fiber: 1, sodium: 0.1, satfat: 1 };
+
+    const evald = { ...evaluateVerdict(taggedIngredients, profile), claims: [], btw: null };
+    const explained = explainIngredients(taggedIngredients, profile);
+    const panel = computePanelFacts({ ingredients: taggedIngredients, nutriments, isLiquid: false });
+    const msg = renderExplainMorePanel({
+      evald, panel, ingredients: taggedIngredients, explained, productName: 'Honey Snack',
+      profileLabel: profile.profileLabel, profileParts: evald.profileParts,
+    });
+
+    expect(msg).toContain('*WHY THIS IS ❌*');
+    expect(msg).toContain('Has Honey.');
+    expect(msg).toMatch(/🍬 SUGAR[\s\S]*(sugar|fibre)/);
+    expect(msg).toContain('*What this is*');
+  });
+
+  it('a snapshot with no nutriments (old-format or the known-ingredient fast path) degrades cleanly, never throws', () => {
+    const taggedIngredients = [{ name: 'Honey', tag: 'honey', confidence: 1, source: 'dictionary', conflict: false }];
+    const profile = {
+      hasProfile: true, profileLabel: 'Vegan',
+      restrictions: [{ category: 'vegan', label: 'Vegan', violatingTags: ['honey'] }],
+      overrides: {},
+    };
+    const evald = { ...evaluateVerdict(taggedIngredients, profile) };
+    const explained = explainIngredients(taggedIngredients, profile);
+
+    expect(() => {
+      const panel = computePanelFacts({ ingredients: taggedIngredients, nutriments: undefined, isLiquid: undefined });
+      renderExplainMorePanel({
+        evald, panel, ingredients: taggedIngredients, explained, productName: 'Old Snapshot',
+        profileLabel: profile.profileLabel, profileParts: evald.profileParts,
+      });
+    }).not.toThrow();
   });
 });

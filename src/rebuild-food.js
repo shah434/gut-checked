@@ -2120,17 +2120,6 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   }
 
 
-  // -- Scan log (image only) --------------------------------------------------
-  if (messageType === 'image' && scanBranch) {
-    try {
-      await env.KV.put(
-        `log:image:${new Date().toISOString()}:${Math.random().toString(36).slice(2, 8)}`,
-        JSON.stringify({ productName, branch: scanBranch, snippetsFound: !!searchSnippets, taggedIngredients, response: cleanResponse, latencyMs: Date.now() - t0 }),
-        { expirationTtl: 2592000 }
-      );
-    } catch {}
-  }
-
   // -- Tithi-claim guard: prevent hallucinated tithi claims -------------------
   const calendarHadToday = /TODAY_IS_TITHI:\s*true/i.test(calendarData);
   if (!calendarHadToday && TITHI_CLAIM_PATTERNS.some(p => p.test(cleanResponse))) {
@@ -2160,37 +2149,11 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // does). shouldAskStrictness/getDietNudgeListPicker/the whole reactive
   // "specify your diet" picker are gone with strictness.js.
   if (!cleanResponse) cleanResponse = "Let me know what you'd like to check 🙏🏾";
-  const isVerdict = /^(✅|✋|⚠️)/.test(cleanResponse.trimStart());
   // No "Today is <tithi>" line on food answers — typed OR scanned. The user
   // asked about food; the day/fast isn't part of that answer. (The tithi
   // journey still shows it, because there the user explicitly asked.) The
   // leading-restatement strip above is the backstop if the model adds it.
   await sendMessage(phone, cleanResponse, env);
-
-  // scan_history (P1-26) — one row per scan, legacy prose path. Not Jain-
-  // specific: Jain moved onto the new engine in Phase 3 (see the
-  // useNewEngine comment above), so this is the general fallback for any
-  // typed question or any scan whose tagging came back empty. Mirrors the
-  // new-engine write above; gated on isVerdict so non-verdict replies (e.g.
-  // "send a clearer photo") don't log a row. Deferred, never blocks the reply.
-  if (messageType === 'image' && scanBranch && isVerdict) {
-    const legacyVerdict = /^✅/.test(cleanResponse) ? 'safe'
-      : /^✋/.test(cleanResponse) ? 'not_safe'
-      : 'uncertain';
-    logScanHistory(env, ctx, phone, {
-      input_kind: inputKind(),
-      barcode_present: barcodePresent,
-      lookup_source: lookupSource,
-      split_gate: splitGate,
-      upc: upcUsed || scannedUpc,
-      product_name: productName,
-      flagged_tags: [...new Set((taggedIngredients || []).map((t) => t.tag).filter(Boolean))],
-      verdict: legacyVerdict,
-      profile_snapshot: profile.profileLabel
-        ? [profile.profileLabel]
-        : [],
-    });
-  }
 
   // -- Food follow-up pending ------------------------------------------------
   // Set when Claude ended with a question OR generated a numbered menu.
@@ -2205,13 +2168,12 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   console.log(`[perf] sent=${Date.now() - t0}ms TOTAL`);
 
   // -- History (deferred) ----------------------------------------------------
-  // Captionless images used to store q='' which buildHistoryMessages silently
-  // drops — the scan never entered history and "what did we just discuss?"
-  // answered from an older exchange. Store a photo placeholder instead.
-  const historyQuestion = text || (messageType === 'image'
-    ? `[sent a photo${productName ? ` of ${productName}` : ' of a food label'}]`
-    : text);
-  ctx.waitUntil(updateUser(phone, buildHistoryUpdate(user, historyQuestion, cleanResponse), env));
+  // Every image outcome (branch A/B/C, an unresolved dead end, or a processing
+  // error) returns before this line — see the useNewEngine block above and its
+  // own early returns. This code is reachable for TEXT only, so the raw typed
+  // message is always what belongs in history here; no photo placeholder
+  // needed (that case is handled by useNewEngine's own history write above).
+  ctx.waitUntil(updateUser(phone, buildHistoryUpdate(user, text, cleanResponse), env));
 
   return true;
 }

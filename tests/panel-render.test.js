@@ -741,8 +741,16 @@ describe('the section summary line — PROCESSING owns the count', () => {
     expect(block).not.toMatch(/🟡 3 additives out of/);
   });
 
-  it('says nothing added when there is genuinely nothing added', () => {
-    expect(proc([ing('Wheat', null), ing('Water', null)])).toContain('_No additives._');
+  // Live bug, Health-Ade Kombucha, 2026-08-17: a genuinely clean product
+  // (the count fact is the section's ONLY fact) had the count stripped as
+  // "redundant" unconditionally, leaving the section with an italic "No
+  // additives." and no 🟢 pip anywhere — unlike every other clean section's
+  // "🟢 Nothing to flag". The count fact IS this section's all-clear bullet;
+  // it's only redundant once a named additive bullet is also on screen.
+  it('says nothing added when there is genuinely nothing added, AND keeps the 🟢 pip', () => {
+    const block = proc([ing('Wheat', null), ing('Water', null)]);
+    expect(block).toContain('_No additives._');
+    expect(block).toContain('🟢 0 additives out of 2 ingredients');
   });
 
   it('a light touch reads as light, with the count kept', () => {

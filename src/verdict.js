@@ -1826,10 +1826,19 @@ function renderPanelSection(meta, allFacts, coverageInsufficient) {
   const summary = SECTION_SUMMARY[meta.key]?.(inSection) || null;
   if (summary) lines.push(`_${summary}_`);
   // PROCESSING's count fact has been promoted INTO the summary above, so it
-  // must not also appear as a bullet — that would print the same number
-  // twice, which is the duplication this whole pass exists to remove. Every
-  // other section shows all its facts as before.
-  const bullets = summary && meta.key === 'processing'
+  // must not ALSO appear as a bullet naming the same number again — that's
+  // the duplication this whole pass exists to remove.
+  //
+  // BUT only when something else is left to show. A genuinely clean product
+  // (0 additives, the count is the section's ONLY fact) used to strip the
+  // count unconditionally, leaving the section with an italic "No
+  // additives." and nothing else — no 🟢 pip at all, unlike every other
+  // clean section's "🟢 Nothing to flag" (live bug, found on Health-Ade
+  // Kombucha, 2026-08-17: the section had no green marker anywhere). The
+  // count fact IS the "all clear" bullet for this section; it only becomes
+  // redundant once a named additive is also on screen to look at instead.
+  const otherProcessingFacts = inSection.some((f) => f.ruleId !== 'PROCESSING-COUNT');
+  const bullets = summary && meta.key === 'processing' && otherProcessingFacts
     ? inSection.filter((f) => f.ruleId !== 'PROCESSING-COUNT')
     : inSection;
   for (const f of pickSectionFacts(bullets)) lines.push(`${PANEL_SEVERITY_EMOJI[f.severity]} ${f.text}`);

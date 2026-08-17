@@ -92,7 +92,7 @@ const RE_OFFTOPIC = /\b(football|cricket|soccer|nba|election|president|stock|bit
 
 // Food-intent verbs/markers. Used to decide pachkhan(rules) vs food(verdict)
 // and to detect a food question that has no obvious keyword.
-const RE_FOOD_INTENT = /\b(can i (eat|have|drink|take)|is .* (safe|ok|okay|allowed|vegan|veg|jain)|safe to eat|allowed to eat|may i (eat|have)|is this|are these|check (this|the)|what about|ingredients?)\b/i;
+const RE_FOOD_INTENT = /\b(can i (eat|have|drink|take)|should i (eat|have|drink|take)|does .* (have|contain)|will .* work|is .* (safe|ok|okay|allowed|vegan|veg|jain)|safe to eat|allowed to eat|may i (eat|have)|is this|are these|check (this|the)|what about|ingredients?)\b/i;
 
 // OPEN-ENDED rules question ("what can I eat during X", "what's allowed on X").
 // No specific food named — this is pachkhan (recite the rules), NOT a food

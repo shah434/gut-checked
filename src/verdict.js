@@ -1806,6 +1806,7 @@ function renderPanelSection(meta, allFacts, coverageInsufficient) {
 // panel.sources is already gated on that by computePanelFacts (empty unless
 // a per-100g fact fired), so this only has to format it, never decide it.
 const SOURCE_NAME = { FSSAI: 'FSSAI (India)', FSA: 'FSA (UK)' };
+const FOOTER_DIVIDER = '----------------------------------------';
 function sourcingLine(panel) {
   const sources = panel?.sources;
   if (!sources?.length) return null;
@@ -1862,7 +1863,12 @@ export function renderExplainMorePanel({ evald, panel, ingredients, explained, p
   for (const meta of SECTION_DISPLAY) out.push('', ...renderPanelSection(meta, panel?.facts, coverageInsufficient));
 
   const sourcing = sourcingLine(panel);
-  if (sourcing) out.push('', sourcing);
+  // A plain rule divider ahead of it — visually separates the nutrient
+  // sections above (facts about the product) from the footer below
+  // (sourcing + what this was checked against + how to change it), which
+  // are a different kind of information (2026-08-17, requested after
+  // seeing the two run together with nothing marking the switch).
+  if (sourcing) out.push('', FOOTER_DIVIDER, sourcing);
 
   // "Checked as:" (2026-08-17) — re-wired in, not new. §3.2.1 (2026-08-12)
   // pulled this off the terse verdict for restating the user's own setting

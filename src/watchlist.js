@@ -35,14 +35,27 @@ export const TAG_LIST = [
   // having one, so it was worth the extra look rather than typing the popular
   // answer.
   { id: 'gelatin', aliases: ['gelatine', 'e428', 'hydrolyzed collagen', 'kosher gelatin', 'bovine gelatin', 'fish gelatin', 'ins 428'],
+    // Source-specific aliases (kosher/bovine/fish gelatin) deliberately left
+    // unmapped -- the animal source is real information a reader may need,
+    // not jargon to translate away.
+    aliasPlainNames: { e428: 'gelatin', 'ins 428': 'gelatin', 'hydrolyzed collagen': 'gelatin' },
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL, gloss: "made from animal bones and skin" },
   { id: 'rennet_animal', phrase: "rennet", aliases: ['rennet', 'enzymes (cheese)', 'traditional rennet'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL, gloss: "made from a calf's stomach" },
   { id: 'carmine', aliases: ['cochineal', 'e120', 'natural red 4', 'crimson lake'],
+    // cochineal is itself a widely recognised, already-plain name for this
+    // insect-derived dye -- left as printed, same as natural red 4/crimson
+    // lake. Only the bare numeric code is real jargon.
+    aliasPlainNames: { e120: 'carmine' },
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL, gloss: "a red colour made from crushed insects" },
   { id: 'shellac', aliases: ['e904', "confectioner's glaze", 'resinous glaze'],
+    // Neither "confectioner's glaze" nor "resinous glaze" says shellac --
+    // both are printed names that hide the insect-derived source, same
+    // reasoning as the bare E-number.
+    aliasPlainNames: { e904: 'shellac', "confectioner's glaze": 'shellac', 'resinous glaze': 'shellac' },
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL, gloss: "a shine made by insects" },
   { id: 'l_cysteine', aliases: ['e920'],
+    aliasPlainNames: { e920: 'L-cysteine' },
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL, gloss: "a dough softener that's sometimes made from feathers" },
   { id: 'isinglass', aliases: ['fish-derived fining agent'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
@@ -80,6 +93,7 @@ export const TAG_LIST = [
   { id: 'pepsin_lipase', aliases: ['pepsin', 'lipase (animal)'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'vitamin_d3_lanolin', phrase: "vitamin D3", aliases: ['vitamin d3', 'cholecalciferol'],
+    aliasPlainNames: { cholecalciferol: 'vitamin D3' },
     category: ['vegan'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL, gloss: "vitamin D that usually comes from sheep's wool" },
   { id: 'omega_3_fish', phrase: "fish oil", aliases: ['omega-3', 'fish oil (fortified)'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
@@ -105,6 +119,7 @@ export const TAG_LIST = [
   { id: 'egg', aliases: ['egg white', 'egg yolk', 'albumin', 'albumen', 'ovalbumin', 'meringue'],
     category: ['eggless', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'lysozyme', aliases: ['e1105'],
+    aliasPlainNames: { e1105: 'lysozyme' },
     category: ['eggless', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL, gloss: "made from egg white" },
   { id: 'egg_lecithin', aliases: ['lecithin (egg)'],
     category: ['eggless', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
@@ -123,8 +138,10 @@ export const TAG_LIST = [
   // "added" when honey is the ONLY sugar-bearing ingredient present (see
   // the added-vs-natural rule in the spec).
   { id: 'honey', aliases: ['honey powder', 'mel'], attributes: ['added_sugar'],
+    aliasPlainNames: { mel: 'honey' },
     category: ['vegan', 'jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'beeswax', aliases: ['e901'],
+    aliasPlainNames: { e901: 'beeswax' },
     category: ['vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL, gloss: "a wax made by bees" },
   { id: 'whey_casein', aliases: ['whey', 'casein', 'caseinate', 'non-dairy creamer (casein)'],
     category: ['vegan', 'dairy_free'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
@@ -450,6 +467,11 @@ export const TAG_LIST = [
   { id: 'milk_solids', aliases: ['milk', 'milk solids', 'skimmed milk powder', 'whole milk powder', 'milk powder', 'cultured milk', 'cheese', 'cheddar', 'cheddar cheese', 'mozzarella', 'milk protein',
               'yogurt', 'yoghurt', 'butterfat', 'lactalbumin', 'lactoglobulin', 'kefir'],
     aliasAttributes: { 'kefir': ['fermented'], 'yogurt': ['fermented'], 'yoghurt': ['fermented'], 'cultured milk': ['fermented'] },
+    // lactalbumin/lactoglobulin are the two named milk proteins -- neither
+    // says "milk" to a non-technical reader, unlike the rest of this
+    // alias set (cheese, yogurt, etc., which are already distinct plain
+    // dairy product names left as printed).
+    aliasPlainNames: { lactalbumin: 'milk protein', lactoglobulin: 'milk protein' },
     category: ['dairy_free', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'lactose', aliases: ['lactose (filler)'],
     category: ['dairy_free', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
@@ -514,6 +536,10 @@ export const TAG_LIST = [
 
   // ── Allergy tiers: peanut / tree nut / sesame / soy — zero false negatives
   { id: 'peanut', aliases: ['groundnut', 'arachis oil', 'peanut flour', 'moongphali'],
+    // groundnut/moongphali are already-recognised plain names (British
+    // English / Hindi), left as printed. arachis is the Latin genus name
+    // for peanut -- real jargon.
+    aliasPlainNames: { 'arachis oil': 'peanut oil' },
     category: ['peanut'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
   // 'tree nut'/'tree nuts' added (found while building the free-text
   // allergy parser, 2026-07-24) — the aliases only ever listed specific
@@ -533,6 +559,7 @@ export const TAG_LIST = [
   // same product as sesame oil, second name for it.
   { id: 'sesame', aliases: ['til', 'tahini', 'gingelly oil', 'til ka tel'],
     aliasAttributes: { 'gingelly oil': ['seed_oil'] },
+    aliasPlainNames: { 'gingelly oil': 'sesame oil' },
     category: ['sesame'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
   // 'soya' (British/Indian spelling), 'tofu', 'tempeh' added (2026-08-15,
   // build step 4) — same bug class as the sulfites ph/f-spelling miss:

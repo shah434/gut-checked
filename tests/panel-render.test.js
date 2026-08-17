@@ -334,6 +334,57 @@ describe('the spine — plainName coverage (build step, 2026-08-16)', () => {
     // this through as a match too.
     expect(spine([ing('Sugar', null), ing('FD&C Red NoX 40', 'dye_red_40')])).not.toBe('Sugar and Red 40.');
   });
+
+  // Second plainName sweep (build step, 2026-08-16 follow-up) — 11 more
+  // tags, all E-number/jargon aliases on tags that had NO plainName at all
+  // before this pass.
+  it('gelatin: the E-number and the chemistry term resolve to "gelatin" — the animal-source variants stay as printed', () => {
+    expect(spine([ing('Sugar', null), ing('E428', 'gelatin')])).toBe('Sugar and gelatin.');
+    expect(spine([ing('Sugar', null), ing('Hydrolyzed Collagen', 'gelatin')])).toBe('Sugar and gelatin.');
+    expect(spine([ing('Sugar', null), ing('Fish Gelatin', 'gelatin')])).toBe('Sugar and fish gelatin.');
+  });
+
+  it('carmine/shellac: only the bare code and the glaze euphemisms resolve, cochineal stays as printed', () => {
+    expect(spine([ing('Sugar', null), ing('E120', 'carmine')])).toBe('Sugar and carmine.');
+    expect(spine([ing('Sugar', null), ing('Cochineal', 'carmine')])).toBe('Sugar and cochineal.');
+    expect(spine([ing('Sugar', null), ing("Confectioner's Glaze", 'shellac')])).toBe('Sugar and shellac.');
+  });
+
+  it('l-cysteine, lysozyme, beeswax: bare E-numbers resolve to their real names', () => {
+    expect(spine([ing('Sugar', null), ing('E920', 'l_cysteine')])).toBe('Sugar and L-cysteine.');
+    expect(spine([ing('Sugar', null), ing('E1105', 'lysozyme')])).toBe('Sugar and lysozyme.');
+    expect(spine([ing('Sugar', null), ing('E901', 'beeswax')])).toBe('Sugar and beeswax.');
+  });
+
+  it('cholecalciferol resolves to "vitamin D3" via aliasPlainNames; an unmapped printed name falls back to the label text, lowercased, same as any other ingredient', () => {
+    expect(spine([ing('Sugar', null), ing('Cholecalciferol', 'vitamin_d3_lanolin')])).toBe('Sugar and vitamin D3.');
+    expect(spine([ing('Sugar', null), ing('Vitamin D3', 'vitamin_d3_lanolin')])).toBe('Sugar and vitamin d3.');
+  });
+
+  it('mel (Latin) resolves to "honey"', () => {
+    expect(spine([ing('Sugar', null), ing('Mel', 'honey')])).toBe('Sugar and honey.');
+  });
+
+  it('lactalbumin/lactoglobulin resolve to "milk protein" — cheese/yogurt/etc. on the same tag stay distinct', () => {
+    expect(spine([ing('Sugar', null), ing('Lactalbumin', 'milk_solids')])).toBe('Sugar and milk protein.');
+    expect(spine([ing('Sugar', null), ing('Lactoglobulin', 'milk_solids')])).toBe('Sugar and milk protein.');
+    expect(spine([ing('Sugar', null), ing('Cheddar', 'milk_solids')])).toBe('Sugar and cheddar.');
+  });
+
+  it('arachis oil resolves to "peanut oil" — groundnut/moongphali (already-plain synonyms) stay as printed', () => {
+    expect(spine([ing('Sugar', null), ing('Arachis Oil', 'peanut')])).toBe('Sugar and peanut oil.');
+    expect(spine([ing('Sugar', null), ing('Groundnut', 'peanut')])).toBe('Sugar and groundnut.');
+  });
+
+  it('gingelly oil resolves to "sesame oil" — til/tahini stay as printed', () => {
+    expect(spine([ing('Sugar', null), ing('Gingelly Oil', 'sesame')])).toBe('Sugar and sesame oil.');
+    expect(spine([ing('Sugar', null), ing('Tahini', 'sesame')])).toBe('Sugar and tahini.');
+  });
+
+  it('tree_nut and shellfish stay fully unmapped — genuinely distinct species, not synonyms', () => {
+    expect(spine([ing('Sugar', null), ing('Cashew', 'tree_nut')])).toBe('Sugar and cashew.');
+    expect(spine([ing('Sugar', null), ing('Shrimp', 'shellfish')])).toBe('Sugar and shrimp.');
+  });
 });
 
 // ============================================

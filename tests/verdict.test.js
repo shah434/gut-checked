@@ -645,7 +645,7 @@ describe('a personal rule is never called a diet (§3.2.1 successor)', () => {
   // with §3.2.1 — it restated the user's own setting on the most-read line.
   // The FIX it carried has to outlive it: someone whose only rule is an
   // ingredient must never be told about their "garlic diet" (found live
-  // 2026-07-27). That now rests on reasoningLine reading profileParts.kind
+  // 2026-07-27). That now rests on whySection reading profileParts.kind
   // instead of guessing from list order.
   const why = (parts, label) => renderExplainMorePanel({
     evald: { mode: 'verdict', verdict: 'safe', profileLabel: label, profileParts: parts, deciding: null },
@@ -713,7 +713,7 @@ describe('an assumed base diet is never stated as the user’s', () => {
   // Someone who never picked a diet is defaulted to vegetarian so they get a
   // real verdict at all. The message must never repay that by claiming they
   // told us (2026-07-28). The italic lines that carried this left the verdict
-  // with §3.2.1; the fix now rests on kind:'default' in reasoningLine and
+  // with §3.2.1; the fix now rests on kind:'default' in whySection and
   // checkedAsPart.
   const assumed = [{ label: 'Vegetarian', kind: 'default' }, { label: 'Peanut allergy', kind: 'avoid' }];
   const picked = [{ label: 'Vegetarian', kind: 'identity' }, { label: 'Peanut allergy', kind: 'avoid' }];

@@ -754,6 +754,12 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         // front-of-pack read, the header gets less specific than it could have
         // been. Worth it — that case loses detail, the other case loses trust.
         if (scannedUpc) {
+          // Snapshot BEFORE the name upgrade below can overwrite productName —
+          // the nutriments gate a few lines down compares against the vision
+          // model's own read, and comparing offForName against itself once
+          // productName has already become offForName's name would always
+          // trivially pass.
+          const visionName = productName;
           const offForName = (speculativeLookup && speculativeUpc === scannedUpc)
             ? await speculativeLookup
             : await lookupByUpc(scannedUpc, env);
@@ -762,6 +768,27 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             console.log(`[image] branch=A name_upgraded from="${productName || ''}" to="${betterName}" upc=${scannedUpc}`);
             productName = betterName;
             productBrand = productBrand || offForName.brands || null;
+          }
+          // Nutriments (2026-08-17) — this lookup was already paid for and, until
+          // now, only its NAME was kept; the nutrition_facts panel it also carries
+          // was thrown away, so every branch-A scan with a legible ingredient list
+          // silently lost the Wellness/"Worth knowing" line and claims-vs-reality,
+          // even when a barcode was decoded and OFF answered (live example: Culture
+          // Pop Soda — ingredients=8 tagged=0, correct, but no sugar content either,
+          // because productNutriments was never set here).
+          //
+          // Gated on nameOk unlike the name upgrade above: a generic-but-real name
+          // is harmless to show, but a wrong OFF record's sugar/sodium numbers read
+          // as a specific claim about THIS can, so the same match check branch B
+          // uses before trusting any of its OFF fields applies here too.
+          const nutrimentsOk = offForName
+            && (!visionName
+              || productNamesRoughlyMatch(offForName.productName, visionName)
+              || productNamesRoughlyMatch(offForName.brands, visionName));
+          if (nutrimentsOk) {
+            productNutriments = offForName.nutriments || null;
+            productIsLiquid = !!offForName.isLiquid;
+            productIsConcentrate = !!offForName.isConcentrate;
           }
         }
       } else {
@@ -1530,7 +1557,9 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // so computed OUTSIDE the profile-fingerprinted verdict cache — the same
     // product yields the same claims for every user. The normalizer is chosen
     // by which source resolved: USDA sends a foodNutrients array, OFF sends a
-    // nutriments object. Empty for label photos and Brave (no nutriments).
+    // nutriments object. Empty for Brave (no nutriments) and for a label photo
+    // with no decoded barcode or no OFF hit for it — a barcode-backed label
+    // photo now carries OFF's nutriments too (2026-08-17, branch A above).
     //
     // Suppressed for a genuinely SINGLE-ingredient product (labelIngredientCount
     // === 1, exactly — 0 means no ingredient data at all, e.g. a Maggi-style

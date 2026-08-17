@@ -61,7 +61,7 @@ describe('renderExplainMorePanel — weak-source disclosure special case, untouc
     expect(msg).toContain('*What I could check*');
     expect(msg).toContain('online database');
     expect(msg).not.toContain('BLOOD SUGAR');
-    expect(msg).not.toContain('*What this is*');
+    expect(msg).not.toContain('*WHAT THIS IS*');
   });
 });
 
@@ -77,7 +77,7 @@ describe('renderExplainMorePanel — the spine', () => {
       ingredients: [ing('Maida', 'wheat'), ing('Jaggery', 'traditional_sugar'), ing('Salt', null)],
       productName: 'Biscuit',
     });
-    expect(msg).toContain('*What this is*');
+    expect(msg).toContain('*WHAT THIS IS*');
     expect(msg).toContain('White flour, jaggery and salt.');
   });
 
@@ -99,7 +99,7 @@ describe('renderExplainMorePanel — the spine', () => {
       panel, ingredients: [ing('Water', null)],
       productName: 'Water',
     });
-    expect(msg).not.toContain('*What this is*');
+    expect(msg).not.toContain('*WHAT THIS IS*');
   });
 
   it('an untagged ingredient falls back to its own lowercased label text', () => {
@@ -241,7 +241,7 @@ describe('renderExplainMorePanel — end to end, the shape commands.js actually 
     // under its italic summary line.
     expect(msg).toMatch(/🌾 \*BLOOD SUGAR\*[\s\S]*(sugar|fibre)/);
     expect(msg).toContain('_Fast energy, and little fibre to slow it down._');
-    expect(msg).toContain('*What this is*');
+    expect(msg).toContain('*WHAT THIS IS*');
   });
 
   it('a snapshot with no nutriments (old-format or the known-ingredient fast path) degrades cleanly, never throws', () => {
@@ -279,7 +279,7 @@ describe('the spine — plainName coverage (build step, 2026-08-16)', () => {
     const msg = renderExplainMorePanel({
       evald: { mode: 'verdict', verdict: 'safe' }, panel, ingredients, productName: 'X',
     });
-    return msg.split('*What this is*\n')[1]?.split('\n')[0];
+    return msg.split('*WHAT THIS IS*\n')[1]?.split('\n')[0];
   }
 
   it('an E-number resolves to its real name, not the raw code', () => {

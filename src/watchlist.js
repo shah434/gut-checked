@@ -1504,13 +1504,19 @@ const NEGATING_PREFIX = new Set(['no', 'without', 'non', 'not', 'sans']);
 
 // Does `alias` appear as a clean whole-word match in `text` (word guards applied)?
 function aliasPresent(alias, text) {
-  // Optional trailing "s" so English plurals match (peanuts, eggs, almonds).
+  // Optional trailing "s" or "es" so English plurals match (peanuts, eggs,
+  // almonds, AND the -o -> -oes plurals a bare "s?" misses entirely —
+  // "potato"/"tomato" need "es", found live 2026-08-17 when a Jain user's
+  // Kettle chips ("Potatoes...") sailed through ✅ because \bpotatos?\b
+  // cannot match "Potatoes" at all: after "potato" the next character is
+  // "e", not "s", so even the empty match of `s?` still fails the trailing
+  // \b (both "o" and "e" are word characters, no boundary between them).
   const guard = WORD_GUARDS[alias];
   if (!guard) {
-    return new RegExp(`\\b${esc(alias)}s?\\b`, 'i').test(text);
+    return new RegExp(`\\b${esc(alias)}(?:es|s)?\\b`, 'i').test(text);
   }
   // Capture the word before and the qualifier after each occurrence.
-  const re = new RegExp(`(\\b[\\w']+\\b[\\s-]+)?\\b${esc(alias)}s?\\b(?:[\\s-]+(\\w+))?`, 'ig');
+  const re = new RegExp(`(\\b[\\w']+\\b[\\s-]+)?\\b${esc(alias)}(?:es|s)?\\b(?:[\\s-]+(\\w+))?`, 'ig');
   let m;
   while ((m = re.exec(text)) !== null) {
     const before = (m[1] || '').trim().replace(/[-\s]+$/, '').toLowerCase();

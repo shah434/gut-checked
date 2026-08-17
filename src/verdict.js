@@ -689,7 +689,7 @@ function renderCheckedAs(v) {
 // The two fixes they carried are NOT lost, and that mattered more than the
 // code itself:
 //   - never call a personal rule a diet ("_Suitable for your garlic diet_",
-//     found live 2026-07-27) — now enforced by reasoningLine's `chosen` filter
+//     found live 2026-07-27) — now enforced by whySection's `parts` filter
 //     and by checkedAsPart, both of which read profileParts.kind rather than
 //     guessing from list order.
 //   - never state an ASSUMED base diet as the user's own (2026-07-28) — the
@@ -783,9 +783,10 @@ function glossFor(tag) {
 
 // One violation, rendered. Gloss wins over detail; neither is required.
 function violationPhrase(d) {
+  const name = softenCaps(d.name);
   const gloss = glossFor(d.tag);
-  if (gloss) return `${d.name} — ${gloss}`;
-  return d.detail ? `${d.name} (${d.detail})` : d.name;
+  if (gloss) return `${name} — ${gloss}`;
+  return d.detail ? `${name} (${d.detail})` : name;
 }
 
 // A cross-contamination violation's `name` IS a sentence already (the
@@ -1098,7 +1099,7 @@ export function renderVerdict(v) {
         // animal bones and skin" reads as a list of asides.
         body.push('', `Not vegetarian. Has ${violationPhrase(v.vegCall.deciding)}.`);
       } else if (v.vegCall.verdict === 'uncertain' && v.vegCall.deciding) {
-        body.push('', `Might not be vegetarian. ${v.vegCall.deciding.name} could come from plants or animals, and the label doesn't say.`);
+        body.push('', `Might not be vegetarian. ${softenCaps(v.vegCall.deciding.name)} could come from plants or animals, and the label doesn't say.`);
       } else {
         body.push('', 'Vegetarian.');
       }
@@ -1398,51 +1399,6 @@ function finishVerdict(v, body) {
   ].filter(Boolean).join('\n\n').replace(/\s+$/, '');
 }
 
-// ── "why" (P1-25) ────────────────────────────────────────────────────────────
-// Reasoning FIRST, then the full ingredient list — the terse verdict
-// deliberately drops the old ✓/✗ breakdown; "why" is where it comes back.
-// Only appears here, nowhere else, per the copy decision this replaces.
-//
-// Input:
-//   evald      — evaluateVerdict() output for the SAME scan (mode/verdict/
-//                vegCall/deciding/uncertain/profileLabel)
-//   explained  — explainIngredients() output: [{name,tag,violates,overridden,
-//                alwaysWarn,source}]
-//   productName
-function reasoningLine(evald) {
-  if (evald.mode === 'disclosure') {
-    if (evald.vegCall.verdict === 'not_safe') {
-      return `${evald.vegCall.deciding.name} is animal-derived, so this isn't vegetarian.`;
-    }
-    // Without this branch an uncertain veg call explained itself as "Nothing
-    // here breaks vegetarian" — the ❓ in the message and the ✅ reasoning
-    // under "why", from the same evaluation.
-    if (evald.vegCall.verdict === 'uncertain') {
-      return `${evald.vegCall.deciding.name} can be plant- or animal-derived, and the label doesn't say which.`;
-    }
-    return `Nothing here breaks vegetarian.`;
-  }
-  if (evald.verdict === 'not_safe') {
-    const violates = evald.deciding.violates;
-    return `${evald.deciding.name} is flagged${evald.deciding.detail ? ` (${evald.deciding.detail})` : ''}, which isn't ${violates}.`;
-  }
-  if (evald.verdict === 'uncertain') {
-    return evald.uncertain.reason.charAt(0).toUpperCase() + evald.uncertain.reason.slice(1) + '.';
-  }
-  // Same unearned claim as the receipt line, in prose: "Nothing here matches
-  // your Vegetarian, Peanut allergy restrictions" for a user who only ever
-  // flagged peanut. With parts available, name only what they actually chose;
-  // with nothing chosen at all, say so plainly rather than inventing a diet.
-  const chosen = (Array.isArray(evald.profileParts) ? evald.profileParts : [])
-    .filter((x) => x.kind !== 'default')
-    .map((x) => x.label);
-  if (chosen.length) return `Nothing here matches your ${chosen.join(', ')} restrictions.`;
-  if (Array.isArray(evald.profileParts) && evald.profileParts.length) return `Nothing here was flagged.`;
-  return evald.profileLabel
-    ? `Nothing here matches your ${evald.profileLabel} restrictions.`
-    : `Nothing here was flagged.`;
-}
-
 // ── Explain more (§7.1) ─────────────────────────────────────────────────────
 //
 //   Britannia Good Day — better skip this
@@ -1520,7 +1476,7 @@ function whySection(evald) {
       return `Not vegetarian. Has ${violationPhrase(evald.vegCall.deciding)}.`;
     }
     if (evald.vegCall?.verdict === 'uncertain' && evald.vegCall.deciding) {
-      return `${evald.vegCall.deciding.name} could come from plants or animals, and the label doesn't say.`;
+      return `${softenCaps(evald.vegCall.deciding.name)} could come from plants or animals, and the label doesn't say.`;
     }
     return 'Nothing here breaks vegetarian.';
   }
@@ -1531,9 +1487,10 @@ function whySection(evald) {
   if (!violations.length) return null;
   let glossed = 0;
   const parts = violations.map((v) => {
+    const name = softenCaps(v.name);
     const gloss = glossFor(v.tag);
-    if (gloss && glossed < MAX_GLOSSES) { glossed += 1; return `${v.name} — ${gloss}`; }
-    return v.name;
+    if (gloss && glossed < MAX_GLOSSES) { glossed += 1; return `${name} — ${gloss}`; }
+    return name;
   });
   const verb = containsVerb(violations) === 'Contains' ? 'Has' : 'Might have';
   if (violations.some(isAdvisoryViolation)) {
@@ -1900,7 +1857,7 @@ export function renderExplainMorePanel({ evald, panel, ingredients, explained, p
   }
 
   const spine = buildSpine(ingredients);
-  if (spine) out.push('', '*What this is*', spine);
+  if (spine) out.push('', '*WHAT THIS IS*', spine);
 
   for (const meta of SECTION_DISPLAY) out.push('', ...renderPanelSection(meta, panel?.facts, coverageInsufficient));
 

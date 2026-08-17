@@ -688,6 +688,15 @@ function violationPhrase(d) {
   return d.detail ? `${d.name} (${d.detail})` : d.name;
 }
 
+// A cross-contamination violation's `name` IS a sentence already (the
+// label's/model's own words, "may contain sesame") — prefixing "Has"/"Might
+// have" produces "Has may contain sesame." Same detection the Heads-up
+// allergens block already uses for the identical reason.
+const ADVISORY_NAME_RE = /^(may contain|made (on|in)|processed in|manufactured in)/i;
+function isAdvisoryViolation(d) {
+  return typeof d?.name === 'string' && ADVISORY_NAME_RE.test(d.name.trim());
+}
+
 // "and you said no egg" (§3.2, migration 023) — the clause naming the rule.
 // NOT ruleLabel() verbatim: ruleLabel returns the PICKER's own words
 // ("Peanut allergy", "Gluten-free"), and "no" doesn't compose with either —
@@ -1084,15 +1093,32 @@ export function renderVerdict(v) {
       const named = (v.firstHitRuleId && violations[0].ruleId === v.firstHitRuleId)
         ? firstHitClause(v.firstHitRuleId)
         : '';
-      body.push('', `${verb} ${violationPhrase(violations[0])}${named}.`);
+      const phrase = violationPhrase(violations[0]);
+      const sentence = isAdvisoryViolation(violations[0])
+        ? phrase.charAt(0).toUpperCase() + phrase.slice(1)
+        : `${verb} ${phrase}`;
+      body.push('', `${sentence}${named}.`);
     } else if (violations.length > 1) {
       // Two named inline, then an honest tail. §3.4: with no gloss the tail
       // attaches to the sentence; with one it gets its own, because a gloss
       // has already closed the sentence.
-      const shown = violations.slice(0, 2).map(violationPhrase);
+      const shownViolations = violations.slice(0, 2);
+      const shown = shownViolations.map(violationPhrase);
       const more = violations.length > 2;
       const lastHasGloss = /—/.test(shown[shown.length - 1]);
-      if (more && lastHasGloss) body.push('', `${verb} ${shown.join(', ')}. And more.`);
+      if (shownViolations.some(isAdvisoryViolation)) {
+        // At least one of the two named violations is a cross-contamination
+        // sentence already ("may contain soy") — same problem as the
+        // single-violation case above, just with a second violation
+        // alongside it. Sharing one verb across a real ingredient and an
+        // already-a-sentence advisory doesn't read right either way it's
+        // ordered, so each keeps its own voice and they join as two short
+        // sentences instead of one clause.
+        const sentences = shown.map((phrase, i) => isAdvisoryViolation(shownViolations[i])
+          ? phrase.charAt(0).toUpperCase() + phrase.slice(1)
+          : `${verb} ${phrase}`);
+        body.push('', `${sentences.join('. ')}.${more ? ' And more.' : ''}`);
+      } else if (more && lastHasGloss) body.push('', `${verb} ${shown.join(', ')}. And more.`);
       else if (more) body.push('', `${verb} ${shown.join(' and ')}, and more.`);
       else body.push('', `${verb} ${shown.join(' and ')}.`);
     }
@@ -1439,6 +1465,18 @@ function whySection(evald) {
     return v.name;
   });
   const verb = containsVerb(violations) === 'Contains' ? 'Has' : 'Might have';
+  if (violations.some(isAdvisoryViolation)) {
+    // Same problem as the main ❌ message (renderVerdict, above): a
+    // cross-contamination violation's name is already a full sentence
+    // ("may contain soy"), so it can't share one verb with a real
+    // ingredient's noun phrase. Each violation gets its own sentence
+    // instead of being forced into one "Has X. Also Y." clause.
+    return parts
+      .map((part, i) => (isAdvisoryViolation(violations[i])
+        ? `${part.charAt(0).toUpperCase()}${part.slice(1)}`
+        : `${verb} ${part}`) + '.')
+      .join(' ');
+  }
   if (parts.length === 1) return `${verb} ${parts[0]}.`;
   return `${verb} ${parts[0]}. Also ${humanJoin(parts.slice(1))}.`;
 }
@@ -1609,7 +1647,7 @@ function pickSectionFacts(facts, cap = 3) {
 // it's there, same reasoning as the verdict half).
 function renderPanelSection(meta, allFacts, coverageInsufficient) {
   const inSection = (allFacts || []).filter((f) => f.section === meta.key);
-  const lines = [`${meta.emoji} ${meta.title}`];
+  const lines = [`${meta.emoji} _${meta.title}_`];
   if (!inSection.length) {
     lines.push(coverageInsufficient ? "Couldn't read enough of the label to check" : '🟢 Nothing to flag');
     return lines;
@@ -1625,7 +1663,7 @@ const SOURCE_NAME = { FSSAI: 'FSSAI (India)', FSA: 'FSA (UK)' };
 function sourcingLine(panel) {
   const sources = panel?.sources;
   if (!sources?.length) return null;
-  return `Thresholds from ${sources.map((s) => SOURCE_NAME[s] || s).join(' and ')}.`;
+  return `Based on official nutrition guidelines from ${sources.map((s) => SOURCE_NAME[s] || s).join(' and ')}.`;
 }
 
 /**

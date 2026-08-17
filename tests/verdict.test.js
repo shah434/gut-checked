@@ -468,7 +468,9 @@ describe('there is no ingredient list anywhere (2026-08-12)', () => {
       profileParts: [{ label: 'Peanut allergy', kind: 'avoid' }],
       violations: [{ name: 'may contain peanuts', tag: 'cross_contamination:peanut', violates: 'Peanut allergy', source: 'dictionary' }],
     });
-    expect(msg).toContain('may contain peanuts');
+    // Capitalized as its own sentence, not "Has may contain peanuts" —
+    // the name is already a full advisory sentence (2026-08-17 fix).
+    expect(msg).toContain('May contain peanuts.');
   });
 
   it('disclosure mode explains the veg call rather than listing', () => {

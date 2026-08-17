@@ -107,10 +107,13 @@ export const SCAN_TOOL = {
           '"Vegetable Extracts (spinach, beet, shiitake mushroom)", never just "Vegetable Extracts". ' +
           'A forbidden sub-component hidden inside the brackets is exactly what the downstream ' +
           'check is looking for, and it cannot find what you did not transcribe. ' +
-          'ALSO report any allergy advisory sentence as its own entry, worded as printed — ' +
-          '"May contain peanuts", "Made in a facility that also processes tree nuts", ' +
-          '"May contain traces of sesame". These are not ingredients, but they are treated as ' +
-          'one here on purpose: for someone with a declared allergy they decide the answer.',
+          'ALSO report any allergy advisory sentence — but ONLY if one is actually printed on ' +
+          'THIS label. Worded exactly as printed, e.g. a sentence starting "May contain..." or ' +
+          '"Made in a facility that also processes...". Never invent or assume one: most labels ' +
+          'carry no such sentence at all, and reporting one that is not really there is worse than ' +
+          'omitting it, the same way a guessed ingredient would be. These are not ingredients, but ' +
+          'they are treated as one here on purpose: for someone with a declared allergy they decide ' +
+          'the answer.',
         items: {
           type: 'object',
           properties: {
@@ -168,11 +171,12 @@ export const SCAN_TOOL = {
       contains_statement_text: {
         type: 'string',
         description:
-          'If a "Contains:" allergen declaration is visible on the panel, copy it verbatim, ' +
-          'including the word "Contains" — e.g. "Contains: Milk, Wheat, Soy". Omit entirely if ' +
-          'no such line is visible, or if you cannot read it clearly. Do NOT include a "may ' +
-          'contain..." precautionary sentence here — those belong in the ingredients list above, ' +
-          'worded as printed, same as today.',
+          'If a "Contains:" allergen declaration is ACTUALLY VISIBLE on THIS panel, copy it ' +
+          'verbatim, including the word "Contains". Omit this field entirely otherwise — most ' +
+          'products carry no such line at all, and inventing or assuming one is worse than leaving ' +
+          'it out, the same way a guessed ingredient would be. Do NOT include a "may contain..." ' +
+          'precautionary sentence here — those belong in the ingredients list above, worded as ' +
+          'printed, same as today.',
       },
       product_name: {
         type: 'string',

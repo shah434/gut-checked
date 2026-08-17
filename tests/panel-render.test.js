@@ -162,7 +162,7 @@ describe('renderExplainMorePanel — the five sections, always present', () => {
       evald: { mode: 'verdict', verdict: 'not_safe', deciding: { name: 'Vanaspati', tag: 'vanaspati' } },
       panel, ingredients: [ing('Vanaspati', 'vanaspati')], productName: 'Namkeen',
     });
-    expect(msg).toMatch(/🫀 FAT[\s\S]*trans fat/);
+    expect(msg).toMatch(/🫀 _FAT_[\s\S]*trans fat/);
   });
 
   it('caps a section at 3 bullets but always keeps a GREEN when one exists', () => {
@@ -175,7 +175,7 @@ describe('renderExplainMorePanel — the five sections, always present', () => {
       evald: { mode: 'verdict', verdict: 'safe' },
       panel, ingredients, productName: 'Snack',
     });
-    const processingBlock = msg.split('🏭 PROCESSING')[1].split(/🧂|$/)[0];
+    const processingBlock = msg.split('🏭 _PROCESSING_')[1].split(/🧂|$/)[0];
     const bulletCount = (processingBlock.match(/^[🔴🟡🟢]/gm) || []).length;
     expect(bulletCount).toBeLessThanOrEqual(3);
     expect(processingBlock).toContain('🟢');
@@ -188,13 +188,13 @@ describe('renderExplainMorePanel — the sourcing footer', () => {
     const msg1 = renderExplainMorePanel({
       evald: { mode: 'verdict', verdict: 'safe' }, panel: panel1, ingredients: [], productName: 'X',
     });
-    expect(msg1).not.toContain('Thresholds from');
+    expect(msg1).not.toContain('Based on official nutrition guidelines');
 
     const panel2 = computePanelFacts({ ingredients: [], nutriments: { sugars: 60, fiber: 1 } });
     const msg2 = renderExplainMorePanel({
       evald: { mode: 'verdict', verdict: 'safe' }, panel: panel2, ingredients: [], productName: 'X',
     });
-    expect(msg2).toContain('Thresholds from FSSAI (India) and FSA (UK).');
+    expect(msg2).toContain('Based on official nutrition guidelines from FSSAI (India) and FSA (UK).');
   });
 });
 
@@ -229,7 +229,7 @@ describe('renderExplainMorePanel — end to end, the shape commands.js actually 
 
     expect(msg).toContain('*WHY THIS IS ❌*');
     expect(msg).toContain('Has Honey.');
-    expect(msg).toMatch(/🍬 SUGAR[\s\S]*(sugar|fibre)/);
+    expect(msg).toMatch(/🍬 _SUGAR_[\s\S]*(sugar|fibre)/);
     expect(msg).toContain('*What this is*');
   });
 

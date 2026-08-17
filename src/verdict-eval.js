@@ -345,7 +345,6 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
       allergenMap.set(c.tag, { name: c.name, detail: c.detail, tag: c.tag });
     }
   }
-  const allergens = [...allergenMap.values()];
 
   const hardHits = [];     // ALL { ing, restriction } hard violations, not just the first
   let uncertainHit = null; // { ing, restriction } → drives ❓ when no hard hit at all
@@ -385,6 +384,18 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
       }
     }
   }
+
+  // A cross-contamination caution that is ALSO the thing that just decided
+  // this ❌ (the user declared an allergy to it, so it landed in hardHits
+  // above) is not a second, separate risk — it's the same fact the reason
+  // line already states. Repeating it in the Heads-up "Note" line duplicated
+  // it word-for-word (live bug, 2026-08-16: a declared sesame allergy on a
+  // "may contain traces of sesame" product printed sesame twice). Only
+  // excludes a tag that actually decided THIS verdict, not merely one the
+  // profile restricts — a cross-contamination caution for an allergen the
+  // user has NOT declared still belongs in Note, same as before.
+  const violatingSubjects = new Set(hardHits.map((h) => subjectTag(h.ing.tag)));
+  const allergens = [...allergenMap.values()].filter((a) => !violatingSubjects.has(a.tag));
 
   if (hardHits.length) {
     // `source` carried through (2026-08-12) so the renderer can tell a

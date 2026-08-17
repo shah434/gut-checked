@@ -122,7 +122,15 @@ function profileFingerprint(profile) {
 // product cached the day before this ships would keep serving its
 // pre-declaration verdict for up to the 90-day TTL, same failure every
 // bump above exists to prevent.
-const CACHE_SCHEMA_VERSION = 'v10';
+// v10 → v11 (2026-08-17): aliasPresent()'s plural regex (watchlist.js) fixed
+// to match -o -> -oes plurals ("potatoes", "tomatoes"), not just a bare
+// trailing "s". Same blind spot as v9 → v10: this is a change to the
+// MATCHING ALGORITHM, not to TAG_LIST's data, so ruleSetVersion's hash never
+// moves for it either — caught live when a Jain profile's potato rule still
+// missed Kettle chips (verdict=safe, cache=hit) on the FIRST scan after this
+// exact fix was deployed, because the pre-fix ✅ was already sitting in KV
+// under a key this fix does not change.
+const CACHE_SCHEMA_VERSION = 'v11';
 
 export async function buildCacheKey(productName, taggedIngredients, profile) {
   const identity = await sha256Hex(productIdentity(productName, taggedIngredients));

@@ -1864,6 +1864,18 @@ export function renderExplainMorePanel({ evald, panel, ingredients, explained, p
   const sourcing = sourcingLine(panel);
   if (sourcing) out.push('', sourcing);
 
+  // "Checked as:" (2026-08-17) — re-wired in, not new. §3.2.1 (2026-08-12)
+  // pulled this off the terse verdict for restating the user's own setting
+  // on the most-read line, but always said the fact itself belongs in
+  // Explain more — "where someone who tapped BECAUSE a verdict surprised
+  // them will actually look for it" (see the anatomy comment above). The
+  // function survived that whole time as dead code; nothing was ever wired
+  // to it until now. Kept LAST, after sourcing, so the panel reads facts
+  // first and "what was this checked against" only once someone has read
+  // the whole thing and still wants to know.
+  const checkedAs = renderCheckedAs(v);
+  if (checkedAs) out.push('', checkedAs, 'Change your profile by typing "my profile".');
+
   return assemble([out.join('\n')]);
 }
 

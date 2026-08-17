@@ -72,7 +72,8 @@ const { updateUser } = await import('../src/database.js');
 const { callClaude } = await import('../src/claude.js');
 const { identifyImage, extractIngredientsFromLookup } = await import('../src/identify.js');
 const { logScanHistory } = await import('../src/scan-history.js');
-const { lookupByUpc } = await import('../src/off-lookup.js');
+const { lookupByUpc, lookupIngredientsByName } = await import('../src/off-lookup.js');
+const { lookupUsdaByName } = await import('../src/usda-lookup.js');
 
 // ── Fixtures ────────────────────────────────────────────────────────────
 function makeEnv() {
@@ -322,6 +323,126 @@ describe('handleRebuildFood — text path, Claude prose + INGREDIENTS_JSON taggi
     expect(await env.KV.get('why:919999999999')).toBeNull();
     await context.ctx.flush();
     expect(updateUser).not.toHaveBeenCalled();
+  });
+});
+
+describe('handleRebuildFood — known-PRODUCT fast path, TEXT only ("can I eat Oreo?")', () => {
+  beforeEach(() => { vi.clearAllMocks(); });
+
+  it('a bare product-name question resolved via OFF renders a real code-computed verdict — no prose call', async () => {
+    const env = makeEnv();
+    const context = makeContext();
+    const intent = makeIntent({ params: { food_text: 'oreo' } });
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+    lookupIngredientsByName.mockResolvedValue({
+      productName: 'Oreo Original', brands: 'Oreo',
+      ingredientsText: 'Wheat Flour, Sugar, Palm Oil, Cocoa, Gelatin',
+      nutriments: {}, isLiquid: false, isConcentrate: false,
+      additivesTags: null, allergensTags: null,
+    });
+    extractIngredientsFromLookup.mockResolvedValue({
+      productName: null,
+      ingredients: [
+        { name: 'Wheat Flour', tag: 'wheat', confidence: 0.9 },
+        { name: 'Sugar', tag: null, confidence: null },
+        { name: 'Palm Oil', tag: 'palm_oil', confidence: 0.9 },
+        { name: 'Cocoa', tag: null, confidence: null },
+        { name: 'Gelatin', tag: 'gelatin', confidence: 0.95 },
+      ],
+    });
+
+    const result = await handleRebuildFood('919999999999', 'can I eat oreo?', user, intent, env, context);
+
+    expect(result).toBe(true);
+    expect(callClaude).not.toHaveBeenCalled();
+    const verdictCall = sendButtons.mock.calls.at(-1) || sendMessage.mock.calls.at(-1);
+    expect(verdictCall[1]).toMatch(/❌/);
+    const snapshot = JSON.parse(await env.KV.get('why:919999999999'));
+    expect(snapshot.taggedIngredients.some((i) => i.tag === 'gelatin')).toBe(true);
+    expect(logScanHistory).toHaveBeenCalled();
+    expect(logScanHistory.mock.calls[0][3].input_kind).toBe('text_question');
+  });
+
+  it('falls back to USDA when OFF has no match', async () => {
+    const env = makeEnv();
+    const context = makeContext();
+    const intent = makeIntent({ params: { food_text: 'oreo' } });
+    const user = makeUser({ confirmed_profiles: ['vegetarian'] });
+    lookupIngredientsByName.mockResolvedValue(null);
+    lookupUsdaByName.mockResolvedValue({
+      productName: 'Oreo Cookies', brand: 'Mondelez',
+      ingredientsText: 'Wheat Flour, Sugar, Vegetable Oil',
+      nutriments: {}, isLiquid: false,
+    });
+    extractIngredientsFromLookup.mockResolvedValue({
+      productName: null,
+      ingredients: [
+        { name: 'Wheat Flour', tag: 'wheat', confidence: 0.9 },
+        { name: 'Sugar', tag: null, confidence: null },
+        { name: 'Vegetable Oil', tag: null, confidence: null },
+      ],
+    });
+
+    const result = await handleRebuildFood('919999999999', 'is oreo safe for me', user, intent, env, context);
+
+    expect(result).toBe(true);
+    expect(callClaude).not.toHaveBeenCalled();
+    const verdictCall = sendButtons.mock.calls.at(-1) || sendMessage.mock.calls.at(-1);
+    expect(verdictCall[1]).toMatch(/❌|✅|❓/);
+  });
+
+  it('no OFF/USDA match falls straight through to the existing Claude prose path, unchanged', async () => {
+    const env = makeEnv();
+    const context = makeContext();
+    const intent = makeIntent({ params: { food_text: 'some obscure snack' } });
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+    lookupIngredientsByName.mockResolvedValue(null);
+    lookupUsdaByName.mockResolvedValue(null);
+    callClaude.mockResolvedValue('✅ SAFE — nothing flagged.');
+
+    const result = await handleRebuildFood('919999999999', 'can I eat this obscure snack?', user, intent, env, context);
+
+    expect(result).toBe(true);
+    expect(lookupIngredientsByName).toHaveBeenCalled();
+    expect(callClaude).toHaveBeenCalled();
+    const [, msg] = sendMessage.mock.calls.at(-1);
+    expect(msg).toMatch(/SAFE/);
+  });
+
+  it('a long, multi-clause message never attempts a name lookup — conservative gate, same shape as the dictionary fast path', async () => {
+    const env = makeEnv();
+    const context = makeContext();
+    const intent = makeIntent({ params: { food_text: 'oreo' } });
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+    callClaude.mockResolvedValue('✅ SAFE — nothing flagged.');
+
+    const longText = 'can I eat oreo, and also is it okay during my fast, and does it have dairy in it too?';
+    expect(longText.length).toBeGreaterThan(50);
+
+    await handleRebuildFood('919999999999', longText, user, intent, env, context);
+
+    expect(lookupIngredientsByName).not.toHaveBeenCalled();
+    expect(callClaude).toHaveBeenCalled();
+  });
+
+  it('the extraction model vetoing (says nothing found) still renders from the local split — same guard as branch B', async () => {
+    const env = makeEnv();
+    const context = makeContext();
+    const intent = makeIntent({ params: { food_text: 'oreo' } });
+    const user = makeUser({ confirmed_profiles: ['vegetarian'] });
+    lookupIngredientsByName.mockResolvedValue({
+      productName: 'Oreo Original', brands: 'Oreo',
+      ingredientsText: 'Wheat Flour, Sugar, Gelatin',
+      nutriments: {}, isLiquid: false, isConcentrate: false,
+      additivesTags: null, allergensTags: null,
+    });
+    extractIngredientsFromLookup.mockResolvedValue({ productName: null, ingredients: [] });
+
+    const result = await handleRebuildFood('919999999999', 'can I eat oreo?', user, intent, env, context);
+
+    expect(result).toBe(true);
+    const verdictCall = sendButtons.mock.calls.at(-1) || sendMessage.mock.calls.at(-1);
+    expect(verdictCall[1]).toMatch(/❌|✅|❓/);
   });
 });
 

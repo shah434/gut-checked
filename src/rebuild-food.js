@@ -1169,7 +1169,93 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       return true;
     }
   } else {
-    claudeMessages = [...buildHistoryMessages(user), { role: 'user', content: text }];
+    // -- Known-PRODUCT fast path, TEXT only ("can I eat Oreo?") --------------
+    // Mirrors branch B's by-name OFF/USDA lookup + structured extraction
+    // (above), so a bare product-NAME question gets the same real ingredient
+    // list a photo scan would get, instead of Claude answering "can I eat
+    // Oreo?" from its own training-data memory of the product — unverified,
+    // possibly stale, possibly wrong, and exactly the failure mode this
+    // engine rebuild exists to get away from. Same conservative gate as the
+    // known-INGREDIENT dictionary fast path just above: only a short,
+    // single-question message. A long or multi-clause message is more likely
+    // a real compound question than a bare product name, so it's left to
+    // fall through to normal Claude routing, unchanged.
+    //
+    // On any miss or failure here (no OFF/USDA match, no ingredients text,
+    // extraction failure) this falls straight through to the existing
+    // claudeMessages/prose path below — never a dead end of its own.
+    const trimmedText = text.trim();
+    const looksBareProduct = trimmedText.length <= 50 && (trimmedText.match(/\?/g) || []).length <= 1;
+    let productLookupDone = false;
+    if (looksBareProduct && intent.params.food_text) {
+      const queryName = intent.params.food_text.trim();
+      try {
+        const [byName, usdaByName] = await Promise.all([
+          lookupIngredientsByName(queryName, env),
+          lookupUsdaByName(queryName, env),
+        ]);
+        const hit = byName || usdaByName;
+        if (hit && hit.ingredientsText) {
+          lookupSource = byName ? 'off_name' : 'usda_name';
+          productName = hit.productName || queryName;
+          productNutriments = hit.nutriments || null;
+          productIsLiquid = !!hit.isLiquid;
+          productIsConcentrate = !!hit.isConcentrate;
+          productAdditives = byName?.additivesTags || null;
+          productAllergensTags = byName?.allergensTags || null;
+          productCategories = byName?.categoriesTags || null;
+          productBrand = byName?.brands || usdaByName?.brand || null;
+          searchSnippets = hit.ingredientsText;
+          productRawIngredientsText = hit.ingredientsText;
+
+          const split = splitIngredientText(hit.ingredientsText);
+          let extractionInput = hit.ingredientsText;
+          let structuredSplit = null;
+          if (split.usable) {
+            structuredSplit = split;
+            const verification = verifySplitPreservesTags(hit.ingredientsText, split.ingredients);
+            const reason = rawLabelReason(split, verification);
+            extractionInput = buildExtractionInput(hit.ingredientsText, split, reason);
+            splitGate = reason || 'clean';
+            console.log(`[split] items=${split.ingredients.length} gate=${splitGate} source=${lookupSource}`);
+          } else {
+            splitGate = 'unusable';
+            console.log(`[split] unusable warnings=${split.warnings.join(',')}`);
+          }
+
+          const extracted = await extractIngredientsFromLookup({
+            productName, snippets: extractionInput, env, ctx,
+          });
+
+          if (extracted !== null) {
+            // Same model-veto-override as branch B: a structured source's
+            // ingredient list is an ingredient list by definition, so a
+            // `false`/empty extraction is the cheap model outvoting the
+            // splitter, not real evidence there's nothing here.
+            if (!extracted.ingredients.length && structuredSplit) {
+              extracted.ingredients = structuredSplit.ingredients.map((i) => ({
+                name: i.name, tag: null, confidence: null,
+              }));
+              console.log(`[extract] model_veto_overridden source=${lookupSource} items=${extracted.ingredients.length}`);
+            }
+            if (extracted.ingredients.length) {
+              productName = extracted.productName || productName;
+              preExtractedIngredients = extracted.ingredients;
+              response = '';
+              productLookupDone = true;
+              console.log(`[text] product_lookup_hit name="${queryName}" resolved="${productName}" ingredients=${extracted.ingredients.length} latency=${Date.now() - t0}ms`);
+            }
+          }
+        } else {
+          console.log(`[text] product_lookup_miss name="${queryName}"`);
+        }
+      } catch (err) {
+        console.log(`[text] product_lookup_error name="${queryName}" err=${err.message}`);
+      }
+    }
+    if (!productLookupDone) {
+      claudeMessages = [...buildHistoryMessages(user), { role: 'user', content: text }];
+    }
   }
 
   // -- Claude call for TEXT messages only ------------------------------------

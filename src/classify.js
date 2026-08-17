@@ -151,7 +151,7 @@ function extractFoodText(text) {
   // "what time is X" is a time query, not a food query — "is" would falsely
   // extract X as food text and block the sunset/routeFallback path.
   if (/\bwhat time\b/i.test(text)) return null;
-  const m = text.match(/\b(?:can i (?:eat|have|drink|take)|is|are)\s+(.+?)(?:\s+(?:safe|ok|okay|allowed|vegan|jain|during|on)\b|\?|$)/i);
+  const m = text.match(/\b(?:can i (?:eat|have|drink|take)|should i (?:eat|have|drink|take)|does|will|is|are)\s+(.+?)(?:\s+(?:safe|ok|okay|allowed|vegan|jain|during|on|have|contain|work)\b|\?|$)/i);
   if (m && m[1] && m[1].trim().length > 1) return m[1].trim();
   return null;
 }

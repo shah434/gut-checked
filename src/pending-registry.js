@@ -80,6 +80,7 @@ import {
 } from './rule-add.js';
 import { logProfileEdit } from './edit-events.js';
 import { deleteScanHistory } from './scan-history.js';
+import { handleRebuildFood } from './rebuild-food.js';
 
 // base_diet values that represent a DIET IDENTITY pick when written into
 // confirmed_profiles (2026-07-25) — as opposed to a category-ask-confirmed
@@ -1728,6 +1729,40 @@ async function resolveTraditionPickReply({ phone, trimmed, messageType, user, en
   return true;
 }
 
+// product_pick (2026-08-16) — rebuild-food.js's text product-name fast path
+// found several real, distinct products sharing one bare brand name ("Oreo")
+// and asked which one, rather than guessing or falling back to Claude's
+// unverified training-data memory. `choices` holds the exact product names
+// offered — a match resolves against what the user actually saw, same
+// discipline as rule_remove_pick/matchRuleReply above. Row ids ARE the
+// product names (no numbering), so a tap and a typed name resolve the same
+// way.
+function matchProductPick(reply, choices) {
+  const norm = (s) => (s || '').trim().toLowerCase();
+  const target = norm(reply);
+  if (!target) return null;
+  return choices.find((name) => norm(name) === target) || null;
+}
+
+// On a match, this re-enters handleRebuildFood with the DISAMBIGUATED name
+// as if the user had typed it themselves — deliberately not a hand-rolled
+// re-implementation of the lookup/tag/verdict pipeline. The chosen name
+// carries a real distinguishing word (it's OFF's own product_name, not the
+// bare brand), so lookupIngredientsByName's strict matcher should now
+// resolve it; if it somehow still doesn't, this falls through to the exact
+// same safe Claude-prose fallback a fresh miss would.
+async function resolveProductPick({ phone, text, trimmed, messageType, user, env, ctx: waitCtx, pending }) {
+  if (messageType !== 'text') return false;
+  const chosen = matchProductPick(trimmed || text, pending.choices);
+  if (!chosen) return false; // unrecognized reply — never blocks the conversation, never guesses
+  await updateUser(phone, { pending_action: null }, env);
+  user.pending_action = null;
+  const syntheticIntent = { journey: 'food', params: { food_text: chosen }, prompt_blocks: [] };
+  return handleRebuildFood(phone, chosen, user, syntheticIntent, env, {
+    messageType: 'text', imagePromise: null, t0: Date.now(), ctx: waitCtx, isNewUser: false,
+  });
+}
+
 // ── Registry ─────────────────────────────────────────────────────────────────
 
 const HANDLERS = {
@@ -1743,6 +1778,7 @@ const HANDLERS = {
   rule_add_offer: resolveRuleAddOffer,
   rule_add_pick: resolveRuleAddPick,
   tradition_pick: resolveTraditionPickReply,
+  product_pick: resolveProductPick,
 };
 
 // The needs this registry actually owns — pending.js's ALLOWED_NEEDS can be
@@ -1766,7 +1802,7 @@ export const EARLY_NEEDS = ['delete_confirm', 'reset_confirm', 'rule_remove_pick
 // EARLY_NEEDS and needed a 5-min TTL and an ownership guard to stop a stale
 // one swallowing real messages — putting these in the later group avoids
 // that class of problem rather than mitigating it.
-export const PROFILE_ASK_NEEDS = ['diet_pick', 'category_pick', 'variance_pick', 'rule_add_offer', 'rule_add_pick', 'tradition_pick'];
+export const PROFILE_ASK_NEEDS = ['diet_pick', 'category_pick', 'variance_pick', 'rule_add_offer', 'rule_add_pick', 'tradition_pick', 'product_pick'];
 
 // params: { phone, text, trimmed?, messageType, user, env, ctx, track, pending }
 // `trimmed` is optional — derived from `text` if omitted, so callers that

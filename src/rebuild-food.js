@@ -12,7 +12,7 @@ import {
 import { updateUser } from './database.js';
 import { buildSystemPrompt, buildHistoryMessages, buildHistoryUpdate, stripTags } from './utils.js';
 import { searchProductIngredients } from './search.js';
-import { validateUpcChecksum, productNamesRoughlyMatch, displayProductName, lookupByUpc, lookupIngredientsByName, resolveUncertainVeganStatus } from './off-lookup.js';
+import { validateUpcChecksum, productNamesRoughlyMatch, displayProductName, lookupByUpc, lookupIngredientsByName, resolveUncertainVeganStatus, findBrandOnlyCandidates } from './off-lookup.js';
 import { lookupUsdaByUpc, lookupUsdaByName } from './usda-lookup.js';
 import { serializePending } from './pending.js';
 import { DIET_PICKLIST, getCapabilitiesMenu, getWelcomeMessage } from './onboarding.js';
@@ -1275,6 +1275,31 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           }
         } else {
           console.log(`[text] product_lookup_miss name="${queryName}"`);
+          // The miss may be a bare brand name ("Oreo") rather than "OFF has
+          // nothing" — productNamesExactlyMatch refuses to guess between
+          // several real, distinct products sharing that brand. Ask which
+          // one, rather than falling to Claude's unverified training-data
+          // memory of the brand. Never fires for a genuine no-data miss
+          // (findBrandOnlyCandidates returns null unless it found 2+ real
+          // distinct products).
+          const candidates = await findBrandOnlyCandidates(queryName, env);
+          if (candidates) {
+            const rows = candidates.map((name) => ({ id: name, title: name.slice(0, 24) }));
+            const rec = serializePending({ need: 'product_pick', intent, choices: candidates });
+            if (rec) {
+              await sendList(
+                phone,
+                `I found a few different "${queryName}" products — which one did you mean?`,
+                'Pick one',
+                rows,
+                env,
+                candidates.map((n) => `- ${n}`).join('\n')
+              );
+              await updateUser(phone, { pending_action: rec }, env);
+              console.log(`[text] product_pick_offered name="${queryName}" candidates=${candidates.length}`);
+              return true;
+            }
+          }
         }
       } catch (err) {
         console.log(`[text] product_lookup_error name="${queryName}" err=${err.message}`);

@@ -669,6 +669,54 @@ export async function lookupIngredientsByName(productName, env, variant = null) 
   }
 }
 
+// A bare brand name ("Oreo") always fails lookupIngredientsByName's strict
+// matcher by design: productNamesExactlyMatch requires the query to carry at
+// least one SIGNIFICANT token beyond the brand itself (step 3, claudeSig.size
+// === 0 → reject), so a real product genuinely can't be identified from the
+// brand word alone -- there could be several. Rather than guess which one (or
+// silently fall back to Claude's unverified training-data memory of "Oreo"),
+// this finds the REAL distinct products OFF has under that brand so the
+// caller can ask the user which one they meant. Text-question use only --
+// never called from branch B, which always has a full name from vision, not
+// a bare brand.
+export async function findBrandOnlyCandidates(productName, env) {
+  const queryTokens = new Set(nameTokens(productName));
+  if (queryTokens.size === 0) return null;
+  try {
+    const url = `${OFF_SEARCH_API}?search_terms=${encodeURIComponent(productName)}&json=1&page_size=10` +
+      `&fields=product_name,brands,ingredients_text,ingredients_text_en,lang`;
+    const res = await offFetchWithRetry(url, 'brand_only');
+    if (!res || !res.ok) return null;
+    const data = await res.json();
+    const products = data?.products || [];
+
+    const seen = new Set();
+    const candidates = [];
+    for (const p of products) {
+      if (!p.product_name || englishIngredientsText(p) === null) continue;
+      const brandTokens = nameTokens(p.brands).filter((t) => t.length >= 2);
+      if (brandTokens.length === 0 || !brandTokens.some((t) => queryTokens.has(t))) continue;
+      // Confirms this really is the "brand-only, no distinguishing word"
+      // case against a REAL brand, not just any loose token overlap.
+      const brandSet = new Set(brandTokens);
+      if (significantTokens(productName, brandSet).size > 0) continue;
+      const key = p.product_name.toLowerCase().trim();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      candidates.push(p.product_name.trim());
+      if (candidates.length >= 4) break;
+    }
+    // Fewer than 2 distinct products isn't a real disambiguation — either
+    // nothing usable was found (falls through to the existing miss path) or
+    // there's really only one, which lookupIngredientsByName's own matcher
+    // would have already returned above this call site.
+    return candidates.length >= 2 ? candidates : null;
+  } catch (err) {
+    console.log('[off] findBrandOnlyCandidates error:', err.message);
+    return null;
+  }
+}
+
 // The single entry point rebuild-food.js calls for item 2. Upgrade-only by
 // design (see the auto-lookup scoping decision): returns 'safe' when OFF
 // corroborates the axis in question, otherwise null — NEVER a stronger

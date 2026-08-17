@@ -354,6 +354,24 @@ describe('handleRebuildFood — labeled ingredient-list paste, TEXT only, no Cla
     expect(logScanHistory.mock.calls[0][3].input_kind).toBe('text_question');
   });
 
+  it('position/bucket reach the "why" snapshot — the real wiring panel-facts.js position-aware facts depend on', async () => {
+    const env = makeEnv();
+    const context = makeContext();
+    const intent = makeIntent();
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+
+    await handleRebuildFood(
+      '919999999999',
+      'Ingredients: Wheat Flour, Sugar, Gelatin, Salt',
+      user, intent, env, context
+    );
+
+    const snapshot = JSON.parse(await env.KV.get('why:919999999999'));
+    const wheat = snapshot.taggedIngredients.find((i) => i.tag === 'wheat');
+    expect(wheat.position).toBe(1);
+    expect(wheat.bucket).toBe('PRIMARY');
+  });
+
   it('a clean list with nothing flagged renders a real ✅, not "nothing to check"', async () => {
     const env = makeEnv();
     const context = makeContext();

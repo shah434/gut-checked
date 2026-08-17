@@ -204,6 +204,19 @@ describe('additives — name only, never characterise', () => {
     const out = computePanelFacts({ ingredients: [ing('Canola Oil', 'seed_oil_canola')], nutriments: {} });
     expect(out.facts.find((x) => x.ruleId === 'FAT-SEED-OIL')).toBeDefined();
   });
+
+  // antioxidant (2026-08-16 follow-up) — bridged as its OWN attribute, kept
+  // separate from 'preservative' even though BHA/BHT is often used to
+  // preserve freshness: the watchlist data itself keeps these as two
+  // distinct footnoteGroups, and this file follows that distinction rather
+  // than collapsing it.
+  it('bridges footnoteGroup for antioxidants — names it plainly, never as "a preservative"', () => {
+    const out = computePanelFacts({ ingredients: [ing('BHA', 'bha_bht')], nutriments: {} });
+    const f = out.facts.find((x) => x.ruleId === 'PROCESSING-ANTIOXIDANT');
+    expect(f).toBeDefined();
+    expect(f.text).toBe('Contains BHA — an antioxidant');
+    expect(out.facts.find((x) => x.ruleId === 'PROCESSING-PRESERVATIVE')).toBeUndefined();
+  });
 });
 
 describe('additive + ingredient count', () => {

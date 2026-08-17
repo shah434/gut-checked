@@ -338,6 +338,33 @@ describe('lookupIngredientsByName', () => {
     expect(r).toBe(null);
   });
 
+  // 2026-08-16 follow-up: findBrandOnlyCandidates hands back OFF's own
+  // product_name strings for a user to pick from (e.g. "OREO ORIGINAL"),
+  // but a name like that can itself have zero significant tokens beyond
+  // the brand ("original" is generic noise), so re-querying it here would
+  // otherwise hit the exact same rejection that made it ambiguous in the
+  // first place — confirmed live against the real API before this fix
+  // shipped. An exact, case-insensitive match against the candidate's own
+  // name is accepted regardless, since it can never introduce a
+  // wrong-product risk the way a token-overlap heuristic could.
+  it('accepts an exact (case-insensitive) match against the candidate name even when it has no significant token beyond the brand', async () => {
+    withFetch({ products: [{
+      product_name: 'OREO ORIGINAL', brands: 'Oreo', code: '1',
+      ingredients_text: 'Wheat flour, sugar, palm oil.',
+    }] });
+    const r = await lookupIngredientsByName('oreo original', { KV: kv() });
+    expect(r.productName).toBe('OREO ORIGINAL');
+  });
+
+  it('does NOT accept an exact match against the WRONG candidate — still requires the literal string to match', async () => {
+    withFetch({ products: [{
+      product_name: 'Oreo Chocolate', brands: 'Oreo', code: '1',
+      ingredients_text: 'Wheat flour, sugar, cocoa.',
+    }] });
+    const r = await lookupIngredientsByName('oreo original', { KV: kv() });
+    expect(r).toBe(null);
+  });
+
   it('skips candidates with no ingredients_text and takes a later valid one', async () => {
     withFetch({ products: [
       { product_name: 'Cookies and cream seed + oat bar', brands: '88 Acres', code: '1', ingredients_text: '' },

@@ -590,11 +590,23 @@ export async function lookupIngredientsByName(productName, env, variant = null) 
     const queries = buildSearchQueries(productName, variant);
     console.log('[off] lookupIngredientsByName: searching', productName);
 
+    // A literal, case-insensitive match against the candidate's OWN
+    // product_name is accepted even when productNamesExactlyMatch would
+    // reject it (2026-08-16 follow-up) — this closes a real loop found live:
+    // findBrandOnlyCandidates hands back OFF's own product_name strings
+    // ("OREO ORIGINAL") for the user to pick from, but a name like that can
+    // itself have zero SIGNIFICANT tokens beyond the brand ("original" is
+    // itself in GENERIC_NAME_TOKENS), so re-querying it here would hit the
+    // exact same rejection that made it ambiguous in the first place. This
+    // is not a loosened fuzzy match — exact string equality against a name
+    // OFF itself returned can never introduce a wrong-product risk the way
+    // a token-overlap heuristic could.
     const gate = (p) =>
       // englishIngredientsText, not a bare ingredients_text check: a French
       // record passes the "has text" test and then matches zero aliases.
       englishIngredientsText(p) !== null &&
-      productNamesExactlyMatch(productName, p.product_name, p.brands, variant);
+      (productNamesExactlyMatch(productName, p.product_name, p.brands, variant) ||
+        (p.product_name && p.product_name.trim().toLowerCase() === productName.trim().toLowerCase()));
 
     const searchUrl = (q) =>
       `${OFF_SEARCH_API}?search_terms=${encodeURIComponent(q)}&json=1&page_size=5` +

@@ -879,7 +879,7 @@ When it is true:
 
 Absence of findings is not a finding, and this is the field that enforces it.
 
-**Detecting it — ✅ BOTH CHEAP SIGNALS SHIPPED AND WIRED (2026-08-16).** The safety-verdict half of this state is live; the panel-suppression half (the two bullets about 🟢 "Nothing to flag" and the Btw line) is NOT built yet — see "What's still owed" at the end of this section.
+**Detecting it — ✅ BOTH CHEAP SIGNALS SHIPPED AND WIRED (2026-08-16).** Both halves are live: the safety-verdict half, and the panel-suppression half (the two bullets about 🟢 "Nothing to flag" and the Btw line) — see "The PANEL half" below for what shipped and its own tests. This line was stale for a few hours the same day it was written; corrected same session.
 
 Two cheap, no-new-infrastructure signals, both now built:
 

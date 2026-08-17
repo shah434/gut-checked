@@ -56,7 +56,24 @@ import { TAGS } from './watchlist.js';
 import { HIGH_SOLID, HIGH_LIQUID, LOW_FIBER_SOLID, evaluateClaims, BTW_BAR, teaspoons, plainMultiple } from './nutrition-claims.js';
 import { POSITION_BUCKET } from './ingredient-split.js';
 
-export const SECTION = { BLOOD_SUGAR: 'blood_sugar', SUGAR: 'sugar', FAT: 'fat', PROCESSING: 'processing', SALT: 'salt' };
+// SUGAR was MERGED INTO BLOOD_SUGAR on 2026-08-17 and the constant removed.
+//
+// The two sections were telling one story from two ends and splitting it in
+// half. Everything in BLOOD_SUGAR (refined starch, fibre, whole grain,
+// pseudo-fibre) and everything in SUGAR (how much sugar) answers a single
+// question — how fast does this hit, and is anything slowing it down. The
+// evidence it was one story: the best line in either section, SUGAR-NO-FIBRE's
+// "High in sugar, and not much fibre, so it hits your body fast", already
+// needed BOTH halves in one sentence to say anything useful.
+//
+// It was also actively duplicating. A high-sugar, low-fibre product with no
+// refined starch printed the fibre finding TWICE, once per section:
+//   [sugar]       High in sugar (about 14 teaspoons per 100g), and not much fibre...
+//   [blood_sugar] Only 0.8g fibre per 100g
+// There was already a guard against that doubling (see bloodSugarFacts' own
+// refined-starch check) — it just couldn't see across the section boundary.
+// Merging made it one place, and the guard now covers both cases.
+export const SECTION = { BLOOD_SUGAR: 'blood_sugar', FAT: 'fat', PROCESSING: 'processing', SALT: 'salt' };
 export const SEVERITY = { RED: 'RED', MAYBE: 'MAYBE', GREEN: 'GREEN' };
 
 // footnoteGroup id → the attribute vocabulary this file (and eventually
@@ -303,7 +320,7 @@ function sugarFacts(ingredients, nutriments, isLiquid) {
 
   if (sugarsHigh && fiberKnown && fiberLow) {
     out.push(fact({
-      ruleId: 'SUGAR-NO-FIBRE', section: SECTION.SUGAR, attribute: 'added_sugar',
+      ruleId: 'SUGAR-NO-FIBRE', section: SECTION.BLOOD_SUGAR, attribute: 'added_sugar',
       severity: SEVERITY.RED, reasonType: 'MODERATE_CONCERN', rank: 2,
       text: `High in sugar${tspClause}, and not much fibre, so it hits your body fast`,
       evidence: { field: 'sugars_100g', value: sugars, threshold: HIGH.sugars, source: 'nutriments' },
@@ -323,7 +340,7 @@ function sugarFacts(ingredients, nutriments, isLiquid) {
     }));
   } else if (sugarsHigh && fiberKnown && !fiberLow) {
     out.push(fact({
-      ruleId: 'SUGAR-WITH-FIBRE', section: SECTION.SUGAR, attribute: 'added_sugar',
+      ruleId: 'SUGAR-WITH-FIBRE', section: SECTION.BLOOD_SUGAR, attribute: 'added_sugar',
       severity: SEVERITY.MAYBE, reasonType: 'MODERATE_CONCERN', rank: 3,
       text: `High in sugar${tspClause}, but real fibre too`,
       evidence: { field: 'sugars_100g', value: sugars, threshold: HIGH.sugars, source: 'nutriments' },
@@ -339,7 +356,7 @@ function sugarFacts(ingredients, nutriments, isLiquid) {
     const bar = teaspoons('sugars', HIGH.sugars);
     const times = plainMultiple(sugars, HIGH.sugars);
     out.push(fact({
-      ruleId: 'SUGAR-HIGH', section: SECTION.SUGAR, attribute: 'added_sugar',
+      ruleId: 'SUGAR-HIGH', section: SECTION.BLOOD_SUGAR, attribute: 'added_sugar',
       severity: SEVERITY.RED, reasonType: 'MODERATE_CONCERN', rank: 3,
       text: times
         ? `High in sugar${tspClause} — called high at ${bar} teaspoons per 100g, this has ${times}`
@@ -355,7 +372,7 @@ function sugarFacts(ingredients, nutriments, isLiquid) {
     // "sweetened with jaggery — still sugar" per §Pillar 1's worked example.
     // No fact at all when nothing is notable — silence, never padding.
     out.push(fact({
-      ruleId: 'SUGAR-OK', section: SECTION.SUGAR, attribute: 'added_sugar',
+      ruleId: 'SUGAR-OK', section: SECTION.BLOOD_SUGAR, attribute: 'added_sugar',
       severity: SEVERITY.GREEN, reasonType: 'MODERATE_CONCERN', rank: 7,
       text: `Sweetened with ${addedSugarHits[0].name.toLowerCase()} — still sugar`,
       evidence: { field: 'sugars_100g', value: sugars, threshold: HIGH.sugars, source: 'nutriments' },
@@ -367,7 +384,7 @@ function sugarFacts(ingredients, nutriments, isLiquid) {
   // all. Only when nothing above already named this same ingredient.
   if (addedSugarHits.length && !out.some((f) => f.evidence?.ingredient === addedSugarHits[0].name)) {
     out.push(fact({
-      ruleId: 'SUGAR-NAMED', section: SECTION.SUGAR, attribute: 'added_sugar',
+      ruleId: 'SUGAR-NAMED', section: SECTION.BLOOD_SUGAR, attribute: 'added_sugar',
       severity: SEVERITY.MAYBE, reasonType: 'MODERATE_CONCERN', rank: 3,
       text: `Sweetened with ${addedSugarHits[0].name.toLowerCase()} — still sugar`,
       evidence: { ingredient: addedSugarHits[0].name, tag: addedSugarHits[0].tag, source: 'dictionary' },
@@ -378,7 +395,11 @@ function sugarFacts(ingredients, nutriments, isLiquid) {
   return out;
 }
 
-function bloodSugarFacts(ingredients, nutriments) {
+// `sugarOut` — the facts sugarFacts() just produced for this SAME section
+// (2026-08-17, the SUGAR→BLOOD_SUGAR merge). Passed in rather than
+// recomputed so the low-fibre guard below can see whether the sugar half of
+// the section already reported the fibre finding.
+function bloodSugarFacts(ingredients, nutriments, sugarOut = []) {
   const out = [];
 
   const refinedHits = withAttribute(ingredients, 'refined_starch');
@@ -427,9 +448,17 @@ function bloodSugarFacts(ingredients, nutriments) {
   // here — this uses the same plain LOW_FIBER_SOLID threshold evaluateClaims
   // already applies elsewhere in the app. Wiring in the ratio for a genuine
   // sugar 2×2 read is real, deferred work — see this step's retrospective.
+  //
+  // Two ways the fibre finding can already have been said, and this line
+  // stands down for both (the second added 2026-08-17 with the SUGAR merge —
+  // it was a live duplicate before then, invisible only because the two
+  // facts rendered under different section headers):
+  //   "Mostly maida — fibre stripped out"                   (RED refined starch)
+  //   "High in sugar ..., and not much fibre, so it hits your body fast"
+  const fibreAlreadySaid = out.some((f) => f.ruleId === 'BLOODSUGAR-REFINED-STARCH' && f.severity === SEVERITY.RED)
+    || sugarOut.some((f) => f.ruleId === 'SUGAR-NO-FIBRE');
   const fiber = nutriments?.fiber;
-  if (typeof fiber === 'number' && fiber < LOW_FIBER_SOLID
-      && !out.some((f) => f.ruleId === 'BLOODSUGAR-REFINED-STARCH' && f.severity === SEVERITY.RED)) {
+  if (typeof fiber === 'number' && fiber < LOW_FIBER_SOLID && !fibreAlreadySaid) {
     out.push(fact({
       ruleId: 'BLOODSUGAR-LOW-FIBRE', section: SECTION.BLOOD_SUGAR, attribute: 'fiber',
       severity: SEVERITY.MAYBE, reasonType: 'MODERATE_CONCERN', rank: 6,
@@ -538,7 +567,11 @@ function processingFacts(ingredients) {
     out.push(fact({
       ruleId, section: SECTION.PROCESSING, attribute,
       severity: SEVERITY.MAYBE, reasonType: 'MODERATE_CONCERN', rank: 7,
-      text: `Contains ${names.join(', ')} — ${label}${names.length > 1 ? 's' : ''}`,
+      // Pluralizing dropped the ARTICLE with it (fixed 2026-08-17): "a
+      // preservative" + "s" rendered as "a preservatives", live, on any
+      // product carrying two of the same additive class — common. "a"/"an"
+      // belongs to the singular form only.
+      text: `Contains ${names.join(', ')} — ${names.length > 1 ? `${label.replace(/^an? /, '')}s` : label}`,
       evidence: { ingredients: names, tags: hits.map((h) => h.tag), source: 'dictionary' },
       confidence: 'HIGH', basis: 'ingredient',
     }));
@@ -628,9 +661,14 @@ export function computePanelFacts({ ingredients, nutriments, isLiquid, singleIng
 
   const { counts, fact: countFact } = countFacts(ings);
 
+  // sugarFacts and bloodSugarFacts both feed the ONE blood-sugar section now
+  // (2026-08-17). sugarFacts' output is threaded into bloodSugarFacts so its
+  // low-fibre line can stand down when the sugar line already said it.
+  const sugarOut = sugarFacts(ings, nuts, isLiquid);
+
   let facts = [
-    ...sugarFacts(ings, nuts, isLiquid),
-    ...bloodSugarFacts(ings, nuts),
+    ...sugarOut,
+    ...bloodSugarFacts(ings, nuts, sugarOut),
     ...fatFacts(ings, nuts, isLiquid),
     ...processingFacts(ings),
     ...saltFacts(ings, nuts, isLiquid),

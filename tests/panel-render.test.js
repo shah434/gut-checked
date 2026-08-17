@@ -113,20 +113,28 @@ describe('renderExplainMorePanel — the spine', () => {
   });
 });
 
-describe('renderExplainMorePanel — the five sections, always present', () => {
-  it('all five sections render even when nothing fires', () => {
+// FOUR sections since 2026-08-17 — 🍬 SUGAR merged into 🌾 BLOOD SUGAR
+// (panel-facts.js's SECTION comment has the why), so 'SUGAR' now only ever
+// appears as part of 'BLOOD SUGAR'.
+describe('renderExplainMorePanel — the four sections, always present', () => {
+  it('all four sections render even when nothing fires', () => {
     const panel = computePanelFacts({ ingredients: [], nutriments: {} });
     const msg = renderExplainMorePanel({
       evald: { mode: 'verdict', verdict: 'safe' },
       panel, ingredients: [], productName: 'Plain Water',
     });
-    for (const title of ['BLOOD SUGAR', 'SUGAR', 'FAT', 'PROCESSING', 'SALT']) {
+    for (const title of ['BLOOD SUGAR', 'FAT', 'PROCESSING', 'SALT']) {
       expect(msg).toContain(title);
     }
+    // There is no standalone SUGAR section any more.
+    expect(msg).not.toContain('🍬');
     // PROCESSING never shows "Nothing to flag" — the additive/ingredient
     // count fact always fires, even at 0/0 (§Priority 3: "no threshold,
     // print the number"), so it's the one section always "occupied".
-    expect((msg.match(/Nothing to flag/g) || []).length).toBe(4);
+    expect((msg.match(/Nothing to flag/g) || []).length).toBe(3);
+    // At 0 ingredients the count stays a bare bullet rather than becoming
+    // the "No additives." summary — see processingSummary's total===0 guard:
+    // reading nothing is not a finding that there is nothing.
     expect(msg).toContain('0 additives out of 0 ingredients');
   });
 
@@ -138,7 +146,7 @@ describe('renderExplainMorePanel — the five sections, always present', () => {
       coverageInsufficient: true,
     });
     expect(msg).not.toContain('Nothing to flag');
-    expect((msg.match(/Couldn't read enough of the label to check/g) || []).length).toBe(4);
+    expect((msg.match(/Couldn't read enough of the label to check/g) || []).length).toBe(3);
     // PROCESSING isn't an empty section (the count fact always fires) —
     // unaffected either way, still shows the real count.
     expect(msg).toContain('0 additives out of 0 ingredients');
@@ -162,7 +170,7 @@ describe('renderExplainMorePanel — the five sections, always present', () => {
       evald: { mode: 'verdict', verdict: 'not_safe', deciding: { name: 'Vanaspati', tag: 'vanaspati' } },
       panel, ingredients: [ing('Vanaspati', 'vanaspati')], productName: 'Namkeen',
     });
-    expect(msg).toMatch(/🫀 _FAT_[\s\S]*trans fat/);
+    expect(msg).toMatch(/🫀 \*FAT\*[\s\S]*trans fat/);
   });
 
   it('caps a section at 3 bullets but always keeps a GREEN when one exists', () => {
@@ -175,7 +183,7 @@ describe('renderExplainMorePanel — the five sections, always present', () => {
       evald: { mode: 'verdict', verdict: 'safe' },
       panel, ingredients, productName: 'Snack',
     });
-    const processingBlock = msg.split('🏭 _PROCESSING_')[1].split(/🧂|$/)[0];
+    const processingBlock = msg.split('🏭 *PROCESSING*')[1].split(/🧂|$/)[0];
     const bulletCount = (processingBlock.match(/^[🔴🟡🟢]/gm) || []).length;
     expect(bulletCount).toBeLessThanOrEqual(3);
     expect(processingBlock).toContain('🟢');
@@ -229,7 +237,10 @@ describe('renderExplainMorePanel — end to end, the shape commands.js actually 
 
     expect(msg).toContain('*WHY THIS IS ❌*');
     expect(msg).toContain('Has Honey.');
-    expect(msg).toMatch(/🍬 _SUGAR_[\s\S]*(sugar|fibre)/);
+    // Sugar facts now land in the merged 🌾 BLOOD SUGAR section (2026-08-17),
+    // under its italic summary line.
+    expect(msg).toMatch(/🌾 \*BLOOD SUGAR\*[\s\S]*(sugar|fibre)/);
+    expect(msg).toContain('_Fast energy, and little fibre to slow it down._');
     expect(msg).toContain('*What this is*');
   });
 
@@ -629,5 +640,176 @@ describe('swapButtonApplies — the ✅/GREEN-Btw bug caught in review', () => {
 
   it('no swap candidate at all means no button, no matter what the aside says', () => {
     expect(swapButtonApplies({ verdict: 'safe', btw: 'over half of this is sugar.', swap: null })).toBe(false);
+  });
+});
+
+// ============================================
+// The section summary line (2026-08-17).
+//
+// One italic sentence under the header: the section's ANSWER, above the
+// bullets that support it. Only sections that RESOLVE something get one —
+// see verdict.js's own block comment above bloodSugarSummary for why SALT
+// doesn't and why FAT's was argued against before being decided in favour.
+// ============================================
+describe('the section summary line — BLOOD SUGAR', () => {
+  const summaryOf = (nutriments, ingredients = []) => {
+    const panel = computePanelFacts({ ingredients, nutriments });
+    const msg = renderExplainMorePanel({
+      evald: { mode: 'verdict', verdict: 'safe' }, panel, ingredients, productName: 'X',
+    });
+    return msg.split('\n').find((l) => l.startsWith('_') && l.endsWith('_')) || null;
+  };
+
+  it('fast with no brake: high sugar, low fibre', () => {
+    expect(summaryOf({ sugars: 55, fiber: 0.8 }))
+      .toBe('_Fast energy, and little fibre to slow it down._');
+  });
+
+  it('fast WITH a brake: high sugar but real fibre alongside it', () => {
+    // SUGAR-WITH-FIBRE is MAYBE, so this needs a RED from elsewhere in the
+    // section to be the "fast, but braked" case rather than "leans fast".
+    const ingredients = [ing('Refined Wheat Flour (Maida)', 'wheat', { position: 0, bucket: 'PRIMARY' })];
+    expect(summaryOf({ sugars: 30, fiber: 8 }, ingredients))
+      .toBe("_Fast energy, though there's some fibre to slow it._");
+  });
+
+  it('leans fast: a 🟡 and no 🔴', () => {
+    expect(summaryOf({ fiber: 0.5 })).toBe('_Leans fast — not much fibre here._');
+  });
+
+  it('slow and steady: whole grain, nothing speeding it up', () => {
+    expect(summaryOf({ fiber: 9 }, [ing('Whole Wheat Atta', 'whole_grains_misc')]))
+      .toBe('_Slow, steady energy._');
+  });
+
+  it('no summary at all when the section found nothing', () => {
+    const panel = computePanelFacts({ ingredients: [], nutriments: {} });
+    const msg = renderExplainMorePanel({
+      evald: { mode: 'verdict', verdict: 'safe' }, panel, ingredients: [], productName: 'X',
+    });
+    expect(msg).toMatch(/🌾 \*BLOOD SUGAR\*\n🟢 Nothing to flag/);
+  });
+});
+
+describe('the section summary line — FAT', () => {
+  const fatBlock = (ingredients, nutriments = {}) => {
+    const panel = computePanelFacts({ ingredients, nutriments });
+    const msg = renderExplainMorePanel({
+      evald: { mode: 'verdict', verdict: 'safe' }, panel, ingredients, productName: 'X',
+    });
+    return msg.split('🫀 *FAT*')[1].split('\n\n')[0];
+  };
+
+  // Trans fat outranks even a mix — the one kind with an unambiguous
+  // public-health position, and the judgement is ATTRIBUTED, not asserted.
+  it('trans fat wins outright, and attributes the judgement', () => {
+    expect(fatBlock([ing('Vanaspati', 'vanaspati'), ing('Olive Oil', 'olive_oil')]))
+      .toContain('_Contains trans fat — the one kind health bodies say to avoid._');
+  });
+
+  it('a mix names both sides', () => {
+    expect(fatBlock([ing('Palm Oil', 'palm_oil'), ing('Olive Oil', 'olive_oil')]))
+      .toContain('_A mix — good fats, and saturated fat too._');
+  });
+
+  it('saturated fat alone states the amount, no verdict on it', () => {
+    expect(fatBlock([ing('Palm Oil', 'palm_oil')])).toContain('_Heavy on saturated fat._');
+  });
+
+  it('the good case', () => {
+    expect(fatBlock([ing('Olive Oil', 'olive_oil')]))
+      .toContain('_The fats here are the better kinds._');
+  });
+});
+
+describe('the section summary line — PROCESSING owns the count', () => {
+  const proc = (ingredients) => {
+    const panel = computePanelFacts({ ingredients, nutriments: {} });
+    const msg = renderExplainMorePanel({
+      evald: { mode: 'verdict', verdict: 'safe' }, panel, ingredients, productName: 'X',
+    });
+    return msg.split('🏭 *PROCESSING*')[1].split('\n\n')[0];
+  };
+
+  it('promotes the count to the summary and does NOT repeat it as a bullet', () => {
+    const block = proc([
+      ing('MSG', 'msg'), ing('Sodium Benzoate', 'sodium_benzoate'),
+      ing('Caramel Colour', 'caramel_color'), ing('Wheat', null),
+    ]);
+    expect(block).toContain('_Heavily processed — 3 of the 4 ingredients are additives._');
+    // The number appears once, in the summary — never also as a 🟡 bullet.
+    expect(block).not.toMatch(/🟡 3 additives out of/);
+  });
+
+  it('says nothing added when there is genuinely nothing added', () => {
+    expect(proc([ing('Wheat', null), ing('Water', null)])).toContain('_No additives._');
+  });
+
+  it('a light touch reads as light, with the count kept', () => {
+    expect(proc([ing('MSG', 'msg'), ing('Wheat', null), ing('Water', null)]))
+      .toContain('_Lightly processed — 1 additive out of 3 ingredients._');
+  });
+});
+
+describe('SALT deliberately has no summary line', () => {
+  // Two rules exist, both RED, both saying "salty" — a summary would repeat
+  // the one bullet below it. panel-facts.js's rule is "silence, never
+  // padding".
+  it('renders the bullet only', () => {
+    const panel = computePanelFacts({ ingredients: [], nutriments: { sodium: 1.9 } });
+    const msg = renderExplainMorePanel({
+      evald: { mode: 'verdict', verdict: 'safe' }, panel, ingredients: [], productName: 'X',
+    });
+    const block = msg.split('🧂 *SALT*')[1].split('\n\n')[0];
+    expect(block).toMatch(/🔴 High in salt/);
+    expect(block).not.toMatch(/\n_[^\n]+_/);
+  });
+});
+
+// The merge's own payoff: the fibre finding used to print TWICE, once per
+// section, because the guard against it couldn't see across the boundary.
+describe('the SUGAR→BLOOD SUGAR merge removes the duplicate fibre line', () => {
+  it('says "not much fibre" once, not once per section', () => {
+    const panel = computePanelFacts({ ingredients: [], nutriments: { sugars: 55, fiber: 0.8 } });
+    expect(panel.facts.find((f) => f.ruleId === 'SUGAR-NO-FIBRE')).toBeDefined();
+    expect(panel.facts.find((f) => f.ruleId === 'BLOODSUGAR-LOW-FIBRE')).toBeUndefined();
+  });
+
+  it('still reports fibre on its own when the sugar line did NOT mention it', () => {
+    const panel = computePanelFacts({ ingredients: [], nutriments: { fiber: 0.8 } });
+    expect(panel.facts.find((f) => f.ruleId === 'BLOODSUGAR-LOW-FIBRE')).toBeDefined();
+  });
+
+  it('every sugar and starch fact now lands in one section', () => {
+    const panel = computePanelFacts({
+      ingredients: [ing('Refined Wheat Flour (Maida)', 'wheat'), ing('Sugar', 'cane_sugar')],
+      nutriments: { sugars: 55, fiber: 0.9 },
+    });
+    const sections = new Set(panel.facts
+      .filter((f) => f.attribute === 'added_sugar' || f.attribute === 'refined_starch' || f.attribute === 'fiber')
+      .map((f) => f.section));
+    expect([...sections]).toEqual(['blood_sugar']);
+  });
+});
+
+// The article was dropped along with the singular when pluralizing, so any
+// product with two of the same additive class rendered "a preservatives".
+describe('an additive class named more than once pluralizes cleanly', () => {
+  it('drops the article when plural', () => {
+    const panel = computePanelFacts({
+      ingredients: [ing('Sodium Benzoate', 'sodium_benzoate'), ing('TBHQ', 'tbhq')],
+      nutriments: {},
+    });
+    const f = panel.facts.find((x) => x.ruleId === 'PROCESSING-PRESERVATIVE');
+    expect(f.text).toBe('Contains Sodium Benzoate, TBHQ — preservatives');
+    expect(f.text).not.toContain('a preservatives');
+  });
+
+  it('keeps the article when singular', () => {
+    const panel = computePanelFacts({
+      ingredients: [ing('Sodium Benzoate', 'sodium_benzoate')], nutriments: {},
+    });
+    expect(panel.facts.find((x) => x.ruleId === 'PROCESSING-PRESERVATIVE').text)
+      .toBe('Contains Sodium Benzoate — a preservative');
   });
 });

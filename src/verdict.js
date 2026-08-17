@@ -1678,9 +1678,12 @@ function buildSpine(ingredients) {
 // §"Section map" — display order fixed here; panel-facts.js's own SECTION
 // constants are the source of truth for the section KEY, this only decides
 // how each one is titled and emoji'd on screen.
+// 🍬 SUGAR is GONE as its own row (2026-08-17) — merged into BLOOD SUGAR, see
+// panel-facts.js's SECTION comment for why. 🩸 → 🌾 with it: the section is
+// now half about grain, and the blood-drop was the most clinical glyph in the
+// panel.
 const SECTION_DISPLAY = [
-  { key: 'blood_sugar', emoji: '🩸', title: 'BLOOD SUGAR' },
-  { key: 'sugar', emoji: '🍬', title: 'SUGAR' },
+  { key: 'blood_sugar', emoji: '🌾', title: 'BLOOD SUGAR' },
   { key: 'fat', emoji: '🫀', title: 'FAT' },
   { key: 'processing', emoji: '🏭', title: 'PROCESSING' },
   { key: 'salt', emoji: '🧂', title: 'SALT' },
@@ -1688,6 +1691,98 @@ const SECTION_DISPLAY = [
 
 const PANEL_SEVERITY_EMOJI = { RED: '🔴', MAYBE: '🟡', GREEN: '🟢' };
 const PANEL_SEVERITY_ORDER = { RED: 0, MAYBE: 1, GREEN: 2 };
+
+// ── The section summary line (2026-08-17) ───────────────────────────────────
+//
+// One italic sentence directly under the header, above the bullets: the
+// section's answer, not more evidence. The bullets stay exactly as they were
+// and become the support for it.
+//
+// Why: a section handed the reader three coloured facts and left them to do
+// the arithmetic. Nobody standing in a shop weighs "14 teaspoons of sugar"
+// against "0.8g fibre" to reach a conclusion — and we had already reached it,
+// which is what the severity colours encode. So say it.
+//
+// Only TWO sections get one, and the reason is the same test in both
+// directions: a summary has to RESOLVE something the bullets leave open.
+//
+//   BLOOD SUGAR — yes. A real tension (sugar and refined starch speeding it
+//   up, fibre and whole grain slowing it down) that resolves to a direction
+//   the bullets never state.
+//   PROCESSING  — yes, and it already HAD one: the additive count. It was
+//   just printed last, as though it were another finding. Promoted to the
+//   top and worded as the answer; it is no longer also a bullet.
+//   SALT        — no. Two rules exist, both RED, both saying "salty". A
+//   summary would repeat the single bullet below it, which is padding, and
+//   panel-facts.js's own rule is "silence, never padding".
+//   FAT         — a summary here was argued against on 2026-08-17 (once the
+//   ranking of fat KINDS is removed, every honest option either restates a
+//   bullet or claims proportions we don't measure) and then DECIDED IN
+//   FAVOUR anyway, deliberately, by the product owner. Kept conservative
+//   where it could be: the trans-fat judgement is attributed to health
+//   bodies rather than asserted by us, and the saturated-fat line states
+//   the amount only. It does still rank kinds ("the better kinds"), which
+//   the bullets deliberately don't — that is the known cost of this line,
+//   recorded rather than hidden.
+//
+// None of these claims anything about the READER's body (§7.2, pinned by a
+// test): they describe the food, or attribute a judgement to a named source.
+const BLOOD_SUGAR_BRAKES = new Set(['BLOODSUGAR-WHOLE-GRAIN', 'SUGAR-WITH-FIBRE']);
+
+function bloodSugarSummary(facts) {
+  const has = (id) => facts.some((f) => f.ruleId === id);
+  const brake = facts.some((f) => BLOOD_SUGAR_BRAKES.has(f.ruleId));
+  const red = facts.some((f) => f.severity === 'RED');
+  if (red && brake) return "Fast energy, though there's some fibre to slow it.";
+  if (red) return 'Fast energy, and little fibre to slow it down.';
+  // No RED at all. A GREEN-only section is the genuinely good case; anything
+  // with a 🟡 in it is leaning fast without being bad enough to call RED.
+  if (facts.some((f) => f.severity === 'MAYBE')) return 'Leans fast — not much fibre here.';
+  if (has('BLOODSUGAR-WHOLE-GRAIN') || facts.length) return 'Slow, steady energy.';
+  return null;
+}
+
+const FAT_HARSH = new Set(['FAT-TRANS', 'FAT-SATFAT', 'FAT-PALM-OIL', 'FAT-SEED-OIL']);
+const FAT_GOOD = new Set(['FAT-STABLE', 'FAT-OMEGA3', 'FAT-SATFAT-OK']);
+
+function fatSummary(facts) {
+  const ids = new Set(facts.map((f) => f.ruleId));
+  const harsh = [...ids].some((id) => FAT_HARSH.has(id));
+  const good = [...ids].some((id) => FAT_GOOD.has(id));
+  // Trans fat outranks everything, including a mix — it is the one kind with
+  // an unambiguous public-health position, and burying it inside "a mix"
+  // would be the one genuinely misleading outcome here.
+  if (ids.has('FAT-TRANS')) return 'Contains trans fat — the one kind health bodies say to avoid.';
+  if (harsh && good) return 'A mix — good fats, and saturated fat too.';
+  if (ids.has('FAT-SATFAT') || ids.has('FAT-PALM-OIL')) return 'Heavy on saturated fat.';
+  if (ids.has('FAT-SEED-OIL')) return 'Made with refined oils.';
+  if (good) return 'The fats here are the better kinds.';
+  return null;
+}
+
+// The count fact IS the summary (see the block comment above). Reads its own
+// evidence rather than re-counting or parsing its rendered text.
+function processingSummary(facts) {
+  const count = facts.find((f) => f.ruleId === 'PROCESSING-COUNT');
+  if (!count) return null;
+  const { additiveCount, total } = count.evidence || {};
+  if (typeof additiveCount !== 'number' || typeof total !== 'number') return null;
+  // No ingredients read at all is not "no additives" — that would turn a
+  // failure to read the label into a positive claim about the food. The bare
+  // count fact ("0 additives out of 0 ingredients") stays as the bullet
+  // instead, self-evidently vacuous the way it always was.
+  if (total === 0) return null;
+  const outOf = `${additiveCount} additive${additiveCount === 1 ? '' : 's'} out of ${total} ingredient${total === 1 ? '' : 's'}`;
+  if (additiveCount === 0) return 'No additives.';
+  if (additiveCount <= 2) return `Lightly processed — ${outOf}.`;
+  return `Heavily processed — ${additiveCount} of the ${total} ingredients are additives.`;
+}
+
+const SECTION_SUMMARY = {
+  blood_sugar: bloodSugarSummary,
+  fat: fatSummary,
+  processing: processingSummary,
+};
 
 // §"Line rules" — max 3 bullets, RED → MAYBE → GREEN, and "the cap wins on
 // total count; the 🟢 wins on which line gets cut": a section with 4 RED and
@@ -1718,12 +1813,26 @@ function pickSectionFacts(facts, cap = 3) {
 // it's there, same reasoning as the verdict half).
 function renderPanelSection(meta, allFacts, coverageInsufficient) {
   const inSection = (allFacts || []).filter((f) => f.section === meta.key);
-  const lines = [`${meta.emoji} _${meta.title}_`];
+  // BOLD header, ITALIC summary (2026-08-17). The header was italic too until
+  // the summary line landed directly beneath it — two adjacent italic lines
+  // read as the same weight, so the section title stopped looking like a
+  // title. Bold/italic separates them: the header names the topic, the
+  // summary answers it.
+  const lines = [`${meta.emoji} *${meta.title}*`];
   if (!inSection.length) {
     lines.push(coverageInsufficient ? "Couldn't read enough of the label to check" : '🟢 Nothing to flag');
     return lines;
   }
-  for (const f of pickSectionFacts(inSection)) lines.push(`${PANEL_SEVERITY_EMOJI[f.severity]} ${f.text}`);
+  const summary = SECTION_SUMMARY[meta.key]?.(inSection) || null;
+  if (summary) lines.push(`_${summary}_`);
+  // PROCESSING's count fact has been promoted INTO the summary above, so it
+  // must not also appear as a bullet — that would print the same number
+  // twice, which is the duplication this whole pass exists to remove. Every
+  // other section shows all its facts as before.
+  const bullets = summary && meta.key === 'processing'
+    ? inSection.filter((f) => f.ruleId !== 'PROCESSING-COUNT')
+    : inSection;
+  for (const f of pickSectionFacts(bullets)) lines.push(`${PANEL_SEVERITY_EMOJI[f.severity]} ${f.text}`);
   return lines;
 }
 

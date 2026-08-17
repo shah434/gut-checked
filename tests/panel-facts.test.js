@@ -260,7 +260,7 @@ describe('drinks use the halved liquid thresholds', () => {
   it('a sugar level clean on solid but high on liquid produces the combo fact', () => {
     const solid = computePanelFacts({ ingredients: [], nutriments: { sugars: 15, fiber: 0 }, isLiquid: false });
     const liquid = computePanelFacts({ ingredients: [], nutriments: { sugars: 15, fiber: 0 }, isLiquid: true });
-    expect(solid.facts.find((f) => f.section === SECTION.SUGAR)).toBeUndefined();
+    expect(solid.facts.find((f) => f.attribute === 'added_sugar')).toBeUndefined();
     expect(liquid.facts.find((f) => f.ruleId === 'SUGAR-NO-FIBRE')).toBeDefined();
   });
 });

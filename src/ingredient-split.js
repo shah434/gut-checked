@@ -56,7 +56,10 @@ const INVISIBLES = /[\u00AD\u200B-\u200D\uFEFF]/g;
 // Label prefixes. "Contains 2% or less of:" is an FDA convention and appears
 // constantly on US packaging — it is a HEADER, not an ingredient, and without
 // this it becomes a bogus item mid-list.
-const LEADING_LABEL = /^\s*(?:ingredients?|ingredient\s+list|contains\s+2%\s+or\s+less\s+of)\s*[:.—-]\s*/i;
+// Exported so a caller can gate on "does this message even carry a labeled
+// list" BEFORE handing arbitrary text to the splitter — the same pattern
+// used internally, so the gate and the strip can never drift apart.
+export const LEADING_LABEL = /^\s*(?:ingredients?|ingredient\s+list|contains\s+2%\s+or\s+less\s+of)\s*[:.—-]\s*/i;
 const INLINE_HEADER = /,?\s*contains\s+2%\s+or\s+less\s+of\s*:\s*/gi;
 
 // Allergen advisory clauses. Split these off BEFORE item splitting or

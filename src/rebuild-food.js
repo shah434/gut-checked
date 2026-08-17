@@ -31,7 +31,7 @@ import { identifyImage, extractIngredientsFromLookup } from './identify.js';
 import { parseIngredientsJson, parseProductNameLine, retagAgainstWatchlist,
          verifySplitPreservesTags, rawLabelReason, buildExtractionInput, tagsFromOffAdditives,
          tagsFromClassLabeledAdditives, tagsFromAllergensTags } from './ingredient-tagging.js';
-import { splitIngredientText } from './ingredient-split.js';
+import { splitIngredientText, LEADING_LABEL } from './ingredient-split.js';
 import { parseContainsStatement } from './contains-statement.js';
 import { findTagByExactAlias } from './watchlist.js';
 import { evaluateVerdict, COVERAGE_INSUFFICIENT_MARKER } from './verdict-eval.js';
@@ -1169,6 +1169,33 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       return true;
     }
   } else {
+    // -- Labeled ingredient-list paste, TEXT only, NO Claude call (build
+    // step 15) --------------------------------------------------------------
+    // Someone typing/pasting "Ingredients: sugar, salt, wheat flour..." gets
+    // the exact same in-code splitter a real product label goes through
+    // (splitIngredientText) — tagged and run through the real verdict engine
+    // directly, zero model calls. Gated on LEADING_LABEL, the SAME pattern
+    // the splitter itself strips (exported for this reason), so this only
+    // fires on an explicitly-labeled list, never on an ordinary sentence
+    // that happens to contain commas. An unlabeled bare list
+    // ("sugar, salt, gelatin", no header) is a known, accepted gap — see
+    // docs/INGREDIENT_ENGINE_SPEC.md "Text ingredient-list extraction".
+    let labeledListDone = false;
+    if (LEADING_LABEL.test(text)) {
+      const split = splitIngredientText(text);
+      if (split.usable) {
+        preExtractedIngredients = split.ingredients.map((i) => ({
+          name: i.name, tag: null, confidence: null,
+        }));
+        searchSnippets = text;
+        response = '';
+        labeledListDone = true;
+        console.log(`[text] labeled_list items=${split.ingredients.length} latency=${Date.now() - t0}ms`);
+      } else {
+        console.log(`[text] labeled_list_unusable warnings=${split.warnings.join(',')}`);
+      }
+    }
+
     // -- Known-PRODUCT fast path, TEXT only ("can I eat Oreo?") --------------
     // Mirrors branch B's by-name OFF/USDA lookup + structured extraction
     // (above), so a bare product-NAME question gets the same real ingredient
@@ -1187,7 +1214,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     const trimmedText = text.trim();
     const looksBareProduct = trimmedText.length <= 50 && (trimmedText.match(/\?/g) || []).length <= 1;
     let productLookupDone = false;
-    if (looksBareProduct && intent.params.food_text) {
+    if (!labeledListDone && looksBareProduct && intent.params.food_text) {
       const queryName = intent.params.food_text.trim();
       try {
         const [byName, usdaByName] = await Promise.all([
@@ -1253,7 +1280,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         console.log(`[text] product_lookup_error name="${queryName}" err=${err.message}`);
       }
     }
-    if (!productLookupDone) {
+    if (!labeledListDone && !productLookupDone) {
       claudeMessages = [...buildHistoryMessages(user), { role: 'user', content: text }];
     }
   }

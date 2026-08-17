@@ -326,6 +326,82 @@ describe('handleRebuildFood — text path, Claude prose + INGREDIENTS_JSON taggi
   });
 });
 
+describe('handleRebuildFood — labeled ingredient-list paste, TEXT only, no Claude call (build step 15)', () => {
+  beforeEach(() => { vi.clearAllMocks(); });
+
+  it('a message starting with "Ingredients:" is tagged and evaluated purely in code — zero Claude calls', async () => {
+    const env = makeEnv();
+    const context = makeContext();
+    const intent = makeIntent();
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+
+    const result = await handleRebuildFood(
+      '919999999999',
+      'Ingredients: Wheat Flour, Sugar, Gelatin, Salt',
+      user, intent, env, context
+    );
+
+    expect(result).toBe(true);
+    expect(callClaude).not.toHaveBeenCalled();
+    expect(extractIngredientsFromLookup).not.toHaveBeenCalled();
+    expect(lookupIngredientsByName).not.toHaveBeenCalled();
+    const verdictCall = sendButtons.mock.calls.at(-1) || sendMessage.mock.calls.at(-1);
+    expect(verdictCall[1]).toMatch(/❌/);
+    const snapshot = JSON.parse(await env.KV.get('why:919999999999'));
+    expect(snapshot.taggedIngredients.some((i) => i.tag === 'gelatin')).toBe(true);
+    expect(logScanHistory).toHaveBeenCalled();
+    expect(logScanHistory.mock.calls[0][3].input_kind).toBe('text_question');
+  });
+
+  it('a clean list with nothing flagged renders a real ✅, not "nothing to check"', async () => {
+    const env = makeEnv();
+    const context = makeContext();
+    const intent = makeIntent();
+    const user = makeUser({ confirmed_profiles: ['vegetarian'] });
+
+    await handleRebuildFood(
+      '919999999999',
+      'Ingredients: Rice, Water, Salt',
+      user, intent, env, context
+    );
+
+    const [, msg] = sendMessage.mock.calls.at(-1);
+    expect(msg).toMatch(/✅/);
+  });
+
+  it('an ordinary sentence with commas but no "Ingredients:" label never triggers the splitter — falls through unchanged', async () => {
+    const env = makeEnv();
+    const context = makeContext();
+    const intent = makeIntent({ params: { food_text: 'a random snack' } });
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+    callClaude.mockResolvedValue('✅ SAFE — nothing flagged.');
+
+    const result = await handleRebuildFood(
+      '919999999999',
+      'I had rice, dal, and some pickle for lunch, is that okay?',
+      user, intent, env, context
+    );
+
+    expect(result).toBe(true);
+    expect(callClaude).toHaveBeenCalled();
+    const [, msg] = sendMessage.mock.calls.at(-1);
+    expect(msg).toMatch(/SAFE/);
+  });
+
+  it('a labeled list that the splitter cannot parse (unusable) falls through to the product-name/prose path, never a dead end', async () => {
+    const env = makeEnv();
+    const context = makeContext();
+    const intent = makeIntent();
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+    callClaude.mockResolvedValue('✅ SAFE — nothing flagged.');
+
+    const result = await handleRebuildFood('919999999999', 'Ingredients:', user, intent, env, context);
+
+    expect(result).toBe(true);
+    expect(callClaude).toHaveBeenCalled();
+  });
+});
+
 describe('handleRebuildFood — known-PRODUCT fast path, TEXT only ("can I eat Oreo?")', () => {
   beforeEach(() => { vi.clearAllMocks(); });
 

@@ -265,7 +265,7 @@ describe('the claims line left the verdict (§6)', () => {
       claims: evaluateClaims({ sugars: 24 }), btw: 'over half of this is sugar.',
     });
     expect(msg).not.toContain('📊');
-    expect(msg).toContain('Btw, over half of this is sugar.');
+    expect(msg).toContain('💡 _Wellness_: over half of this is sugar.');
   });
 });
 

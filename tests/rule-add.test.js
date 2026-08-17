@@ -258,10 +258,15 @@ describe('buildAddOffer — no repetition with the verdict above it', () => {
 // live (2026-08-14) still sending buildAddOffer's "Also spotted... Flag any
 // for future scans?" text under the "Flag and customize" link, when the spec
 // calls for "Heads up: ... Want me to flag these from now on?" instead.
+//
+// Prefixed 🚩 _Allergy_ / 🍽 _Tradition_ (2026-08-17, the §Worth-knowing
+// rework) — this was the last surviving "Heads up:" in the app; see
+// rule-add.js's own header comment for why it moved to match verdict.js's
+// rows rather than being the one place the old wording lingered.
 describe('buildFormOfferBody — the select-form CTA\'s own wording', () => {
-  it('plain case: "Heads up: has X, Y and Z. Want me to flag these from now on?"', () => {
+  it('plain case: "🚩 _Allergy_: has X, Y and Z. Want me to flag these from now on?"', () => {
     expect(buildFormOfferBody(['wheat', 'milk_solids', 'soy']))
-      .toBe('Heads up: has wheat, milk solids and soy. Want me to flag these from now on?');
+      .toBe('🚩 _Allergy_: has wheat, milk solids and soy. Want me to flag these from now on?');
   });
 
   it('overlap with the verdict\'s own line drops the enumeration, same rule as buildAddOffer', () => {
@@ -269,19 +274,21 @@ describe('buildFormOfferBody — the select-form CTA\'s own wording', () => {
       .toBe('Want me to flag these from now on?');
   });
 
-  it('§10.1 — onion/garlic fold into their own clause, not repeated in the main list', () => {
+  it('§10.1 — onion/garlic fold into their own Tradition row, not repeated in the Allergy row', () => {
     const body = buildFormOfferBody(['wheat', 'milk_solids', 'garlic', 'soy', 'onion'], { includeTradition: true });
     expect(body).toBe(
-      'Heads up: has wheat, milk solids and soy, plus onion and garlic that some traditions avoid. Want me to flag these from now on?'
+      '🚩 _Allergy_: has wheat, milk solids and soy.\n'
+      + '🍽 _Tradition_: has onion and garlic that some traditions avoid. Want me to flag these from now on?'
     );
-    // Named once each, not duplicated between the main list and the clause.
+    // Named once each, not duplicated between the Allergy row and the
+    // Tradition row.
     expect(body.match(/onion/g)).toHaveLength(1);
     expect(body.match(/garlic/g)).toHaveLength(1);
   });
 
-  it('§10.1 with nothing else flaggable: the clause stands alone', () => {
+  it('§10.1 with nothing else flaggable: the Tradition row stands alone', () => {
     expect(buildFormOfferBody(['onion', 'garlic'], { includeTradition: true }))
-      .toBe('Heads up: has onion and garlic that some traditions avoid. Want me to flag these from now on?');
+      .toBe('🍽 _Tradition_: has onion and garlic that some traditions avoid. Want me to flag these from now on?');
   });
 });
 

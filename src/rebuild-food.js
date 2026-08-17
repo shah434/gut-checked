@@ -243,9 +243,10 @@ async function sendVerdictWithAsk({
   }
 
   // selectCta.body carries the content-specific sentence (§10, §10.1) — the
-  // "Heads up: ..." wording for a flag action, or the tradition/diet ask's
-  // own body unchanged — which belongs in the CONTENT message. The generic
-  // follow-up below (sendActionFollowUp) never repeats it.
+  // 🚩 Allergy / 🍽 Tradition row(s) for a flag action (buildFormOfferBody,
+  // rule-add.js), or the tradition/diet ask's own body unchanged — which
+  // belongs in the CONTENT message. The generic follow-up below
+  // (sendActionFollowUp) never repeats it.
   const askBody = selectCta?.body || ask.body;
   const merged = foldAskIntoHeadsUp ? verdictMsg : `${verdictMsg}\n\n${askBody}`;
 

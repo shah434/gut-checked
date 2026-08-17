@@ -223,8 +223,18 @@ const FOOTNOTE_FACT = {
 // and it carries no group, so it would otherwise sort behind an antioxidant.
 // Preservatives and antioxidants are on almost everything, so they rank last —
 // a fact that is true of the entire aisle is not worth the one slot.
+//
+// palm_oil MOVED UP 2026-08-17, from behind flavor_enhancer to second. Found
+// while giving the footnote its own row (see footnoteRow below): MAGGI
+// carries palm oil, MSG AND guar gum, and because only ONE group is ever
+// named, the line said "this has a flavor enhancer — Flavour Enhancer (INS
+// 621)" and never mentioned the palm oil at all. This list's own comment
+// above already calls palm oil "the single additive this audience asks about
+// most" — it just sat below a group that outranked it, contradicting its own
+// stated reason. Colors stay first (the "what is this doing in my food"
+// items people scan labels for).
 const FOOTNOTE_ASIDE_ORDER = [
-  'color', 'sweetener', 'flavor_enhancer', '__solo:palm_oil', 'seed_oil',
+  'color', '__solo:palm_oil', 'sweetener', 'flavor_enhancer', 'seed_oil',
   'preservative', 'antioxidant',
 ];
 
@@ -375,8 +385,12 @@ export function footnoteAside(footnotes) {
   const head = names.length > 1 ? label.many : `${article(label.one)} ${label.one}`;
   const shown = names.slice(0, ASIDE_NAMES);
   const rest = names.length - shown.length;
+  // "and more", not "and N more" (2026-08-17) — one tail phrase across the
+  // whole message now that every row sits in the same labelled block. The
+  // reason line already says "and more" with no count; a count here and none
+  // there read as two different features rather than one shared rule.
   const inside = rest > 0
-    ? `${shown.join(', ')} and ${rest} more`
+    ? `${shown.join(', ')}, and more`
     : shown.join(' and ');
   const fact = factFor(key);
   // An em-dash, not brackets: real ingredient names carry their own brackets
@@ -388,6 +402,82 @@ export function footnoteAside(footnotes) {
   return fact
     ? `this has ${head} — ${inside}, ${fact}.`
     : `this has ${head} — ${inside}.`;
+}
+
+// The same clause, worded for the labelled `🧾 _Also in here_:` row
+// (2026-08-17, the §Worth-knowing rework).
+//
+// footnoteAside's own return string is UNCHANGED on purpose — two callers
+// (swapWorthyAside below, and rebuild-food.js's hasExplain) read it only as a
+// truthy/falsy predicate, and one of them carries a documented near-miss bug
+// about exactly this field. Changing what those callers test for would smuggle
+// a behaviour change inside what should be a pure copy change, which is how
+// that bug got in the first time. So the leading "this has " is stripped HERE,
+// at the one place the string is now actually rendered to a user — "🧾 Also in
+// here: this has color additives" says "has" twice; the label already carries
+// that job.
+export function footnoteRow(footnotes) {
+  const clause = footnoteAside(footnotes);
+  return clause ? clause.replace(/^this has /, '') : null;
+}
+
+// "X" / "X and Y" / "X, Y and Z" — shared by the Allergy row in both modes
+// (2026-08-17; previously redeclared inline inside verdict mode's allergen
+// block only, so cold start had no access to it).
+function joinList(xs) {
+  if (!xs.length) return '';
+  if (xs.length === 1) return xs[0];
+  return `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
+}
+
+// At most 2 named, then "and more" — the one cap and one tail phrase used
+// everywhere in the message now (2026-08-17: matches the ❌ reason line's own
+// "and more", see ASIDE_NAMES and the footnote's own tail above). Shared here
+// so the Allergy row's cap can't drift from the rest of the message's.
+function namedPhrase(xs, cap = ASIDE_NAMES) {
+  const shown = xs.slice(0, cap);
+  const more = xs.length - shown.length;
+  return more > 0 ? `${shown.join(', ')}, and more` : joinList(shown);
+}
+
+// The cold-start Allergy/Tradition rows (2026-08-17) — built from `notable`
+// (verdict-eval.js's evaluateDisclosure), which turns out to BE the same data
+// the Allergy row uses in verdict mode: NOTABLE_LABEL's 9 categories are the
+// 8 allergen categories HEADS_UP_ALLERGEN_LABEL already knows, plus
+// onion_garlic_potato (a tradition concern, not an allergen — pulled into its
+// own row rather than mislabelled). So this reuses HEADS_UP_ALLERGEN_LABEL
+// rather than importing verdict-eval.js's NOTABLE_LABEL, which keeps both
+// modes saying identical words for the same category by construction, with
+// no second label table to keep in sync.
+//
+// `notable` keeps only the FIRST ingredient hit per category (verdict-eval.js
+// comment: "Deduped by category"), so for the tradition row we only ever have
+// ONE of onion/garlic/potato to name, never all three. Naming the one we
+// actually have is the honest choice — better than a fixed "onion and garlic"
+// clause that may not be what actually matched (rule-add.js's own tradition
+// clause has this exact gap; not fixed here, see open item in
+// docs/PLAN_VERDICT_ROWS_2026-08-17.md §11.1).
+function disclosureWorthKnowingRows(v) {
+  const notable = Array.isArray(v.notable) ? v.notable : [];
+  const traditionHit = notable.find((n) => n.category === 'onion_garlic_potato');
+
+  const catLabels = [];
+  const seen = new Set();
+  for (const n of notable) {
+    if (n === traditionHit) continue;
+    const label = HEADS_UP_ALLERGEN_LABEL[n.category] || n.category.replace(/_/g, ' ');
+    if (!seen.has(label)) { seen.add(label); catLabels.push(label); }
+  }
+
+  const rows = [];
+  if (traditionHit) {
+    rows.push(`🍽 _Tradition_: has ${shortNotableName(traditionHit.name)} — some traditions avoid this.`);
+  }
+  if (v.btw) rows.push(`💡 _Wellness_: ${v.btw}`);
+  const footnote = footnoteRow(v.footnotes);
+  if (footnote) rows.push(`🧾 _Also in here_: ${footnote}`);
+  if (catLabels.length) rows.push(`🚩 _Allergy_: contains ${namedPhrase(catLabels)}.`);
+  return rows;
 }
 
 // renderClaims (the short "📊 By the numbers" line) was DELETED 2026-08-14 —
@@ -618,8 +708,18 @@ function renderCheckedAs(v) {
 // cache key and Explain more.
 const NAME_CAP = 45;
 
+// WhatsApp markdown characters stripped BEFORE the length cap (2026-08-17,
+// the §Worth-knowing rework — the product name is now wrapped in `*…*`). An
+// OFF title is an arbitrary string; one stray `*` or `_` inside it closes the
+// bold/italic run early and every character after it renders as literal
+// formatting for the rest of the line. Display only — history, the cache key
+// and Explain more still get the untouched name.
+function stripMarkdown(s) {
+  return s.replace(/[*_~`]/g, '');
+}
+
 export function displayName(name) {
-  const raw = String(name || '').trim();
+  const raw = stripMarkdown(String(name || '').trim()).trim();
   if (!raw) return null;
   if (raw.length <= NAME_CAP) return raw;
   const cut = raw.slice(0, NAME_CAP);
@@ -978,7 +1078,10 @@ export function renderVerdict(v) {
     const confidentSafe = v.vegCall?.verdict === 'safe';
     const allergyProminent = !!v.hasAllergyTag && !confidentSafe;
 
-    body.push(displayName(v.productName) || 'This');
+    // Bolded (2026-08-17, the §Worth-knowing rework) — matches verdict mode's
+    // name line, which is bolded for the same reason. displayName already
+    // strips *_~` so a stray character in an OFF title can't break the run.
+    body.push(`*${displayName(v.productName) || 'This'}*`);
 
     // The veg call is the one thing we CAN say without a profile, so it leads
     // — as a plain statement about the food, not a verdict about the user.
@@ -1004,16 +1107,24 @@ export function renderVerdict(v) {
     // The rest of what we found, unless the ask below is about to list the
     // same things — the same finding twice, in two registers, was a live bug
     // (2026-07-28) and the rule that fixed it still applies.
+    //
+    // §Worth-knowing rework (2026-08-17): this used to be one unlabelled
+    // "Also has wheat flour, sugar, milk solids." line built from the raw
+    // ingredient NAME, plus a separate `Btw,` aside below it. Both are now
+    // rows in the same labelled block as verdict mode's, and — same fix
+    // verdict mode got on 2026-08-12 after a live "i dont know what chocolate
+    // chips means" report — named by CATEGORY, not by the ingredient that
+    // happened to carry it. disclosureWorthKnowingRows also pulls the
+    // footnote tier (Red 40, palm oil, ...) into its own row rather than
+    // fighting the nutrition line for one slot — see verdict mode's own
+    // comment on the same change, below.
     const asking = v.askingAboutTags instanceof Set
       ? v.askingAboutTags
       : new Set(v.askingAboutTags || []);
-    if (v.notable && v.notable.length && !asking.size && !v.askEnumerates) {
-      body.push('', `Also has ${v.notable.map((n) => shortNotableName(n.name)).join(', ')}.`);
+    if (!asking.size && !v.askEnumerates) {
+      const rows = disclosureWorthKnowingRows(v);
+      if (rows.length) body.push('', '*Worth knowing*', ...rows);
     }
-
-    // §6's aside still applies — it is about the food, and needs no profile.
-    const aside = asideLine(v);
-    if (aside) body.push('', `Btw, ${aside}`);
 
     // Promoted allergy line sits WITH the body — this is the "we might be
     // wrong and it matters" case.
@@ -1021,34 +1132,37 @@ export function renderVerdict(v) {
     return finishVerdict(v, body);
   }
 
-  // -- Verdict mode (confirmed diet): minimal shape (2026-07-26 v6) -----------
-  // Line 1 is a plain "{symbol} {product}" (no bold, no trailing period),
-  // then an italic one-line diet call ("_Not suitable for your {diet} diet_"),
-  // then — for a ❌ only — a 🚫-prefixed "contains ingredients like:" bullet
-  // list (up to 2 named, a 3rd bullet points at "details" only when there
-  // ARE more than 2 — 2026-07-26: reopens the earlier "name only one, always
-  // say 'and more'" call, now that the bullet format reads as complete on
-  // its own instead of an obviously-truncated sentence). Then the full
-  // preferences line (ALL of profileLabel, unfiltered — 2026-07-26: also
-  // reopens the earlier "exclude whatever's already named" call; showing
-  // the complete list read as more trustworthy than a list that quietly
-  // drops the one diet just named above it). Then, only when allergy-tier
-  // ingredients are present, "⚠️ I also found:" plus a 💡 self-serve invite
-  // modeling the ACTUAL "flag {ingredient}" trigger phrase — a bare-word
-  // reply matches none of RE_EDIT_SIGNAL's tokens (commands.js) and would
-  // silently fall through to normal routing, so the CTA must demonstrate
-  // working phrasing, not just say "type which ones."
-  const named = (d) => (d.detail ? `${d.name} (${d.detail})` : d.name);
-  const prefParts = v.profileLabel ? v.profileLabel.split(', ') : [];
-
-  // ── The new anatomy (§3.1–3.3, 2026-08-12) ───────────────────────────────
+  // -- Verdict mode (confirmed diet) ------------------------------------------
   //
-  //   Britannia Good Day          line 1: the name, alone
-  //   ❌ Better skip this          line 2: the call, one fixed sentence
+  // ── The anatomy (§Worth-knowing rework, 2026-08-17; supersedes §3.1–3.3's
+  // 2026-08-12 minimal shape, itself kept below as history) ─────────────────
+  //
+  //   *Britannia Good Day*        line 1: the name, bold
+  //   *❌ Better skip this*        line 2: the call, bold
+  //   ▶︎ _Why_: Has egg.           the reason — ❌ / ⚠️ only, never on ✅
   //                               blank
-  //   Has egg.                     the reason — ❌ / ⚠️ only, never on ✅
+  //   *Worth knowing*             header — printed only if a row below fired
+  //   💡 _Wellness_: ...
+  //   🧾 _Also in here_: ...
+  //   🚩 _Allergy_: ...            LAST — its question sits right above the
+  //                               buttons that answer it, not two rows above
   //
-  // What was removed, and why each was carrying its weight badly:
+  // This is a layout and labelling change, not a copy rewrite: the WORDING
+  // inside every row is byte-for-byte what the 2026-08-12 shape said, modulo
+  // three explicit, separately-decided exceptions —
+  //   - the footnote tier (Red 40, palm oil, ...) gets its OWN row instead of
+  //     fighting the nutrition line for the one `Btw,` slot, and now fires on
+  //     every state instead of ✅ only (see §5 of the rework plan);
+  //   - "also has" is gone — it existed purely to point back at unlabelled
+  //     prose above it ("has X" if nothing was named yet, "also has X" if
+  //     something was); a labelled row needs no antecedent, so every case now
+  //     just says "has";
+  //   - the Allergy row's cap dropped from 3 names to 2, and its tail from
+  //     ", and N more" to ", and more" — one cap, one tail phrase, matching
+  //     the Why row, used everywhere in the message.
+  //
+  // What stayed removed from the shape before THIS one, and why each was
+  // carrying its weight badly (history, 2026-08-12):
   //
   //   "_Not suitable for your Vegetarian diet_" — restates the user's own
   //   setting on the most-read line in the product. §2's central complaint.
@@ -1062,22 +1176,9 @@ export function renderVerdict(v) {
   //   went. A second symbol two lines down reads as a second verdict.
   const nameLine = displayName(v.productName) || 'This';
 
-  // Has any line ABOVE the "Heads up:" line already named something in this
-  // product? That — and only that — is what earns the word "also" down there
-  // (2026-08-12). It used to be inferred from "is an ask riding this
-  // message", which is a different question with a different answer: a
-  // tradition ask covering onion/garlic is not an antecedent for a Heads-up
-  // line about gluten, and the result was a live "Heads up: also has gluten."
-  // sitting under a bare ✅ with nothing before it to be 'also' to.
-  //
-  // Tracked as a flag set at the push sites rather than re-derived from the
-  // verdict state, so a branch that stops naming an ingredient can never
-  // leave the word stranded again.
-  let namedIngredientAbove = false;
-
   if (v.verdict === 'not_safe') {
     const violations = (v.violations && v.violations.length) ? v.violations : (v.deciding ? [v.deciding] : []);
-    body.push(nameLine, CALL.not_safe);
+    body.push(`*${nameLine}*`, `*${CALL.not_safe}*`);
     const verb = containsVerb(violations) === 'Contains' ? 'Has' : 'Might have';
     if (violations.length === 1) {
       // "and you said no egg" (§3.2, migration 023) — the FIRST verdict a
@@ -1097,7 +1198,7 @@ export function renderVerdict(v) {
       const sentence = isAdvisoryViolation(violations[0])
         ? phrase.charAt(0).toUpperCase() + phrase.slice(1)
         : `${verb} ${phrase}`;
-      body.push('', `${sentence}${named}.`);
+      body.push('', `▶︎ _Why_: ${sentence}${named}.`);
     } else if (violations.length > 1) {
       // Two named inline, then an honest tail. §3.4: with no gloss the tail
       // attaches to the sentence; with one it gets its own, because a gloss
@@ -1106,6 +1207,7 @@ export function renderVerdict(v) {
       const shown = shownViolations.map(violationPhrase);
       const more = violations.length > 2;
       const lastHasGloss = /—/.test(shown[shown.length - 1]);
+      let reason;
       if (shownViolations.some(isAdvisoryViolation)) {
         // At least one of the two named violations is a cross-contamination
         // sentence already ("may contain soy") — same problem as the
@@ -1117,106 +1219,95 @@ export function renderVerdict(v) {
         const sentences = shown.map((phrase, i) => isAdvisoryViolation(shownViolations[i])
           ? phrase.charAt(0).toUpperCase() + phrase.slice(1)
           : `${verb} ${phrase}`);
-        body.push('', `${sentences.join('. ')}.${more ? ' And more.' : ''}`);
-      } else if (more && lastHasGloss) body.push('', `${verb} ${shown.join(', ')}. And more.`);
-      else if (more) body.push('', `${verb} ${shown.join(' and ')}, and more.`);
-      else body.push('', `${verb} ${shown.join(' and ')}.`);
+        reason = `${sentences.join('. ')}.${more ? ' And more.' : ''}`;
+      } else if (more && lastHasGloss) reason = `${verb} ${shown.join(', ')}. And more.`;
+      else if (more) reason = `${verb} ${shown.join(' and ')}, and more.`;
+      else reason = `${verb} ${shown.join(' and ')}.`;
+      body.push('', `▶︎ _Why_: ${reason}`);
     }
-    // Only when a reason line actually went out — a ❌ with an empty
-    // `violations` AND no `deciding` names nothing, and must not claim it did.
-    if (violations.length) namedIngredientAbove = true;
+    // A ❌ with an empty `violations` AND no `deciding` names nothing, and
+    // gets no Why row at all — it must not claim it did (cannot actually
+    // happen: `violations` is only ever built inside verdict-eval.js's own
+    // `if (hardHits.length)`, and nothing outside that file constructs a
+    // not_safe — but the empty-array guard above is left in place rather
+    // than assumed away).
   } else if (v.verdict === 'uncertain') {
-    body.push(nameLine, CALL.uncertain);
+    body.push(`*${nameLine}*`, `*${CALL.uncertain}*`);
     // §4's glosses put the reason IN the message, which is what retired the
-    // separate "Why?" button — so this line has to carry its weight.
+    // separate "Why?" button — so this row has to carry its weight.
     const reason = uncertainReason(v.uncertain);
-    if (reason) { body.push('', reason); namedIngredientAbove = true; }
+    if (reason) body.push('', `▶︎ _Why_: ${reason}`);
   } else {
-    // ✅ names no diet. "✅ Vegetarian" for a user who told us they are
-    // vegetarian spends the most valuable line on the least surprising fact
-    // (§2), and it is not an answer to "should I buy this" (§1).
-    body.push(nameLine, CALL.safe);
+    // ✅ names no diet, and gets no Why row — "✅ Vegetarian" for a user who
+    // told us they are vegetarian spends the most valuable line on the least
+    // surprising fact (§2), and it is not an answer to "should I buy this"
+    // (§1). The blank line before `*Worth knowing*` below still prints
+    // unconditionally, so a ✅ keeps the same breathing room a Why row would
+    // have used.
+    body.push(`*${nameLine}*`, `*${CALL.safe}*`);
   }
 
   // renderCheckedAs is deliberately NOT called here any more — §3.2.1 moved
   // profile visibility off the verdict. It still serves "why" and the
   // prepared-food path, which have no other surface for it.
 
+  // ── Worth knowing: Wellness, Also in here, Allergy ────────────────────────
+  //
+  // Three independent rows, collected here and printed together under one
+  // header — the header shows iff at least one of them fired.
+  const rows = [];
+
+  // Wellness — nutrition ONLY now. Previously this slot ALSO carried the
+  // footnote tier when there was no nutrition line to show (asideLine's
+  // "Btw, X" fallback, kept ✅-only) — the footnote now has its own row below,
+  // so there is no fallback left to express here.
+  //
+  // Fires on every state (❌/❓/✅ alike). Extended from ✅-only across two
+  // separate product calls before this rework: 2026-08-14 added ❌ ("Btw,
+  // 100g of this is more than a day's salt" is category-teaching information
+  // worth carrying to the next scan even on a skip — live example: MAGGI
+  // Masala scanned ❌ for a Jain user and the salt line, which the data
+  // supports, sat quietly suppressed), then 2026-08-16 added ❓ on the same
+  // reasoning (INGREDIENT_ENGINE_SPEC.md: "no principled reason a ❓ should be
+  // told less about the packet than a ❌ is").
+  if (v.btw) rows.push(`💡 _Wellness_: ${v.btw}`);
+
+  // Also in here — the footnote tier (Red 40, palm oil, preservatives, ...),
+  // now its OWN row rather than sharing Wellness's slot (§5 of the rework
+  // plan). Was ✅-only, "trivia... reads as noise after the user has already
+  // been told to put it down." Reversed 2026-08-17: a labelled row inside a
+  // block already marked secondary carries much less of that risk than the
+  // bare fifth line it used to be, and this is the same "category-teaching
+  // information is worth carrying regardless of the call" reasoning already
+  // applied twice to Wellness, just applied a third time. Expect this to be
+  // the most-shown row of the three — colours and preservatives are on most
+  // of the aisle — which is exactly why the dictionary was already pruned
+  // (citric acid, vitamin C, the common gums left out on purpose,
+  // watchlist.js) and why the tier still forbids any judgement: this can be
+  // good news (chia, olive oil, live cultures) as easily as a caution.
+  const footnote = footnoteRow(v.footnotes);
+  if (footnote) rows.push(`🧾 _Also in here_: ${footnote}`);
+
+  // Allergy — the fact appears on EVERY state; only the QUESTION is withheld,
+  // and only on ❌ (asking while someone is putting the packet back is bad
+  // timing, and they'll give a better answer on a scan where they might
+  // actually eat it — we don't know they won't; we know we told them not to).
+  //
   // Only lists allergens the user HASN'T already told us about —
   // evaluateWithProfile already excludes anything covered by a confirmed
-  // restriction, so whatever's left here is genuinely new information, not
-  // a repeat of the diet-clause violation named above.
+  // restriction, so whatever's left here is genuinely new information, not a
+  // repeat of the Why row's violation.
   // `askEnumerates` — the riding ask shows its OWN full list of everything it
-  // can flag (the add loop's picker). Then this block must stand down, or the
+  // can flag (the add loop's picker). Then this row must stand down, or the
   // message contradicts itself: live 2026-07-28, the verdict listed ONE thing
-  // ("⚠️ I also found: • Cultured milk") and the picker beneath it offered
-  // TWO (milk AND potato), because this block is allergy-tier only while
-  // flaggableFromScan returns everything flaggable. The user read the
-  // one-item list as the whole story and was surprised by the picker.
-  //
-  // Deliberately NOT extended to every ask. A category ask offers two rows
-  // about one category, so the list still adds real information beside it —
-  // that was the 2026-07-27 call (the CTA yields, the list stays) and it
-  // stands. Only an ask that already enumerates a SUPERSET replaces it.
-  // §6 UPDATED 2026-08-14: the NUTRITION Btw (v.btw) now fires on ❌ too, per
-  // product call. "Btw, 100g of this is more than a day's salt" is category-
-  // teaching information the user carries to the next scan — noodle brands,
-  // instant meals more generally — and withholding it just because this scan
-  // came back ❌ wastes the check they asked for. Live example: MAGGI Masala
-  // scanned ❌ for a Jain user, and the salt line (which the data supports:
-  // sodium ~4.7 g/100g) sat quietly suppressed. Now it appears under the
-  // reason.
-  //
-  // FOOTNOTES (palm oil, Red 40) stay ✅-only. They are per-product ingredient
-  // trivia rather than a pattern that transfers, so on a ❌ they read as noise
-  // after the user has already been told to put it down — the same reasoning
-  // that cut Red 40's own line for firing on a ❌ in §3.5.
-  //
-  // ⚠️ INCLUDED as of 2026-08-16 (build step 11) — reverses the line above,
-  // which used to read "excluded on purpose... a second consideration would
-  // muddy it." INGREDIENT_ENGINE_SPEC.md's own table (§"The Btw line never
-  // contradicts the symbol above it") states ❌/❓ both carry 🔴/🟡 Btw
-  // lines, and the earlier exclusion predates that table — a real product
-  // decision, made explicitly when reversing it (not a silent drift): a ❓
-  // is already one open question, but "Btw, 100g of this is more than a
-  // day's salt" is the SAME category-teaching information a ❌ already
-  // carries per the 2026-08-14 change just above, and there is no principled
-  // reason a ❓ should be told less about the packet than a ❌ is.
-  if (v.verdict === 'safe' || v.verdict === 'not_safe' || v.verdict === 'uncertain') {
-    // Nutrition Btw always; footnote only when a ✅ has no nutrition line to
-    // carry — same priority asideLine() enforces, but expressed here so the
-    // "footnote on ❌" case can't leak in via the shared helper.
-    const line = v?.btw || (v.verdict === 'safe' ? footnoteAside(v?.footnotes) : null);
-    // The line names something too ("this has Palm Oil", "over half of this
-    // is sugar"), so it is a valid antecedent for the "also" below — this is
-    // why the Red Baron message read correctly while the bare ✅ did not.
-    if (line) { body.push('', `Btw, ${line}`); namedIngredientAbove = true; }
-  }
-
-  // ── Heads up: the allergen line (§3.3) ───────────────────────────────────
-  //
-  // Two things with different costs, and splitting them is what let the FACT
-  // survive on a ❌:
-  //   the fact     "has soy"                      one short line, safety info
-  //   the question "Want me to remember that?"   an ask slot, an interruption
-  //
-  // The fact appears on EVERY state. No verdict, threshold or prediction can
-  // withhold it. Only the question is withheld, and only on ❌ — asking while
-  // someone is putting the packet back is bad timing, and they will give a
-  // better answer on a scan where they might actually eat it.
-  //
-  // We do not know they won't eat it. We know we told them not to.
+  // and the picker beneath it offered TWO, because this block is allergy-tier
+  // only while flaggableFromScan returns everything flaggable.
   //
   // Named by ALLERGEN, not by the ingredient that happened to carry it
   // (2026-08-12, live user report — "why would i care about those things...
-  // i dont know what chocolate chips means and why its bad for me"). Two
-  // fixes stacked before this one, both real and both insufficient alone:
-  // shortening "enriched flour bleached (wheat flour, niacin, iron...)" down
-  // to "enriched flour bleached" fixed the wall of text but still names an
-  // INGREDIENT — nobody scanning a label for a soy allergy is asking "does
-  // this have chocolate chips", they're asking "does this have soy". The fix
+  // i dont know what chocolate chips means and why its bad for me"). The fix
   // is the same reframing `askCategoryFor` already applies for the ASK this
-  // line offers: group by the CONCERN, not the carrier.
+  // row offers: group by the CONCERN, not the carrier.
   if (v.allergens && v.allergens.length && !v.askEnumerates) {
     // A cross-contamination advisory IS a sentence already — its name is the
     // label's own words ("may contain peanuts"), so prefixing "has" produces
@@ -1238,71 +1329,51 @@ export function renderVerdict(v) {
       // (allergen-relevance.js's whole point). Falls back to the shortened
       // ingredient name only for the rare allergy-tier tag with no askable
       // category (e.g. a declared sulfite sensitivity) — naming SOMETHING
-      // beats silence on a safety line, even if it can't be grouped.
+      // beats silence on a safety row, even if it can't be grouped.
       const cat = askCategoryFor(a.tag);
       const label = cat ? HEADS_UP_ALLERGEN_LABEL[cat] || cat.replace(/_/g, ' ') : n;
       if (!seenCategory.has(label)) { seenCategory.add(label); direct.push(label); }
     }
-    const joinList = (xs) => xs.length === 1 ? xs[0]
-      : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
-    // Capped at 3, not the ingredient-list's 2 (§3.4) — a category word
-    // ("gluten", "soy", "dairy") is short and there are at most 8 that exist
-    // (ASKABLE_CATEGORIES), so three of them is still one readable clause,
-    // not a list. The cap exists for the genuine edge case (a product
-    // touching most of the allergen set at once), not the common one.
-    const shownDirect = direct.slice(0, 3);
-    const moreDirect = direct.length - shownDirect.length;
-    // A comma before the tail, same as the ❌ reason's own "and more." (§3.4)
-    // — without it, two "and"s in one clause ("X and Y and 3 more") reads as
-    // a run-on rather than a named pair plus a count.
-    const directPhrase = moreDirect > 0
-      ? `${shownDirect.join(', ')}, and ${moreDirect} more`
-      : joinList(shownDirect);
+    // 2 shown + "and more" (2026-08-17) — was capped at 3 with a count
+    // ("and N more"), a different rule from every other row in the message.
+    // namedPhrase applies the one shared cap+tail.
+    const directPhrase = namedPhrase(direct);
     const asking = v.askingAboutTags instanceof Set
       ? v.askingAboutTags
       : new Set(v.askingAboutTags || []);
     // The question is suppressed on ❌. When a DIFFERENT ask is riding this
     // same turn but covers different tags (e.g. a vegetarian picker while
-    // this line is about gluten), it stays suppressed — "want me to flag
+    // this row is about gluten), it stays suppressed — "want me to flag
     // these" would refer to the wrong thing. But when next-ask.js already
     // decided this ask's tags overlap what's named right here
     // (v.combineAskWithHeadsUp, 2026-08-12) — a category ask offering to flag
-    // the exact allergen(s) just listed — the question folds into this line
+    // the exact allergen(s) just listed — the question folds into this row
     // instead of repeating itself as its own sentence a breath later
     // (rebuild-food.js drops that ask's standalone body in this case). The
     // decision is made once, in next-ask.js, and threaded through here rather
     // than recomputed — so the pending record's `folded` flag (read back by
     // pending-registry.js when interpreting a free-text reply) can never
-    // disagree with what this line actually renders.
+    // disagree with what this row actually renders.
     const ridingSameTags = !!v.combineAskWithHeadsUp;
     const askable = v.verdict !== 'not_safe' && (!asking.size || ridingSameTags);
-    // "also" iff a line ABOVE actually named something (see
-    // `namedIngredientAbove`). Not "iff an ask is riding" — an ask about
-    // different tags is not an antecedent, and that mismatch is what produced
-    // the stranded "Heads up: also has gluten." under a bare ✅.
-    const useAlso = namedIngredientAbove;
     const phrases = [];
-    if (direct.length) phrases.push(`${useAlso ? 'also has' : 'has'} ${directPhrase}`);
+    if (direct.length) phrases.push(`has ${directPhrase}`);
     if (advisory.length) phrases.push(joinList(advisory));
     const said = phrases.join(', and ');
     const question = ridingSameTags ? 'Want me to flag these for future?' : 'Want me to remember that?';
-    body.push('', askable
-      ? `Heads up: ${said}. ${question}`
-      : `Heads up: ${said}.`);
+    if (said) {
+      rows.push(askable
+        ? `🚩 _Allergy_: ${said}. ${question}`
+        : `🚩 _Allergy_: ${said}.`);
+    }
   }
 
-  // Claims-vs-reality, then the footnote — both below everything actionable,
-  // claims first because a "high in sugar" is more use to the reader than a
-  // dye note.
-  // Footnotes and the swap offer are NOT lines any more (§3.5, 2026-08-12).
-  //
-  // The footnote ("Worth knowing: Palm Oil") is trivia: true, unactionable,
-  // and it fired even on a ❌ the reader had already been told to put down.
-  // It moves to Explain more, which exists to hold exactly this.
-  //
-  // The swap is not gone, it is a BUTTON (§3.7). A line reading "Want a swap
-  // suggestion? Reply *swap*" was the same offer twice once a button existed —
-  // and the button is the better half, since one tap beats typing.
+  if (rows.length) body.push('', '*Worth knowing*', ...rows);
+
+  // The swap is not a line, it is a BUTTON (§3.7, 2026-08-12 — still true). A
+  // line reading "Want a swap suggestion? Reply *swap*" was the same offer
+  // twice once a button existed — the button is the better half, since one
+  // tap beats typing.
   return finishVerdict(v, body);
 }
 

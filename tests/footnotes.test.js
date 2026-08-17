@@ -164,10 +164,13 @@ describe('footnoteAside — the clause, not the old 🧾 line', () => {
       .toBe('this has Palm Oil — high in saturated fat.');
   });
 
-  it('names at most two, then counts the rest', () => {
+  // "and more", not "and N more" (2026-08-17) — unified with the ❌ reason
+  // line and the Allergy row, all of which now share one cap (2) and one
+  // tail phrase across the whole message.
+  it('names at most two, then says "and more"', () => {
     const many = ['dye_red_40', 'dye_red_3', 'dye_yellow_5', 'dye_yellow_6']
       .map((tag, i) => ({ name: `Dye ${i}`, tag, group: 'color' }));
-    expect(footnoteAside(many)).toBe('this has color additives — Dye 0, Dye 1 and 2 more.');
+    expect(footnoteAside(many)).toBe('this has color additives — Dye 0, Dye 1, and more.');
   });
 
   it('picks ONE group — the ranked one, not the first seen', () => {
@@ -247,43 +250,50 @@ describe('footnoteAside — the clause, not the old 🧾 line', () => {
   });
 });
 
-describe('the footnote rides the Btw, slot (§6)', () => {
-  // §3.5 took it off the verdict as its own 🧾 line — true, unactionable, and
-  // it fired even on a ❌ the reader had already been told to put down. For a
-  // few hours it had no surface at all, which was worse. It now shares the one
-  // aside slot with the nutrition line, which is what buys back the ❌ gate.
-  it('appears on a ✅ as the aside', () => {
+describe('the footnote gets its own row — 🧾 _Also in here_ (§Worth-knowing rework, 2026-08-17)', () => {
+  // §3.5 (2026-08-12) took it off the verdict as its own 🧾 line and folded it
+  // into the ONE `Btw,` slot, sharing with nutrition and losing to it, ✅-only.
+  // This rework (docs/PLAN_VERDICT_ROWS_2026-08-17.md §5) gives it its own row
+  // back — the exact home the original 🧾 line had — under the `*Worth
+  // knowing*` header, and reverses the ✅-only gate: it now fires on every
+  // state, same reasoning already applied twice to the nutrition Wellness row
+  // (❌ on 2026-08-14, ❓ on 2026-08-16).
+  it('appears on a ✅ as its own row, alongside the header', () => {
     const evald = evaluateVerdict(
       [ing('Sugar', null), ing('Red 40', 'dye_red_40')],
       profile('Vegetarian', [restriction('vegetarian', 'Vegetarian', ['gelatin'])])
     );
-    expect(renderVerdict({ ...evald, productName: 'Fruit Snacks' }))
-      .toBe("Fruit Snacks\n✅ Fits your rules\n\nBtw, this has a color additive — Red 40.");
+    expect(renderVerdict({ ...evald, productName: 'Fruit Snacks' })).toBe(
+      "*Fruit Snacks*\n*✅ Fits your rules*\n\n*Worth knowing*\n🧾 _Also in here_: a color additive — Red 40."
+    );
   });
 
-  it('never displaces the ❌ or its reason, and stays off it entirely', () => {
+  it('never displaces the ❌ or its reason, but no longer stays off it either', () => {
     const evald = evaluateVerdict(
       [ing('Gelatin', 'gelatin'), ing('Red 40', 'dye_red_40')],
       profile('Vegetarian', [restriction('vegetarian', 'Vegetarian', ['gelatin'])])
     );
     const msg = renderVerdict({ ...evald, productName: 'Gummies' });
-    expect(msg).toContain('Gummies\n❌ Better skip this');
+    expect(msg).toContain('*Gummies*\n*❌ Better skip this*');
     expect(msg).toContain('Has Gelatin — made from animal bones and skin.');
-    expect(msg).not.toContain('Red 40');
-    expect(msg).not.toContain('Btw,');
+    // Reversed: the footnote now DOES show on a ❌, as its own row.
+    expect(msg).toContain('🧾 _Also in here_: a color additive — Red 40.');
   });
 
-  it('yields the slot to the nutrition line', () => {
+  it('shares the block with Wellness — both can show at once, not one or the other', () => {
+    // Previously "yields the slot to the nutrition line": Wellness and the
+    // footnote competed for one shared slot, nutrition winning. They are
+    // separate rows now, so both fire together.
     const evald = evaluateVerdict([ing('Red 40', 'dye_red_40')], null);
     const msg = renderVerdict({ ...evald, productName: 'Fruit Snacks', btw: 'over half of this is sugar.' });
-    expect(msg).toContain('Btw, over half of this is sugar.');
-    expect(msg).not.toContain('Red 40');
+    expect(msg).toContain('💡 _Wellness_: over half of this is sugar.');
+    expect(msg).toContain('🧾 _Also in here_: a color additive — Red 40.');
   });
 
   it('shows on cold start too — it needs no profile', () => {
     const evald = evaluateVerdict([ing('Sugar', null), ing('Red 40', 'dye_red_40')], null);
     expect(renderVerdict({ ...evald, productName: 'Fruit Snacks' }))
-      .toContain('Btw, this has a color additive — Red 40.');
+      .toContain('🧾 _Also in here_: a color additive — Red 40.');
   });
 });
 

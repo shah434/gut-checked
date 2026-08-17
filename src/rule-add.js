@@ -214,9 +214,17 @@ export function buildAddOffer(tags, { alreadyNamed = [] } = {}) {
 // The select-form CTA's own wording (PRD-select-form.md §10, §10.1) — a
 // DIFFERENT sentence from buildAddOffer above, which leads into the old
 // Pick-them/Not-now buttons and keeps its own wording unchanged for that
-// fallback path. This one leads into the "Flag and customize" link, and
-// reads as one sentence a single tap answers — "Heads up:", matching every
-// other allergen notice in the app, not "Also spotted".
+// fallback path. This one leads into the "Flag and customize" link.
+//
+// Prefixed 🚩 _Allergy_ / 🍽 _Tradition_ (2026-08-17, the §Worth-knowing
+// rework) — this is the LAST surviving "Heads up:" in the app (verdict.js's
+// own copy became these same two rows first), so it moved to match rather
+// than be the one place the old wording lingered. `askBody` is concatenated
+// onto the verdict message with a blank line between them
+// (rebuild-food.js:248 — `${verdictMsg}\n\n${askBody}`, a plain freeform
+// message, never a WhatsApp template parameter), so a two-row body here reads
+// as a continuation of the same `*Worth knowing*` block rather than a new one
+// — deliberately not repeating the header.
 //
 // `includeTradition` folds in the allium clause (§10.1: "Onion/garlic are
 // named, not gestured at... never a named tradition"). The caller
@@ -224,21 +232,25 @@ export function buildAddOffer(tags, { alreadyNamed = [] } = {}) {
 // scanSuggestsTradition tripped AND the user has no tradition set yet — since
 // that needs `user` and the full taggedIngredients list, neither of which
 // this module has. When true, onion/garlic are pulled OUT of the main list
-// into their own clause rather than named twice.
+// into their own row rather than named twice, and — unlike the verdict's own
+// Tradition row, which only ever has ONE ingredient to name (notable keeps
+// the first hit per category) — this caller's `tags` can carry both onion
+// AND garlic, so both are named here rather than picking one.
 export function buildFormOfferBody(tags, { alreadyNamed = [], includeTradition = false } = {}) {
   const named = new Set(alreadyNamed || []);
   const overlaps = tags.some((t) => named.has(t));
   if (overlaps) return 'Want me to flag these from now on?';
 
   if (!includeTradition) {
-    return `Heads up: has ${humanList(tags)}. Want me to flag these from now on?`;
+    return `🚩 _Allergy_: has ${humanList(tags)}. Want me to flag these from now on?`;
   }
   const alliumClause = 'onion and garlic that some traditions avoid';
   const mainTags = tags.filter((t) => t !== 'onion' && t !== 'garlic');
-  const said = mainTags.length
-    ? `has ${humanList(mainTags)}, plus ${alliumClause}`
-    : `has ${alliumClause}`;
-  return `Heads up: ${said}. Want me to flag these from now on?`;
+  if (!mainTags.length) {
+    return `🍽 _Tradition_: has ${alliumClause}. Want me to flag these from now on?`;
+  }
+  return `🚩 _Allergy_: has ${humanList(mainTags)}.\n`
+    + `🍽 _Tradition_: has ${alliumClause}. Want me to flag these from now on?`;
 }
 
 // -- The picker, re-sent after every pick ---------------------------------

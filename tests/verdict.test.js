@@ -52,7 +52,7 @@ describe('orderNotable (P1-22 disclosure order)', () => {
   });
 });
 
-describe('renderVerdict — the new anatomy (§3.1–3.3, 2026-08-12)', () => {
+describe('renderVerdict — the new anatomy (§3.1–3.3, 2026-08-12; rows relabelled 2026-08-17)', () => {
   const P = [{ label: 'Vegetarian', kind: 'identity' }, { label: 'Peanut allergy', kind: 'avoid' }];
   const base = { mode: 'verdict', profileLabel: 'Vegetarian, Peanut allergy', profileParts: P };
   const viol = (name, tag, over = {}) => ({ name, tag, detail: null, violates: 'Vegetarian', source: 'dictionary', ...over });
@@ -62,15 +62,15 @@ describe('renderVerdict — the new anatomy (§3.1–3.3, 2026-08-12)', () => {
     // unrelated questions, the message restated the user's own settings, and
     // it opened with a glyph rather than the thing they photographed.
     const msg = renderVerdict({ ...base, verdict: 'safe', productName: 'Amul Butter Cookies' });
-    expect(msg).toBe("Amul Butter Cookies\n✅ Fits your rules");
+    expect(msg).toBe("*Amul Butter Cookies*\n*✅ Fits your rules*");
   });
 
   it('uses ONE fixed sentence per symbol — the reader learns each once', () => {
     const call = (verdict, extra = {}) =>
       renderVerdict({ ...base, verdict, productName: 'X', ...extra }).split('\n')[1];
-    expect(call('safe')).toBe("✅ Fits your rules");
-    expect(call('not_safe', { violations: [viol('egg', 'egg')] })).toBe('❌ Better skip this');
-    expect(call('uncertain', { uncertain: { reason: 'E471 — source unclear' } })).toBe('⚠️ Your call');
+    expect(call('safe')).toBe("*✅ Fits your rules*");
+    expect(call('not_safe', { violations: [viol('egg', 'egg')] })).toBe('*❌ Better skip this*');
+    expect(call('uncertain', { uncertain: { reason: 'E471 — source unclear' } })).toBe('*⚠️ Your call*');
   });
 
   it('states the reason plainly, with no second symbol', () => {
@@ -111,33 +111,33 @@ describe('renderVerdict — the new anatomy (§3.1–3.3, 2026-08-12)', () => {
   // contact with INGREDIENT_ENGINE_SPEC.md's own table, which states ❌/❓
   // both carry 🔴/🟡 Btw lines — a real product decision, not a spec typo,
   // made explicit when reversing rather than left to drift silently.
-  it('the Btw, aside appears on ✅, ❌ and ❓ alike (product Btw only, not the footnote)', () => {
+  it('the Wellness row appears on ✅, ❌ and ❓ alike (product Btw only, not the footnote)', () => {
     const btw = 'over half of this is sugar.';
     expect(renderVerdict({ ...base, verdict: 'safe', productName: 'X', btw }))
-      .toContain('Btw, over half of this is sugar.');
+      .toContain('💡 _Wellness_: over half of this is sugar.');
     expect(renderVerdict({ ...base, verdict: 'not_safe', productName: 'X', btw,
-      violations: [viol('egg', 'egg')] })).toContain('Btw, over half of this is sugar.');
+      violations: [viol('egg', 'egg')] })).toContain('💡 _Wellness_: over half of this is sugar.');
     expect(renderVerdict({ ...base, verdict: 'uncertain', productName: 'X', btw,
       uncertain: { source: 'dictionary', category: 'vegan', tag: 'sugar' } }))
-      .toContain('Btw, over half of this is sugar.');
+      .toContain('💡 _Wellness_: over half of this is sugar.');
   });
 
-  // The footnote (palm_oil, red_40) is per-product trivia, not a pattern that
-  // transfers to the next scan the way "high in salt for this category" does.
-  // Kept ✅-only for the same reason §3.5 originally cut Red 40's own line
-  // from firing on a ❌.
-  it('the footnote aside (palm oil, Red 40) stays ✅-only — never surfaces on a ❌', () => {
+  // REVERSED 2026-08-17 (docs/PLAN_VERDICT_ROWS_2026-08-17.md §5): the
+  // footnote (palm_oil, red_40) used to stay ✅-only, folded into the same
+  // slot as Wellness. It now has its own `🧾 _Also in here_` row under the
+  // `*Worth knowing*` header and fires on every state — same "category-
+  // teaching information is worth carrying regardless of the call" reasoning
+  // already applied twice to Wellness (❌ 2026-08-14, ❓ 2026-08-16).
+  it('the footnote (palm oil, Red 40) now shows on ❌ too, as its own row', () => {
     const footnotes = [{ tag: 'palm_oil', name: 'Palm Oil' }];
-    // On ✅ with NO btw, footnote is the aside that fires.
     expect(renderVerdict({ ...base, verdict: 'safe', productName: 'X', footnotes }))
-      .toContain('Btw,');
-    // On ❌ with no btw, no aside at all — the footnote does not leak in.
+      .toContain('🧾 _Also in here_: Palm Oil — high in saturated fat.');
     expect(renderVerdict({ ...base, verdict: 'not_safe', productName: 'X', footnotes,
-      violations: [viol('egg', 'egg')] })).not.toContain('Btw,');
+      violations: [viol('egg', 'egg')] })).toContain('🧾 _Also in here_: Palm Oil — high in saturated fat.');
   });
 
-  it('the Heads up: FACT appears on every state, including ❌', () => {
-    // The line splits: the fact is safety information and is never withheld;
+  it('the Allergy row FACT appears on every state, including ❌', () => {
+    // The row splits: the fact is safety information and is never withheld;
     // only the question waits for a scan where they might actually eat it.
     // We do not know they won't eat it — we know we told them not to.
     //
@@ -149,8 +149,10 @@ describe('renderVerdict — the new anatomy (§3.1–3.3, 2026-08-12)', () => {
     const ok = renderVerdict({ ...base, verdict: 'safe', productName: 'X', allergens });
     const no = renderVerdict({ ...base, verdict: 'not_safe', productName: 'X', allergens,
       violations: [viol('egg', 'egg')] });
-    expect(ok).toContain('Heads up: has tree nuts. Want me to remember that?');
-    expect(no).toContain('Heads up: also has tree nuts.');
+    expect(ok).toContain('🚩 _Allergy_: has tree nuts. Want me to remember that?');
+    // "also has" is gone (2026-08-17) — it existed to point back at
+    // unlabelled prose above it; a labelled row needs no antecedent.
+    expect(no).toContain('🚩 _Allergy_: has tree nuts.');
     expect(no).not.toContain('Want me to remember');
   });
 
@@ -158,7 +160,7 @@ describe('renderVerdict — the new anatomy (§3.1–3.3, 2026-08-12)', () => {
     // Its name IS a sentence — "has may contain peanuts" is what prefixing gives.
     const msg = renderVerdict({ ...base, verdict: 'safe', productName: 'X',
       allergens: [{ name: 'May contain peanuts', tag: 'peanut' }] });
-    expect(msg).toContain('Heads up: may contain peanuts.');
+    expect(msg).toContain('🚩 _Allergy_: may contain peanuts.');
     expect(msg).not.toContain('has may contain');
   });
 
@@ -171,7 +173,8 @@ describe('renderVerdict — the new anatomy (§3.1–3.3, 2026-08-12)', () => {
   it('stands down entirely when an ask enumerates the same things', () => {
     const msg = renderVerdict({ ...base, verdict: 'safe', productName: 'X',
       allergens: [{ name: 'peanut oil', tag: 'peanut' }], askEnumerates: true });
-    expect(msg).not.toContain('Heads up:');
+    expect(msg).not.toContain('🚩');
+    expect(msg).not.toContain('Worth knowing');
   });
 
   // Live bug, first pass (2026-08-12): a Betty Crocker cake mix's Heads up:
@@ -192,7 +195,7 @@ describe('renderVerdict — the new anatomy (§3.1–3.3, 2026-08-12)', () => {
         name: 'Enriched Flour Bleached (Wheat Flour, Niacin, Iron, Thiamin Mononitrate, Riboflavin, Folic Acid)',
         tag: 'wheat',
       }] });
-    expect(msg).toBe('X\n✅ Fits your rules\n\nHeads up: has gluten. Want me to remember that?');
+    expect(msg).toBe('*X*\n*✅ Fits your rules*\n\n*Worth knowing*\n🚩 _Allergy_: has gluten. Want me to remember that?');
   });
 
   it('collapses milk, whey and ghee — three tags, one concern — into one "dairy"', () => {
@@ -202,7 +205,7 @@ describe('renderVerdict — the new anatomy (§3.1–3.3, 2026-08-12)', () => {
       { name: 'Sweetened Condensed Milk', tag: 'milk_solids' },
     ];
     const msg = renderVerdict({ ...base, verdict: 'safe', productName: 'X', allergens });
-    expect(msg).toContain('Heads up: has dairy.');
+    expect(msg).toContain('🚩 _Allergy_: has dairy.');
     expect(msg).not.toMatch(/dairy.*dairy/);
   });
 
@@ -211,25 +214,29 @@ describe('renderVerdict — the new anatomy (§3.1–3.3, 2026-08-12)', () => {
     // not one of the 8 ASKABLE_CATEGORIES — naming SOMETHING beats silence.
     const msg = renderVerdict({ ...base, verdict: 'safe', productName: 'X',
       allergens: [{ name: 'Sodium Metabisulphite (INS 223)', tag: 'sulfites' }] });
-    expect(msg).toContain('Heads up: has sodium metabisulphite (ins 223).');
+    expect(msg).toContain('🚩 _Allergy_: has sodium metabisulphite (ins 223).');
   });
 
-  it('caps at three named categories, with a count for the rest', () => {
+  // Cap dropped from 3 (with a count, "and N more") to 2 with "and more"
+  // (2026-08-17) — one cap, one tail phrase shared across every row in the
+  // message now, matching the ❌ reason line's own rule.
+  it('caps at two named categories, with "and more" for the rest', () => {
     // All 8 ASKABLE_CATEGORIES on one product — the genuine edge case the
     // cap exists for, not the common one (which rarely exceeds 2-3).
     const allergens = ['peanut', 'tree_nut', 'sesame', 'soy', 'shellfish', 'dairy_free', 'gluten_free', 'eggless']
       .map((tag) => ({ name: tag, tag }));
     const msg = renderVerdict({ ...base, verdict: 'safe', productName: 'X', allergens });
-    expect(msg).toContain('Heads up: has peanut, tree nuts, sesame, and 5 more.');
+    expect(msg).toContain('🚩 _Allergy_: has peanut, tree nuts, and more.');
   });
 
   it('caps the product name on a word boundary (§3.6)', () => {
     const msg = renderVerdict({ ...base, verdict: 'safe',
       productName: 'Maggi 2-Minute Masala Noodles Instant Noodles 70g Pack of 12' });
     const line = msg.split('\n')[0];
-    expect(line.length).toBeLessThanOrEqual(46);
-    expect(line.endsWith('…')).toBe(true);
-    expect(line).not.toMatch(/\s…$/);
+    // 45 (NAME_CAP) + '…' + the two bolding asterisks the name line now wraps in.
+    expect(line.length).toBeLessThanOrEqual(48);
+    expect(line.endsWith('…*')).toBe(true);
+    expect(line).not.toMatch(/\s…\*$/);
   });
 
   it('carries no swap LINE — that moved behind a button', () => {
@@ -239,35 +246,36 @@ describe('renderVerdict — the new anatomy (§3.1–3.3, 2026-08-12)', () => {
     expect(msg).not.toContain('try another');
   });
 
-  it('the footnote rides the Btw, aside on a ✅ — its own 🧾 line is gone', () => {
+  it('the footnote now gets its own labelled row on a ✅ — 🧾 _Also in here_', () => {
     const msg = renderVerdict({ ...base, verdict: 'safe', productName: 'X',
       footnotes: [{ name: 'Palm Oil', tag: 'palm_oil' }] });
-    expect(msg).toContain('Btw, this has Palm Oil — high in saturated fat.');
-    expect(msg).not.toContain('🧾');
-    expect(msg).not.toContain('Worth knowing');
+    expect(msg).toContain('*Worth knowing*');
+    expect(msg).toContain('🧾 _Also in here_: Palm Oil — high in saturated fat.');
   });
 
-  it('and never on a ❌ or a ⚠️ — the misfire that got the old line cut', () => {
+  // REVERSED 2026-08-17: the footnote used to be suppressed on a ❌/⚠️ — "the
+  // misfire that got the old 🧾 line cut" in the first place. It now shows on
+  // every state as its own row (see docs/PLAN_VERDICT_ROWS_2026-08-17.md §5
+  // for the full reasoning).
+  it('now appears on a ❌ and a ⚠️ too, not just a ✅', () => {
     for (const verdict of ['not_safe', 'uncertain']) {
       const msg = renderVerdict({ ...base, verdict, productName: 'X',
         violations: [viol('gelatin', 'gelatin')],
         uncertain: { name: 'shellac', tag: 'shellac', reason: 'source unclear' },
         footnotes: [{ name: 'Palm Oil', tag: 'palm_oil' }] });
-      expect(msg, verdict).not.toContain('Palm Oil');
-      expect(msg, verdict).not.toContain('Btw,');
+      expect(msg, verdict).toContain('🧾 _Also in here_: Palm Oil — high in saturated fat.');
     }
   });
 
-  it('nutrition wins the one aside slot when both are available', () => {
-    // Ranking additives above the sugar line would make the aside wallpaper:
-    // a color or preservative is on most of the aisle, "over half of this is
-    // sugar" fires on ~11% of real products.
+  it('Wellness and the footnote are separate rows now — both show together', () => {
+    // Previously "nutrition wins the one aside slot": the two competed for
+    // one shared slot and nutrition always won. §5 of the rework plan split
+    // them into independent rows, so both fire when both are available.
     const msg = renderVerdict({ ...base, verdict: 'safe', productName: 'X',
       btw: 'over half of this is sugar.',
       footnotes: [{ name: 'Red 40', tag: 'dye_red_40', group: 'color' }] });
-    expect(msg).toContain('Btw, over half of this is sugar.');
-    expect(msg).not.toContain('Red 40');
-    expect(msg.match(/Btw,/g)).toHaveLength(1);
+    expect(msg).toContain('💡 _Wellness_: over half of this is sugar.');
+    expect(msg).toContain('🧾 _Also in here_: a color additive — Red 40.');
   });
 
   it('falls back to `deciding` when `violations` is absent (older callers)', () => {
@@ -359,10 +367,13 @@ describe('renderVerdict — disclosure mode (no diet), mirrors verdict mode\'s s
         { category: 'gluten_free', name: 'wheat (maida)' },
       ]),
     });
-    expect(msg.split('\n')[0]).toBe('Parle-G Gold');
+    expect(msg.split('\n')[0]).toBe('*Parle-G Gold*');
     expect(msg).toContain('Not vegetarian. Has');
     expect(msg).toContain('Not vegetarian. Has gelatin — made from animal bones and skin.');
-    expect(msg).toContain('Also has wheat (maida).');
+    // Named by CATEGORY now, not by the raw ingredient name — cold start
+    // joined verdict mode's own 2026-08-12 fix in the §Worth-knowing rework
+    // (2026-08-17), so "wheat (maida)" no longer appears; "gluten" does.
+    expect(msg).toContain('🚩 _Allergy_: contains gluten.');
     expect(msg).not.toContain('--------------------');
   });
 
@@ -372,9 +383,9 @@ describe('renderVerdict — disclosure mode (no diet), mirrors verdict mode\'s s
       vegCall: { verdict: 'safe' },
       notable: [{ category: 'dairy_free', name: 'milk solids' }],
     });
-    expect(msg.split('\n')[0]).toBe('Lay\'s Classic');
+    expect(msg.split('\n')[0]).toBe("*Lay's Classic*");
     expect(msg).toContain('Vegetarian.');
-    expect(msg).toContain('Also has milk solids.');
+    expect(msg).toContain('🚩 _Allergy_: contains dairy.');
     expect(msg).not.toContain('Not vegetarian');
   });
 });
@@ -423,7 +434,12 @@ describe('renderVerdict — transcript ends on strength (P1-28)', () => {
     // Normalize away U+FE0F variation selectors so multi-codepoint symbols
     // like ⚠️ compare on their base pictographic code point.
     const stripVS = (s) => s.replace(/️/g, '');
-    const allowed = new Set([...Object.values(SYMBOL), '🔍', '💡'].map(stripVS));
+    // '▶' (U+25B6, the Why row's arrow — used with a text-style U+FE0E
+    // selector, which stripVS above does not strip, but the bare base
+    // character still needs to be on the allow-list), '🚩'/'🧾'/'🍽' (the
+    // Allergy/Also-in-here/Tradition rows) added 2026-08-17, the
+    // §Worth-knowing rework.
+    const allowed = new Set([...Object.values(SYMBOL), '🔍', '💡', '▶', '🚩', '🧾', '🍽'].map(stripVS));
     const emojiInMsg = [...stripVS(msg)].filter((ch) => /\p{Extended_Pictographic}/u.test(ch));
     for (const e of emojiInMsg) {
       expect(allowed.has(e), `unexpected emoji ${e}`).toBe(true);
@@ -610,7 +626,7 @@ describe('cold start states no profile line at all (§3.9.2)', () => {
       mode: 'disclosure', productName: 'Some Snack', profileLabel: null,
       vegCall: { verdict: 'safe' },
     });
-    expect(msg).toContain('Some Snack\n\nVegetarian.');
+    expect(msg).toContain('*Some Snack*\n\nVegetarian.');
     expect(msg).not.toContain('Checked as');
   });
 
@@ -619,7 +635,7 @@ describe('cold start states no profile line at all (§3.9.2)', () => {
       mode: 'disclosure', productName: 'Some Snack', profileLabel: null,
       vegCall: { verdict: 'safe' },
     });
-    expect(msg.split('\n')[0]).toBe('Some Snack');
+    expect(msg.split('\n')[0]).toBe('*Some Snack*');
     expect(msg).not.toMatch(/^[✅❌⚠️❓]/);
   });
 });
@@ -689,7 +705,7 @@ describe('Explain more names an IDENTITY, never a personal rule', () => {
       mode: 'verdict', verdict: 'safe', productName: 'Plain Rice',
       profileParts: [{ label: 'Vegetarian', kind: 'identity' }],
     });
-    expect(msg).toContain("Plain Rice\n✅ Fits your rules");
+    expect(msg).toContain("*Plain Rice*\n*✅ Fits your rules*");
   });
 });
 
@@ -734,7 +750,7 @@ describe('an assumed base diet is never stated as the user’s', () => {
       profileLabel: 'Vegetarian, Peanut allergy', profileParts: parts,
     }));
     expect(both[0]).toBe(both[1]);
-    expect(both[0]).toBe("Some Sweet\n✅ Fits your rules");
+    expect(both[0]).toBe("*Some Sweet*\n*✅ Fits your rules*");
   });
 });
 
@@ -775,23 +791,31 @@ describe('renderVerdict — disclosure verdicts do not repeat themselves', () =>
     expect(cheese({ askingAboutTags: new Set(['milk_solids', 'potato']) })).not.toContain('Also found');
   });
 
-  it('keeps "Also found" when nothing else is asking', () => {
-    expect(cheese()).toContain('Also has');
+  it('keeps the Worth-knowing rows when nothing else is asking', () => {
+    // Was "Also found"/"Also has" — replaced by the labelled Tradition and
+    // Allergy rows (2026-08-17).
+    expect(cheese()).toContain('*Worth knowing*');
+    expect(cheese()).toContain('🚩 _Allergy_: contains dairy.');
   });
 
-  it('drops a sub-ingredient list from the name', () => {
+  it('drops a sub-ingredient list from the Tradition row\'s ingredient name', () => {
+    // The dairy category is now named by CATEGORY, not by "Cheddar Cheese"
+    // (2026-08-12's fix, joined by cold start in the 2026-08-17 rework), so
+    // only the Tradition row still names a raw ingredient — shortNotableName's
+    // sub-ingredient-list drop is only observable there now.
     const msg = cheese();
-    expect(msg).toContain('Cheddar Cheese, Potato Starch');
-    expect(msg).not.toContain('cultured milk');
+    expect(msg).toContain('Potato Starch');
     expect(msg).not.toContain('prevent caking');
+    expect(msg).not.toContain('Cheddar Cheese');
+    expect(msg).not.toContain('cultured milk');
   });
 
-  it('KEEPS a short alias, which is often the word the reader knows', () => {
+  it('the Tradition row KEEPS a short alias, which is often the word the reader knows', () => {
     const msg = renderVerdict({
-      mode: 'disclosure', productName: 'Parle-G', vegCall: { verdict: 'safe' },
-      notable: [{ category: 'gluten_free', name: 'wheat (maida)' }],
+      mode: 'disclosure', productName: 'Snack', vegCall: { verdict: 'safe' },
+      notable: [{ category: 'onion_garlic_potato', name: 'onion (pyaz)' }],
     });
-    expect(msg).toContain('wheat (maida)');
+    expect(msg).toContain('onion (pyaz)');
   });
 
   it('no longer carries the calm allergy line on a confident ✅', () => {

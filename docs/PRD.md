@@ -28,8 +28,7 @@ restrictions from how they ask and what they confirm (verdict mode).
    thresholds in Phase 2 from real data.
 
 **Removed from the product entirely (decisions, not deferrals):**
-vrat mode, nutrition-panel engine (diabetes/PCOS numeric reading — Samta
-is ingredient-flags only), WhatsApp Channel (revisit post-launch).
+vrat mode, WhatsApp Channel (revisit post-launch).
 Pachkhan/fasting menu is KEPT (gated to religious-overlay users, P1-60).
 
 **Non-goals for Phase 1:** WhatsApp Flows, profile sharing, weekly digest
@@ -178,10 +177,6 @@ category); compounded-hing carries both `gluten` and its hing identity.
   likely branded product routes through the same search grounding as
   Branch B before Claude answers — typed questions must not be less
   grounded than photographed ones.
-- **P1-29d "Is this healthy?" deflection** (scripted, until Phase 3):
-  deliver the disclosure (notable ingredients) + "I check ingredients, not
-  nutrition." No "coming soon" promise (the nutrition engine is cut, not
-  deferred). Never improvised by the model.
 - **P1-29e Verdict consistency cache**: same product identity + same
   effective profile → same verdict (KV, keyed on product/UPC +
   profile-hash). Re-scanning a product must not produce a different
@@ -694,9 +689,9 @@ profiles; menu-photo scanning; annotated image verdicts; voice notes;
 group-chat presence; monetization; India-market entry; halal distribution
 push (category built Phase 1, marketed Phase 2).
 
-Removed entirely (decisions, not deferrals): vrat mode; nutrition-panel
-engine; WhatsApp Channel (revisit post-launch). Pachkhan/fasting menu is
-kept, gated to religious-overlay users.
+Removed entirely (decisions, not deferrals): vrat mode; WhatsApp Channel
+(revisit post-launch). Pachkhan/fasting menu is kept, gated to
+religious-overlay users.
 
 ## 8. Phase 2–3 pointers (specs to be written when scheduled)
 

@@ -131,12 +131,49 @@ export const SCAN_TOOL = {
           required: ['name'],
         },
       },
+      // coverage.insufficient (2026-08-16, INGREDIENT_ENGINE_SPEC.md) —
+      // distinct from ingredients_legible, which is binary and already
+      // conservative ("when in doubt, false") for genuinely UNREADABLE text.
+      // This is the middle case: a real list WAS read (ingredients_legible
+      // is true), but there is reason to think it might not be the WHOLE
+      // list — likely the dominant real-world failure mode (a photo that
+      // doesn't capture the full panel), not a data-quality issue. Only
+      // meaningful when ingredients_legible is true; omit or ignore
+      // otherwise.
+      panel_possibly_incomplete: {
+        type: 'boolean',
+        description:
+          'True if the ingredient panel looked cut off, curved out of frame, continued past ' +
+          'what is visible, or otherwise suggested MORE ingredients exist beyond what you ' +
+          'transcribed — even though what you DID read was legible enough to report. ' +
+          'False when the panel\'s natural end (a period, a closing bracket, "Contains:" or ' +
+          'similar) is visible and nothing suggests more follows. Only meaningful when ' +
+          'ingredients_legible is true. When in doubt, true — a confident verdict from a ' +
+          'partial list is the failure this exists to prevent.',
+      },
       // Completeness here is a safety property, not a nicety. Staging
       // 2026-07-26: the same bar was read as "88 Acres Cookies & Cream Real
       // Food Seed & Oat Bar" on one scan and "88 Acres Seed Bar" on the next.
       // The shortened read dropped the flavour, and the database lookup then
       // matched a generic seed-and-oat bar — a different recipe with a
       // different allergen profile.
+      // Added 2026-08-16 (INGREDIENT_ENGINE_SPEC.md build step 8a, vision
+      // follow-up) — narrow and deliberate, NOT a request to transcribe the
+      // whole panel a second time. The mandatory "Contains:" line is a legal
+      // allergen declaration distinct from the ingredient LIST above (which
+      // already separately captures "May contain..." advisory sentences) —
+      // it needs its own field because it feeds a different, higher-
+      // confidence parser (parseContainsStatement) than the ingredient
+      // array's own per-item `tag` guesses do.
+      contains_statement_text: {
+        type: 'string',
+        description:
+          'If a "Contains:" allergen declaration is visible on the panel, copy it verbatim, ' +
+          'including the word "Contains" — e.g. "Contains: Milk, Wheat, Soy". Omit entirely if ' +
+          'no such line is visible, or if you cannot read it clearly. Do NOT include a "may ' +
+          'contain..." precautionary sentence here — those belong in the ingredients list above, ' +
+          'worded as printed, same as today.',
+      },
       product_name: {
         type: 'string',
         description:
@@ -432,10 +469,14 @@ function normalise(raw, decodedBarcode) {
     kind: str(raw.kind) || 'unclear',
     ingredientsLegible: legible && ingredients.length > 0,
     ingredients,
+    // Only meaningful alongside a legible read — an illegible panel already
+    // routes to branch B via a different mechanism, not this flag.
+    panelIncomplete: legible && ingredients.length > 0 && raw.panel_possibly_incomplete === true,
     productName: str(raw.product_name),
     variant: str(raw.variant),
     brand: str(raw.brand),
     barcode: barcode && /^\d{8,14}$/.test(barcode) ? barcode : null,
+    containsStatementText: str(raw.contains_statement_text),
     dishName: str(raw.dish_name),
     typicalConcerns: Array.isArray(raw.typical_concerns)
       ? raw.typical_concerns.filter((c) => typeof c === 'string' && c.trim()).map((c) => c.trim())
@@ -461,10 +502,28 @@ function normalise(raw, decodedBarcode) {
 // It is a notification, not a control point: the returned `barcode` field is
 // still the authority, the callback's return value is ignored, and a throwing
 // callback cannot break the scan.
-export async function identifyImage({ base64, mimeType, caption, env, ctx, onBarcode = null }) {
-  const userText = caption
-    ? `The user asked: "${caption}"\n\nReport everything visible in this photo using the report_scan tool.`
+// secondImage (2026-08-16, coverage.insufficient follow-up build) — when the
+// FIRST photo of a label came back panel_possibly_incomplete, the caller can
+// hold that photo and combine it with a follow-up one into ONE call here,
+// rather than two separate reads stitched together in code. Anthropic's own
+// guidance: multiple images in one request are read as an ordered sequence
+// and are cheaper AND more accurate than one call per image — exactly the
+// property a label split across two photos needs (an ingredient whose name
+// is cut across the boundary reads correctly in one pass, not two halves
+// tagged separately). Images are ordered first-photo-then-second, images
+// before text (Anthropic's own placement guidance).
+//
+// Barcode decode runs on the FIRST image only — deliberate scope limit, not
+// an oversight: the second photo exists specifically to capture MORE of the
+// ingredient panel, not a new barcode, and decoding both would race two
+// results against each other for no expected benefit.
+export async function identifyImage({ base64, mimeType, caption, env, ctx, onBarcode = null, secondImage = null }) {
+  const baseInstruction = secondImage
+    ? 'These are TWO photos of the SAME product\'s ingredient label — the first photo did not capture the ' +
+      'whole panel, so read both together as ONE continuous list, in the order given. Report everything ' +
+      'visible across both photos using the report_scan tool.'
     : 'Report everything visible in this photo using the report_scan tool.';
+  const userText = caption ? `The user asked: "${caption}"\n\n${baseInstruction}` : baseInstruction;
 
   // Concurrent, not sequential: the decoder does not depend on the model and
   // must not add to time-to-verdict.
@@ -479,14 +538,19 @@ export async function identifyImage({ base64, mimeType, caption, env, ctx, onBar
       return d;
     });
 
+  const imageBlocks = [{ type: 'image', source: { type: 'base64', media_type: mimeType, data: base64 } }];
+  if (secondImage?.base64) {
+    imageBlocks.push({
+      type: 'image',
+      source: { type: 'base64', media_type: secondImage.mimeType, data: secondImage.base64 },
+    });
+  }
+
   const [raw, decoded] = await Promise.all([
     callClaudeStructured(
       [{
         role: 'user',
-        content: [
-          { type: 'image', source: { type: 'base64', media_type: mimeType, data: base64 } },
-          { type: 'text', text: userText },
-        ],
+        content: [...imageBlocks, { type: 'text', text: userText }],
       }],
       EXTRACTION_SYSTEM,
       env,
@@ -504,6 +568,7 @@ export async function identifyImage({ base64, mimeType, caption, env, ctx, onBar
       return {
         kind: 'barcode', ingredientsLegible: false, ingredients: [],
         productName: null, variant: null, brand: null, barcode: decoded,
+        containsStatementText: null,
         dishName: null, typicalConcerns: [], notes: 'vision call failed', empty: false,
       };
     }

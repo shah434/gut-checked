@@ -29,6 +29,13 @@ import { TAGS, TIERS, VEG_STATUS } from './watchlist.js';
 import { ALLERGY_PRIORITY } from './ask-queue.js';
 import { CATEGORY_RULE_PREFIX } from './profile-edit.js';
 
+// Shared with rebuild-food.js's second-photo build (2026-08-16) — the exact
+// substring the coverage.insufficient reason text below is built from, and
+// the same substring rebuild-food.js checks a user's history_1_a against to
+// recognize a follow-up photo as a reply to THIS ask, not a fresh scan. ONE
+// definition, so the copy and the detection can never silently drift apart.
+export const COVERAGE_INSUFFICIENT_MARKER = "couldn't read the whole label";
+
 // A restriction's `category` back to the rule id profile-edit.js writes and
 // reads (rule_added_at, rule_first_hit_baseline): a personal tag rule is
 // `tag:${id}` on the restriction but the BARE tag id as a rule id; a
@@ -240,6 +247,15 @@ function evaluateDisclosure(taggedIngredients, opts = {}) {
     // "_Vegetarian_". No deciding ingredient — the doubt is about the SOURCE,
     // not about any one thing on the list, and the renderer says so.
     vegCall = { verdict: 'uncertain', deciding: null, weakSource: true };
+  } else if (opts.coverageInsufficient) {
+    // INGREDIENT_ENGINE_SPEC.md's coverage.insufficient (2026-08-16) — same
+    // asymmetry as weakSource, different cause: this time a real label WAS
+    // read, but only PART of it (cut off, curved out of frame, or a
+    // structured source's own text truncated mid-item). A partial read can
+    // still prove presence (anything found IS really there — hardHits/
+    // uncertainHit above already returned), but it cannot prove absence: a
+    // "Vegetarian" claim asserts the WHOLE list was checked.
+    vegCall = { verdict: 'uncertain', deciding: null, coverageInsufficient: true };
   } else {
     vegCall = { verdict: 'safe' };
   }
@@ -447,6 +463,40 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
         reason: "I read this from the web, not the ingredients label",
         nextAction: "Snap the barcode and I'll check the real one 🙏🏾",
         weakSource: true,
+      },
+      cautions, hasAllergyTag, allergens, footnotes,
+    };
+  }
+
+  // COVERAGE INSUFFICIENT (2026-08-16, INGREDIENT_ENGINE_SPEC.md) — a real
+  // label WAS read (unlike weakSource above), but only part of it: cut off,
+  // curved out of frame, or a structured source's own text truncated mid-item
+  // (rawLabelReason's truncated_tail/fragment_hyphen). hardHits/uncertainHit
+  // above already returned for anything actually FOUND — a violation in half
+  // a list is still proof it's there, so a ❌/❓ from a real hit is untouched.
+  // Only a would-be ✅ downgrades: "nothing found" in a partial read is not
+  // evidence nothing is there, only that nothing was found in the part read.
+  if (opts.coverageInsufficient) {
+    return {
+      mode: 'verdict', verdict: 'uncertain', profileLabel: profile.profileLabel, profileParts: profile.profileParts,
+      uncertain: {
+        // Folded into ONE string, not a separate reason/nextAction pair —
+        // uncertainReason() (verdict.js) only ever renders `reason`.
+        // `nextAction` looked right but was dead on arrival: grepping the
+        // whole codebase turns up zero readers of `.nextAction` anywhere,
+        // including on weakSource's own identically-shaped (and equally
+        // unrendered) field above. Fixed here rather than by reviving that
+        // generic mechanism, which would also change weakSource's already-
+        // shipped, already-tested output — out of scope for this ask.
+        // Offers the barcode as a second route, same house pattern as the
+        // branch B "nothing resolved" ask (rebuild-food.js) — snapping a
+        // barcode is easier than re-photographing a curved or cut-off panel.
+        // No trailing emoji: uncertainReason() (verdict.js) always appends
+        // a literal period to whatever `reason` ends with — an emoji there
+        // would render as "🙏🏾." — so this ends in a word, same as
+        // weakSource's own reason above.
+        reason: `I ${COVERAGE_INSUFFICIENT_MARKER}. Send a clearer picture of the label — or snap the *barcode* if that's easier`,
+        coverageInsufficient: true,
       },
       cautions, hasAllergyTag, allergens, footnotes,
     };

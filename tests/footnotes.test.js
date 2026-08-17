@@ -337,12 +337,14 @@ describe('disclosure veg call — the third state', () => {
   });
 
   it('"why" explains the ❓ instead of claiming nothing was found', async () => {
-    const { renderWhyExplanation } = await import('../src/verdict.js');
+    const { renderExplainMorePanel } = await import('../src/verdict.js');
+    const { computePanelFacts } = await import('../src/panel-facts.js');
     const { explainIngredients } = await import('../src/verdict-eval.js');
     const items = [ing('mono- and diglycerides', 'emulsifier_471_472')];
     const evald = evaluateVerdict(items, null);
-    const why = renderWhyExplanation({
-      evald, explained: explainIngredients(items, null), productName: 'Bread', profileLabel: null,
+    const panel = computePanelFacts({ ingredients: items, nutriments: {} });
+    const why = renderExplainMorePanel({
+      evald, panel, ingredients: items, explained: explainIngredients(items, null), productName: 'Bread', profileLabel: null,
     });
     expect(why).not.toContain('Nothing here breaks vegetarian');
     expect(why).toContain("could come from plants or animals, and the label doesn't say");

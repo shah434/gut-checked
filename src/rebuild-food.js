@@ -30,14 +30,16 @@ import { dietGapLine } from './diet-counterfactual.js';
 import { identifyImage, extractIngredientsFromLookup } from './identify.js';
 import { parseIngredientsJson, parseProductNameLine, retagAgainstWatchlist,
          verifySplitPreservesTags, rawLabelReason, buildExtractionInput, tagsFromOffAdditives,
-         tagsFromClassLabeledAdditives } from './ingredient-tagging.js';
-import { splitIngredientText } from './ingredient-split.js';
+         tagsFromClassLabeledAdditives, tagsFromAllergensTags } from './ingredient-tagging.js';
+import { splitIngredientText, LEADING_LABEL } from './ingredient-split.js';
+import { parseContainsStatement } from './contains-statement.js';
 import { findTagByExactAlias } from './watchlist.js';
-import { evaluateVerdict } from './verdict-eval.js';
+import { evaluateVerdict, COVERAGE_INSUFFICIENT_MARKER } from './verdict-eval.js';
 import { takeFirstHit } from './profile-edit.js';
-import { renderVerdict, renderPreparedFoodVerdict, verdictButtons, renderNoIngredientsFallback, BUTTON, swapButtonApplies, asideLine } from './verdict.js';
+import { renderVerdict, renderPreparedFoodVerdict, verdictButtons, renderNoIngredientsFallback, BUTTON, swapButtonApplies, asideLine, pickBtwFact, pickSwapNutrient } from './verdict.js';
 import { lookupFatsecretFlags } from './fatsecret-lookup.js';
-import { normalizeOff, normalizeUsda, evaluateClaims, btwNutritionLine, visibleNutrient } from './nutrition-claims.js';
+import { normalizeOff, normalizeUsda, evaluateClaims } from './nutrition-claims.js';
+import { computePanelFacts } from './panel-facts.js';
 import { suggestSwap, verifiedSwap } from './swap-suggestions.js';
 import { pickSwapCategory, readCachedCandidates, warmCategoryCache, chooseSaferCandidate, candidateLabel } from './swap-discovery.js';
 import { logScanHistory } from './scan-history.js';
@@ -88,13 +90,6 @@ const SCAN_FAILED_RETRY =
 // claim being made, and it stays outside the five sanctioned verdict symbols
 // (verdict.js SYMBOL) — this is not a verdict and must not dress like one.
 const SCAN_ACK = `Got it — reading the label… 👀`;
-
-// "Is this healthy?" deflection (P1-29d): the nutrition-panel engine is CUT
-// from the product, permanently, not deferred (BUSINESS_PLAN §3). Matched
-// against typed text or an image caption — never against Claude's own prose,
-// so the deflection is always scripted, never improvised by the model.
-const RE_HEALTH_QUESTION = /\b(?:is (?:this|it) (?:healthy|nutritious|unhealthy|good for (?:me|you|my )?health)|how healthy (?:is|are)|healthy or (?:not|unhealthy))\b/i;
-const HEALTH_DEFLECTION_LINE = 'I check ingredients, not nutrition.';
 
 // context = { messageType, imagePromise, calendarEvents, t0, ctx }
 // -- Post-first-scan diet ask (P1-39, F4) ---------------------------------
@@ -358,19 +353,12 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
 
   const profile = effectiveRestrictions(user);
 
-  // -- "Is this healthy?" deflection, TEXT-only (P1-29d) ---------------------
-  // No image means nothing to disclose from — skip Claude entirely (cheapest,
-  // and guarantees the reply is scripted, never improvised) and redirect to
-  // scanning. The image case is handled further down, after tagging, so it
-  // can disclose real notable ingredients instead of just redirecting.
-  if (messageType !== 'image' && RE_HEALTH_QUESTION.test(text)) {
-    await sendMessage(
-      phone,
-      `${HEALTH_DEFLECTION_LINE} Send me a photo of the label and I'll tell you what's flagged 🙏🏾`,
-      env
-    );
-    return true;
-  }
+  // The "is this healthy?" scripted deflection (P1-29d) was removed
+  // 2026-08-15 — see docs/INGREDIENT_ENGINE_SPEC.md Cleanup C1. A bare
+  // health question with no image and no named product falls through to
+  // the same paths any other text question does: the known-ingredient fast
+  // path just below if it names a single known tag, otherwise normal
+  // routing. The IMAGE case is handled further down, after tagging.
 
   // -- Known-ingredient fast path, TEXT only (cost review) -------------------
   // Two engines can currently answer "is X okay for me" — the code-computed
@@ -415,7 +403,9 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       // best-effort internally (try/catch, never throws), so awaiting it
       // costs one KV round trip, not a new failure mode.
       await writeWhySnapshot(env, phone, t0, {
-        productName: null, taggedIngredients,
+        // This path only ever tags exactly the one food word asked about
+        // (build step 12) — genuinely single-ingredient, not an omission.
+        productName: null, taggedIngredients, singleIngredient: true,
         profile: { hasProfile: profile.hasProfile, profileLabel: profile.profileLabel, restrictions: profile.restrictions, overrides: profile.overrides },
       });
       await sendMessage(phone, verdictMsg, env);
@@ -438,7 +428,11 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   let scannedUpc = null;
   // Shared by every scan_history write below — 'barcode' when the UPC
   // fast-path resolved this scan, else the existing branch-based kind.
-  const inputKind = () => (upcUsed ? 'barcode' : (scanBranch === 'B' ? 'product_front' : 'label_photo'));
+  // 'text_question' (build step 14, 2026-08-16) was already the documented
+  // fourth value (migrations/006_scan_history.sql's own column comment) —
+  // this is the first code path to actually write it, now that typed
+  // ingredient questions can reach the code-computed engine below.
+  const inputKind = () => (messageType === 'text' ? 'text_question' : (upcUsed ? 'barcode' : (scanBranch === 'B' ? 'product_front' : 'label_photo')));
 
   // ── Miss-rate instrumentation (2026-08-09, migration 022) ────────────────
   // The three numbers that decide what gets built next, and they cannot be
@@ -481,6 +475,11 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // carries no equivalent field. Converted and merged into taggedIngredients
   // below, after retagAgainstWatchlist runs.
   let productAdditives = null;
+  // OFF-only: the raw allergens_tags array (build step 8a follow-up) — OFF's
+  // own pre-structured parse of the product's "Contains:" declaration.
+  // Preferred over parseContainsStatement's regex when present; converted
+  // and merged below, same place and same pattern as productAdditives.
+  let productAllergensTags = null;
   // OFF-only: the category tree used to find swap candidates (swap-discovery.js).
   let productCategories = null;
   // OFF-only: the brand, used to keep a swap candidate to the same product line.
@@ -494,9 +493,20 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // Brave, same reasoning as the splitter: arbitrary web text, and a
   // Brave-sourced verdict is already capped to weakSource/❓ regardless.
   let productRawIngredientsText = null;
+  // Branch A (vision) only — the "Contains:" line as transcribed off the
+  // photo itself, per SCAN_TOOL's contains_statement_text field. Kept
+  // separate from productRawIngredientsText, which is scoped to structured
+  // OFF/USDA sources and deliberately never populated on the vision path.
+  let visionContainsStatementText = null;
   let barcodePresent = false;
   let lookupSource = null;
   let splitGate = null;
+  // coverage.insufficient (build step, 2026-08-16, INGREDIENT_ENGINE_SPEC.md)
+  // — branch A sets this from the vision panel_possibly_incomplete signal;
+  // branch B's own splitGate (below) reports the same thing for a
+  // structured source (truncated_tail/fragment_hyphen), read directly at
+  // the evaluateVerdict call site rather than duplicated into this flag.
+  let panelIncomplete = false;
   let response; // set here for image branch A; set after the block for B and text
 
   // TEXT ONLY, as of 2026-08-11. This used to be built for every message and
@@ -555,10 +565,48 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       //
       // No .catch here: lookupByUpc already returns null on any failure, and
       // the promise is always consumed via await below.
+      // coverage.insufficient follow-up (2026-08-16) — a photo arriving right
+      // after this exact ask (history_1_a still carries the marker text) is
+      // treated as the REST of the same label, not a new scan. Detection is
+      // the AND of two signals, neither trusted alone: the history match
+      // (the bot's own last reply was this specific ask — not a bare time
+      // window, so an unrelated photo of a different product doesn't
+      // false-positive just because it arrived soon after) and the cached
+      // photo actually still being there (it can expire, or never have been
+      // written if the first scan somehow skipped it — either way this
+      // degrades to an ordinary fresh scan, never a crash).
+      //
+      // No new pending_action state: `pending.js`'s ALLOWED_NEEDS is a
+      // small, deliberately closed vocabulary, and this doesn't need its
+      // own entry there — a plain KV cache entry with a TTL is a better fit
+      // for "hold these bytes for a few minutes", the same way `why:*` and
+      // `log:image:*` already work in this file.
+      let identifyBase64 = base64;
+      let identifyMimeType = mimeType;
+      let secondImage = null;
+      let consumedPendingPhotoKey = null;
+      if (typeof user.history_1_a === 'string' && user.history_1_a.includes(COVERAGE_INSUFFICIENT_MARKER)) {
+        try {
+          const cached = await env.KV.get(`pending_photo:${phone}`);
+          if (cached) {
+            const first = JSON.parse(cached);
+            if (first?.base64 && first?.mimeType) {
+              identifyBase64 = first.base64;
+              identifyMimeType = first.mimeType;
+              secondImage = { base64, mimeType }; // this NEW photo is the follow-up
+              consumedPendingPhotoKey = `pending_photo:${phone}`;
+              console.log(`[coverage] combining_with_cached_photo`);
+            }
+          }
+        } catch (err) {
+          console.log(`[coverage] pending_photo_read_error err=${err.message}`);
+        }
+      }
+
       let speculativeUpc = null;
       let speculativeLookup = null;
       const scan = await identifyImage({
-        base64, mimeType, caption: text, env, ctx,
+        base64: identifyBase64, mimeType: identifyMimeType, secondImage, caption: text, env, ctx,
         onBarcode: (digits) => {
           if (!validateUpcChecksum(digits)) return;
           speculativeUpc = digits;
@@ -642,6 +690,27 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         // tagging succeeded — the rendered verdict never used it.
         scanBranch = 'A';
         preExtractedIngredients = scan.ingredients;
+        // Vision-path CONTAINS line (build step 8a follow-up) — SCAN_TOOL's
+        // own contains_statement_text field, merged into taggedIngredients
+        // further down alongside the OFF/USDA-path CONTAINS merge.
+        visionContainsStatementText = scan.containsStatementText || null;
+        // coverage.insufficient — a real list WAS read, but the panel may
+        // have continued past what's visible. Read by evaluateVerdict below.
+        panelIncomplete = scan.panelIncomplete;
+        // A cached first photo just used above is consumed either way —
+        // never combined a third time, and never left around to be
+        // mistakenly reused by an unrelated later scan.
+        if (consumedPendingPhotoKey) ctx.waitUntil(env.KV.delete(consumedPendingPhotoKey));
+        // Re-arm with the MOST RECENT photo's bytes if still incomplete —
+        // bounded to combining the two most recent photos at once, never
+        // accumulating three+. A user who needs a third round gets asked
+        // again, same as the first time.
+        if (panelIncomplete) {
+          ctx.waitUntil(
+            env.KV.put(`pending_photo:${phone}`, JSON.stringify({ base64, mimeType }), { expirationTtl: 600 })
+              .catch((err) => console.log(`[coverage] pending_photo_write_error err=${err.message}`))
+          );
+        }
         response = '';
         // A barcode read off the same photo is NOT used for the verdict — the
         // label in hand outranks any database. But it is the durable product
@@ -772,6 +841,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             productIsLiquid = !!offResult.isLiquid;
             productIsConcentrate = !!offResult.isConcentrate;
             productAdditives = offResult.additivesTags || null;
+            productAllergensTags = offResult.allergensTags || null;
             productCategories = offResult.categoriesTags || null;
             productBrand = offResult.brands || null;
             upcUsed = barcode;
@@ -879,6 +949,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             productIsLiquid = !!byName.isLiquid;
             productIsConcentrate = !!byName.isConcentrate;
             productAdditives = byName.additivesTags || null;
+            productAllergensTags = byName.allergensTags || null;
             productCategories = byName.categoriesTags || null;
             productBrand = byName.brands || null;
             offNameUsed = true;
@@ -1098,7 +1169,120 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       return true;
     }
   } else {
-    claudeMessages = [...buildHistoryMessages(user), { role: 'user', content: text }];
+    // -- Labeled ingredient-list paste, TEXT only, NO Claude call (build
+    // step 15) --------------------------------------------------------------
+    // Someone typing/pasting "Ingredients: sugar, salt, wheat flour..." gets
+    // the exact same in-code splitter a real product label goes through
+    // (splitIngredientText) — tagged and run through the real verdict engine
+    // directly, zero model calls. Gated on LEADING_LABEL, the SAME pattern
+    // the splitter itself strips (exported for this reason), so this only
+    // fires on an explicitly-labeled list, never on an ordinary sentence
+    // that happens to contain commas. An unlabeled bare list
+    // ("sugar, salt, gelatin", no header) is a known, accepted gap — see
+    // docs/INGREDIENT_ENGINE_SPEC.md "Text ingredient-list extraction".
+    let labeledListDone = false;
+    if (LEADING_LABEL.test(text)) {
+      const split = splitIngredientText(text);
+      if (split.usable) {
+        preExtractedIngredients = split.ingredients.map((i) => ({
+          name: i.name, tag: null, confidence: null,
+        }));
+        searchSnippets = text;
+        response = '';
+        labeledListDone = true;
+        console.log(`[text] labeled_list items=${split.ingredients.length} latency=${Date.now() - t0}ms`);
+      } else {
+        console.log(`[text] labeled_list_unusable warnings=${split.warnings.join(',')}`);
+      }
+    }
+
+    // -- Known-PRODUCT fast path, TEXT only ("can I eat Oreo?") --------------
+    // Mirrors branch B's by-name OFF/USDA lookup + structured extraction
+    // (above), so a bare product-NAME question gets the same real ingredient
+    // list a photo scan would get, instead of Claude answering "can I eat
+    // Oreo?" from its own training-data memory of the product — unverified,
+    // possibly stale, possibly wrong, and exactly the failure mode this
+    // engine rebuild exists to get away from. Same conservative gate as the
+    // known-INGREDIENT dictionary fast path just above: only a short,
+    // single-question message. A long or multi-clause message is more likely
+    // a real compound question than a bare product name, so it's left to
+    // fall through to normal Claude routing, unchanged.
+    //
+    // On any miss or failure here (no OFF/USDA match, no ingredients text,
+    // extraction failure) this falls straight through to the existing
+    // claudeMessages/prose path below — never a dead end of its own.
+    const trimmedText = text.trim();
+    const looksBareProduct = trimmedText.length <= 50 && (trimmedText.match(/\?/g) || []).length <= 1;
+    let productLookupDone = false;
+    if (!labeledListDone && looksBareProduct && intent.params.food_text) {
+      const queryName = intent.params.food_text.trim();
+      try {
+        const [byName, usdaByName] = await Promise.all([
+          lookupIngredientsByName(queryName, env),
+          lookupUsdaByName(queryName, env),
+        ]);
+        const hit = byName || usdaByName;
+        if (hit && hit.ingredientsText) {
+          lookupSource = byName ? 'off_name' : 'usda_name';
+          productName = hit.productName || queryName;
+          productNutriments = hit.nutriments || null;
+          productIsLiquid = !!hit.isLiquid;
+          productIsConcentrate = !!hit.isConcentrate;
+          productAdditives = byName?.additivesTags || null;
+          productAllergensTags = byName?.allergensTags || null;
+          productCategories = byName?.categoriesTags || null;
+          productBrand = byName?.brands || usdaByName?.brand || null;
+          searchSnippets = hit.ingredientsText;
+          productRawIngredientsText = hit.ingredientsText;
+
+          const split = splitIngredientText(hit.ingredientsText);
+          let extractionInput = hit.ingredientsText;
+          let structuredSplit = null;
+          if (split.usable) {
+            structuredSplit = split;
+            const verification = verifySplitPreservesTags(hit.ingredientsText, split.ingredients);
+            const reason = rawLabelReason(split, verification);
+            extractionInput = buildExtractionInput(hit.ingredientsText, split, reason);
+            splitGate = reason || 'clean';
+            console.log(`[split] items=${split.ingredients.length} gate=${splitGate} source=${lookupSource}`);
+          } else {
+            splitGate = 'unusable';
+            console.log(`[split] unusable warnings=${split.warnings.join(',')}`);
+          }
+
+          const extracted = await extractIngredientsFromLookup({
+            productName, snippets: extractionInput, env, ctx,
+          });
+
+          if (extracted !== null) {
+            // Same model-veto-override as branch B: a structured source's
+            // ingredient list is an ingredient list by definition, so a
+            // `false`/empty extraction is the cheap model outvoting the
+            // splitter, not real evidence there's nothing here.
+            if (!extracted.ingredients.length && structuredSplit) {
+              extracted.ingredients = structuredSplit.ingredients.map((i) => ({
+                name: i.name, tag: null, confidence: null,
+              }));
+              console.log(`[extract] model_veto_overridden source=${lookupSource} items=${extracted.ingredients.length}`);
+            }
+            if (extracted.ingredients.length) {
+              productName = extracted.productName || productName;
+              preExtractedIngredients = extracted.ingredients;
+              response = '';
+              productLookupDone = true;
+              console.log(`[text] product_lookup_hit name="${queryName}" resolved="${productName}" ingredients=${extracted.ingredients.length} latency=${Date.now() - t0}ms`);
+            }
+          }
+        } else {
+          console.log(`[text] product_lookup_miss name="${queryName}"`);
+        }
+      } catch (err) {
+        console.log(`[text] product_lookup_error name="${queryName}" err=${err.message}`);
+      }
+    }
+    if (!labeledListDone && !productLookupDone) {
+      claudeMessages = [...buildHistoryMessages(user), { role: 'user', content: text }];
+    }
   }
 
   // -- Claude call for TEXT messages only ------------------------------------
@@ -1174,48 +1358,67 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       console.log(`[additives] class_labeled added=${fromClassLabels.map((a) => a.tag).join(',')}`);
     }
   }
+  // "Contains:" declaration (INGREDIENT_ENGINE_SPEC.md build step 8a) — a
+  // LEGAL statement about THIS product's packaging, the highest-confidence
+  // allergen source available, higher than any tag matched off the
+  // ingredient names themselves. Scoped to the structured (OFF/USDA) path
+  // only, same condition that already gates the two additive merges above:
+  // productRawIngredientsText is only set when `structured` is true — Brave
+  // text is arbitrary web copy that might not even be for this product, so
+  // it doesn't earn the same certainty a real CONTAINS line does. Runs last
+  // so it never overrides a tag already found a different way.
+  //
+  // OFF's own allergens_tags (build step 8a follow-up) is preferred over the
+  // regex when present — it's OFF's pre-structured parse of the SAME
+  // declaration, no regex-formatting risk. The regex remains the fallback:
+  // many contributor-entered OFF records populate ingredients_text but never
+  // fill in allergens_tags, and USDA carries no equivalent field at all.
+  if (taggedIngredients && productRawIngredientsText) {
+    const already = new Set(taggedIngredients.map((t) => t.tag).filter(Boolean));
+    const fromAllergensTags = tagsFromAllergensTags(productAllergensTags).filter((a) => !already.has(a.tag));
+    if (fromAllergensTags.length) {
+      taggedIngredients.push(...fromAllergensTags.map((a) => ({ ...a, conflict: false })));
+      console.log(`[allergens] off_allergens_tags added=${fromAllergensTags.map((a) => a.tag).join(',')}`);
+    } else {
+      const declared = parseContainsStatement(productRawIngredientsText).allergens
+        .filter((a) => !already.has(a.tag))
+        .map((a) => ({ name: a.name, tag: a.tag, confidence: 1, source: 'dictionary', conflict: false }));
+      if (declared.length) {
+        taggedIngredients.push(...declared);
+        console.log(`[allergens] contains_statement added=${declared.map((a) => a.tag).join(',')}`);
+      }
+    }
+  }
+  // Vision-path CONTAINS line (build step 8a, vision follow-up) — same
+  // parser as above, but keyed off SCAN_TOOL's own contains_statement_text
+  // rather than productRawIngredientsText, since branch A (a photographed
+  // label) never has raw OFF/USDA text to read from. No allergens_tags
+  // equivalent exists for a photo, so this always goes straight to the
+  // regex — there is no "OFF said" to prefer it over.
+  if (taggedIngredients && visionContainsStatementText) {
+    const already = new Set(taggedIngredients.map((t) => t.tag).filter(Boolean));
+    const declared = parseContainsStatement(visionContainsStatementText).allergens
+      .filter((a) => !already.has(a.tag))
+      .map((a) => ({ name: a.name, tag: a.tag, confidence: 1, source: 'dictionary', conflict: false }));
+    if (declared.length) {
+      taggedIngredients.push(...declared);
+      console.log(`[allergens] vision_contains_statement added=${declared.map((a) => a.tag).join(',')}`);
+    }
+  }
   if (taggedIngredients?.length) {
     const tagged = taggedIngredients.filter(t => t.tag).length;
     const conflicts = taggedIngredients.filter(t => t.conflict).length;
     console.log(`[tagging] branch=${scanBranch || 'text'} ingredients=${taggedIngredients.length} tagged=${tagged} conflicts=${conflicts}`);
   }
 
-  // -- "Is this healthy?" deflection, IMAGE case (P1-29d) --------------------
-  // Applies to EVERY user, Jain included — unlike prepared-food (P1-29a),
-  // there's no existing good behavior to preserve here: today a health
-  // question gets Claude's own improvised nutrition commentary, which is
-  // exactly the out-of-scope answer this piece exists to replace. Forced
-  // disclosure mode (profile=null) regardless of the user's actual profile —
-  // "healthy" doesn't map onto any diet restriction, so the body is always
-  // the notable-ingredients disclosure, never a profile-based verdict. The
-  // receipt line still shows the user's REAL profile (transparency), and
-  // scan_branch !== null confirms Claude actually read a label (skip this
-  // for e.g. a "can't read this" fallback with no scanBranch set).
-  if (messageType === 'image' && scanBranch && RE_HEALTH_QUESTION.test(text)) {
-    const disclosure = evaluateVerdict(taggedIngredients, null);
-    const msg = renderVerdict({
-      ...disclosure, productName, profileLabel: profile.profileLabel,
-      hint: HEALTH_DEFLECTION_LINE,
-    });
-    await sendMessage(phone, msg, env);
-
-    logScanHistory(env, ctx, phone, {
-      input_kind: inputKind(),
-      barcode_present: barcodePresent,
-      lookup_source: lookupSource,
-      split_gate: splitGate,
-      upc: upcUsed || scannedUpc,
-      product_name: productName,
-      flagged_tags: [...new Set((taggedIngredients || []).map((t) => t.tag).filter(Boolean))],
-      verdict: 'disclosure_only',
-      profile_snapshot: profile.profileLabel ? [profile.profileLabel] : [],
-    });
-
-    const historyQuestion = `[sent a photo${productName ? ` of ${productName}` : ' of a food label'} asking if it's healthy]`;
-    ctx.waitUntil(updateUser(phone, buildHistoryUpdate(user, historyQuestion, msg), env));
-    console.log(`[perf] sent=${Date.now() - t0}ms TOTAL health_deflection=true`);
-    return true;
-  }
+  // The "is this healthy?" IMAGE-case deflection (P1-29d) was removed
+  // 2026-08-15 — see docs/INGREDIENT_ENGINE_SPEC.md Cleanup C1. It used to
+  // force disclosure mode (evaluateVerdict(taggedIngredients, null)) on
+  // every such scan regardless of the user's real profile, which meant a
+  // declared allergy did not produce a ❌ on this path — only a generic
+  // notable-ingredients line plus the allergy self-check. A photo with a
+  // health question now falls straight through into the real verdict engine
+  // below, same as any other image scan.
 
   // -- New verdict engine (F2 #3c, P1-20..24) --------------------------------
   // Label scans with structured tags render through the CODE path: evaluate
@@ -1226,8 +1429,21 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // the per-ingredient nuance that used to live in strictness.js's THRESHOLD
   // table, with ingredient_overrides customizing per user. Any scan without
   // usable tags falls through to the existing prose path unchanged.
+  //
+  // build step 14 (2026-08-16): a TYPED ingredient question now qualifies
+  // too, not only a photo. parseIngredientsJson/retagAgainstWatchlist
+  // (further up) already ran on text all along — Claude's own prompt
+  // (prompts.js USE_CASE_LABEL_SCAN) documents the prose format as the
+  // FALLBACK specifically for "tagging comes back empty, or this is a
+  // text-only ingredient question with no image", meaning a text question
+  // that DOES get tagged was always meant to skip the prose guesswork, it
+  // just had nowhere to go before this. `scanBranch` stays required for
+  // image (never set outside the two image-lookup branches, so it's a
+  // no-op for text either way) — the OR only widens what counts, it
+  // doesn't loosen the image case.
   const useNewEngine =
-    messageType === 'image' && !!scanBranch && !!taggedIngredients?.length;
+    (messageType === 'image' && !!scanBranch || messageType === 'text') &&
+    !!taggedIngredients?.length;
   if (useNewEngine) {
     // Verdict-consistency cache (P1-29e): identity is only knowable AFTER
     // Claude reads the label, so this can't skip the call above — what it
@@ -1243,10 +1459,14 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // Brave scan, which is the right asymmetry — real label data already read
     // beats web copy read now.
     const weakSource = lookupSource === 'brave';
+    // coverage.insufficient (2026-08-16) — same NOT-cached reasoning as
+    // weakSource: a downgraded ❓ from a partial read shouldn't stick to a
+    // product a later, fully-read scan could answer with confidence.
+    const coverageInsufficient = panelIncomplete || splitGate === 'truncated_tail' || splitGate === 'fragment_hyphen';
     let evald = await getCachedVerdict(env, cacheKey);
     const cacheHit = !!evald;
     if (!evald) {
-      evald = evaluateVerdict(taggedIngredients, profile, { weakSource });
+      evald = evaluateVerdict(taggedIngredients, profile, { weakSource, coverageInsufficient });
       // Item 2, uncertainty auto-lookup: try OFF corroboration BEFORE asking
       // the user, but only when it's the deciding factor (verdict already
       // fell all the way to uncertain — a hard hit elsewhere means this
@@ -1264,11 +1484,20 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           productName, upc: upcUsed, category: u.category, env,
         });
         if (resolved === 'safe') {
-          evald = evaluateVerdict(taggedIngredients, profile, { resolvedSafe: new Set([u.tag]), weakSource });
+          evald = evaluateVerdict(taggedIngredients, profile, { resolvedSafe: new Set([u.tag]), weakSource, coverageInsufficient });
         }
       }
-      if (!weakSource) await setCachedVerdict(env, cacheKey, evald);
+      if (!weakSource && !coverageInsufficient) await setCachedVerdict(env, cacheKey, evald);
     }
+
+    // Normalized once, reused by claims, the Btw line, and (build step 10
+    // wiring) the panel-facts snapshot below — was three separate
+    // normalizeOff/normalizeUsda calls on the SAME productNutriments,
+    // harmless (both normalizers are pure) but pointless duplicate work,
+    // and a fourth call site was about to make it worse.
+    const normalizedNutriments = productNutriments
+      ? (String(lookupSource).startsWith('usda') ? normalizeUsda(productNutriments) : normalizeOff(productNutriments))
+      : null;
 
     // Claims-vs-reality (use case #2): product-level and profile-independent,
     // so computed OUTSIDE the profile-fingerprinted verdict cache — the same
@@ -1286,12 +1515,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // ingredients where sugar happens to dominate is a genuine finding; a
     // product that IS sugar is not.
     const productClaims = (productNutriments && labelIngredientCount !== 1)
-      ? evaluateClaims(
-          String(lookupSource).startsWith('usda')
-            ? normalizeUsda(productNutriments)
-            : normalizeOff(productNutriments),
-          { isLiquid: productIsLiquid, isConcentrate: productIsConcentrate }
-        )
+      ? evaluateClaims(normalizedNutriments, { isLiquid: productIsLiquid, isConcentrate: productIsConcentrate })
       : [];
     if (productClaims.length) {
       console.log(`[claims] ${productClaims.map((c) => c.nutrient).join(',')} source=${lookupSource}`);
@@ -1299,28 +1523,60 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
 
     // §6: the one-line aside. Hoisted up from where it used to sit (further
     // below, computed only for rendering) so the swap pipeline immediately
-    // below can gate on the SAME thing the verdict actually shows —
-    // evaluateClaims' own "HIGH" bar (productClaims) is deliberately much
-    // easier to cross than this one (see btwNutritionLine's header), so
-    // reading productClaims[0] directly let a swap suggestion cite a nutrient
-    // the verdict never mentioned (see visibleNutrient's doc comment,
-    // nutrition-claims.js — found live 2026-08-15).
-    const btwLine = (productNutriments && labelIngredientCount !== 1)
-      ? btwNutritionLine(
-          String(lookupSource).startsWith('usda')
-            ? normalizeUsda(productNutriments)
-            : normalizeOff(productNutriments),
-          { isLiquid: productIsLiquid },
-        )
+    // below can gate on the SAME thing the verdict actually shows.
+    //
+    // build step 11 (2026-08-16): btwNutritionLine + visibleNutrient
+    // (nutrition-claims.js, both deleted) replaced by panelForBtw +
+    // pickBtwFact (verdict.js) — the Btw line is now the top-ranked
+    // ELIGIBLE fact out of panel-facts.js's own clinical ranking, matched
+    // to the verdict's ❌/❓/✅ symbol (never a green line under a red
+    // verdict, never a red line under a green one — the real bug the old
+    // mechanism had no way to prevent, since it had no notion of severity
+    // at all).
+    //
+    // build step 12 (2026-08-16): the OLD blanket "compute nothing at all
+    // for a single-ingredient product" gate is gone. computePanelFacts'
+    // own `singleIngredient` option now does the narrower, correct version
+    // of that suppression internally (drops only `basis: 'per_100g'` facts
+    // — see that function's own comment for why "Sugar -> high in sugar"
+    // and "Contains vanaspati, a source of trans fat" are NOT the same
+    // shape of triviality on a one-ingredient product, even though the old
+    // mechanism suppressed both identically because it could only ever
+    // produce the first kind). A single-ingredient product CAN now win the
+    // Btw slot from a real ingredient-naming fact (trans fat, a named
+    // preservative) — it just never wins it from a restated nutrition
+    // number.
+    const panelForBtw = productNutriments
+      ? computePanelFacts({
+          ingredients: taggedIngredients, nutriments: normalizedNutriments, isLiquid: productIsLiquid,
+          singleIngredient: labelIngredientCount === 1,
+        })
       : null;
+    // coverage.insufficient, panel half (2026-08-16) — "unless the fact came
+    // from something actually read" (INGREDIENT_ENGINE_SPEC.md). Every
+    // Btw-eligible fact is sourced from either a nutriment reading or a
+    // tagged ingredient, and coverageInsufficient can mean either the
+    // ingredient list or the nutrition panel was only partly captured —
+    // conservative choice: suppress wholesale rather than trying to prove
+    // which specific fact's source data was the incomplete part.
+    const btwPick = panelForBtw && !coverageInsufficient ? pickBtwFact(panelForBtw, evald) : null;
+    const btwLine = btwPick?.text || null;
+    // Read by rebuild-food.js's own renderVerdict call further down —
+    // see swapWorthyAside's comment in verdict.js for why a GREEN Btw line
+    // must never be treated as a reason to swap.
+    const btwPositive = !!btwPick?.positive;
 
     // The one nutrient (if any) this scan will actually show the user —
-    // whether via the Btw line above or the sugar+fiber combo Explain More
-    // renders on its own. Everything downstream that talks about a nutrient
-    // — swap discovery, the generic swap line — is scoped to this ONE
-    // nutrient, never the raw (looser) productClaims list, so a swap can
-    // never point at something silent everywhere else in the reply.
-    const swapNutrient = visibleNutrient(productClaims, btwLine);
+    // via the Btw line, or (unchanged) the ordinary-bar sugar+fibre
+    // combination fact, which fires and is swap-scoped even when nothing
+    // clears the Btw line's own higher bar. pickSwapNutrient reads
+    // panelForBtw.facts directly — a structured lookup on each fact's own
+    // `attribute`, replacing visibleNutrient's regex sniff of rendered
+    // English. Everything downstream that talks about a nutrient — swap
+    // discovery, the generic swap line — is scoped to this ONE nutrient,
+    // never the raw (looser) productClaims list, so a swap can never point
+    // at something silent everywhere else in the reply.
+    const swapNutrient = panelForBtw ? pickSwapNutrient(panelForBtw) : null;
     const swapClaim = swapNutrient ? productClaims.find((c) => c?.nutrient === swapNutrient) || null : null;
 
     // -- Swap discovery (2026-08-11) ---------------------------------------
@@ -1612,7 +1868,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // — treated the same as ignoring it, so it still returns on a later scan
     // through the normal schedule.
     if (ask?.kind === 'variance_pick') {
-      if (swapButtonApplies({ ...evald, btw: btwLine, swap: swapSuggestion })) {
+      if (swapButtonApplies({ ...evald, btw: btwLine, btwPositive, swap: swapSuggestion })) {
         const rec = serializePending({ need: 'variance_pick', intent, tag: ask.key, swap: swapSuggestion });
         if (rec) {
           ask.pending = rec;
@@ -1623,7 +1879,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     }
 
     const verdictMsg = imageIntro + renderVerdict({
-      ...evald, productName, claims: productClaims, btw: btwLine,
+      ...evald, productName, claims: productClaims, btw: btwLine, btwPositive,
       swap: swapOfferActive ? swapSuggestion : null,
       askRiding: !!ask, firstHitRuleId: firstHit.ruleId,
       // No footer hint when an ask is riding this same message
@@ -1683,8 +1939,26 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // rules"). The write is small and best-effort internally (try/catch,
     // never throws), so awaiting it costs one KV round trip, not a new
     // failure mode.
+    // nutriments/isLiquid ride along too (build step 10 wiring, 2026-08-16)
+    // — computePanelFacts needs the SAME normalized nutriments this scan's
+    // own claims/Btw line already used, not a recomputation, for the same
+    // "why can never show a different reading than the scan being asked
+    // about" reason claims/btw were added here in the first place.
+    //
+    // singleIngredient (build step 12) — same reasoning: "why" has to
+    // suppress the same nutrition-threshold facts THIS scan's own Btw line
+    // did, not re-derive the count from taggedIngredients.length at read
+    // time, which by then already includes any OFF-additive/CONTAINS-
+    // declaration entries merged in above and would undercount as "not
+    // single-ingredient" on a product that genuinely is.
     await writeWhySnapshot(env, phone, t0, {
       productName, taggedIngredients, claims: productClaims, btw: btwLine,
+      nutriments: normalizedNutriments, isLiquid: productIsLiquid,
+      singleIngredient: labelIngredientCount === 1,
+      // coverage.insufficient, panel half — "why" must suppress the same
+      // sections/Btw line THIS scan's own verdict did, not re-derive it
+      // later from data that's since moved on.
+      coverageInsufficient,
       profile: { hasProfile: profile.hasProfile, profileLabel: profile.profileLabel, restrictions: profile.restrictions, overrides: profile.overrides },
     });
 
@@ -1714,7 +1988,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // a rule_add_offer pending to resolve against, and nothing arms one here.
     // verdictButtons enforces that coupling rather than trusting it.
     const verdictRow = verdictButtons({
-      ...evald, btw: btwLine, swap: swapOfferActive ? swapSuggestion : null, askRiding: !!ask,
+      ...evald, btw: btwLine, btwPositive, swap: swapOfferActive ? swapSuggestion : null, askRiding: !!ask,
     });
     const askFiredThisTurn = await sendVerdictWithAsk({
       phone, verdictMsg: bodyToSend, ask, env, offerDietButton, buttons: verdictRow,
@@ -1724,7 +1998,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       ledger = recordShown(ledger, ask.key, ask.appearances);
       logAsk(env, ctx, phone, ask.kind, 'shown');
     }
-    console.log(`[perf] sent=${Date.now() - t0}ms TOTAL engine=new verdict=${evald.verdict || evald.vegCall?.verdict} cache=${cacheHit ? 'hit' : 'miss'}`);
+    console.log(`[perf] sent=${Date.now() - t0}ms TOTAL engine=new input=${messageType} verdict=${evald.verdict || evald.vegCall?.verdict} cache=${cacheHit ? 'hit' : 'miss'}`);
 
 
     // scan_history (P1-26) — one row per scan. Deferred, never blocks the reply.
@@ -1744,7 +2018,12 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
 
     // History write (deferred) so "what did I just scan?" resolves. verdictMsg
     // is footer-free here on purpose — history never sees the forward line.
-    const historyQuestion = `[sent a photo${productName ? ` of ${productName}` : ' of a food label'}]`;
+    // A typed question (build step 14) records what the user actually typed,
+    // same as the prose path below already does for text — not the
+    // photo-only bracketed placeholder, which would misdescribe this turn.
+    const historyQuestion = messageType === 'text'
+      ? text
+      : `[sent a photo${productName ? ` of ${productName}` : ' of a food label'}]`;
     ctx.waitUntil(updateUser(phone, buildHistoryUpdate(user, historyQuestion, verdictMsg), env));
 
     // Persist the scan-level counters. flag_hits only when it actually
@@ -1888,7 +2167,10 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // leading-restatement strip above is the backstop if the model adds it.
   await sendMessage(phone, cleanResponse, env);
 
-  // scan_history (P1-26) — one row per scan, legacy (Jain) path. Mirrors the
+  // scan_history (P1-26) — one row per scan, legacy prose path. Not Jain-
+  // specific: Jain moved onto the new engine in Phase 3 (see the
+  // useNewEngine comment above), so this is the general fallback for any
+  // typed question or any scan whose tagging came back empty. Mirrors the
   // new-engine write above; gated on isVerdict so non-verdict replies (e.g.
   // "send a clearer photo") don't log a row. Deferred, never blocks the reply.
   if (messageType === 'image' && scanBranch && isVerdict) {

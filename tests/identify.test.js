@@ -98,6 +98,82 @@ describe('identifyImage — ingredient trust', () => {
   });
 });
 
+describe('identifyImage — panelIncomplete (coverage.insufficient detection, build step)', () => {
+  it('is true when the model flags it AND the panel was legible', async () => {
+    global.fetch.mockResolvedValue(toolReply({
+      kind: 'ingredient_panel', ingredients_legible: true,
+      ingredients: [{ name: 'Sugar' }], panel_possibly_incomplete: true,
+    }));
+    const out = await identifyImage(args);
+    expect(out.panelIncomplete).toBe(true);
+  });
+
+  it('is false when the model does not flag it', async () => {
+    global.fetch.mockResolvedValue(toolReply({
+      kind: 'ingredient_panel', ingredients_legible: true,
+      ingredients: [{ name: 'Sugar' }], panel_possibly_incomplete: false,
+    }));
+    const out = await identifyImage(args);
+    expect(out.panelIncomplete).toBe(false);
+  });
+
+  it('is false when omitted entirely — defensive default, not a crash', async () => {
+    global.fetch.mockResolvedValue(toolReply({
+      kind: 'ingredient_panel', ingredients_legible: true, ingredients: [{ name: 'Sugar' }],
+    }));
+    const out = await identifyImage(args);
+    expect(out.panelIncomplete).toBe(false);
+  });
+
+  it('is FALSE even if the model says true, when the panel was NOT legible — only meaningful alongside a real read', async () => {
+    global.fetch.mockResolvedValue(toolReply({
+      kind: 'ingredient_panel', ingredients_legible: false, panel_possibly_incomplete: true,
+    }));
+    const out = await identifyImage(args);
+    expect(out.ingredientsLegible).toBe(false);
+    expect(out.panelIncomplete).toBe(false);
+  });
+});
+
+describe('identifyImage — secondImage (coverage.insufficient follow-up build)', () => {
+  it('sends both images in one request, first photo before second', async () => {
+    global.fetch.mockResolvedValue(toolReply({
+      kind: 'ingredient_panel', ingredients_legible: true, ingredients: [{ name: 'Sugar' }],
+    }));
+    await identifyImage({ ...args, secondImage: { base64: 'BBBB', mimeType: 'image/png' } });
+    const body = JSON.parse(global.fetch.mock.calls[0][1].body);
+    const content = body.messages[0].content;
+    const imageBlocks = content.filter((b) => b.type === 'image');
+    expect(imageBlocks).toHaveLength(2);
+    expect(imageBlocks[0].source.data).toBe('AAAA'); // args' own base64
+    expect(imageBlocks[1].source.data).toBe('BBBB');
+    expect(imageBlocks[1].source.media_type).toBe('image/png');
+    // Images before text, per Anthropic's own placement guidance.
+    expect(content.at(-1).type).toBe('text');
+  });
+
+  it('tells the model these are two photos of the same label, not two separate products', async () => {
+    global.fetch.mockResolvedValue(toolReply({
+      kind: 'ingredient_panel', ingredients_legible: true, ingredients: [{ name: 'Sugar' }],
+    }));
+    await identifyImage({ ...args, secondImage: { base64: 'BBBB', mimeType: 'image/png' } });
+    const body = JSON.parse(global.fetch.mock.calls[0][1].body);
+    const text = body.messages[0].content.find((b) => b.type === 'text').text;
+    expect(text).toMatch(/same product/i);
+    expect(text).toMatch(/read both together/i);
+  });
+
+  it('sends only one image when secondImage is omitted — unchanged single-photo behaviour', async () => {
+    global.fetch.mockResolvedValue(toolReply({
+      kind: 'ingredient_panel', ingredients_legible: true, ingredients: [{ name: 'Sugar' }],
+    }));
+    await identifyImage(args);
+    const body = JSON.parse(global.fetch.mock.calls[0][1].body);
+    const imageBlocks = body.messages[0].content.filter((b) => b.type === 'image');
+    expect(imageBlocks).toHaveLength(1);
+  });
+});
+
 describe('identifyImage — barcode handling', () => {
   it('strips non-digits and keeps a plausible barcode', async () => {
     global.fetch.mockResolvedValue(toolReply({
@@ -225,6 +301,28 @@ describe('extractIngredientsFromLookup', () => {
     const body = JSON.parse(global.fetch.mock.calls[0][1].body);
     expect(body.messages[0].content).not.toMatch(/verdict|safe for my diet/i);
   });
+});
+
+describe('identifyImage — contains_statement_text (build step 8a, vision follow-up)', () => {
+  it('carries a transcribed CONTAINS line through as containsStatementText', async () => {
+    global.fetch.mockResolvedValue(toolReply({
+      kind: 'ingredient_panel',
+      ingredients_legible: true,
+      ingredients: [{ name: 'Wheat Flour', tag: 'wheat' }],
+      contains_statement_text: 'Contains: Wheat, Milk, Soy',
+    }));
+    const out = await identifyImage(args);
+    expect(out.containsStatementText).toBe('Contains: Wheat, Milk, Soy');
+  });
+
+  it('is null when no such line was visible, never an empty string or invented text', async () => {
+    global.fetch.mockResolvedValue(toolReply({
+      kind: 'ingredient_panel', ingredients_legible: true, ingredients: [{ name: 'Salt' }],
+    }));
+    const out = await identifyImage(args);
+    expect(out.containsStatementText).toBeNull();
+  });
+
 });
 
 describe('identifyImage — prepared food', () => {

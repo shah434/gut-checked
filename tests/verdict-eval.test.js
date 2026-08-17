@@ -223,6 +223,58 @@ describe('evaluateVerdict — verdict mode', () => {
     expect(out.verdict).toBe('safe');
   });
 
+  // INGREDIENT_ENGINE_SPEC.md build step 7 (2026-08-15) — kimchi is
+  // POSSIBLY_ANIMAL, same pattern as E471 above, not routed to
+  // fish_derivatives (ALLERGY tier, hard ❌). A bare "Kimchi" with no
+  // other clues on the label is genuinely uncertain — plenty of kimchi is
+  // vegan — so this must land on ❓, never a false-certain ❌ and never a
+  // silent ✅ (the exact trap §3.3 exists to stop).
+  it('bare "Kimchi" with no other clues reaches ❓ for a vegan profile, not ❌ or ✅', () => {
+    const out = evaluateVerdict(
+      [ing('Kimchi', 'kimchi')],
+      profile('Vegan', [restriction('vegan', 'Vegan', ['kimchi'])])
+    );
+    expect(out.verdict).toBe('uncertain');
+  });
+
+  it('a Jain profile also reaches ❓ on bare kimchi, via the base-diet vegetarian restriction (kimchi carries no jain category of its own)', () => {
+    const out = evaluateVerdict(
+      [ing('Kimchi', 'kimchi')],
+      profile('Jain', [
+        restriction('vegetarian', 'Vegetarian', ['kimchi']),
+        restriction('jain', 'Jain', ['onion', 'garlic']),
+      ])
+    );
+    expect(out.verdict).toBe('uncertain');
+  });
+
+  // Both resolved the same day build step 7 flagged them, once Parth
+  // confirmed they count as Jain — proving the resolution end-to-end
+  // through evaluateVerdict, not just alias resolution.
+  it('tapioca/cassava is a hard ❌ for a Jain profile (root vegetable, resolved open question 1)', () => {
+    const out = evaluateVerdict(
+      [ing('Tapioca Starch', 'other_root_veg')],
+      profile('Jain', [restriction('jain', 'Jain', ['other_root_veg', 'onion', 'garlic'])])
+    );
+    expect(out.verdict).toBe('not_safe');
+  });
+
+  it('xanthan gum is a hard ❌ for a Jain profile (bacterial fermentation, resolved open question 2)', () => {
+    const out = evaluateVerdict(
+      [ing('Xanthan Gum', 'yeast_fermented')],
+      profile('Jain', [restriction('jain', 'Jain', ['yeast_fermented', 'onion', 'garlic'])])
+    );
+    expect(out.verdict).toBe('not_safe');
+  });
+
+  it('guar gum stays safe for a Jain profile — not a fermentation product, correctly excluded', () => {
+    const out = evaluateVerdict(
+      [ing('Guar Gum', 'natural_gums')],
+      profile('Jain', [restriction('jain', 'Jain', ['yeast_fermented', 'onion', 'garlic'])])
+    );
+    expect(out.verdict).toBe('safe');
+  });
+
   it('opts.resolvedSafe on one tag does not suppress a separate hard hit (item 2 upgrade-only)', () => {
     const out = evaluateVerdict(
       [ing('E471', 'emulsifier_471_472'), ing('gelatin', 'gelatin')],

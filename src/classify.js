@@ -92,7 +92,7 @@ const RE_OFFTOPIC = /\b(football|cricket|soccer|nba|election|president|stock|bit
 
 // Food-intent verbs/markers. Used to decide pachkhan(rules) vs food(verdict)
 // and to detect a food question that has no obvious keyword.
-const RE_FOOD_INTENT = /\b(can i (eat|have|drink|take)|is .* (safe|ok|okay|allowed|vegan|veg|jain)|safe to eat|allowed to eat|may i (eat|have)|is this|are these|check (this|the)|what about|ingredients?)\b/i;
+const RE_FOOD_INTENT = /\b(can i (eat|have|drink|take)|should i (eat|have|drink|take)|does .* (have|contain)|will .* work|is .* (safe|ok|okay|allowed|vegan|veg|jain)|safe to eat|allowed to eat|may i (eat|have)|is this|are these|check (this|the)|what about|ingredients?)\b/i;
 
 // OPEN-ENDED rules question ("what can I eat during X", "what's allowed on X").
 // No specific food named — this is pachkhan (recite the rules), NOT a food
@@ -151,7 +151,7 @@ function extractFoodText(text) {
   // "what time is X" is a time query, not a food query — "is" would falsely
   // extract X as food text and block the sunset/routeFallback path.
   if (/\bwhat time\b/i.test(text)) return null;
-  const m = text.match(/\b(?:can i (?:eat|have|drink|take)|is|are)\s+(.+?)(?:\s+(?:safe|ok|okay|allowed|vegan|jain|during|on)\b|\?|$)/i);
+  const m = text.match(/\b(?:can i (?:eat|have|drink|take)|should i (?:eat|have|drink|take)|does|will|is|are)\s+(.+?)(?:\s+(?:safe|ok|okay|allowed|vegan|jain|during|on|have|contain|work)\b|\?|$)/i);
   if (m && m[1] && m[1].trim().length > 1) return m[1].trim();
   return null;
 }

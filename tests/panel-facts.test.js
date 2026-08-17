@@ -1,0 +1,322 @@
+// ============================================
+// panel-facts.test.js — INGREDIENT_ENGINE_SPEC.md build step 9.
+// ============================================
+import { describe, it, expect } from 'vitest';
+import { computePanelFacts, SECTION, SEVERITY } from '../src/panel-facts.js';
+
+function ing(name, tag, extra = {}) {
+  return { name, tag, ...extra };
+}
+
+describe('computePanelFacts — never touches safety', () => {
+  it('returns only facts/counts/sources — no verdict field anywhere in the shape', () => {
+    const out = computePanelFacts({ ingredients: [ing('Honey', 'honey')], nutriments: {} });
+    expect(Object.keys(out).sort()).toEqual(['counts', 'facts', 'sources']);
+    for (const f of out.facts) {
+      expect(f).not.toHaveProperty('verdict');
+      expect(f).not.toHaveProperty('score');
+    }
+  });
+
+  it('empty input never throws', () => {
+    expect(() => computePanelFacts({})).not.toThrow();
+    expect(() => computePanelFacts()).not.toThrow();
+    expect(computePanelFacts({}).facts.length).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe('trans fat — any amount, rank 1', () => {
+  it('fires RED on any trans_fat-tagged ingredient, no threshold', () => {
+    const out = computePanelFacts({ ingredients: [ing('Vanaspati', 'vanaspati')], nutriments: {} });
+    const f = out.facts.find((x) => x.ruleId === 'FAT-TRANS');
+    expect(f.severity).toBe(SEVERITY.RED);
+    expect(f.section).toBe(SECTION.FAT);
+    expect(f.rank).toBe(1);
+  });
+
+  it('trans fat always ranks first, ahead of every other fact', () => {
+    const out = computePanelFacts({
+      ingredients: [ing('Vanaspati', 'vanaspati'), ing('Kala Namak', 'kala_namak')],
+      nutriments: { sugars: 60, fiber: 0 },
+    });
+    expect(out.facts[0].ruleId).toBe('FAT-TRANS');
+  });
+});
+
+describe('seed oil position', () => {
+  it('names it plainly with no position data (optional field, absent today on the live path)', () => {
+    const out = computePanelFacts({ ingredients: [ing('Sunflower Oil', 'seed_oil_sunflower')], nutriments: {} });
+    const f = out.facts.find((x) => x.ruleId === 'FAT-SEED-OIL');
+    expect(f.severity).toBe(SEVERITY.GREEN);
+    expect(f.evidence.position).toBeUndefined();
+  });
+
+  it('escalates when position data says PRIMARY (top 3)', () => {
+    const out = computePanelFacts({
+      ingredients: [ing('Edible Vegetable Oil (Palm Oil)', 'seed_oil_sunflower', { position: 1, bucket: 'PRIMARY' })],
+      nutriments: {},
+    });
+    const f = out.facts.find((x) => x.ruleId === 'FAT-SEED-OIL');
+    expect(f.severity).toBe(SEVERITY.MAYBE);
+    expect(f.text).toMatch(/top 3/);
+    expect(f.evidence.position).toBe(1);
+  });
+});
+
+describe('palm oil (build step 10 finding — no stable_fat, no seed_oil, needed its own attribute)', () => {
+  it('MAYBE, not GREEN, when not positioned — its satfat content is established, not contested', () => {
+    const out = computePanelFacts({ ingredients: [ing('Palm Oil', 'palm_oil')], nutriments: {} });
+    const f = out.facts.find((x) => x.ruleId === 'FAT-PALM-OIL');
+    expect(f.severity).toBe(SEVERITY.MAYBE);
+    expect(f.text).toMatch(/high in saturated fat/);
+  });
+
+  it('RED with the spec\'s own worked wording when positioned PRIMARY', () => {
+    const out = computePanelFacts({
+      ingredients: [ing('Edible Vegetable Oil (Palm Oil)', 'palm_oil', { position: 1, bucket: 'PRIMARY' })],
+      nutriments: {},
+    });
+    const f = out.facts.find((x) => x.ruleId === 'FAT-PALM-OIL');
+    expect(f.severity).toBe(SEVERITY.RED);
+    expect(f.text).toBe('Edible Vegetable Oil (Palm Oil) in the top 3 — high in saturated fat');
+  });
+});
+
+describe('ghee/stable fat — 3b suppression', () => {
+  it('when satfat is high, names the stable-fat ingredient IN the red line, no separate green', () => {
+    const out = computePanelFacts({
+      ingredients: [ing('Ghee', 'ghee_butter_cream')],
+      nutriments: { satfat: 40 },
+    });
+    const red = out.facts.find((x) => x.ruleId === 'FAT-SATFAT');
+    const green = out.facts.find((x) => x.ruleId === 'FAT-STABLE');
+    expect(red.severity).toBe(SEVERITY.RED);
+    expect(red.text).toMatch(/ghee/i);
+    expect(green).toBeUndefined();
+  });
+
+  it('when satfat is not high, the same ingredient gets its own green fact', () => {
+    const out = computePanelFacts({
+      ingredients: [ing('Ghee', 'ghee_butter_cream')],
+      nutriments: { satfat: 2 },
+    });
+    const green = out.facts.find((x) => x.ruleId === 'FAT-STABLE');
+    expect(green.severity).toBe(SEVERITY.GREEN);
+  });
+});
+
+describe('sugar section', () => {
+  it('high sugar + low fibre is the combo fact (rank 2), not two separate ones', () => {
+    const out = computePanelFacts({ ingredients: [], nutriments: { sugars: 60, fiber: 1 } });
+    const f = out.facts.find((x) => x.ruleId === 'SUGAR-NO-FIBRE');
+    expect(f.severity).toBe(SEVERITY.RED);
+    expect(f.rank).toBe(2);
+    expect(out.facts.find((x) => x.ruleId === 'SUGAR-HIGH')).toBeUndefined();
+  });
+
+  it('high sugar + real fibre is MAYBE, not RED — the date-bar case', () => {
+    const out = computePanelFacts({ ingredients: [], nutriments: { sugars: 60, fiber: 8 } });
+    const f = out.facts.find((x) => x.ruleId === 'SUGAR-WITH-FIBRE');
+    expect(f.severity).toBe(SEVERITY.MAYBE);
+  });
+
+  it('names added sugar (jaggery) even with no nutrition panel at all', () => {
+    const out = computePanelFacts({ ingredients: [ing('Jaggery', 'traditional_sugar')], nutriments: {} });
+    const f = out.facts.find((x) => x.ruleId === 'SUGAR-NAMED');
+    expect(f.text).toMatch(/jaggery/i);
+    expect(f.text).toMatch(/still sugar/i);
+  });
+
+  it('not-high sugar names the sweetener as "still sugar" rather than staying silent', () => {
+    const out = computePanelFacts({ ingredients: [ing('Jaggery', 'traditional_sugar')], nutriments: { sugars: 10 } });
+    const f = out.facts.find((x) => x.ruleId === 'SUGAR-OK');
+    expect(f.text).toMatch(/jaggery/i);
+  });
+});
+
+describe('blood sugar section', () => {
+  it('refined starch at PRIMARY position is RED with the fibre-stripped framing', () => {
+    const out = computePanelFacts({
+      ingredients: [ing('Maida', 'wheat', { position: 1, bucket: 'PRIMARY' })],
+      nutriments: {},
+    });
+    const f = out.facts.find((x) => x.ruleId === 'BLOODSUGAR-REFINED-STARCH');
+    expect(f.severity).toBe(SEVERITY.RED);
+    expect(f.text).toMatch(/fibre stripped out/);
+  });
+
+  it('refined starch with no position data is a plain MAYBE naming, not a RED claim', () => {
+    const out = computePanelFacts({ ingredients: [ing('Maida', 'wheat')], nutriments: {} });
+    const f = out.facts.find((x) => x.ruleId === 'BLOODSUGAR-REFINED-STARCH');
+    expect(f.severity).toBe(SEVERITY.MAYBE);
+  });
+
+  it('whole grains get a GREEN fact', () => {
+    const out = computePanelFacts({ ingredients: [ing('Oats', 'whole_grains_misc')], nutriments: {} });
+    const f = out.facts.find((x) => x.ruleId === 'BLOODSUGAR-WHOLE-GRAIN');
+    expect(f.severity).toBe(SEVERITY.GREEN);
+  });
+});
+
+describe('salt — Priority 3, its own explain-more section', () => {
+  it('an ingredient-based sodium trigger fires with no nutrition panel at all', () => {
+    const out = computePanelFacts({ ingredients: [ing('Chaat Masala', 'chaat_masala')], nutriments: {} });
+    const f = out.facts.find((x) => x.ruleId === 'SALT-TRIGGER');
+    expect(f.severity).toBe(SEVERITY.RED);
+    expect(f.section).toBe(SECTION.SALT);
+    // No per-100g number attached — condiments are eaten by the gram.
+    expect(f.evidence.value).toBeUndefined();
+  });
+
+  it('falls back to the per-100g nutrition threshold when no trigger ingredient is present, reusing the app\'s existing salt-day wording', () => {
+    const out = computePanelFacts({ ingredients: [], nutriments: { sodium: 1.2 } });
+    const f = out.facts.find((x) => x.ruleId === 'SALT-HIGH');
+    expect(f.severity).toBe(SEVERITY.RED);
+    expect(f.section).toBe(SECTION.SALT);
+    expect(f.text).toMatch(/salt/i);
+  });
+
+  it('a sodium-trigger ingredient takes priority over the nutrition threshold, not both', () => {
+    const out = computePanelFacts({
+      ingredients: [ing('Chaat Masala', 'chaat_masala')],
+      nutriments: { sodium: 1.2 },
+    });
+    expect(out.facts.filter((f) => f.section === SECTION.SALT && f.rank === 4)).toHaveLength(1);
+  });
+});
+
+describe('additives — name only, never characterise', () => {
+  it('names a preservative plainly, no judgement words', () => {
+    const out = computePanelFacts({ ingredients: [ing('TBHQ', 'tbhq')], nutriments: {} });
+    const f = out.facts.find((x) => x.ruleId === 'PROCESSING-PRESERVATIVE');
+    expect(f.text).toBe('Contains TBHQ — a preservative');
+    expect(f.text.toLowerCase()).not.toMatch(/lab-made|harmful|bad|unsafe/);
+  });
+
+  it('bridges the older footnoteGroup mechanism for dyes (color group), not just the newer attributes field', () => {
+    const out = computePanelFacts({ ingredients: [ing('Red 40', 'dye_red_40')], nutriments: {} });
+    const f = out.facts.find((x) => x.ruleId === 'PROCESSING-DYE');
+    expect(f).toBeDefined();
+    expect(f.text).toMatch(/Red 40/);
+  });
+
+  it('bridges footnoteGroup for seed oils too — seed_oil facts fire off the OLDER mechanism, not a new attribute nobody set', () => {
+    const out = computePanelFacts({ ingredients: [ing('Canola Oil', 'seed_oil_canola')], nutriments: {} });
+    expect(out.facts.find((x) => x.ruleId === 'FAT-SEED-OIL')).toBeDefined();
+  });
+});
+
+describe('additive + ingredient count', () => {
+  it('always reports a count, even at zero', () => {
+    const out = computePanelFacts({ ingredients: [ing('Salt', null)], nutriments: {} });
+    expect(out.counts.ingredients).toBe(1);
+    expect(out.counts.additives).toBe(0);
+    expect(out.facts.find((f) => f.ruleId === 'PROCESSING-COUNT').text).toMatch(/0 additives out of 1 ingredient/);
+  });
+
+  it('counts every ingredient carrying an additive attribute, from either mechanism', () => {
+    const out = computePanelFacts({
+      ingredients: [ing('TBHQ', 'tbhq'), ing('Red 40', 'dye_red_40'), ing('Salt', null)],
+      nutriments: {},
+    });
+    expect(out.counts.additives).toBe(2);
+    expect(out.counts.ingredients).toBe(3);
+  });
+});
+
+describe('ranking — the clinical order, not "furthest over the limit"', () => {
+  it('trans fat beats a combo sugar fact beats a plain sodium threshold', () => {
+    const out = computePanelFacts({
+      ingredients: [ing('Vanaspati', 'vanaspati')],
+      nutriments: { sugars: 60, fiber: 1, sodium: 2 },
+    });
+    const ranks = out.facts.map((f) => f.ruleId);
+    expect(ranks.indexOf('FAT-TRANS')).toBeLessThan(ranks.indexOf('SUGAR-NO-FIBRE'));
+    expect(ranks.indexOf('SUGAR-NO-FIBRE')).toBeLessThan(ranks.indexOf('SALT-HIGH'));
+  });
+
+  it('sources names only the standards actually used', () => {
+    const out = computePanelFacts({ ingredients: [ing('Jaggery', 'traditional_sugar')], nutriments: {} });
+    expect(out.sources).toEqual([]);
+    const withNutrition = computePanelFacts({ ingredients: [], nutriments: { sugars: 60 } });
+    expect(withNutrition.sources).toEqual(['FSSAI', 'FSA']);
+  });
+});
+
+describe('drinks use the halved liquid thresholds', () => {
+  it('a sugar level clean on solid but high on liquid produces the combo fact', () => {
+    const solid = computePanelFacts({ ingredients: [], nutriments: { sugars: 15, fiber: 0 }, isLiquid: false });
+    const liquid = computePanelFacts({ ingredients: [], nutriments: { sugars: 15, fiber: 0 }, isLiquid: true });
+    expect(solid.facts.find((f) => f.section === SECTION.SUGAR)).toBeUndefined();
+    expect(liquid.facts.find((f) => f.ruleId === 'SUGAR-NO-FIBRE')).toBeDefined();
+  });
+});
+
+// ── singleIngredient — INGREDIENT_ENGINE_SPEC.md build step 12 ─────────────
+// "Reconcile the ingredient-count rule": rebuild-food.js's productClaims
+// already suppressed "Sugar -> high in sugar" / "Ghee -> high in saturated
+// fat" (true and useless: the product name already says it) for a
+// single-ingredient product. This is the same idea landing in panel-facts.js,
+// but narrower on purpose — only the nutrition-THRESHOLD facts (basis:
+// 'per_100g') are dropped. Ingredient-naming facts and the additive/
+// ingredient count are real information regardless of ingredient count and
+// must survive.
+describe('singleIngredient — narrower than the old blanket suppression, not a straight port of it', () => {
+  it('drops the nutrition-threshold fact ("Sugar -> high in sugar")', () => {
+    const withFlag = computePanelFacts({
+      ingredients: [ing('Sugar', null)], nutriments: { sugars: 90, fiber: 0 }, singleIngredient: true,
+    });
+    expect(withFlag.facts.find((f) => f.ruleId === 'SUGAR-NO-FIBRE')).toBeUndefined();
+
+    const withoutFlag = computePanelFacts({
+      ingredients: [ing('Sugar', null)], nutriments: { sugars: 90, fiber: 0 }, singleIngredient: false,
+    });
+    expect(withoutFlag.facts.find((f) => f.ruleId === 'SUGAR-NO-FIBRE')).toBeDefined();
+  });
+
+  it('drops the satfat and salt threshold facts too ("Ghee -> high in saturated fat")', () => {
+    const out = computePanelFacts({
+      ingredients: [ing('Ghee', 'ghee_butter_cream')],
+      nutriments: { satfat: 90, sodium: 3 },
+      singleIngredient: true,
+    });
+    expect(out.facts.find((f) => f.basis === 'per_100g')).toBeUndefined();
+  });
+
+  it('KEEPS an ingredient-naming fact — "contains vanaspati" tells the reader what the name does not', () => {
+    const out = computePanelFacts({
+      ingredients: [ing('Vanaspati', 'vanaspati')], nutriments: {}, singleIngredient: true,
+    });
+    expect(out.facts.find((f) => f.ruleId === 'FAT-TRANS')).toBeDefined();
+  });
+
+  it('KEEPS the additive/ingredient count — a purity confirmation, not a restated number', () => {
+    const out = computePanelFacts({
+      ingredients: [ing('Ghee', 'ghee_butter_cream')], nutriments: {}, singleIngredient: true,
+    });
+    const count = out.facts.find((f) => f.ruleId === 'PROCESSING-COUNT');
+    expect(count).toBeDefined();
+    expect(count.text).toBe('0 additives out of 1 ingredient');
+  });
+
+  it('KEEPS a stable-fat GREEN fact even at the ordinary satfat bar, since it is not per_100g', () => {
+    const out = computePanelFacts({
+      ingredients: [ing('Ghee', 'ghee_butter_cream')], nutriments: { satfat: 2 }, singleIngredient: true,
+    });
+    expect(out.facts.find((f) => f.ruleId === 'FAT-STABLE')).toBeDefined();
+  });
+
+  it('sources reflects the suppression — no per_100g facts survive, no standards cited', () => {
+    const out = computePanelFacts({
+      ingredients: [ing('Sugar', null)], nutriments: { sugars: 90, fiber: 0 }, singleIngredient: true,
+    });
+    expect(out.sources).toEqual([]);
+  });
+
+  it('defaults to false — omitting the option changes nothing (backward compatible)', () => {
+    const withOption = computePanelFacts({ ingredients: [], nutriments: { sugars: 90, fiber: 0 } });
+    const withoutOption = computePanelFacts({ ingredients: [], nutriments: { sugars: 90, fiber: 0 }, singleIngredient: undefined });
+    expect(withOption.facts.map((f) => f.ruleId)).toEqual(withoutOption.facts.map((f) => f.ruleId));
+    expect(withOption.facts.find((f) => f.ruleId === 'SUGAR-NO-FIBRE')).toBeDefined();
+  });
+});

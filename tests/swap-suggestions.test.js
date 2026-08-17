@@ -5,7 +5,7 @@
 // ============================================
 import { describe, it, expect, beforeEach } from 'vitest';
 import { suggestSwap, pickReason, genericSwap, verifiedSwap, SWAP_SEED } from '../src/swap-suggestions.js';
-import { renderSwapSuggestion, renderSwapOffer, renderVerdict, verdictButtons } from '../src/verdict.js';
+import { renderSwapSuggestion, renderVerdict, verdictButtons } from '../src/verdict.js';
 import { evaluateVerdict } from '../src/verdict-eval.js';
 
 const sugarClaim = [{ nutrient: 'sugars', value: 40, threshold: 21, text: 'high in sugar (40g per 100g)' }];

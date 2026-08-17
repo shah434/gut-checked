@@ -20,7 +20,8 @@ import { shouldTryProfileEdit } from './edit-parser.js';
 import { hasSelfDeclaredDiet, parseDietAndAllergiesLocally } from './diet-allergy-parser.js';
 import { updateUser } from './database.js';
 import { explainIngredients, evaluateVerdict } from './verdict-eval.js';
-import { renderWhyExplanation } from './verdict.js';
+import { renderExplainMorePanel } from './verdict.js';
+import { computePanelFacts } from './panel-facts.js';
 import { overlayCategoryFor } from './profiles.js';
 import {
   armDeleteConfirmation, armResetConfirmation, applyConversationalEdit,
@@ -460,8 +461,7 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
   // Reads the snapshot rebuild-food.js wrote at scan time (profile AS IT WAS
   // then, so "why" explains the verdict shown, not a fresh one against a
   // since-changed profile). 24h TTL matches the acceptance window; a missing/
-  // expired snapshot (incl. Jain users, who don't get one — legacy path)
-  // degrades to a graceful message, never an error.
+  // expired snapshot degrades to a graceful message, never an error.
   // "details" is the same trigger, added 2026-07-25 — the verdict body's
   // "🚫 contains ingredients like:" bullet list points at this exact word
   // (a "Type 'details' to see the rest." bullet, shown once a 3rd violation
@@ -494,9 +494,41 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
     // `why` and `details` are aliases again — there is one answer now. The
     // full ingredient list was briefly its own ask and is cut: nobody needs
     // every ingredient listed back at them when they are holding the packet.
-    const msg = renderWhyExplanation({
-      evald, explained, productName: snapshot.productName,
+    //
+    // renderExplainMorePanel (INGREDIENT_ENGINE_SPEC.md build step 10,
+    // wired 2026-08-16) replaces renderWhyExplanation here — the five-
+    // section panel format. computePanelFacts reads the SAME
+    // snapshot.taggedIngredients/nutriments this scan's own verdict and
+    // claims were built from, never recomputed, same "why can't disagree
+    // with the scan it's explaining" discipline the claims/btw fields
+    // already followed. snapshot.nutriments/isLiquid are absent on any
+    // snapshot written before this change or by the known-ingredient fast
+    // path (rebuild-food.js's other writeWhySnapshot call, which has no
+    // nutrition data at all) — computePanelFacts treats a missing/null
+    // nutriments object the same as "nothing measured", not an error, so
+    // this degrades to nutrition-free panel sections rather than breaking.
+    //
+    // renderWhyExplanation and its private helpers (nutrientSection,
+    // visibleNutrient, btwNutritionLine) were DELETED 2026-08-16 (build
+    // step 11) — fully dead in production since this handler switched to
+    // renderExplainMorePanel, confirmed by grep before deleting.
+    //
+    // singleIngredient (build step 12) — snapshot.singleIngredient is
+    // absent (undefined) on any snapshot written before this change,
+    // which computePanelFacts treats as false/no-suppression, same
+    // graceful-degrade contract as nutriments/isLiquid above.
+    const panel = computePanelFacts({
+      ingredients: snapshot.taggedIngredients, nutriments: snapshot.nutriments, isLiquid: snapshot.isLiquid,
+      singleIngredient: !!snapshot.singleIngredient,
+    });
+    const msg = renderExplainMorePanel({
+      evald, panel, ingredients: snapshot.taggedIngredients, explained, productName: snapshot.productName,
       profileLabel: snapshot.profile?.profileLabel, profileParts: snapshot.profile?.profileParts,
+      // coverage.insufficient, panel half (2026-08-16) — absent (undefined)
+      // on any snapshot written before this change, same graceful-degrade
+      // contract as singleIngredient above: computePanelFacts treats it as
+      // false/no-suppression.
+      coverageInsufficient: !!snapshot.coverageInsufficient,
     });
     await sendMessage(phone, msg, env);
     return true;

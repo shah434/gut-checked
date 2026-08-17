@@ -7,7 +7,8 @@
 // in ingredient-split.js traces to one of them.
 // ============================================
 import { describe, it, expect } from 'vitest';
-import { splitIngredientText } from '../src/ingredient-split.js';
+import { splitIngredientText, bucketFor, ingredientCounts, ingredientCountLine, POSITION_BUCKET } from '../src/ingredient-split.js';
+import { BENCHMARK_PRODUCTS } from './fixtures/benchmark-products.js';
 
 const names = (s) => splitIngredientText(s).ingredients.map((i) => i.name);
 
@@ -238,5 +239,167 @@ describe('splitIngredientText — sanity caps', () => {
         expect(name.trim()).not.toBe('');
       }
     }
+  });
+});
+
+// ============================================
+// Position + compound parsing (INGREDIENT_ENGINE_SPEC.md build step 6),
+// merged into this file 2026-08-15 from a separate ingredient-position.js
+// module — position lives on splitIngredientText's own output now, not a
+// second function callers have to remember to run alongside this one.
+// Nothing reads these fields yet; they're for the panel only.
+// ============================================
+describe('bucketFor — the one shared position-bucket definition (§2.4)', () => {
+  it('1-3 is PRIMARY, 4-7 is SECONDARY, 8+ is MINOR', () => {
+    expect(bucketFor(1)).toBe('PRIMARY');
+    expect(bucketFor(3)).toBe('PRIMARY');
+    expect(bucketFor(4)).toBe('SECONDARY');
+    expect(bucketFor(7)).toBe('SECONDARY');
+    expect(bucketFor(8)).toBe('MINOR');
+    expect(bucketFor(23)).toBe('MINOR');
+  });
+
+  // Dropped in the ingredient-position.js merge, restored — a renamed value
+  // here would still make bucketFor's own tests pass (they check strings
+  // returned FROM bucketFor, not the constant's own shape), so this is the
+  // only thing that would catch a typo'd or renamed bucket name.
+  it('POSITION_BUCKET exposes exactly the three names the spec uses', () => {
+    expect(POSITION_BUCKET).toEqual({ PRIMARY: 'PRIMARY', SECONDARY: 'SECONDARY', MINOR: 'MINOR' });
+  });
+});
+
+describe('splitIngredientText — position on plain (no-bracket) items', () => {
+  it('assigns sequential 1-based positions and the matching bucket', () => {
+    const out = splitIngredientText('Water, Sugar, Salt').ingredients;
+    expect(out.map((i) => i.position)).toEqual([1, 2, 3]);
+    expect(out.map((i) => i.bucket)).toEqual(['PRIMARY', 'PRIMARY', 'PRIMARY']);
+    expect(out.every((i) => i.subIngredients.length === 0)).toBe(true);
+  });
+
+  it('an item with no brackets has head === name', () => {
+    expect(splitIngredientText('Salt').ingredients[0].head).toBe('Salt');
+  });
+
+  it('position is based on FINAL item order, after junk/empty pieces are already dropped', () => {
+    // A stray trailing comma or empty piece must not shift real items'
+    // positions — position 1 is whatever the first REAL ingredient is.
+    const out = splitIngredientText('Salt,, Sugar,').ingredients;
+    expect(out.map((i) => i.name)).toEqual(['Salt', 'Sugar']);
+    expect(out.map((i) => i.position)).toEqual([1, 2]);
+  });
+});
+
+describe('splitIngredientText — the spec\'s own worked example (§2.3)', () => {
+  // "Chocolate Chips (Sugar, Cocoa Mass, Cocoa Butter, Soy Lecithin)" — the
+  // sugar inside must be position 2 (the CHIPS' own position), never a
+  // sequential position of its own. This is the whole reason the field
+  // exists, and the reason it must never turn a compound item into several
+  // top-level ones (the safety-path invariant the file header states).
+  const RAW = 'Wheat Flour, Chocolate Chips (Sugar, Cocoa Mass, Cocoa Butter, Soy Lecithin), Baking Soda';
+  const out = splitIngredientText(RAW).ingredients;
+
+  it('the compound item is STILL one array entry, with its own top-level position', () => {
+    expect(out).toHaveLength(3);
+    expect(out[1].name).toBe('Chocolate Chips (Sugar, Cocoa Mass, Cocoa Butter, Soy Lecithin)');
+    expect(out[1].position).toBe(2);
+    expect(out[1].bucket).toBe('PRIMARY');
+    expect(out[1].head).toBe('Chocolate Chips');
+  });
+
+  it('every sub-ingredient inherits the PARENT position, not a sequential one of its own', () => {
+    const sub = out[1].subIngredients;
+    expect(sub.map((s) => s.name)).toEqual(['Sugar', 'Cocoa Mass', 'Cocoa Butter', 'Soy Lecithin']);
+    expect(sub.every((s) => s.position === 2 && s.bucket === 'PRIMARY')).toBe(true);
+  });
+
+  it('sibling items keep their own sequential position, unaffected by the compound one', () => {
+    expect(out[0].position).toBe(1);
+    expect(out[2].position).toBe(3);
+    expect(out[0].subIngredients).toEqual([]);
+  });
+});
+
+describe('splitIngredientText — compound-parsing nesting edge cases', () => {
+  it('a further-nested bracket inside a sub-item is left intact, not recursed into', () => {
+    const sub = splitIngredientText('Chips (Sugar, Cocoa Butter (Fair Trade Certified), Salt)').ingredients[0].subIngredients;
+    expect(sub.map((s) => s.name)).toEqual(['Sugar', 'Cocoa Butter (Fair Trade Certified)', 'Salt']);
+  });
+
+  it('multiple separate bracket groups on one item are combined', () => {
+    const sub = splitIngredientText('Seasoning Blend (Salt, Pepper) (Contains Soy)').ingredients[0].subIngredients;
+    expect(sub.map((s) => s.name)).toEqual(['Salt', 'Pepper', 'Contains Soy']);
+  });
+
+  it('a decimal inside a bracket group does not get torn apart (same rule as top-level)', () => {
+    const sub = splitIngredientText('Fortified Flour (Vitamin A 1,000 IU, Niacin)').ingredients[0].subIngredients;
+    expect(sub.map((s) => s.name)).toEqual(['Vitamin A 1,000 IU', 'Niacin']);
+  });
+
+  it('a hyphen-comma inside a bracket group does not get torn apart (same rule as top-level)', () => {
+    const sub = splitIngredientText('Emulsifier Blend (Mono-, Di- and Triglycerides)').ingredients[0].subIngredients;
+    expect(sub.map((s) => s.name)).toEqual(['Mono-, Di- and Triglycerides']);
+  });
+
+  // Dropped in the ingredient-position.js merge, restored on the real API
+  // (a raw string, not a direct call to the old internal function). An
+  // unbalanced bracket is real, live data — this file's own OFF-sourced
+  // fixtures already prove that — and the position/bracket-extraction work
+  // must degrade gracefully on it, same as the top-level splitter already
+  // does (see 'never returns a single blob when a bracket is left open'
+  // above).
+  it('an item with an unbalanced/empty bracket in its own name does not throw', () => {
+    expect(() => splitIngredientText('Salt (')).not.toThrow();
+    expect(() => splitIngredientText('Salt ()')).not.toThrow();
+    const out = splitIngredientText('Salt (').ingredients;
+    expect(out.length).toBeGreaterThan(0);
+  });
+});
+
+describe('splitIngredientText — grounded against a real benchmark fixture', () => {
+  it('britannia_good_day: catches palm oil AND maida hiding inside their compound listings, both PRIMARY', () => {
+    // Real-world validation of exactly the case PRD-verdict-message.md's
+    // own footnote work found live: "Edible Vegetable Oil (Palm Oil)" — the
+    // label never says "palm" outside the bracket.
+    const p = BENCHMARK_PRODUCTS.find((x) => x.id === 'britannia_good_day');
+    const out = splitIngredientText(p.ingredients.join(', ')).ingredients;
+
+    const maida = out.find((i) => i.head === 'Refined Wheat Flour');
+    expect(maida.subIngredients.map((s) => s.name)).toEqual(['Maida']);
+    expect(maida.bucket).toBe('PRIMARY');
+
+    const oil = out.find((i) => i.head === 'Edible Vegetable Oil');
+    expect(oil.subIngredients.map((s) => s.name)).toEqual(['Palm Oil']);
+    expect(oil.bucket).toBe('PRIMARY'); // position 3 — the "seed/palm oil in top 3" signal a future pillar rule needs
+  });
+
+  it('every benchmark fixture positions without throwing, and top-level count matches the fixture\'s own ingredient list length', () => {
+    for (const p of BENCHMARK_PRODUCTS) {
+      const out = splitIngredientText(p.ingredients.join(', ')).ingredients;
+      expect(out).toHaveLength(p.ingredients.length);
+      expect(out.every((i) => i.position >= 1 && ['PRIMARY', 'SECONDARY', 'MINOR'].includes(i.bucket))).toBe(true);
+    }
+  });
+});
+
+describe('ingredientCounts / ingredientCountLine (§2.3)', () => {
+  it('counts top-level and sub-ingredients separately', () => {
+    const out = splitIngredientText(
+      'Wheat Flour, Chocolate Chips (Sugar, Cocoa Mass, Cocoa Butter, Soy Lecithin), Baking Soda'
+    ).ingredients;
+    expect(ingredientCounts(out)).toEqual({ topLevel: 3, subIngredients: 4 });
+  });
+
+  it('no sub-ingredients: plain count, no "plus" clause', () => {
+    expect(ingredientCountLine({ topLevel: 12, subIngredients: 0 })).toBe('12 ingredients');
+  });
+
+  it('1-4 sub-ingredients: "a few", never a precise small number', () => {
+    expect(ingredientCountLine({ topLevel: 23, subIngredients: 4 })).toBe('23 ingredients, plus a few inside them');
+  });
+
+  it('5+ sub-ingredients: rounded DOWN to the nearest 5, matching the spec\'s own worked example', () => {
+    expect(ingredientCountLine({ topLevel: 23, subIngredients: 12 })).toBe('23 ingredients, plus 10+ inside them');
+    expect(ingredientCountLine({ topLevel: 23, subIngredients: 10 })).toBe('23 ingredients, plus 10+ inside them');
+    expect(ingredientCountLine({ topLevel: 23, subIngredients: 9 })).toBe('23 ingredients, plus 5+ inside them');
   });
 });

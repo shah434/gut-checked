@@ -35,17 +35,37 @@ export const TAG_LIST = [
   // having one, so it was worth the extra look rather than typing the popular
   // answer.
   { id: 'gelatin', aliases: ['gelatine', 'e428', 'hydrolyzed collagen', 'kosher gelatin', 'bovine gelatin', 'fish gelatin', 'ins 428'],
+    // Source-specific aliases (kosher/bovine/fish gelatin) deliberately left
+    // unmapped -- the animal source is real information a reader may need,
+    // not jargon to translate away.
+    aliasPlainNames: { e428: 'gelatin', 'ins 428': 'gelatin', 'hydrolyzed collagen': 'gelatin' },
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL, gloss: "made from animal bones and skin" },
   { id: 'rennet_animal', phrase: "rennet", aliases: ['rennet', 'enzymes (cheese)', 'traditional rennet'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL, gloss: "made from a calf's stomach" },
   { id: 'carmine', aliases: ['cochineal', 'e120', 'natural red 4', 'crimson lake'],
+    // cochineal is itself a widely recognised, already-plain name for this
+    // insect-derived dye -- left as printed, same as natural red 4/crimson
+    // lake. Only the bare numeric code is real jargon.
+    aliasPlainNames: { e120: 'carmine' },
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL, gloss: "a red colour made from crushed insects" },
   { id: 'shellac', aliases: ['e904', "confectioner's glaze", 'resinous glaze'],
+    // Neither "confectioner's glaze" nor "resinous glaze" says shellac --
+    // both are printed names that hide the insect-derived source, same
+    // reasoning as the bare E-number.
+    aliasPlainNames: { e904: 'shellac', "confectioner's glaze": 'shellac', 'resinous glaze': 'shellac' },
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL, gloss: "a shine made by insects" },
   { id: 'l_cysteine', aliases: ['e920'],
+    aliasPlainNames: { e920: 'L-cysteine' },
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL, gloss: "a dough softener that's sometimes made from feathers" },
   { id: 'isinglass', aliases: ['fish-derived fining agent'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+  // No `attributes` (2026-08-15, build step 5) — correcting the spec's own
+  // §3.2 table, which said 'lard' should carry `trans_fat`. Lard is
+  // rendered animal fat, high in saturated fat; it is not a trans fat
+  // (trans fats specifically come from partial hydrogenation, which lard
+  // isn't). Left unattributed rather than mis-tagged; 'shortening
+  // (unspecified)' is genuinely ambiguous (could be vegetable, could be
+  // animal) so a guess there would be worse than silence too.
   { id: 'lard_tallow', aliases: ['lard', 'tallow', 'animal fat', 'shortening (unspecified)', 'dripping'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   // tier: ALLERGY and a bare 'fish' alias (2026-07-27). Fish is a recognized
@@ -58,13 +78,22 @@ export const TAG_LIST = [
   // shellfish, so it's ambiguous between two tags — same treatment as "nuts"
   // (peanut vs tree_nut), which is left unresolved so the user gets asked
   // rather than guessed at.
-  { id: 'fish_derivatives', aliases: ['fish', 'fish sauce', 'fish oil', 'anchovy', 'worcestershire sauce', 'bonito'],
+  // Species names added (2026-08-15, INGREDIENT_ENGINE_SPEC.md build step 4)
+  // — every alias here was previously a COMPOUND ('fish sauce', 'anchovy'),
+  // same shape as the bare-'fish' allergy-tier gap fixed 2026-07-27. A label
+  // reading "Salmon, Tuna" named nothing this tag could catch: no species
+  // word matched, so a fish-allergic user got a silent ✅ and a vegetarian's
+  // veg call went unflagged. Verified none collide with an existing tag —
+  // no dictionary entry anywhere else uses any of these words.
+  { id: 'fish_derivatives', aliases: ['fish', 'fish sauce', 'fish oil', 'anchovy', 'worcestershire sauce', 'bonito',
+              'salmon', 'tuna', 'cod', 'tilapia', 'trout', 'haddock', 'halibut', 'sardine', 'mackerel', 'surimi'],
     category: ['vegetarian', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'meat_stock', aliases: ['chicken stock', 'beef stock', 'broth powder', 'meat extract'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'pepsin_lipase', aliases: ['pepsin', 'lipase (animal)'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'vitamin_d3_lanolin', phrase: "vitamin D3", aliases: ['vitamin d3', 'cholecalciferol'],
+    aliasPlainNames: { cholecalciferol: 'vitamin D3' },
     category: ['vegan'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL, gloss: "vitamin D that usually comes from sheep's wool" },
   { id: 'omega_3_fish', phrase: "fish oil", aliases: ['omega-3', 'fish oil (fortified)'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
@@ -83,9 +112,14 @@ export const TAG_LIST = [
   // already use. Also caps a MODEL-sourced (non-dictionary) egg tag at ❓
   // rather than a hard verdict (isUncertainOnly) — correct for a real
   // allergen, per the zero-false-negative stance (P1-82).
-  { id: 'egg', aliases: ['egg white', 'egg yolk', 'albumin', 'ovalbumin', 'meringue'],
+  // 'albumen' added (2026-08-15, build step 4) — a DIFFERENT word from the
+  // 'albumin' already here (albumen is the egg white itself; albumin is the
+  // protein), and both appear on real labels. Whole-word matching means the
+  // existing alias never covered it.
+  { id: 'egg', aliases: ['egg white', 'egg yolk', 'albumin', 'albumen', 'ovalbumin', 'meringue'],
     category: ['eggless', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'lysozyme', aliases: ['e1105'],
+    aliasPlainNames: { e1105: 'lysozyme' },
     category: ['eggless', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL, gloss: "made from egg white" },
   { id: 'egg_lecithin', aliases: ['lecithin (egg)'],
     category: ['eggless', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
@@ -97,9 +131,17 @@ export const TAG_LIST = [
     category: ['eggless', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
 
   // ── Vegan-only additions ────────────────────────────────────────────
-  { id: 'honey', aliases: ['honey powder', 'mel'],
+  // `attributes: ['added_sugar']` (2026-08-15, build step 5) — uniform
+  // across every form of this tag; honey is always a sugar wherever it
+  // appears. Panel-facts §Pillar 1 uses this to say "sweetened with
+  // honey — still sugar" without claiming the whole sugar figure is
+  // "added" when honey is the ONLY sugar-bearing ingredient present (see
+  // the added-vs-natural rule in the spec).
+  { id: 'honey', aliases: ['honey powder', 'mel'], attributes: ['added_sugar'],
+    aliasPlainNames: { mel: 'honey' },
     category: ['vegan', 'jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'beeswax', aliases: ['e901'],
+    aliasPlainNames: { e901: 'beeswax' },
     category: ['vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL, gloss: "a wax made by bees" },
   { id: 'whey_casein', aliases: ['whey', 'casein', 'caseinate', 'non-dairy creamer (casein)'],
     category: ['vegan', 'dairy_free'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
@@ -142,7 +184,18 @@ export const TAG_LIST = [
   // A bare "ginger" on a label stays UNFLAGGED for the same reason: packaged
   // products overwhelmingly use the dried powder, so the permissive read is
   // the accurate one. 'ginger root' (explicitly fresh) still flags.
-  { id: 'potato', aliases: ['aloo'],
+  // 'potato starch'/'potato flakes' added as EXPLICIT aliases (2026-08-15,
+  // build step 5) — they already resolved to this tag via containment on
+  // the bare id 'potato' (no verdict change), but aliasAttributes needs a
+  // literal alias string to key off. Default `attributes: ['whole_food']`
+  // is right for bare potato/aloo (a whole vegetable); the starch/flake
+  // forms are processed derivatives and get `refined_starch` instead via
+  // the override — same split as wheat/maida vs whole wheat (§3.2a),
+  // corrected here from the spec's own §3.2 table, which had wrongly given
+  // the whole tag a flat `refined_starch` default.
+  { id: 'potato', aliases: ['aloo', 'potato starch', 'potato flakes', 'dehydrated potato flakes'],
+    attributes: ['whole_food'],
+    aliasAttributes: { 'potato starch': ['refined_starch'], 'potato flakes': ['refined_starch'], 'dehydrated potato flakes': ['refined_starch'] },
     category: ['jain'], notableGroup: 'onion_garlic_potato', tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
   // Fresh ginger/turmeric SPLIT OUT of this list 2026-08-14 into their own
   // tag below. Not a change in what is flagged — that tag carries
@@ -150,7 +203,21 @@ export const TAG_LIST = [
   // restricted for the same people. The split exists so the Jain form can
   // offer them as their own row: families that avoid carrot and beetroot do
   // not necessarily avoid fresh ginger, and one tag could not express that.
-  { id: 'other_root_veg', phrase: "root vegetables", aliases: ['carrot', 'beetroot', 'radish', 'mooli', 'turnip', 'yam', 'suran', 'sweet potato', 'taro', 'arbi', 'lotus root', 'water chestnut'],
+  // cassava/tapioca root added (2026-08-15, resolving build step 7's open
+  // question 1 — Parth: "they do count as Jain"). Same treatment potato
+  // got in build step 5: root + its processed starch in ONE tag, default
+  // attribute for the bare root, aliasAttributes override for the starch
+  // forms. tapioca_starch existed as its own separate footnote tag for a
+  // few hours (build step 7) before this answer landed — folded in here
+  // rather than left standalone, since the root/starch-in-one-tag shape
+  // is this file's established pattern (§3.2a) and splitting it would
+  // just recreate the wheat/whole-wheat problem that pattern exists to
+  // avoid.
+  { id: 'other_root_veg', phrase: "root vegetables",
+    aliases: ['carrot', 'beetroot', 'radish', 'mooli', 'turnip', 'yam', 'suran', 'sweet potato', 'taro', 'arbi', 'lotus root', 'water chestnut',
+              'cassava', 'tapioca', 'tapioca starch', 'sabudana', 'sago'],
+    attributes: ['whole_food'],
+    aliasAttributes: { 'tapioca starch': ['refined_starch'], 'sabudana': ['refined_starch'], 'sago': ['refined_starch'] },
     category: ['jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
   // The fresh root only — see the GINGER note above, which this preserves
   // exactly: dried powder is permitted and must never flag, so nothing in
@@ -210,12 +277,31 @@ export const TAG_LIST = [
     aliases: ['ginger', 'turmeric', 'ginger powder', 'turmeric powder', 'dried ginger',
               'sonth', 'sunth', 'saunth', 'haldi'],
     category: [], optIn: ['jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
+  // 'asafoetida' is the scientific/Western name; this app's India-focused
+  // audience overwhelmingly recognizes 'hing' instead (plainName coverage,
+  // 2026-08-16) — same reasoning as vanaspati above, translate toward what
+  // the actual audience knows, not toward a more clinical term.
   { id: 'hing_compounded', aliases: ['asafoetida', 'hing', 'compounded hing'],
+    aliasPlainNames: { asafoetida: 'hing' },
     category: ['jain', 'gluten_free'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT,
     note: 'Compounded hing is usually cut on a wheat or rice base — the base is the flag carrier for both the Jain hing identity and gluten, not hing itself.' },
   { id: 'mushroom', aliases: ['fungi', 'mushroom extract'],
     category: ['jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
-  { id: 'yeast_fermented', aliases: ['yeast extract', 'vinegar', 'idli batter', 'dosa batter', 'soy sauce (fermented)'],
+  // 'sauerkraut'/'achar'/'pickle'/'pickled' added (2026-08-15, build step 7,
+  // §3.3 check) — sauerkraut is plain fermented cabbage, no fish-sauce
+  // ambiguity the way kimchi has (see the separate `kimchi` tag below), so
+  // it belongs here alone, not split across two tags. Achar/pickle are a
+  // narrower reading: not the fermentation itself so much as the very high
+  // salt a pickling process implies, hence `sodium_trigger` rather than
+  // `fermented` on those two specifically.
+  // 'xanthan gum'/'gellan gum' added (2026-08-15, resolving build step 7's
+  // open question 2 — Parth: "they do count as Jain"). Both are produced
+  // by bacterial fermentation, the same production category vinegar
+  // already belongs to on this tag. guar/locust bean/acacia gum are NOT
+  // fermentation products (plant seed extracts, tree sap) and correctly
+  // stay on the plain natural_gums footnote tag instead.
+  { id: 'yeast_fermented', aliases: ['yeast extract', 'vinegar', 'idli batter', 'dosa batter', 'soy sauce (fermented)', 'sauerkraut', 'achar', 'pickle', 'pickled', 'xanthan gum', 'gellan gum'],
+    aliasAttributes: { 'sauerkraut': ['fermented'], 'achar': ['sodium_trigger'], 'pickle': ['sodium_trigger'], 'pickled': ['sodium_trigger'], 'xanthan gum': ['natural_gum'], 'gellan gum': ['natural_gum'] },
     category: ['jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
   { id: 'brinjal_figs', aliases: ['eggplant', 'aubergine', 'figs', 'anjeer'],
     category: ['jain'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
@@ -223,7 +309,16 @@ export const TAG_LIST = [
   // ── Onion/garlic ambiguity tags (shared by Jain + BAPS) ─────────────────
   // Previously 'nong'-only, inherited by jain/baps via extends; now tagged
   // directly onto both, same treatment as onion/garlic above.
-  { id: 'natural_flavors_opaque', phrase: "natural flavours", aliases: ['natural flavors', 'spices (unspecified)'],
+  // 'natural flavours' (British spelling) added as its own alias
+  // (2026-08-15, build step 4 Commonwealth sweep) — the tag's own `phrase`
+  // field already used it, but the alias list only had the American
+  // spelling, so a UK/Canadian label printing "Natural Flavours" matched
+  // nothing. Third instance of this exact bug (soya, sulphites, now this).
+  // `attributes: ['flavour_enhancer']` (2026-08-15, build step 5) — both
+  // aliases are "opaque, unnamed source" flavourings, same panel category
+  // as MSG/inosinate/guanylate per Pillar 3's section map.
+  { id: 'natural_flavors_opaque', phrase: "natural flavours", aliases: ['natural flavors', 'natural flavours', 'spices (unspecified)'],
+    attributes: ['flavour_enhancer'],
     category: ['jain', 'baps'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT, gloss: "could be from anything — the label won't say" },
   { id: 'allium_family', aliases: ['chives', 'leeks', 'shallots', 'scallions'],
     category: ['jain', 'baps'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.PLANT },
@@ -263,9 +358,14 @@ export const TAG_LIST = [
   // "soy lecithin" and "e322" keep mapping to `soy` (a known source is not an
   // ambiguity), and only a BARE "lecithin" — no source named — lands here.
   { id: 'glycerin', phrase: 'glycerin', aliases: ['glycerin', 'glycerine', 'glycerol', 'e422', 'ins 422'],
+    aliasPlainNames: { glycerol: 'glycerin', e422: 'glycerin', 'ins 422': 'glycerin' },
     gloss: "a sweet syrup, sometimes made from animal fat",
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
+  // magnesium/calcium stearate are distinct salts, not renamed the same
+  // way glycerol/glycerin are the same substance — left unmapped so the
+  // spine doesn't misrepresent one specific compound as another.
   { id: 'stearic_acid', phrase: 'stearic acid', aliases: ['stearic acid', 'e570', 'ins 570', 'magnesium stearate', 'calcium stearate'],
+    aliasPlainNames: { e570: 'stearic acid', 'ins 570': 'stearic acid' },
     gloss: "a waxy fat, sometimes made from animals",
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
   // 'soy' is in the category list deliberately, and it is the difference
@@ -280,6 +380,7 @@ export const TAG_LIST = [
   // §3.2.2 escalates an ambiguity that lands on a declared allergy. Unsure
   // means skip.
   { id: 'emulsifier_471_472', phrase: "mono- & diglycerides", aliases: ['e471', 'e472', 'ins 471', 'ins 472', 'mono- and diglycerides', 'mono and diglycerides', 'monoglycerides', 'diglycerides'],
+    aliasPlainNames: { e471: 'mono- and diglycerides', e472: 'mono- and diglycerides', 'ins 471': 'mono- and diglycerides', 'ins 472': 'mono- and diglycerides' },
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL, gloss: "a fat that's sometimes from animals" },
   // AFTER emulsifier_471_472, same reason as lecithin above: TAG_LIST order is
   // concern priority and the first containment match wins, so a bare
@@ -299,16 +400,45 @@ export const TAG_LIST = [
   // rather than a silent ✅. E621/E622 (plain MSG) are NOT here — OFF marks
   // them vegan/vegetarian:yes with no ambiguity, so they are a neutral
   // footnote fact below, not a vegetarian question.
+  // `attributes: ['flavour_enhancer']` (2026-08-15, build step 5) — uniform
+  // across every alias, all are the same class of flavour booster.
   { id: 'ribonucleotides', aliases: ['e627', 'disodium guanylate', 'e631', 'disodium inosinate', 'e635', "disodium 5'-ribonucleotide", 'ribonucleotides', 'ins 627', 'ins 631', 'ins 635'],
+    aliasPlainNames: {
+      e627: 'ribonucleotides', 'disodium guanylate': 'ribonucleotides', e631: 'ribonucleotides',
+      'disodium inosinate': 'ribonucleotides', e635: 'ribonucleotides', "disodium 5'-ribonucleotide": 'ribonucleotides',
+      'ins 627': 'ribonucleotides', 'ins 631': 'ribonucleotides', 'ins 635': 'ribonucleotides',
+    },
+    attributes: ['flavour_enhancer'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL, gloss: "a flavour booster that's sometimes made from fish or meat" },
   { id: 'animal_shortening', aliases: ['shortening (animal)'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
+  // 'kimchi' (2026-08-15, build step 7) — the trap inside the trap §3.3
+  // warns about. Kimchi is nominally cabbage, so a first read says "no
+  // allergen, no religious concern" — but commercial kimchi is very often
+  // made with fish sauce or shrimp paste, and the label frequently doesn't
+  // break it out. NOT routed to fish_derivatives (ALLERGY tier, hard ❌,
+  // vegStatus ANIMAL) — that would assert kimchi definitely contains fish,
+  // which overstates it: plenty of kimchi is genuinely vegan. Same
+  // POSSIBLY_ANIMAL pattern as glycerin/stearic_acid/ribonucleotides just
+  // above — a ❓, not a false-certain ❌. A vegetarian/vegan/Jain user
+  // scanning it correctly gets "can't say for sure," not a clean ✅ (the
+  // failure §3.3 exists to stop) and not a wrong hard ❌ either.
+  { id: 'kimchi', aliases: ['kimchi'], attributes: ['fermented'],
+    category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL, gloss: "often made with fish sauce or shrimp paste" },
   // footnoteLabel for the same reason as palm_oil, and it matters more here:
   // "vanilla extract" and "mirin" do not read as alcohol to anyone who isn't
   // already looking for it, and for this audience that is exactly the fact
   // worth surfacing.
   { id: 'alcohol', aliases: ['ethanol', 'vanilla extract', 'wine vinegar', 'mirin', 'rum flavoring', 'beer batter'],
     footnoteLabel: 'alcohol',
+    // plainName deliberately NOT set at the tag level (2026-08-16, plainName
+    // coverage build) — unlike footnoteLabel (which exists precisely to
+    // surface "this is alcohol" regardless of the printed name), the
+    // SPINE's job is only to name an ingredient plainly, not to editorialize.
+    // Most aliases here (vanilla extract, mirin, wine vinegar...) are
+    // already plain English and must read as printed. Only 'ethanol' is
+    // genuine chemistry-lab jargon.
+    aliasPlainNames: { ethanol: 'alcohol' },
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
 
   // ── Dairy-free / Lactose-free ──────────────────────────────────────
@@ -319,21 +449,83 @@ export const TAG_LIST = [
   // show up far more often than it did for peanut/tree_nut/sesame/soy/
   // shellfish/gluten — a deliberate scope call (both egg AND dairy), not an
   // oversight. Whey/casein was already LIFESTYLE-but-dairy; moved to match.
-  { id: 'milk_solids', aliases: ['milk', 'milk solids', 'skimmed milk powder', 'whole milk powder', 'milk powder', 'cultured milk', 'cheese', 'cheddar', 'cheddar cheese', 'mozzarella', 'milk protein'],
+  // yogurt/yoghurt, butterfat, lactalbumin, lactoglobulin added (2026-08-15,
+  // build step 4). 'butterfat' is a single compound word — the existing
+  // WORD_GUARDS 'butter' entry requires a word boundary right after
+  // "butter", which "butterfat" never has, so it needed its own alias
+  // rather than relying on the guarded one. ('mawa' — the same product as
+  // khoya, regional name — added to paneer_khoya_curd below instead, next
+  // to 'khoya', not here.)
+  // 'kefir' added, `aliasAttributes` added (2026-08-15, build step 7 —
+  // INGREDIENT_ENGINE_SPEC.md §3.3's "what is it made of" check). Kefir
+  // matches no current tag on its own — the exact trap §3.3 exists to
+  // stop: a dairy-free user scanning kefir would otherwise get a clean ✅
+  // from a plain 'fermented' footnote tag. It's dairy, so it belongs here,
+  // not as a new tag. Same reasoning for kefir/yogurt/yoghurt/cultured
+  // milk all getting the `fermented` attribute — cheese/cheddar/milk
+  // powder forms don't, since they aren't.
+  { id: 'milk_solids', aliases: ['milk', 'milk solids', 'skimmed milk powder', 'whole milk powder', 'milk powder', 'cultured milk', 'cheese', 'cheddar', 'cheddar cheese', 'mozzarella', 'milk protein',
+              'yogurt', 'yoghurt', 'butterfat', 'lactalbumin', 'lactoglobulin', 'kefir'],
+    aliasAttributes: { 'kefir': ['fermented'], 'yogurt': ['fermented'], 'yoghurt': ['fermented'], 'cultured milk': ['fermented'] },
+    // lactalbumin/lactoglobulin are the two named milk proteins -- neither
+    // says "milk" to a non-technical reader, unlike the rest of this
+    // alias set (cheese, yogurt, etc., which are already distinct plain
+    // dairy product names left as printed).
+    aliasPlainNames: { lactalbumin: 'milk protein', lactoglobulin: 'milk protein' },
     category: ['dairy_free', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'lactose', aliases: ['lactose (filler)'],
     category: ['dairy_free', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
+  // `aliasAttributes` (2026-08-15, build step 5), no tag-level default —
+  // 'ghee'/'butter' are `stable_fat` (Pillar 2's cold-pressed/unrefined
+  // fat list); 'cream'/'malai' aren't in that framing, just a dairy fat
+  // form, so they get no attribute rather than an inaccurate one.
   { id: 'ghee_butter_cream', phrase: "butter or ghee", aliases: ['ghee', 'butter', 'cream', 'malai'],
+    aliasAttributes: { 'ghee': ['stable_fat'], 'butter': ['stable_fat'] },
     category: ['dairy_free', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
-  { id: 'paneer_khoya_curd', phrase: "paneer or khoya", aliases: ['paneer', 'khoya', 'curd', 'dahi'],
+  // 'mawa' added (2026-08-15, build step 4) — the same product as khoya
+  // (reduced milk solids), regional name.
+  { id: 'paneer_khoya_curd', phrase: "paneer or khoya", aliases: ['paneer', 'khoya', 'mawa', 'curd', 'dahi'],
     category: ['dairy_free', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'buttermilk_milk_fat', phrase: "milk fat", aliases: ['buttermilk', 'milk fat'],
     category: ['dairy_free', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
 
   // ── Gluten-free ──────────────────────────────────────────────────────
-  { id: 'wheat', aliases: ['atta', 'maida', 'sooji', 'semolina', 'rava', 'daliya', 'seitan', 'vermicelli', 'sevai', 'couscous'],
+  // Wheat-species names + 'suji' spelling added (2026-08-15, build step 4).
+  // spelt/durum/kamut/emmer/einkorn/farina/bulgur/triticale/graham
+  // flour/freekeh are all real wheat products a US/UK label can print with
+  // no other wheat word anywhere on it. 'suji' is the same ingredient as
+  // the 'sooji' already here, alternate transliteration.
+  //
+  // 'whole wheat' added as its own alias, `attributes`/`aliasAttributes`/
+  // `plainName`/`aliasPlainNames` added (2026-08-15, build step 5) — the
+  // §3.2a worked example. Gluten flags identically whichever form
+  // matched (category is unchanged, one tag, no split); only the PANEL
+  // reading differs. Default `refined_starch` covers maida/sooji/suji/
+  // semolina/rava/atta — the dominant real-world case, since packaged
+  // Indian snacks overwhelmingly use refined flour. 'whole wheat' is the
+  // one alias that means the opposite, so it overrides both the
+  // attribute AND the plain-language name; nothing else in this list
+  // needed its own plainName yet (deferred to build step 10, alongside
+  // the spine resolver that will actually consume it — guessing at every
+  // alias's ideal phrasing now, with no renderer to test it against,
+  // risks being wrong work redone later).
+  { id: 'wheat', aliases: ['atta', 'maida', 'sooji', 'suji', 'semolina', 'rava', 'daliya', 'seitan', 'vermicelli', 'sevai', 'couscous', 'whole wheat',
+              'spelt', 'durum', 'kamut', 'emmer', 'einkorn', 'farina', 'bulgur', 'triticale', 'graham flour', 'freekeh'],
+    attributes: ['refined_starch'], plainName: 'white flour',
+    aliasAttributes: { 'whole wheat': ['whole_grain'] },
+    aliasPlainNames: { 'whole wheat': 'whole wheat flour' },
     category: ['gluten_free'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
+  // `aliasAttributes` (2026-08-15, build step 5) — same shape as wheat.
+  // Default `whole_grain` covers bare barley/jau (a whole cereal grain);
+  // 'malt'/'malt extract' are sweetening syrups and override to
+  // `added_sugar`. 'malt vinegar' and "brewer's yeast" are neither a
+  // grain nor a sugar in the way this matters for the panel, so they
+  // inherit the tag default rather than getting a third bespoke value —
+  // a minor inaccuracy on two rare aliases, not worth a third category
+  // for zero real cases seen yet.
   { id: 'barley', aliases: ['jau', 'malt', 'malt extract', 'malt vinegar', "brewer's yeast"],
+    attributes: ['whole_grain'],
+    aliasAttributes: { 'malt': ['added_sugar'], 'malt extract': ['added_sugar'] },
     category: ['gluten_free'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
   { id: 'rye', aliases: ['rye flour'],
     category: ['gluten_free'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
@@ -344,17 +536,56 @@ export const TAG_LIST = [
 
   // ── Allergy tiers: peanut / tree nut / sesame / soy — zero false negatives
   { id: 'peanut', aliases: ['groundnut', 'arachis oil', 'peanut flour', 'moongphali'],
+    // groundnut/moongphali are already-recognised plain names (British
+    // English / Hindi), left as printed. arachis is the Latin genus name
+    // for peanut -- real jargon.
+    aliasPlainNames: { 'arachis oil': 'peanut oil' },
     category: ['peanut'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
   // 'tree nut'/'tree nuts' added (found while building the free-text
   // allergy parser, 2026-07-24) — the aliases only ever listed specific
   // nuts; the plain-English CATEGORY name a real person would type
   // ("allergic to tree nuts") had no alias at all and would have silently
   // failed to resolve.
-  { id: 'tree_nut', aliases: ['almond', 'badam', 'cashew', 'kaju', 'pistachio', 'pista', 'walnut', 'akhrot', 'hazelnut', 'marzipan', 'praline', 'tree nut', 'tree nuts'],
+  // pecan/macadamia/brazil nut/filbert/chestnut/pine nut added (2026-08-15,
+  // build step 4). 'chestnut' checked against 'other_root_veg's 'water
+  // chestnut' alias (§3.2 collision rule) — safe: other_root_veg sits
+  // EARLIER in this list (concern priority) and its alias is the two-word
+  // phrase "water chestnut", so the literal string "Water Chestnut" always
+  // resolves there first; a bare "Chestnuts" only ever reaches this tag.
+  { id: 'tree_nut', aliases: ['almond', 'badam', 'cashew', 'kaju', 'pistachio', 'pista', 'walnut', 'akhrot', 'hazelnut', 'marzipan', 'praline', 'tree nut', 'tree nuts',
+              'pecan', 'macadamia', 'brazil nut', 'filbert', 'chestnut', 'pine nut'],
     category: ['tree_nut'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
+  // `aliasAttributes` (2026-08-15, build step 5) — 'gingelly oil' is the
+  // same product as sesame oil, second name for it.
   { id: 'sesame', aliases: ['til', 'tahini', 'gingelly oil', 'til ka tel'],
+    aliasAttributes: { 'gingelly oil': ['seed_oil'] },
+    aliasPlainNames: { 'gingelly oil': 'sesame oil' },
     category: ['sesame'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
-  { id: 'soy', aliases: ['soy lecithin', 'e322', 'soy protein', 'tvp', 'edamame', 'miso', 'tamari', 'soybean oil'],
+  // 'soya' (British/Indian spelling), 'tofu', 'tempeh' added (2026-08-15,
+  // build step 4) — same bug class as the sulfites ph/f-spelling miss:
+  // 'soy' is whole-word matched, so it never caught 'soya'. Real Indian
+  // labels print "Soya Chunks", "Soya Flour" routinely.
+  //
+  // `aliasAttributes` (build step 5) — no single default fits bare 'soy':
+  // it covers whole-bean forms, an oil, an emulsifier and a fermented
+  // sauce, each needing a different panel reading. Only the forms with a
+  // clear single answer are overridden; 'soy protein'/'tvp'/'edamame'/
+  // 'soya' (bare) are left unattributed rather than guessed at.
+  // 'natto' added (2026-08-15, build step 7, §3.3 check) — same shape as
+  // miso/tempeh: fermented soy, matches no other tag, belongs here.
+  { id: 'soy', aliases: ['soy lecithin', 'e322', 'soy protein', 'tvp', 'edamame', 'miso', 'tamari', 'soybean oil', 'soy oil',
+              'soya', 'tofu', 'tempeh', 'natto'],
+    aliasAttributes: {
+      'soybean oil': ['seed_oil'], 'soy oil': ['seed_oil'],
+      'soy lecithin': ['emulsifier'], 'e322': ['emulsifier'],
+      'miso': ['fermented'], 'tempeh': ['fermented'], 'tamari': ['fermented'], 'natto': ['fermented'],
+    },
+    // plainName coverage (2026-08-16) — only 'e322' needs a translation;
+    // every other alias here (tofu, edamame, miso...) is already the
+    // plain, specific name a reader would recognize and must stay as
+    // printed in the spine, same reasoning as soybean oil's own comment
+    // above about not folding specific forms into one generic label.
+    aliasPlainNames: { e322: 'soy lecithin' },
     category: ['soy'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
   // Shellfish had NO representation at all before (profiling audit,
   // 2026-07-24) — a top-tier allergen with nothing to match on, so "allergic
@@ -373,7 +604,10 @@ export const TAG_LIST = [
   { id: 'lecithin_unspecified', phrase: 'lecithin', aliases: ['lecithin'],
     gloss: "usually from soy, but sometimes from egg",
     category: ['vegetarian', 'vegan', 'soy'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL },
-  { id: 'shellfish', aliases: ['shrimp', 'prawn', 'crab', 'lobster', 'crawfish', 'krill', 'oyster', 'mussel', 'clam', 'scallop', 'squid', 'calamari', 'shellfish extract'],
+  // 'crayfish' added (2026-08-15, build step 4) — the British/scientific
+  // spelling of the 'crawfish' already here; whole-word matching means one
+  // never covered the other.
+  { id: 'shellfish', aliases: ['shrimp', 'prawn', 'crab', 'lobster', 'crawfish', 'crayfish', 'krill', 'oyster', 'mussel', 'clam', 'scallop', 'squid', 'calamari', 'shellfish extract'],
     category: ['shellfish', 'vegetarian', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   // Sulfites (2026-08-10) — not one of the US "top 9" allergens, but real:
   // FDA requires "Contains: Sulfites" on any label above 10 ppm, because
@@ -405,7 +639,24 @@ export const TAG_LIST = [
   // catches the plural inside "sodium metabisulphites"; the specific compound
   // aliases are kept anyway because a label can name the compound without ever
   // printing the bare word.
+  // `attributes: ['preservative']` (2026-08-15, build step 5) — uniform
+  // across every compound here; every alias on this tag is a sulfite
+  // preservative, no split needed.
+  // aliasPlainNames maps each E/INS code to its OWN specific compound —
+  // not a blanket "sulfites" — same discipline as magnesium/calcium
+  // stearate above: these are five genuinely different salts, and a
+  // generic label would be less accurate than the printed name it's
+  // replacing, not more.
   { id: 'sulfites', aliases: ['sulfites', 'sulphites', 'sulfur dioxide', 'sulphur dioxide', 'e220', 'sodium sulfite', 'sodium sulphite', 'e221', 'sodium bisulfite', 'sodium bisulphite', 'sodium hydrogen sulfite', 'sodium hydrogen sulphite', 'e222', 'sodium metabisulfite', 'sodium metabisulphite', 'e223', 'potassium metabisulfite', 'potassium metabisulphite', 'e224', 'potassium bisulfite', 'potassium bisulphite', 'e228', 'contains sulfites', 'contains sulphites', 'ins 220', 'ins 221', 'ins 222', 'ins 223', 'ins 224', 'ins 228'],
+    aliasPlainNames: {
+      e220: 'sulfur dioxide', 'ins 220': 'sulfur dioxide',
+      e221: 'sodium sulfite', 'ins 221': 'sodium sulfite',
+      e222: 'sodium bisulfite', 'ins 222': 'sodium bisulfite',
+      e223: 'sodium metabisulfite', 'ins 223': 'sodium metabisulfite',
+      e224: 'potassium metabisulfite', 'ins 224': 'potassium metabisulfite',
+      e228: 'potassium bisulfite', 'ins 228': 'potassium bisulfite',
+    },
+    attributes: ['preservative'],
     category: ['sulfites'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT },
 
   // ── Footnotes: mentioned, never deciding (2026-08-08) ───────────────
@@ -437,21 +688,31 @@ export const TAG_LIST = [
   // Titanium dioxide sits in 'color' rather than a group of its own because a
   // whitener IS a color additive — the group label is "artificial colors", not
   // "dyes", specifically so it reads true for E171 as well as for Red 40.
+  // Each dye's own number-name ("Red 40") is already the recognized common
+  // form — printed on labels, used in nutrition-literacy material — so
+  // that's the plainName target, not a generic "food dye".
   { id: 'dye_red_40', aliases: ['red 40', 'red no. 40', 'allura red', 'e129', 'fd&c red no. 40'],
+    aliasPlainNames: { 'red no. 40': 'Red 40', 'allura red': 'Red 40', e129: 'Red 40', 'fd&c red no. 40': 'Red 40' },
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
   { id: 'dye_red_3', aliases: ['red 3', 'red no. 3', 'erythrosine', 'e127', 'fd&c red no. 3'],
+    aliasPlainNames: { 'red no. 3': 'Red 3', erythrosine: 'Red 3', e127: 'Red 3', 'fd&c red no. 3': 'Red 3' },
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
   { id: 'dye_yellow_5', aliases: ['yellow 5', 'yellow no. 5', 'tartrazine', 'e102', 'fd&c yellow no. 5'],
+    aliasPlainNames: { 'yellow no. 5': 'Yellow 5', tartrazine: 'Yellow 5', e102: 'Yellow 5', 'fd&c yellow no. 5': 'Yellow 5' },
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
   { id: 'dye_yellow_6', aliases: ['yellow 6', 'yellow no. 6', 'sunset yellow', 'e110', 'fd&c yellow no. 6'],
+    aliasPlainNames: { 'yellow no. 6': 'Yellow 6', 'sunset yellow': 'Yellow 6', e110: 'Yellow 6', 'fd&c yellow no. 6': 'Yellow 6' },
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
   { id: 'dye_blue_1', aliases: ['blue 1', 'blue no. 1', 'brilliant blue', 'e133', 'fd&c blue no. 1'],
+    aliasPlainNames: { 'blue no. 1': 'Blue 1', 'brilliant blue': 'Blue 1', e133: 'Blue 1', 'fd&c blue no. 1': 'Blue 1' },
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
   { id: 'dye_blue_2', aliases: ['blue 2', 'blue no. 2', 'indigotine', 'e132'],
+    aliasPlainNames: { 'blue no. 2': 'Blue 2', indigotine: 'Blue 2', e132: 'Blue 2' },
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
   { id: 'dye_green_3', aliases: ['green 3', 'green no. 3', 'fast green', 'e143'],
+    aliasPlainNames: { 'green no. 3': 'Green 3', 'fast green': 'Green 3', e143: 'Green 3' },
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
-  { id: 'titanium_dioxide', aliases: ['titanium dioxide', 'e171'],
+  { id: 'titanium_dioxide', aliases: ['titanium dioxide', 'e171'], plainName: 'titanium dioxide',
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
   // Caramel color joins the SAME 'color' group as the synthetic dyes above —
   // it is the literal ingredient name on far more US labels than any single
@@ -466,6 +727,10 @@ export const TAG_LIST = [
   // recorded. "Caramel" unqualified is still caramel color, so it gets the
   // same tag.
   { id: 'caramel_color', aliases: ['caramel color', 'caramel colour', 'e150', 'e150a', 'e150b', 'e150c', 'e150d', 'ins 150', 'ins 150a', 'ins 150b', 'ins 150c', 'ins 150d'],
+    aliasPlainNames: {
+      e150: 'caramel color', e150a: 'caramel color', e150b: 'caramel color', e150c: 'caramel color', e150d: 'caramel color',
+      'ins 150': 'caramel color', 'ins 150a': 'caramel color', 'ins 150b': 'caramel color', 'ins 150c': 'caramel color', 'ins 150d': 'caramel color',
+    },
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
   // Paprika extract (2026-08-10) — found on a real Kurkure Masala Munch
   // record: additives_tags included "en:e160c", which was resolving to
@@ -473,7 +738,7 @@ export const TAG_LIST = [
   // see the renamed group label below for why "artificial color" stopped
   // being an accurate name for that group the moment a natural extract
   // joined it.
-  { id: 'paprika_extract', aliases: ['paprika extract', 'e160c', 'ins 160c'],
+  { id: 'paprika_extract', aliases: ['paprika extract', 'e160c', 'ins 160c'], plainName: 'paprika extract',
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'color', vegStatus: VEG_STATUS.PLANT },
   // Phosphoric acid (2026-08-10) — found on a real Thums Up record
   // ("ACIDITY REGULATOR (338)"). Ungrouped, like palm_oil: ordinary acidity
@@ -482,7 +747,7 @@ export const TAG_LIST = [
   // distinct public conversation (cola beverages, bone/dental health) the way
   // BHA/BHT do — the same bar that earned BHA/BHT their own group rather than
   // being folded into generic "preservative".
-  { id: 'phosphoric_acid', aliases: ['phosphoric acid', 'e338', 'ins 338'],
+  { id: 'phosphoric_acid', aliases: ['phosphoric acid', 'e338', 'ins 338'], plainName: 'phosphoric acid',
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
   { id: 'seed_oil_canola', aliases: ['canola oil', 'rapeseed oil'],
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'seed_oil', vegStatus: VEG_STATUS.PLANT },
@@ -515,8 +780,19 @@ export const TAG_LIST = [
   // genuinely wider than the common name; a tag whose aliases all say
   // themselves (phosphoric_acid) must not have one, or the aside repeats
   // itself.
+  // `attributes: ['palm_oil']` (2026-08-16, build step 10) — found testing
+  // the spine builder against this spec's own worked example ("held
+  // together with palm oil"): palm oil carried no fat-related attribute at
+  // all before this. It correctly does NOT get `seed_oil` (see the comment
+  // above — pressed from the fruit, not the seed) and does not fit
+  // `stable_fat` either, which this file reserves for oils described as a
+  // GOOD stable fat (EVOO, coconut, ghee) — palm oil is the opposite of
+  // that framing everywhere else in this spec (its own worked FAT-section
+  // example reads "Palm oil in the top 3 — high in saturated fat", the same
+  // satfat-driver role ghee/coconut play in the 3b suppression rule). Its
+  // own attribute id, not folded into either existing group.
   { id: 'palm_oil', aliases: ['palm oil', 'palm kernel oil', 'palm olein', 'palmolein'],
-    footnoteLabel: 'palm oil',
+    footnoteLabel: 'palm oil', attributes: ['palm_oil'], plainName: 'palm oil',
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
 
   // Additional footnote groups (2026-08-10), every entry verified against
@@ -547,26 +823,51 @@ export const TAG_LIST = [
   // Preservatives — benzoates, sorbate, propionate, and the cured-meat pair
   // (nitrite/nitrate). All confirmed vegan/vegetarian:yes; this is a
   // disclosure, not a religious or allergy concern.
+  // Three distinct compounds sharing one tag — each E-number mapped to
+  // ITS OWN name, not folded into "sodium benzoate" generically.
   { id: 'sodium_benzoate', aliases: ['sodium benzoate', 'e211', 'benzoic acid', 'e210', 'potassium benzoate', 'e212', 'ins 211', 'ins 210', 'ins 212'],
+    aliasPlainNames: {
+      e211: 'sodium benzoate', 'ins 211': 'sodium benzoate',
+      e210: 'benzoic acid', 'ins 210': 'benzoic acid',
+      e212: 'potassium benzoate', 'ins 212': 'potassium benzoate',
+    },
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'preservative', vegStatus: VEG_STATUS.PLANT },
-  { id: 'potassium_sorbate', aliases: ['potassium sorbate', 'e202', 'ins 202'],
+  { id: 'potassium_sorbate', aliases: ['potassium sorbate', 'e202', 'ins 202'], plainName: 'potassium sorbate',
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'preservative', vegStatus: VEG_STATUS.PLANT },
-  { id: 'calcium_propionate', aliases: ['calcium propionate', 'e282', 'ins 282'],
+  { id: 'calcium_propionate', aliases: ['calcium propionate', 'e282', 'ins 282'], plainName: 'calcium propionate',
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'preservative', vegStatus: VEG_STATUS.PLANT },
+  // sodium nitrite and sodium nitrate are different compounds sharing one
+  // tag — each E-number mapped to its own name.
   { id: 'sodium_nitrite', aliases: ['sodium nitrite', 'e250', 'sodium nitrate', 'e251', 'ins 250', 'ins 251'],
+    aliasPlainNames: { e250: 'sodium nitrite', 'ins 250': 'sodium nitrite', e251: 'sodium nitrate', 'ins 251': 'sodium nitrate' },
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'preservative', vegStatus: VEG_STATUS.PLANT },
 
   // Antioxidants — kept as their OWN group rather than folded into
   // 'preservative': BHA/BHT carry their own public-health conversation
   // (California Prop 65 lists BHA) distinct from a benzoate or a nitrite, and
   // a reader who recognises "BHA" wants to see it named as itself.
+  // BHA/BHT are already the recognized short forms — their own FULL
+  // chemical names are more jargon, not less, so those get mapped BACK to
+  // the short acronym, same direction as the E-numbers.
   { id: 'bha_bht', aliases: ['bha', 'butylated hydroxyanisole', 'e320', 'bht', 'butylated hydroxytoluene', 'e321', 'ins 320', 'ins 321'],
+    aliasPlainNames: {
+      'butylated hydroxyanisole': 'BHA', e320: 'BHA', 'ins 320': 'BHA',
+      'butylated hydroxytoluene': 'BHT', e321: 'BHT', 'ins 321': 'BHT',
+    },
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'antioxidant', vegStatus: VEG_STATUS.PLANT },
 
   // Artificial sweeteners — the group most likely to matter for "claims vs
   // reality": a "no added sugar" product that's still very sweet usually owes
   // it to one of these.
+  // Four distinct sweeteners sharing one tag — each E-number mapped to
+  // its own name.
   { id: 'artificial_sweetener', aliases: ['aspartame', 'e951', 'acesulfame potassium', 'acesulfame k', 'e950', 'sucralose', 'e955', 'saccharin', 'e954', 'ins 951', 'ins 950', 'ins 955', 'ins 954'],
+    aliasPlainNames: {
+      e951: 'aspartame', 'ins 951': 'aspartame',
+      'acesulfame k': 'acesulfame potassium', e950: 'acesulfame potassium', 'ins 950': 'acesulfame potassium',
+      e955: 'sucralose', 'ins 955': 'sucralose',
+      e954: 'saccharin', 'ins 954': 'saccharin',
+    },
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'sweetener', vegStatus: VEG_STATUS.PLANT },
   // Stevia (2026-08-10) — found on a real Thums Up record: "SWEETENER (960)"
   // in the ingredient text, additives_tags "en:e960", resolving to nothing.
@@ -576,6 +877,7 @@ export const TAG_LIST = [
   // avoid all day. It joins the SAME render group as aspartame/sucralose —
   // see the renamed group label below.
   { id: 'stevia', aliases: ['stevia', 'steviol glycosides', 'e960', 'ins 960'],
+    aliasPlainNames: { 'steviol glycosides': 'stevia', e960: 'stevia', 'ins 960': 'stevia' },
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'sweetener', vegStatus: VEG_STATUS.PLANT },
 
   // Plain MSG only — E621/E622 carry NO vegetarian ambiguity in OpenFoodFacts'
@@ -583,7 +885,13 @@ export const TAG_LIST = [
   // which is why they are split into a separate tag rather than joining the
   // ribonucleotides one. No health claim attached, same posture as seed oils:
   // MSG's evidence base is contested and this product does not take a side.
+  // e622/monopotassium glutamate is a genuinely different salt from MSG
+  // (potassium, not sodium) — kept distinct, not folded into 'MSG'.
   { id: 'msg', aliases: ['msg', 'monosodium glutamate', 'e621', 'monopotassium glutamate', 'e622', 'ins 621', 'ins 622'],
+    aliasPlainNames: {
+      'monosodium glutamate': 'MSG', e621: 'MSG', 'ins 621': 'MSG',
+      e622: 'monopotassium glutamate', 'ins 622': 'monopotassium glutamate',
+    },
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'flavor_enhancer', vegStatus: VEG_STATUS.PLANT },
 
   // ── Cross-contamination (P1-13) ─────────────────────────────────────
@@ -660,6 +968,174 @@ export const TAG_LIST = [
               'processed in a facility with milk', 'made on shared equipment with milk',
               'made in a facility that also processes milk', 'manufactured in a facility that also processes milk'],
     category: ['dairy_free'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL, alwaysWarn: true },
+
+  // ══════════════════════════════════════════════════════════════════════
+  // Build step 7 (2026-08-15, INGREDIENT_ENGINE_SPEC.md §3.3) — the
+  // "genuinely new" ingredient list. Every one of these was individually
+  // run through the three-part check before landing here: (a) any of the
+  // nine allergens, or animal-derived? (b) touches onion/garlic/root veg/
+  // leafy veg/alcohol/fermentation? (c) sometimes MADE WITH one of those,
+  // even when the name doesn't say? All answered no, which is what makes
+  // `category: []` (footnote tier, describe-never-decide) correct for
+  // every tag below. Where a candidate answered yes, it went onto an
+  // EXISTING tag instead, above — see the aliasAttributes additions to
+  // milk_solids (kefir), soy (natto), yeast_fermented (sauerkraut/achar/
+  // pickle), and the standalone `kimchi` tag, all landed earlier in this
+  // file as part of this same build step.
+  //
+  // Two open questions were flagged here when this block first landed
+  // (2026-08-15) and were answered the same day — Parth: "they do count
+  // as Jain," for both. Resolved, not left as footnotes:
+  //   1. Cassava/tapioca root and its starch (tapioca starch, sabudana,
+  //      sago) — merged into other_root_veg above, same root+starch-in-
+  //      one-tag shape potato already uses. The standalone tapioca_starch
+  //      footnote tag this block originally created is gone; folded in.
+  //   2. Xanthan gum and gellan gum — moved onto yeast_fermented above,
+  //      alongside vinegar (same bacterial-fermentation production
+  //      category). guar/locust bean/acacia gum are not fermentation
+  //      products and correctly stayed on natural_gums, below.
+  // ══════════════════════════════════════════════════════════════════════
+
+  { id: 'traditional_sugar', phrase: 'jaggery, gur, or misri', aliases: ['jaggery', 'gur', 'khand', 'khandsari', 'misri'],
+    attributes: ['added_sugar'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  { id: 'corn_starch', aliases: ['corn starch', 'cornstarch'],
+    attributes: ['refined_starch'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  // Bare "modified starch"/"modified food starch" is deliberately NOT
+  // routed to the wheat allergen tag. US/CFIA labelling law requires a
+  // wheat-derived modified starch to declare it ("Contains: Wheat") — same
+  // reasoning this file already uses for e322 defaulting to soy rather
+  // than an unstated source. A label naming wheat separately still catches
+  // it via the existing `wheat` tag.
+  { id: 'modified_starch', phrase: 'modified starch', aliases: ['modified starch', 'modified food starch'],
+    attributes: ['refined_starch'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  { id: 'maltodextrin', aliases: ['maltodextrin', 'dextrin'],
+    attributes: ['refined_starch'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  { id: 'flattened_puffed_rice', phrase: 'poha or murmura', aliases: ['poha', 'murmura', 'puffed rice'],
+    attributes: ['refined_starch'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  // One tag for the whole "added fibre that isn't really fibre" group
+  // (Pillar 1) — panel purposes need "an added fibre filler is present,"
+  // not which specific one; splitting five near-identical footnote tags
+  // would be detail nothing consumes yet.
+  // No plainName (2026-08-16, plainName coverage build) — deliberately
+  // skipped, not an oversight: unlike kala_namak/vanaspati below, these
+  // aliases are five genuinely DIFFERENT specific ingredients ("chicory
+  // root", "polydextrose", "inulin"...), not synonyms for one thing. A
+  // blanket plainName here would misrepresent an already-plain, already-
+  // specific printed name (e.g. "Chicory Root") as the vaguer "a fibre
+  // supplement" — the same mistake `alcohol` above was just corrected out
+  // of. `phrase` stays a generic FOOTNOTE-aside label on purpose; the spine
+  // has different needs.
+  { id: 'pseudo_fibre_filler', phrase: 'a fibre supplement',
+    aliases: ['isomalto-oligosaccharides', 'imo', 'polydextrose', 'soluble corn fiber', 'soluble corn fibre', 'chicory root', 'chicory root fiber', 'inulin'],
+    attributes: ['pseudo_fibre'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  { id: 'kala_namak', phrase: 'black salt', aliases: ['kala namak', 'black salt'], plainName: 'black salt',
+    attributes: ['sodium_trigger'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  { id: 'chaat_masala', aliases: ['chaat masala'],
+    attributes: ['sodium_trigger'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  { id: 'papad', phrase: 'papad or papadum', aliases: ['papad', 'papadum', 'papad khar'],
+    attributes: ['sodium_trigger'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  // One tag for the whole-grain/millet group — quinoa is a pseudocereal,
+  // not technically a millet, grouped here anyway since all six get the
+  // identical single attribute and identical treatment.
+  { id: 'whole_grains_misc', phrase: 'a whole grain', aliases: ['quinoa', 'brown rice', 'millet', 'bajra', 'jowar', 'ragi'],
+    attributes: ['whole_grain'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  // Deliberately NOT merged with kefir/yogurt/miso/tempeh above — this is
+  // the bare marketing phrase itself ("Live Active Cultures" as its own
+  // printed ingredient line), not a specific dairy/soy food.
+  { id: 'live_cultures', phrase: 'live cultures', aliases: ['live active cultures', 'live cultures'],
+    attributes: ['fermented'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  // 'vegetable ghee' added here (2026-08-15) — this is the tag build step 1
+  // deferred: "vegetable ghee flagged as dairy" was fixed with a WORD_GUARDS
+  // exclusion that left it matching NOTHING, on the grounds that this tag
+  // didn't exist yet. It exists now.
+  // plainName: 'vanaspati', not a more clinical "hydrogenated vegetable
+  // oil" — this app's audience (India-focused, per CLAUDE.md) already
+  // recognizes the term; unifying 'dalda' (a brand name) and 'vegetable
+  // ghee' onto it is the actual gap this closes.
+  { id: 'vanaspati', phrase: 'vanaspati', aliases: ['vanaspati', 'dalda', 'vegetable ghee'], plainName: 'vanaspati',
+    attributes: ['trans_fat'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  // No plainName — "interesterified fat" already IS the common name for
+  // this process; there's no simpler real-world term to translate it to.
+  { id: 'interesterified_fat', aliases: ['interesterified fat', 'esterified oil'],
+    attributes: ['trans_fat'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  { id: 'pgpr', phrase: 'PGPR', aliases: ['pgpr', 'polyglycerol polyricinoleate', 'e476', 'ins 476'],
+    aliasPlainNames: { 'polyglycerol polyricinoleate': 'PGPR', e476: 'PGPR', 'ins 476': 'PGPR' },
+    attributes: ['emulsifier'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  { id: 'carrageenan', aliases: ['carrageenan', 'e407', 'ins 407'], plainName: 'carrageenan',
+    attributes: ['emulsifier'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  // Per-number mapping, not a generic "polysorbate" fallback — verified
+  // against real sources before writing it in (same discipline the
+  // gelatin/E441 comment above set for this file): E432=20, E433=80,
+  // E434=40, E435=60. Getting a numeric code backwards is worse than not
+  // having one at all.
+  { id: 'polysorbates', phrase: 'polysorbate',
+    aliases: ['polysorbate 80', 'polysorbate 60', 'polysorbate 40', 'polysorbate 20', 'e433', 'e435', 'e434', 'e432'],
+    aliasPlainNames: {
+      e432: 'polysorbate 20', e433: 'polysorbate 80', e434: 'polysorbate 40', e435: 'polysorbate 60',
+    },
+    attributes: ['emulsifier'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  { id: 'cmc', phrase: 'CMC', aliases: ['cmc', 'carboxymethylcellulose', 'cellulose gum', 'e466', 'ins 466'],
+    aliasPlainNames: { carboxymethylcellulose: 'CMC', e466: 'CMC', 'ins 466': 'CMC' },
+    attributes: ['emulsifier'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  { id: 'ssl', phrase: 'SSL', aliases: ['ssl', 'sodium stearoyl lactylate', 'e481', 'ins 481'],
+    aliasPlainNames: { 'sodium stearoyl lactylate': 'SSL', e481: 'SSL', 'ins 481': 'SSL' },
+    attributes: ['emulsifier'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  { id: 'hexane_solvent', phrase: 'hexane', aliases: ['hexane'],
+    attributes: ['solvent'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  { id: 'tbhq', phrase: 'TBHQ', aliases: ['tbhq', 'tertiary butylhydroquinone', 'e319', 'ins 319'],
+    aliasPlainNames: { 'tertiary butylhydroquinone': 'TBHQ', e319: 'TBHQ', 'ins 319': 'TBHQ' },
+    attributes: ['preservative'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  { id: 'propyl_gallate', aliases: ['propyl gallate', 'e310', 'ins 310'], plainName: 'propyl gallate',
+    attributes: ['preservative'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  { id: 'potassium_bromate', aliases: ['potassium bromate', 'e924', 'ins 924'], plainName: 'potassium bromate',
+    attributes: ['preservative'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  // xanthan gum + gellan gum REMOVED from here (2026-08-15, resolving
+  // build step 7's open question 2 — Parth: "they do count as Jain") —
+  // both are bacterial-fermentation products, same production category as
+  // vinegar, and now live on yeast_fermented below instead. guar/locust
+  // bean/acacia/gum arabic stay here: they're plant seed extracts and tree
+  // sap, not fermentation products, so the same concern doesn't apply.
+  { id: 'natural_gums', phrase: 'a thickening gum',
+    aliases: ['guar gum', 'locust bean gum', 'acacia gum', 'gum arabic'],
+    attributes: ['natural_gum'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  { id: 'olive_oil', aliases: ['olive oil', 'extra virgin olive oil', 'evoo'],
+    attributes: ['stable_fat'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  { id: 'avocado_oil', aliases: ['avocado oil'],
+    attributes: ['stable_fat'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  { id: 'coconut_oil', aliases: ['coconut oil', 'virgin coconut oil', 'cold-pressed coconut oil'],
+    attributes: ['stable_fat'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  { id: 'flaxseed', aliases: ['flaxseed', 'flax seed', 'linseed'],
+    attributes: ['omega3'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  { id: 'chia', aliases: ['chia', 'chia seeds'],
+    attributes: ['omega3'],
+    category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
 ];
 
 // id -> tag lookup, derived from TAG_LIST.
@@ -992,7 +1468,34 @@ const WORD_GUARDS = {
   milk: { before: ['coconut', 'almond', 'soy', 'soya', 'oat', 'rice', 'cashew', 'hemp', 'macadamia', 'hazelnut', 'pea', 'plant', 'vegan', 'nut', 'breast'], afterOf: [] },
   cream: { before: ['coconut', 'cashew', 'soy', 'oat', 'almond', 'sour'], afterOf: ['tartar', 'wheat'] },
   butter: { before: ['cocoa', 'shea', 'peanut', 'nut', 'almond', 'apple', 'seed', 'sunflower', 'coconut', 'cashew', 'body'], afterOf: [] },
+  // "Vegetable ghee" is vanaspati — hydrogenated palm oil, no dairy at all —
+  // not a dairy word with a qualifier in front of it, the way "coconut milk"
+  // is. Without this guard it matched ghee_butter_cream (ALLERGY tier) and
+  // produced a wrong ❌ for a dairy-free/dairy-allergic user on a product
+  // that contains no dairy (2026-08-15, spec review finding). Left untagged
+  // for now rather than pointed at a trans-fat tag — that tag doesn't exist
+  // yet (INGREDIENT_ENGINE_SPEC.md build step 7).
+  ghee: { before: ['vegetable'], afterOf: [] },
+  // "Sunflower lecithin" is unambiguously plant, no soy in it at all.
+  // lecithin_unspecified carries category ['vegetarian','vegan','soy'] —
+  // built for the genuinely-ambiguous bare "lecithin" case (soy or egg,
+  // label doesn't say). A named, non-ambiguous source should never resolve
+  // there; same reasoning as 'soy lecithin' already being excluded via its
+  // own exact alias on the `soy` tag above. Without this guard, a
+  // soy-allergic user got a wrong ❌ and a vegetarian got a needless ❓ on
+  // an ingredient that is plant-only either way (2026-08-15, spec review
+  // finding).
+  lecithin: { before: ['sunflower'], afterOf: [] },
   potato: { before: ['sweet'], afterOf: [] },
+  // Same guard, extended to the starch/flake aliases added 2026-08-15
+  // (build step 5) — without this, "Sweet Potato Starch" matched the
+  // unguarded 'potato starch' alias BEFORE the guarded bare 'potato'
+  // candidate was ever reached (candidates are checked longest-first),
+  // wrongly claiming other_root_veg's ingredient. Caught by the existing
+  // "Sweet Potato Starch resolves to other_root_veg" regression test.
+  'potato starch': { before: ['sweet'], afterOf: [] },
+  'potato flakes': { before: ['sweet'], afterOf: [] },
+  'dehydrated potato flakes': { before: ['sweet'], afterOf: [] },
 };
 // Words right after "<alias>[- ]" that negate the dairy sense ("milk-free").
 const NEGATING_SUFFIX = new Set(['free', 'substitute', 'alternative', 'replacer']);

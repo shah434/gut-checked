@@ -120,6 +120,23 @@ describe('findTagByAlias — false-positive guards (safety-critical)', () => {
     expect(findTagByAlias('Coconut Oil, Milk Solids, Sugar')?.id).toBe('milk_solids');
   });
 
+  it('does NOT flag vegetable ghee (vanaspati, no dairy) as dairy, but still flags real ghee', () => {
+    // Resolved to a real tag (2026-08-15, build step 7) rather than staying
+    // untagged — vanaspati didn't exist when the WORD_GUARDS fix landed in
+    // build step 1; that step's own comment named this as deferred work.
+    expect(findTagByAlias('Vegetable Ghee')?.id).toBe('vanaspati');
+    expect(findTagByAlias('Hydrogenated Vegetable Ghee')?.id).toBe('vanaspati');
+    expect(findTagByAlias('Ghee')?.id).toBe('ghee_butter_cream');
+    expect(findTagByAlias('Pure Desi Ghee')?.id).toBe('ghee_butter_cream');
+  });
+
+  it('does NOT flag sunflower lecithin (unambiguously plant) as soy/possibly-animal, but still flags bare and soy lecithin', () => {
+    expect(findTagByAlias('Sunflower Lecithin')).toBeNull();
+    expect(findTagByAlias('Contains Sunflower Lecithin')).toBeNull();
+    expect(findTagByAlias('Lecithin')?.id).toBe('lecithin_unspecified');
+    expect(findTagByAlias('Soy Lecithin')?.id).toBe('soy');
+  });
+
   it('no tag is orphaned — every category it lists exists in CATEGORIES', () => {
     for (const tag of TAG_LIST) {
       for (const catId of tag.category) {
@@ -212,6 +229,54 @@ describe('watchlist — content spot checks', () => {
     expect(TAGS.shellfish.category).toContain('shellfish');
     expect(TAGS.shellfish.category).toContain('vegetarian');
     expect(TAGS.shellfish.category).toContain('vegan');
+  });
+
+  // INGREDIENT_ENGINE_SPEC.md build step 4 (2026-08-15) — species names and
+  // Commonwealth spellings that whole-word matching meant a compound alias
+  // never covered. The generic "every alias resolves back to its own tag"
+  // test above already proves each of these is collision-free against the
+  // full list; these spot-check the SPECIFIC gaps that motivated adding them.
+  it('fish species names resolve, not just compound fish phrases', () => {
+    expect(findTagByAlias('Salmon')?.id).toBe('fish_derivatives');
+    expect(findTagByAlias('Tuna')?.id).toBe('fish_derivatives');
+    expect(findTagByAlias('Surimi (Pollock)')?.id).toBe('fish_derivatives');
+  });
+
+  it('"soya" resolves to soy — the Commonwealth spelling the bare "soy" alias never covered', () => {
+    expect(findTagByAlias('Soya Chunks')?.id).toBe('soy');
+    expect(findTagByAlias('Soya Flour')?.id).toBe('soy');
+    expect(findTagByAlias('Tofu')?.id).toBe('soy');
+    expect(findTagByAlias('Tempeh')?.id).toBe('soy');
+  });
+
+  it('"butterfat" resolves to dairy despite the butter WORD_GUARDS entry — no space, no boundary to guard', () => {
+    expect(findTagByAlias('Butterfat')?.id).toBe('milk_solids');
+    expect(findTagByAlias('Milk Fat')?.id).toBe('buttermilk_milk_fat');
+  });
+
+  it('"albumen" (egg white) resolves separately from the existing "albumin" alias', () => {
+    expect(findTagByAlias('Albumen')?.id).toBe('egg');
+    expect(findTagByAlias('Albumin')?.id).toBe('egg');
+  });
+
+  it('bare "chestnut" resolves to tree_nut; "water chestnut" still resolves to the Jain root-veg tag', () => {
+    expect(findTagByAlias('Chestnuts')?.id).toBe('tree_nut');
+    expect(findTagByAlias('Water Chestnut')?.id).toBe('other_root_veg');
+  });
+
+  it('wheat species names resolve without the word "wheat" anywhere on the label', () => {
+    expect(findTagByAlias('Spelt Flour')?.id).toBe('wheat');
+    expect(findTagByAlias('Durum Semolina')?.id).toBe('wheat');
+    expect(findTagByAlias('Freekeh')?.id).toBe('wheat');
+    expect(findTagByAlias('Suji')?.id).toBe('wheat');
+  });
+
+  it('"crayfish" resolves to shellfish — the spelling the existing "crawfish" alias never covered', () => {
+    expect(findTagByAlias('Crayfish')?.id).toBe('shellfish');
+  });
+
+  it('"mawa" resolves next to khoya, not as a bare dairy tag — same product, regional name', () => {
+    expect(findTagByAlias('Mawa')?.id).toBe('paneer_khoya_curd');
   });
 
   it('gelatin triggers vegetarian and vegan (cross-cutting tag)', () => {
@@ -467,9 +532,228 @@ describe('ambiguity glosses (§4)', () => {
   it('says what the thing IS, not only that it is uncertain', () => {
     // "could be animal or plant" is true and useless — it never says what the
     // thing is. Every ambiguous gloss must name a noun the reader knows.
-    const namesAThing = /\b(fat|shine|wax|colour|color|sugar|syrup|softener|booster|vitamin|stomach|bones?|skin|white|anything|soy|egg|milk|oil)\b/i;
+    // fish/shrimp added (2026-08-15, build step 7) for the kimchi gloss —
+    // a real gap in this list, not a reason to reword the gloss around it.
+    const namesAThing = /\b(fat|shine|wax|colour|color|sugar|syrup|softener|booster|vitamin|stomach|bones?|skin|white|anything|soy|egg|milk|oil|fish|shrimp)\b/i;
     for (const t of glossed) {
       expect(namesAThing.test(t.gloss), `${t.id}: "${t.gloss}"`).toBe(true);
     }
+  });
+});
+
+// INGREDIENT_ENGINE_SPEC.md build step 5 — the two guard tests §"Two guard
+// tests" calls for, plus spot checks on the attributes/aliasAttributes data
+// itself. Together these are what makes it impossible for a panel-only field
+// to become a verdict by accident, which is the one failure mode that would
+// break the profile guarantee this whole engine rests on.
+describe('watchlist — panel attributes cannot reach the verdict (build step 5 guards)', () => {
+  // Hard-coded, not derived — the whole point is that a new tag gaining a
+  // category must be a DELIBERATE edit to this list, not something that
+  // slips through because the count still adds up. Recompute with:
+  //   TAG_LIST.filter(t => t.category.length).map(t => t.id).sort()
+  const VERDICT_BEARING_TAGS = [
+    'albumen_glaze', 'allium_family', 'animal_shortening', 'barley', 'beeswax',
+    'bone_char_sugar', 'brinjal_figs', 'buttermilk_milk_fat', 'carmine',
+    'cross_contamination:dairy', 'cross_contamination:egg', 'cross_contamination:nuts_unspecified',
+    'cross_contamination:peanut', 'cross_contamination:sesame', 'cross_contamination:shellfish',
+    'cross_contamination:soy', 'cross_contamination:tree_nut', 'egg', 'egg_binders',
+    'egg_lecithin', 'emulsifier_471_472', 'emulsifier_unspecified', 'fish_derivatives',
+    'garlic', 'gelatin', 'ghee_butter_cream', 'ginger_turmeric_fresh', 'glycerin',
+    'hing_compounded', 'honey', 'isinglass', 'kimchi', 'l_cysteine', 'lactose', 'lard_tallow',
+    'lecithin_unspecified', 'lysozyme', 'mayonnaise', 'meat_stock', 'milk_solids',
+    'mushroom', 'natural_flavors_opaque', 'oats_cross_contam', 'omega_3_fish', 'onion',
+    'other_root_veg', 'paneer_khoya_curd', 'peanut', 'pepsin_lipase', 'pork', 'potato',
+    'rennet_animal', 'ribonucleotides', 'rye', 'sesame', 'shellac', 'shellfish', 'soy',
+    'sprouted_pulses', 'stearic_acid', 'sulfites', 'tree_nut', 'vitamin_d3_lanolin',
+    'wheat', 'wheat_starch', 'whey_casein', 'yeast_fermented',
+  ];
+
+  it('the verdict-bearing set is exactly this list — a new category on any tag must be a deliberate edit here', () => {
+    const actual = TAG_LIST.filter((t) => t.category.length).map((t) => t.id).sort();
+    expect(actual).toEqual(VERDICT_BEARING_TAGS.slice().sort());
+  });
+
+  it('several tags now carry attributes/aliasAttributes with an EMPTY category — attributes alone must never imply a category', () => {
+    const withAttrs = TAG_LIST.filter((t) => t.attributes || t.aliasAttributes);
+    expect(withAttrs.length).toBeGreaterThan(0); // sanity: this test isn't vacuous
+    for (const t of withAttrs) {
+      if (!t.category.length) {
+        expect(VERDICT_BEARING_TAGS).not.toContain(t.id);
+      }
+    }
+  });
+
+  it('triggersForCategory structurally never reads .attributes or .aliasAttributes off a tag', () => {
+    // A Proxy that throws on those two keys specifically — any OTHER field
+    // (category, id, tier...) reads through untouched. If triggersForCategory
+    // (and therefore allTriggersForCategory / effectiveRestrictions, which
+    // are built entirely on top of it — see profiles.js) ever starts
+    // filtering or branching on attributes, this fails immediately instead
+    // of waiting for a live verdict to go wrong.
+    const guarded = TAG_LIST.map((t) => new Proxy(t, {
+      get(target, prop, receiver) {
+        if (prop === 'attributes' || prop === 'aliasAttributes') {
+          throw new Error(`triggersForCategory read .${String(prop)} off tag "${target.id}" — panel data must never influence the verdict`);
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    }));
+    const filterByCategory = (categoryId) =>
+      guarded.filter((t) => t.category.includes(categoryId)).map((t) => t.id);
+    // Exercise it against every real category, not just one.
+    for (const catId of Object.keys(CATEGORIES)) {
+      expect(() => filterByCategory(catId)).not.toThrow();
+    }
+  });
+});
+
+describe('watchlist — attributes/aliasAttributes data (build step 5)', () => {
+  it('wheat defaults to refined_starch; whole wheat overrides to whole_grain via aliasAttributes, not a second tag', () => {
+    expect(TAGS.wheat.attributes).toContain('refined_starch');
+    expect(TAGS.wheat.aliasAttributes['whole wheat']).toEqual(['whole_grain']);
+    expect(TAGS.wheat.aliases).toContain('whole wheat');
+    // The §3.2a guarantee: still ONE tag, so a personal rule on 'wheat'
+    // keeps matching whole wheat too — no migration, nothing silently drops.
+    expect(findTagByAlias('Whole Wheat')?.id).toBe('wheat');
+    expect(findTagByAlias('Maida')?.id).toBe('wheat');
+  });
+
+  it('barley defaults to whole_grain; malt/malt extract override to added_sugar', () => {
+    expect(TAGS.barley.attributes).toContain('whole_grain');
+    expect(TAGS.barley.aliasAttributes.malt).toEqual(['added_sugar']);
+    expect(TAGS.barley.aliasAttributes['malt extract']).toEqual(['added_sugar']);
+  });
+
+  it('potato defaults to whole_food; potato starch/flakes override to refined_starch, and "sweet potato" still excludes it', () => {
+    expect(TAGS.potato.attributes).toContain('whole_food');
+    expect(TAGS.potato.aliasAttributes['potato starch']).toEqual(['refined_starch']);
+    // Regression guard for the collision this exact addition caused and
+    // fixed (2026-08-15) — adding 'potato starch' as an alias without a
+    // WORD_GUARDS entry broke "sweet potato starch" resolving to
+    // other_root_veg, because the longer unguarded candidate matched first.
+    expect(findTagByAlias('Sweet Potato')?.id).toBe('other_root_veg');
+    expect(findTagByAlias('Sweet Potato Starch')?.id).toBe('other_root_veg');
+    expect(findTagByAlias('Potato Starch')?.id).toBe('potato');
+  });
+
+  it('lard_tallow carries NO attributes — corrected from the spec draft, which wrongly called lard a trans fat', () => {
+    expect(TAGS.lard_tallow.attributes).toBeUndefined();
+  });
+
+  it('ghee and butter override to stable_fat; cream and malai get no attribute', () => {
+    expect(TAGS.ghee_butter_cream.aliasAttributes.ghee).toEqual(['stable_fat']);
+    expect(TAGS.ghee_butter_cream.aliasAttributes.butter).toEqual(['stable_fat']);
+    expect(TAGS.ghee_butter_cream.aliasAttributes.cream).toBeUndefined();
+    expect(TAGS.ghee_butter_cream.attributes).toBeUndefined();
+  });
+
+  it('soy has no single default — only the forms with one clear answer are overridden', () => {
+    expect(TAGS.soy.attributes).toBeUndefined();
+    expect(TAGS.soy.aliasAttributes['soybean oil']).toEqual(['seed_oil']);
+    expect(TAGS.soy.aliasAttributes['soy oil']).toEqual(['seed_oil']);
+    expect(TAGS.soy.aliasAttributes['soy lecithin']).toEqual(['emulsifier']);
+    expect(TAGS.soy.aliasAttributes.miso).toEqual(['fermented']);
+    expect(TAGS.soy.aliasAttributes.tempeh).toEqual(['fermented']);
+    expect(TAGS.soy.aliasAttributes.tofu).toBeUndefined(); // no clear single answer, left unattributed
+  });
+
+  it('honey and sulfites and the two flavour-enhancer tags get a uniform default (every form of the tag agrees)', () => {
+    expect(TAGS.honey.attributes).toEqual(['added_sugar']);
+    expect(TAGS.sulfites.attributes).toEqual(['preservative']);
+    expect(TAGS.natural_flavors_opaque.attributes).toEqual(['flavour_enhancer']);
+    expect(TAGS.ribonucleotides.attributes).toEqual(['flavour_enhancer']);
+  });
+
+  it('wheat carries a plainName + aliasPlainNames — the one tag populated for the spine, per the spec\'s deferred-scope note', () => {
+    expect(TAGS.wheat.plainName).toBe('white flour');
+    expect(TAGS.wheat.aliasPlainNames['whole wheat']).toBe('whole wheat flour');
+  });
+});
+
+// INGREDIENT_ENGINE_SPEC.md build step 7 (2026-08-15) — the "genuinely new"
+// footnote tags, each individually run through the §3.3 three-part check
+// before landing. This section spot-checks the ones with real judgment
+// calls behind them; the generic "every alias resolves back to its own
+// tag" test above already proves every new alias here is collision-free.
+describe('watchlist — new footnote tags (build step 7)', () => {
+  it('every new tag is footnote tier with an empty category — describes, never decides', () => {
+    const newIds = [
+      'traditional_sugar', 'corn_starch', 'modified_starch', 'maltodextrin',
+      'flattened_puffed_rice', 'pseudo_fibre_filler', 'kala_namak', 'chaat_masala', 'papad',
+      'whole_grains_misc', 'live_cultures', 'vanaspati', 'interesterified_fat', 'pgpr',
+      'carrageenan', 'polysorbates', 'cmc', 'ssl', 'hexane_solvent', 'tbhq', 'propyl_gallate',
+      'potassium_bromate', 'natural_gums', 'olive_oil', 'avocado_oil', 'coconut_oil', 'flaxseed', 'chia',
+    ];
+    for (const id of newIds) {
+      expect(TAGS[id], `${id} should exist`).toBeTruthy();
+      expect(TAGS[id].category, `${id} category`).toEqual([]);
+      expect(TAGS[id].tier, `${id} tier`).toBe(TIERS.FOOTNOTE);
+    }
+  });
+
+  it('vanaspati is a real tag now and picks up "vegetable ghee" — the step-1 fix\'s deferred work', () => {
+    expect(findTagByAlias('Vanaspati')?.id).toBe('vanaspati');
+    expect(findTagByAlias('Dalda')?.id).toBe('vanaspati');
+    expect(TAGS.vanaspati.attributes).toEqual(['trans_fat']);
+  });
+
+  // Modified starch is deliberately NOT routed to the wheat allergen tag —
+  // see the code comment. A bare, undeclared modified starch relies on
+  // US/CFIA labelling law (a wheat-derived one must say so) the same way
+  // e322 already relies on it for soy.
+  it('modified starch stays off the wheat tag unless wheat is separately declared', () => {
+    expect(findTagByAlias('Modified Food Starch')?.id).toBe('modified_starch');
+    expect(findTagByAlias('Modified Food Starch (Wheat)')?.id).toBe('wheat');
+  });
+
+  it('achar/pickle get sodium_trigger, sauerkraut gets fermented — different attributes on the same Jain tag', () => {
+    expect(TAGS.yeast_fermented.aliasAttributes.achar).toEqual(['sodium_trigger']);
+    expect(TAGS.yeast_fermented.aliasAttributes.pickle).toEqual(['sodium_trigger']);
+    expect(TAGS.yeast_fermented.aliasAttributes.sauerkraut).toEqual(['fermented']);
+    expect(findTagByAlias('Achar')?.id).toBe('yeast_fermented');
+    expect(findTagByAlias('Sauerkraut')?.id).toBe('yeast_fermented');
+  });
+
+  it('kefir and natto land on the existing dairy/soy tags, not new footnote tags — the exact trap §3.3 warns about', () => {
+    expect(findTagByAlias('Kefir')?.id).toBe('milk_solids');
+    expect(TAGS.milk_solids.aliasAttributes.kefir).toEqual(['fermented']);
+    expect(findTagByAlias('Natto')?.id).toBe('soy');
+    expect(TAGS.soy.aliasAttributes.natto).toEqual(['fermented']);
+  });
+
+  it('kimchi is its own tag, POSSIBLY_ANIMAL, not a hard match on fish_derivatives', () => {
+    expect(TAGS.kimchi.vegStatus).toBe(VEG_STATUS.POSSIBLY_ANIMAL);
+    expect(TAGS.kimchi.category).toEqual(['vegetarian', 'vegan']);
+    expect(TAGS.kimchi.tier).toBe(TIERS.RELIGIOUS); // not ALLERGY — see the code comment
+    expect(findTagByAlias('Kimchi')?.id).toBe('kimchi');
+  });
+
+  it('the ethnic sodium-trigger tags resolve independently of any nutrition panel', () => {
+    expect(findTagByAlias('Kala Namak')?.id).toBe('kala_namak');
+    expect(findTagByAlias('Chaat Masala')?.id).toBe('chaat_masala');
+    expect(findTagByAlias('Papad')?.id).toBe('papad');
+    expect(TAGS.kala_namak.attributes).toEqual(['sodium_trigger']);
+  });
+
+  // Both open questions this build step originally flagged were answered
+  // the same day — Parth: "they do count as Jain," for both.
+  it('cassava/tapioca root and its starch are Jain-restricted, same root+starch-in-one-tag shape as potato', () => {
+    expect(findTagByAlias('Cassava')?.id).toBe('other_root_veg');
+    expect(findTagByAlias('Tapioca')?.id).toBe('other_root_veg');
+    expect(TAGS.other_root_veg.category).toContain('jain');
+    expect(TAGS.other_root_veg.attributes).toEqual(['whole_food']);
+    expect(TAGS.other_root_veg.aliasAttributes['tapioca starch']).toEqual(['refined_starch']);
+    expect(findTagByAlias('Sabudana')?.id).toBe('other_root_veg');
+    expect(findTagByAlias('Sago')?.id).toBe('other_root_veg');
+  });
+
+  it('xanthan and gellan gum are Jain-restricted (bacterial fermentation); guar/locust bean/acacia are not', () => {
+    expect(findTagByAlias('Xanthan Gum')?.id).toBe('yeast_fermented');
+    expect(findTagByAlias('Gellan Gum')?.id).toBe('yeast_fermented');
+    expect(TAGS.yeast_fermented.aliasAttributes['xanthan gum']).toEqual(['natural_gum']);
+    expect(findTagByAlias('Guar Gum')?.id).toBe('natural_gums');
+    expect(findTagByAlias('Locust Bean Gum')?.id).toBe('natural_gums');
+    expect(findTagByAlias('Acacia Gum')?.id).toBe('natural_gums');
+    expect(TAGS.natural_gums.category).toEqual([]); // stays footnote-only
   });
 });

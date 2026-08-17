@@ -11,7 +11,14 @@
 // older one fixes the race regardless of which write actually finishes
 // last (live-testing bug, 2026-07-25: a Lay's Classic Potato Chips scan's
 // "why" showed an unrelated earlier product's breakdown).
+//
+// `ruleSetVersion` is stamped on every write (INGREDIENT_ENGINE_SPEC.md
+// §4) — not read or enforced anywhere today, since the 24h TTL already
+// ages a snapshot out long before a rule-set change is likely to matter.
+// It is here so a reader CAN check it later if that assumption ever stops
+// holding, without a schema migration to add the field retroactively.
 // ============================================
+import { ruleSetVersion } from './rule-set-version.js';
 
 export async function writeWhySnapshot(env, phone, scannedAt, payload) {
   try {
@@ -21,7 +28,8 @@ export async function writeWhySnapshot(env, phone, scannedAt, payload) {
       console.log(`[why] skip_stale_write existing=${existing.scannedAt} incoming=${scannedAt}`);
       return;
     }
-    await env.KV.put(`why:${phone}`, JSON.stringify({ ...payload, scannedAt }), { expirationTtl: 86400 });
+    const ruleSet = await ruleSetVersion();
+    await env.KV.put(`why:${phone}`, JSON.stringify({ ...payload, scannedAt, ruleSetVersion: ruleSet }), { expirationTtl: 86400 });
   } catch (err) {
     console.log(`[why] snapshot_write_error err=${err.message}`);
   }

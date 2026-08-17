@@ -199,6 +199,61 @@ export function tagsFromOffAdditives(additivesTags) {
   return out;
 }
 
+// ── OFF's own pre-structured allergen declaration (build step 8a follow-up,
+// INGREDIENT_ENGINE_SPEC.md) ────────────────────────────────────────────────
+//
+// `allergens_tags` is OFF's own parse of the SAME "Contains:" legal
+// declaration parseContainsStatement's regex reads off ingredients_text —
+// but pre-structured by OFF into its own taxonomy, no regex needed.
+// Preferred by the caller when present; the regex stays as the fallback for
+// the common case where a contributor filled in ingredients_text but never
+// allergens_tags.
+//
+// OFF's taxonomy uses ITS OWN slugs (`en:milk`, `en:gluten`), not this
+// file's tag ids — a findTagByAlias('gluten') call would either miss or (a
+// real risk worth naming) resolve to something that isn't right, so this
+// needs an explicit map, not a dictionary lookup.
+//
+// Deliberately NOT every EU/FSSAI major allergen:
+//
+//   - `gluten` has no single tag id in watchlist.js — it's a CATEGORY
+//     (`gluten_free`, see CATEGORY_ALIASES in watchlist.js) spanning
+//     wheat/barley/rye/wheat_starch/oats_cross_contam. This merge mechanism
+//     pushes single TAG ids onto taggedIngredients, not categories, and
+//     mapping "gluten" onto `wheat` alone would misreport a product whose
+//     gluten source is actually barley or rye. Real gap, not solved here —
+//     needs a category-aware merge path.
+//   - `celery`, `mustard`, `lupin` — real EU-recognised allergens with no
+//     tag in TAG_LIST at all yet. Silently ignored, same "no tag, no flag,
+//     no guess" discipline the wildcard matcher already follows (§"Wildcard
+//     — ingredients we don't recognise").
+const OFF_ALLERGEN_MAP = {
+  milk: { tag: 'milk_solids', label: 'Milk' },
+  eggs: { tag: 'egg', label: 'Eggs' },
+  fish: { tag: 'fish_derivatives', label: 'Fish' },
+  crustaceans: { tag: 'shellfish', label: 'Crustaceans' },
+  molluscs: { tag: 'shellfish', label: 'Molluscs' },
+  'tree-nuts': { tag: 'tree_nut', label: 'Tree nuts' },
+  nuts: { tag: 'tree_nut', label: 'Tree nuts' },
+  peanuts: { tag: 'peanut', label: 'Peanuts' },
+  soybeans: { tag: 'soy', label: 'Soybeans' },
+  'sesame-seeds': { tag: 'sesame', label: 'Sesame' },
+  'sulphur-dioxide-and-sulphites': { tag: 'sulfites', label: 'Sulphites' },
+};
+
+export function tagsFromAllergensTags(allergensTags) {
+  const seen = new Set();
+  const out = [];
+  for (const raw of allergensTags || []) {
+    const slug = String(raw || '').replace(/^en:/i, '').trim().toLowerCase();
+    const mapped = OFF_ALLERGEN_MAP[slug];
+    if (!mapped || seen.has(mapped.tag)) continue;
+    seen.add(mapped.tag);
+    out.push({ name: mapped.label, tag: mapped.tag, confidence: 1, source: 'dictionary' });
+  }
+  return out;
+}
+
 // ── Class-labeled additive codes (2026-08-10) ───────────────────────────────
 // Found by testing the E-number work against five REAL products: zero of them
 // printed "INS 621" the way the FSSAI/ins-prefix aliases assumed. Real labels

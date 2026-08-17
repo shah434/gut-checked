@@ -924,8 +924,9 @@ retention hook, built THIS session; (3) uncertainty resolution — photo
 fallback + write-back cache, half built (the barcode-ask half; the write-back
 product-store half is still §8 item 2, blocked on traffic data). Plus swaps as
 the action, diet as a lens never the pitch, four verdict tiers, no 0–100
-score. The message-layout redesign stays parked — Parth's call, do not
-re-propose it (§8 still says so).
+score. The message-layout redesign, parked here as of 2026-08-09, was
+reopened by Parth on 2026-08-15 — see `docs/INGREDIENT_ENGINE_SPEC.md`,
+which is now the live spec for the verdict message and the panel work.
 
 **The session's actual lesson, again, harder than §7h's version:** every
 single fix below was found by testing against something REAL — a real
@@ -1295,10 +1296,12 @@ Deliberately deprioritised: parallelising the old calls 2 and 3 (deleted),
 reordering the OFF lookup ahead of the barcode call (obsolete),
 prompt-compliance iteration (structured output made it moot).
 
-**NOT doing: the verdict message layout redesign.** Parth's call, 2026-08-09.
-The observation stands — the verdict body has ~7 possible sections, each added
-by a separate decision, and it reads that way. It is not being acted on. Do
-not re-propose it as a next step; if it comes back it will come back from him.
+**The verdict message layout redesign** was parked by Parth on 2026-08-09 and
+reopened by him on 2026-08-15. It is now in progress — see
+`docs/INGREDIENT_ENGINE_SPEC.md`, which is the current spec for the verdict
+message, the ingredient/nutrition panel, and explain more. Read that first
+before touching `verdict.js`, `verdict-eval.js`, `watchlist.js` or
+`nutrition-claims.js`.
 
 ---
 

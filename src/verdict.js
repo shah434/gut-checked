@@ -16,7 +16,7 @@ import { findTagByAlias, TIERS, TAGS, CATEGORIES } from './watchlist.js';
 import { ADD_PICK_TOKEN } from './rule-add.js';
 import { ruleLabel, CATEGORY_RULE_PREFIX } from './profile-edit.js';
 import { askCategoryFor } from './allergen-relevance.js';
-import { teaspoons, plainMultiple, visibleNutrient } from './nutrition-claims.js';
+import { SEVERITY } from './panel-facts.js';
 
 // Five sanctioned symbols. No decorative emoji anywhere in a verdict (P1-21).
 //
@@ -414,17 +414,6 @@ export function footnoteAside(footnotes) {
 export function renderSwapSuggestion(swap) {
   if (!swap || !swap.text) return null;
   return `🔄 ${swap.text}`;
-}
-
-// The offer that rides the verdict itself (2026-08-11). Previously the swap
-// text landed inline on every scan that had one — now it's held back behind
-// a yes/no, and sent as its OWN message (renderSwapSuggestion, above) once
-// the user actually asks for it. Same "worth knowing, not worth insisting
-// on" tone as the rest of this stack; no health claim, no product name here
-// even for the verified tier — that's what the follow-up message is for.
-export function renderSwapOffer(swap) {
-  if (!swap || !swap.text) return null;
-  return `🔄 Want a swap suggestion? Reply *swap*`;
 }
 
 // Order a caller's notable-ingredient list into the P1-22 disclosure sequence.
@@ -827,15 +816,135 @@ export function asideLine(v) {
   return v?.btw || footnoteAside(v?.footnotes);
 }
 
+// Real bug caught while building step 11, before it shipped: `v.btw` used to
+// ALWAYS mean "a nutrition concern" — btwNutritionLine had no ✅-only,
+// reassuring output, so `!!asideLine(v)` was a safe proxy for "there's a
+// real reason to swap". Once a ✅ can carry a GREEN Btw line ("no additives
+// or preservatives in this one"), that proxy inverts: a genuinely clean
+// product would show the swap button (truthy aside), and a product whose
+// Btw line got suppressed for having no 🟢 to give would not — backwards
+// either way. `v.btwPositive` (set by pickBtwFact's caller) is what makes
+// the distinction: a positive Btw line never counts as a swap reason on its
+// own, but a footnote-sourced aside (palm oil, Red 40) still does — footnoteAside
+// is never a positive claim, so it needs no such guard.
+function swapWorthyAside(v) {
+  if (v?.btw && v?.btwPositive) return footnoteAside(v?.footnotes);
+  return asideLine(v);
+}
+
 // Same gate verdictButtons uses for its own swap button, exported so a
 // caller composing buttons OUTSIDE the normal verdict flow (rebuild-food.js's
 // variance ask, 2026-08-14) can ask the identical question rather than
-// re-deriving it and risking drift. `asideLine` rather than `v.btw` alone: a
-// ✅ whose only aside is the palm-oil footnote is a case suggestSwap DOES
-// produce a swap for (pickReason keys on that footnote), and gating on the
-// nutrition line alone hid the button on exactly those scans.
+// re-deriving it and risking drift. `swapWorthyAside`, not `asideLine`
+// directly — see that function's own comment for the ✅/GREEN Btw bug this
+// guards against.
 export function swapButtonApplies(v) {
-  return !!v?.swap && (v.verdict === 'not_safe' || v.verdict === 'uncertain' || !!asideLine(v));
+  return !!v?.swap && (v.verdict === 'not_safe' || v.verdict === 'uncertain' || !!swapWorthyAside(v));
+}
+
+// ============================================
+// pickBtwFact / pickSwapNutrient — INGREDIENT_ENGINE_SPEC.md build step 11.
+//
+// Replaces btwNutritionLine (nutrition-claims.js) and visibleNutrient (same
+// file, both deleted). The Btw line is now the top-ranked eligible fact out
+// of panel-facts.js's OWN clinical ranking, instead of a second, separate
+// priority order — one source of truth for the one-line teaser and the
+// full explain-more detail two taps below it.
+// ============================================
+
+// The verdict's own SYMBOL, independent of mode — disclosure mode's
+// equivalent of ❌/❓/✅ lives on vegCall, not v.verdict directly.
+function verdictSymbol(v) {
+  return v?.mode === 'disclosure' ? v?.vegCall?.verdict : v?.verdict;
+}
+
+// §"The Btw line never contradicts the symbol above it": ❌/❓ → 🔴/🟡 only,
+// ✅ → 🟢 only. Returns null (no Btw line at all is possible) rather than a
+// default, matching "and no line at all if there is no 🟢 to give".
+const ALLOWED_SEVERITY = {
+  not_safe: [SEVERITY.RED, SEVERITY.MAYBE],
+  uncertain: [SEVERITY.RED, SEVERITY.MAYBE],
+  safe: [SEVERITY.GREEN],
+};
+
+// The verdict's own violating ingredient(s) and the "Heads up" allergen
+// line — §"First, drop anything the message has already said." Keyed by
+// tag, the same identity `fact.evidence.tag` carries, so a fact naming the
+// SAME ingredient the verdict/allergen line already named never repeats it.
+function alreadyStatedTags(evald) {
+  const tags = new Set();
+  const violations = evald?.violations?.length ? evald.violations : (evald?.deciding ? [evald.deciding] : []);
+  for (const v of violations) if (v?.tag) tags.add(v.tag);
+  for (const a of (evald?.allergens || [])) if (a?.tag) tags.add(a.tag);
+  if (evald?.vegCall?.deciding?.tag) tags.add(evald.vegCall.deciding.tag);
+  return tags;
+}
+
+/**
+ * panel — computePanelFacts' output. evald — evaluateVerdict's output.
+ * Returns null, or { text, positive, facts } — text is the full rendered
+ * clause (no "Btw," prefix, caller adds it, matching btwNutritionLine's own
+ * contract); positive is true when every picked fact is GREEN (a ✅'s
+ * reassuring line — see swapWorthyAside above for why callers need this);
+ * facts is the winning fact(s), for pickSwapNutrient below.
+ *
+ * §"One or two facts, then 'And more.'" — panel.facts is already rank-
+ * sorted, so the first N eligible survivors ARE the top-ranked ones; no
+ * re-sorting here.
+ */
+export function pickBtwFact(panel, evald) {
+  const allowed = ALLOWED_SEVERITY[verdictSymbol(evald)];
+  if (!allowed) return null;
+  const already = alreadyStatedTags(evald);
+  const candidates = (panel?.facts || []).filter((f) =>
+    f.btwText && allowed.includes(f.severity) && !(f.evidence?.tag && already.has(f.evidence.tag))
+  );
+  if (!candidates.length) return null;
+
+  const picked = candidates.slice(0, 2);
+  const hasMore = candidates.length > 2;
+  // Two clauses joined with "and" — reads acceptably for same-severity
+  // pairs ("over half of this is sugar, and a third of this is fat.") since
+  // every btwText is already written as a lowercase, self-contained clause
+  // for exactly this "Btw, X" concatenation. NOT hand-tuned per combination
+  // — the spec's own worked example covers one pairing, not the general
+  // case, and build step 13 (re-measure the firing rate) is the natural
+  // point to revisit actual joined-sentence quality against real products.
+  const text = picked.length === 1
+    ? picked[0].btwText
+    : `${picked[0].btwText.replace(/\.\s*$/, '')}, and ${picked[1].btwText.charAt(0).toLowerCase()}${picked[1].btwText.slice(1)}`;
+  return {
+    text: hasMore ? `${text.replace(/\.\s*$/, '.')} And more.` : text,
+    positive: picked[0].severity === SEVERITY.GREEN,
+    facts: picked,
+  };
+}
+
+// Replaces visibleNutrient's text-sniffing (/sugar/i, /salt/i, else satfat)
+// with a structured lookup — panel facts carry `attribute` directly, so
+// this becomes a map instead of a regex guess. Deliberately reads ALL of
+// panel.facts, not just Btw-eligible ones: the swap engine needs to keep
+// working on the ORDINARY bar (a high-sugar-low-fibre product that never
+// clears the higher Btw bar still deserves a swap suggestion), and
+// panel.facts is already rank-sorted, so the first nutrient-bearing
+// RED/MAYBE fact is the same one the verdict treats as most important.
+//
+// trans_fat is deliberately NOT mapped — swap-discovery.js has no
+// candidate-scoring mode for it (no product database field to compare
+// against), unlike the three plain nutrients. The old default-to-satfat
+// fallback (visibleNutrient's own `return 'satfat'` when nothing else
+// matched) is NOT carried over either: that default only ever fired
+// because the old mechanism could only ever produce sugar/salt/satfat text
+// in the first place, so "not sugar, not salt" safely meant satfat by
+// elimination. This function's input can now be a trans-fat or ingredient-
+// named fact that isn't satfat at all, so guessing satfat by elimination
+// would be wrong, not just imprecise.
+const ATTRIBUTE_TO_SWAP_NUTRIENT = { added_sugar: 'sugars', sodium: 'sodium', satfat: 'satfat' };
+export function pickSwapNutrient(panel) {
+  const hit = (panel?.facts || []).find((f) =>
+    (f.severity === SEVERITY.RED || f.severity === SEVERITY.MAYBE) && ATTRIBUTE_TO_SWAP_NUTRIENT[f.attribute]
+  );
+  return hit ? ATTRIBUTE_TO_SWAP_NUTRIENT[hit.attribute] : null;
 }
 
 export function renderVerdict(v) {
@@ -1037,9 +1146,17 @@ export function renderVerdict(v) {
   // after the user has already been told to put it down — the same reasoning
   // that cut Red 40's own line for firing on a ❌ in §3.5.
   //
-  // ⚠️ excluded on purpose, unchanged: an uncertain verdict is already asking
-  // the user to decide one thing, and a second consideration would muddy it.
-  if (v.verdict === 'safe' || v.verdict === 'not_safe') {
+  // ⚠️ INCLUDED as of 2026-08-16 (build step 11) — reverses the line above,
+  // which used to read "excluded on purpose... a second consideration would
+  // muddy it." INGREDIENT_ENGINE_SPEC.md's own table (§"The Btw line never
+  // contradicts the symbol above it") states ❌/❓ both carry 🔴/🟡 Btw
+  // lines, and the earlier exclusion predates that table — a real product
+  // decision, made explicitly when reversing it (not a silent drift): a ❓
+  // is already one open question, but "Btw, 100g of this is more than a
+  // day's salt" is the SAME category-teaching information a ❌ already
+  // carries per the 2026-08-14 change just above, and there is no principled
+  // reason a ❓ should be told less about the packet than a ❌ is.
+  if (v.verdict === 'safe' || v.verdict === 'not_safe' || v.verdict === 'uncertain') {
     // Nutrition Btw always; footnote only when a ✅ has no nutrition line to
     // carry — same priority asideLine() enforces, but expressed here so the
     // "footnote on ❌" case can't leak in via the shared helper.
@@ -1331,135 +1448,208 @@ function humanJoin(xs) {
   return `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
 }
 
-// *The sugar* / *The salt* — named after the nutrient, not headed "Health".
-// A filing label carries no information, and "Health" invites the wellness-app
-// tone §9 exists to prevent. Naming the nutrient keeps the sentence on the
-// packet and off the person (§7.2). Omitted when nothing fired, which is most
-// scans.
-const NUTRIENT_HEADER = { sugars: '*The sugar*', sodium: '*The salt*', satfat: '*The fat*' };
-
-// ── Saying the number in a way a person can act on (2026-08-12) ─────────────
+// renderWhyExplanation, nutrientSection, NUTRIENT_HEADER and SATFAT_GLOSS
+// were DELETED here 2026-08-16 (INGREDIENT_ENGINE_SPEC.md build step 11).
+// renderExplainMorePanel below is their sole successor and has been the
+// only LIVE call site since build step 10 was wired (commands.js) — this
+// function had been fully dead code since then, confirmed by grep before
+// deleting, not assumed. nutrientSection's own reason for existing —
+// picking a nutrient section via visibleNutrient's regex sniff of the
+// rendered Btw sentence — is exactly the bug build step 11 removes
+// (visibleNutrient is deleted too, nutrition-claims.js); keeping this
+// function alive would have meant giving it a second, parallel nutrient
+// picker to keep working, maintaining two mechanisms for one job.
 //
-// The version this replaces:
+// Its ~40 tests migrated to tests/panel-render.test.js against
+// renderExplainMorePanel, preserving the copy discipline they encoded —
+// no daily running totals (§9), no claims about the reader's body
+// (§7.2), the bar and the amount in matching units, salt getting no
+// teaspoon figure. See that file for where each one landed.
+
+// ============================================
+// renderExplainMorePanel — INGREDIENT_ENGINE_SPEC.md build step 10.
 //
-//   Over half of this is sugar. That's about 15 teaspoons in every 100g.
-//   High starts at 21g per 100g; this is 58g.
+// The four/five-section explain-more format: safety recap, a per-state
+// header, the spine, then BLOOD SUGAR / SUGAR / FAT / PROCESSING / SALT,
+// each always rendering, then the sourcing footer. Pure, no I/O.
 //
-// Every sentence was true and the paragraph meant nothing. Three problems,
-// and the third is the one that matters:
+// Deliberately a NEW function, not a rewrite of renderWhyExplanation above —
+// that one is LIVE today and stays untouched. This is built and tested in
+// isolation, same "nothing user-visible until wired" discipline as every
+// prior build step. Wiring it in means solving how the caller (commands.js)
+// assembles `panel` (computePanelFacts' output) and `ingredients` (for the
+// spine) at the point explain-more is requested — real, separate work, not
+// done here.
 //
-//  1. It says the same quantity THREE times in three different systems — a
-//     share ("over half"), a kitchen measure ("15 teaspoons"), a lab figure
-//     ("58g"). The reader has to reconcile them before they learn anything,
-//     and reconciling them is arithmetic.
-//  2. "100g" appears twice and means nothing on its own. Nobody knows what
-//     100g of a biscuit is. It cannot be dropped — per-100g is the only basis
-//     OFF reports reliably (serving_size is frequently garbage, see
-//     nutrition-claims.js) — but it can be said ONCE.
-//  3. THE BAR AND THE AMOUNT WERE IN DIFFERENT UNITS. "15 teaspoons" against
-//     "high starts at 21g" is not a comparison a reader can do in their head;
-//     it is two facts sitting next to each other. Putting both in teaspoons
-//     ("high starts at 5 teaspoons; this has about three times that") is the
-//     entire fix, and it is why the multiple is spelled in words rather than
-//     printed as "2.8×".
-//
-// So each nutrient gets its own shape rather than one template, because what
-// makes each understandable is different: sugar has a kitchen unit and a bar,
-// salt has a kitchen unit and a widely-known daily number that is more useful
-// than any bar, fat has neither and leans entirely on the multiple.
-//
-// teaspoons/plainMultiple live in nutrition-claims.js (moved there
-// 2026-08-14) so this explanation and any other future renderer share one
-// implementation of "say this number in a unit a person can act on",
-// rather than each hand-rolling its own.
+// Reuses whySection/recapLine directly (same file, no export needed) rather
+// than duplicating their logic — §"The verdict message — what changes" is
+// explicit that "everything else... is untouched", and that includes the
+// weak-source disclosure special case below, copied verbatim from
+// renderWhyExplanation so the two paths cannot silently diverge on it.
+// ============================================
 
-// Saturated fat is the one nutrient whose NAME needs explaining. The aside
-// says "a third of this is fat" and the bar below it says "saturated fat" —
-// two different words for what the reader thinks is one thing, and the gap
-// between them is where trust goes. So the section names it once, in kitchen
-// terms.
-//
-// Sugar and salt get no equivalent line. Both used to end on a "chai, mithai
-// and biscuits already add up across a day" note: that is the running-total
-// framing this app deliberately does not do (§9 — no tracker, no daily tally),
-// and the teaspoon comparison already does the explaining. This line stays on
-// the FOOD, never the reader's body; "South Asians are at higher risk of heart
-// disease" is a medical claim this app is not qualified to make (§7.2).
-const SATFAT_GLOSS =
-  "That's saturated fat — the kind in ghee, coconut oil and palm oil, which is what most Indian snacks are fried in.";
-
-function nutrientSection(evald) {
-  // High sugar AND low fiber, BOTH required (2026-08-14) — flagged
-  // independent of the Btw aside below, which only fires on a much higher,
-  // rarer bar (~50%+ sugar by weight). This combination matters on its own
-  // terms: fiber is what would normally slow sugar absorption, and its
-  // absence is worth saying even on a product whose sugar alone doesn't
-  // clear that higher bar. Sugar-specific on purpose — fiber doesn't
-  // meaningfully offset saturated fat or sodium, so this never fires for
-  // those (same scope as nutrition-claims.js's FIBER_CONTEXT_TEXT, the
-  // positive-pairing mirror of this).
-  const claims = evald?.claims || [];
-  const sugarClaim = claims.find((c) => c?.nutrient === 'sugars');
-  const fiberClaim = claims.find((c) => c?.nutrient === 'fiber');
-  if (sugarClaim && fiberClaim) {
-    const lead = sugarClaim.text.charAt(0).toUpperCase() + sugarClaim.text.slice(1);
-    return ['*The sugar*', `${lead}, and ${fiberClaim.text}, so it hits your body fast.`];
-  }
-
-  if (!evald?.btw) return null;
-
-  // visibleNutrient (nutrition-claims.js) — shared with the swap pipeline
-  // (rebuild-food.js) so the two can never again disagree about which
-  // nutrient a scan actually surfaced. The sentence decides which nutrient
-  // this section is about, and the claim is then looked up to match it.
-  // Reading `claims[0]` instead was wrong on any product that cleared two
-  // bars: a high-sugar, very-salty snack takes the salt aside (the sugar
-  // branch needs 50g) while claims[0] is sugar, so the section rendered
-  // "*The sugar*" under a line about salt.
-  const nutrient = visibleNutrient(claims, evald.btw);
-  const claim = (evald.claims || []).find((c) => c?.nutrient === nutrient) || null;
-  const header = NUTRIENT_HEADER[nutrient] || '*The fat*';
-
-  // The aside sentence, re-capitalized as a section opener.
-  const lead = [evald.btw.charAt(0).toUpperCase() + evald.btw.slice(1)];
-  const tsp = claim ? teaspoons(nutrient, claim.value) : null;
-  if (nutrient === 'sugars' && tsp >= 2) {
-    lead.push(`In every 100g there's about ${tsp} teaspoons.`);
-  } else if (nutrient === 'satfat') {
-    lead.push(SATFAT_GLOSS);
-  }
-
-  const out = [header, lead.join(' ')];
-
-  if (nutrient === 'sodium') {
-    // No bar arithmetic for salt: there is one number nearly everyone has
-    // heard and it is more use than a per-100g cutoff. WHO's limit is 5g of
-    // salt a day, which is a level teaspoon — so the amount above and the
-    // limit are already in the same unit, and no comparison needs computing.
-    out.push('', 'The usual advice is under 1 teaspoon of salt a day, counting everything you eat.');
-  } else if (claim) {
-    const bar = teaspoons(nutrient, claim.threshold);
-    const times = plainMultiple(claim.value, claim.threshold);
-    // Bar in the SAME unit as the amount, or not at all.
-    const barText = bar >= 1
-      ? `Food is called high in sugar at ${bar} teaspoons per 100g.`
-      : `Food is called high in ${nutrient === 'satfat' ? 'saturated fat' : 'sugar'} at ${claim.threshold}g per 100g.`;
-    out.push('', times ? `${barText} This has ${times}.` : barText);
-  }
-
-  return out;
+// §"The three verdict states, and the one with no profile" — the table this
+// spec's own retrospective called "missing entirely" until this step.
+function explainMoreHeader(evald) {
+  if (evald?.mode === 'disclosure') return "WHAT I CAN TELL YOU";
+  if (evald?.verdict === 'not_safe') return 'WHY THIS IS ❌';
+  if (evald?.verdict === 'uncertain') return "WHY I'M NOT SURE";
+  if (evald?.verdict === 'safe') return 'WHAT I CHECKED';
+  return null;
 }
 
-export function renderWhyExplanation({ evald, explained, productName, profileLabel, profileParts = evald?.profileParts || null }) {
+// §"The spine" — plainName wins, aliasPlainNames wins over that when the
+// matched alias carries its own override (same containment check
+// panel-facts.js's attributesOf uses for aliasAttributes — re-deriving the
+// alias that matched rather than assuming a plain tag-id lookup, for the
+// same reason: retagAgainstWatchlist's output never keeps which alias hit).
+// Escapes regex metacharacters so an alias like "Red No. 40" matches its
+// literal period, not "any character" — found 2026-08-16 while adding
+// plainName entries containing one. Pre-existing since step 5 (wheat's own
+// aliasPlainNames never happened to contain a metacharacter, so it never
+// surfaced); fixed here rather than worked around per-alias.
+const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+function plainNameOf(ingredient) {
+  const tag = TAGS[ingredient?.tag];
+  const name = typeof ingredient?.name === 'string' ? ingredient.name : '';
+  if (tag?.aliasPlainNames) {
+    const lower = name.toLowerCase();
+    for (const [alias, plain] of Object.entries(tag.aliasPlainNames)) {
+      if (new RegExp(`\\b${escapeRegExp(alias.toLowerCase())}\\b`).test(lower)) return plain;
+    }
+  }
+  if (tag?.plainName) return tag.plainName;
+  // No tag, or a tag with no plainName yet (plainName coverage is scoped to
+  // `wheat` only as of build step 5) — falls back to the label text itself,
+  // lowercased, exactly as §"The spine" specifies.
+  return name.toLowerCase();
+}
+
+// "Is a fat" (§"The spine") — whether the third ingredient carries
+// seed_oil/stable_fat/trans_fat, which flips the template to "held together
+// with {c}". Bridges footnoteGroup:'seed_oil' the same way panel-facts.js's
+// attributesOf does, since most seed-oil tags still only carry it that way.
+const SPINE_FAT_ATTRS = new Set(['seed_oil', 'stable_fat', 'trans_fat', 'palm_oil']);
+function isFatLikeIngredient(ingredient) {
+  const tag = TAGS[ingredient?.tag];
+  if (!tag) return false;
+  const attrs = new Set(tag.attributes || []);
+  if (tag.footnoteGroup === 'seed_oil') attrs.add('seed_oil');
+  for (const a of attrs) if (SPINE_FAT_ATTRS.has(a)) return true;
+  return false;
+}
+
+function buildSpine(ingredients) {
+  const first3 = (ingredients || []).slice(0, 3).filter((i) => i && typeof i.name === 'string' && i.name.trim());
+  // "If fewer than two resolve, the spine is omitted rather than guessed."
+  if (first3.length < 2) return null;
+
+  const plainNames = first3.map(plainNameOf);
+  const seen = new Set();
+  const distinct = [];
+  for (const p of plainNames) {
+    const key = p.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    distinct.push(p);
+  }
+  if (distinct.length < 2) return null;
+
+  const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  if (distinct.length >= 3) {
+    const [a, b, c] = distinct;
+    if (isFatLikeIngredient(first3[2])) return `${cap(a)} and ${b}, held together with ${c}.`;
+    return `${cap(a)}, ${b} and ${c}.`;
+  }
+  const [a, b] = distinct;
+  return `${cap(a)} and ${b}.`;
+}
+
+// §"Section map" — display order fixed here; panel-facts.js's own SECTION
+// constants are the source of truth for the section KEY, this only decides
+// how each one is titled and emoji'd on screen.
+const SECTION_DISPLAY = [
+  { key: 'blood_sugar', emoji: '🩸', title: 'BLOOD SUGAR' },
+  { key: 'sugar', emoji: '🍬', title: 'SUGAR' },
+  { key: 'fat', emoji: '🫀', title: 'FAT' },
+  { key: 'processing', emoji: '🏭', title: 'PROCESSING' },
+  { key: 'salt', emoji: '🧂', title: 'SALT' },
+];
+
+const PANEL_SEVERITY_EMOJI = { RED: '🔴', MAYBE: '🟡', GREEN: '🟢' };
+const PANEL_SEVERITY_ORDER = { RED: 0, MAYBE: 1, GREEN: 2 };
+
+// §"Line rules" — max 3 bullets, RED → MAYBE → GREEN, and "the cap wins on
+// total count; the 🟢 wins on which line gets cut": a section with 4 RED and
+// 1 GREEN prints 2 RED then the GREEN, never 3 RED with the GREEN dropped.
+function pickSectionFacts(facts, cap = 3) {
+  const sorted = [...facts].sort((a, b) => PANEL_SEVERITY_ORDER[a.severity] - PANEL_SEVERITY_ORDER[b.severity]);
+  if (sorted.length <= cap) return sorted;
+  const hasGreen = sorted.some((f) => f.severity === 'GREEN');
+  const picked = sorted.slice(0, cap);
+  if (hasGreen && !picked.some((f) => f.severity === 'GREEN')) {
+    const green = sorted.find((f) => f.severity === 'GREEN');
+    picked[picked.length - 1] = green;
+  }
+  return picked;
+}
+
+// "Every section always appears, even when it finds nothing" — an empty
+// section is one line: "🟢 Nothing to flag".
+//
+// coverageInsufficient (2026-08-16, INGREDIENT_ENGINE_SPEC.md's
+// coverage.insufficient — the panel half; the verdict half, evaluateVerdict's
+// ✅→❓ downgrade, shipped separately) — an EMPTY section from a partially
+// read label is not evidence the section is clean, only that nothing in
+// that category turned up in the PART that was read. "🟢 Nothing to flag"
+// asserts the whole thing was checked; this says what actually happened
+// instead. Only changes the EMPTY case — a section that found something
+// still reports it (finding something in a partial read is still proof
+// it's there, same reasoning as the verdict half).
+function renderPanelSection(meta, allFacts, coverageInsufficient) {
+  const inSection = (allFacts || []).filter((f) => f.section === meta.key);
+  const lines = [`${meta.emoji} ${meta.title}`];
+  if (!inSection.length) {
+    lines.push(coverageInsufficient ? "Couldn't read enough of the label to check" : '🟢 Nothing to flag');
+    return lines;
+  }
+  for (const f of pickSectionFacts(inSection)) lines.push(`${PANEL_SEVERITY_EMOJI[f.severity]} ${f.text}`);
+  return lines;
+}
+
+// §"The footer" — sourcing line. "Name only the standards actually used" —
+// panel.sources is already gated on that by computePanelFacts (empty unless
+// a per-100g fact fired), so this only has to format it, never decide it.
+const SOURCE_NAME = { FSSAI: 'FSSAI (India)', FSA: 'FSA (UK)' };
+function sourcingLine(panel) {
+  const sources = panel?.sources;
+  if (!sources?.length) return null;
+  return `Thresholds from ${sources.map((s) => SOURCE_NAME[s] || s).join(' and ')}.`;
+}
+
+/**
+ * evald — evaluateVerdict's output. panel — computePanelFacts' output
+ * ({facts, counts, sources}). ingredients — the SAME array passed into
+ * computePanelFacts, reused here only for the spine. explained — used only
+ * by the weak-source disclosure special case, same as renderWhyExplanation.
+ *
+ * The swap button is NOT rendered here — §"The footer" says it "reuses
+ * BUTTON.swap and the existing swapButtonApplies gate", which is a
+ * caller-level concern (same as it already is for the verdict message and
+ * for renderWhyExplanation above); this function returns text only.
+ */
+export function renderExplainMorePanel({ evald, panel, ingredients, explained, productName, profileLabel, profileParts = evald?.profileParts || null, coverageInsufficient = false }) {
   const v = { ...evald, profileLabel, profileParts };
   const out = [];
 
   const recap = recapLine(v, productName);
   if (recap) out.push(recap);
 
-  // 📷 — we never read their packet. Say what we have and where it came from
-  // (§7.1.3): showing a database record unlabelled presents it as if we read
-  // the label, which is the exact thing this state exists to be honest about.
+  // Weak-source disclosure — copied verbatim from renderWhyExplanation, not
+  // reimplemented, so the two paths cannot silently diverge on this case. A
+  // partly-sourced, unread-panel scan gets none of the spine/panel-sections
+  // treatment below — there is nothing reliable to build them from.
   if (v.mode === 'disclosure' && v.vegCall?.weakSource) {
     out.push('', '*What I could check*',
       'I have an ingredient list from an online database — not from your packet, and recipes change.');
@@ -1469,16 +1659,26 @@ export function renderWhyExplanation({ evald, explained, productName, profileLab
     return assemble([out.join('\n')]);
   }
 
+  const header = explainMoreHeader(v);
   const why = whySection(v);
-  if (why) out.push('', '*Why*', why);
+  if (header) {
+    out.push('', `*${header}*`);
+    if (why) out.push(why);
+    // mode === 'disclosure' means no profile is set, by construction
+    // (evaluateVerdict dispatches here only when !profile.hasProfile) — the
+    // ask always applies, no extra condition to get wrong.
+    if (v.mode === 'disclosure') {
+      out.push("I don't know your rules yet — tell me what you eat (vegetarian, vegan, allergies) and I'll check for you.");
+    }
+  }
 
-  const nutrient = nutrientSection(v);
-  if (nutrient) out.push('', ...nutrient);
+  const spine = buildSpine(ingredients);
+  if (spine) out.push('', '*What this is*', spine);
 
-  // Footnotes live with the ingredient list, not here — "🧾 Worth knowing:
-  // Red 40" is a fact about the packet, which is what that ask is for. §7.1's
-  // shape is one recap line and at most two sections, and a third would be
-  // exactly the data dump §7.1.2 cuts.
+  for (const meta of SECTION_DISPLAY) out.push('', ...renderPanelSection(meta, panel?.facts, coverageInsufficient));
+
+  const sourcing = sourcingLine(panel);
+  if (sourcing) out.push('', sourcing);
 
   return assemble([out.join('\n')]);
 }

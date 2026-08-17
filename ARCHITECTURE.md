@@ -163,6 +163,11 @@ Then, every path:
                               than a computed dilution — OFF has no dilution
                               ratio, and inventing one would be exactly the
                               kind of unverified number this module avoids.
+                              This is the panel-evaluation half described
+                              above — see docs/INGREDIENT_ENGINE_SPEC.md for
+                              the current spec: more nutrient/ingredient
+                              facts landing here, always ranked and shown in
+                              explain more, never feeding the verdict.
   → renderVerdict()          the message (verdict.js)
   → nextAsk()                at most one profiling ask rides the message
   → sendMessage
@@ -378,7 +383,7 @@ src/
 | Why was this ingredient flagged (or not)? | `watchlist.js` |
 | Why did we not find the product? | `off-lookup.js` (the strict gates) |
 | Why did a ✅ turn into a ❓? | `verdict-eval.js` — `weakSource`, or check `lookup_source='brave'` |
-| Why does the sugar/sodium line say what it says? | `nutrition-claims.js` |
+| Why does the sugar/sodium line say what it says? | `nutrition-claims.js`, and `docs/INGREDIENT_ENGINE_SPEC.md` for the full panel design |
 | Why was the user asked that? | `next-ask.js` -> `ask-queue.js` |
 | What can a user change about their profile? | `profiles.js` (`canUnflag`) |
 | What is actually being measured? | `migrations/022_scan_lookup_metrics.sql` |

@@ -49,7 +49,12 @@
 // high-carb whole food like oats is not a concern, and flagging it would be the
 // "become a calorie app" line the pivot ruled out. Refined carbs are the
 // fibre claim just below instead.
-const HIGH_SOLID = {
+// Exported (2026-08-15, INGREDIENT_ENGINE_SPEC.md §4) so rule-set-version.js
+// can hash these into the verdict cache key — a threshold retuned here must
+// invalidate every cached verdict automatically, the same as an alias change
+// in watchlist.js does. Not otherwise a public API; nothing outside that hash
+// should read these directly.
+export const HIGH_SOLID = {
   sugars: 21,     // FSSAI INR (stricter than FSA 22.5)
   sodium: 0.45,   // FSSAI INR 450 mg (stricter than FSA 600 mg)
   satfat: 5.0,    // FSA and FSSAI agree
@@ -84,7 +89,8 @@ export const LOW_FIBER_SOLID = 3;
 // than FSA's own drink figure (11.25). Without this a full-sugar soda at
 // ~13 g/100 ml passed the 21 g SOLID cutoff clean — the single worst miss this
 // feature can make, since a soda is the textbook "high sugar behind marketing".
-const HIGH_LIQUID = {
+// Exported for the same reason as HIGH_SOLID above.
+export const HIGH_LIQUID = {
   sugars: 10.5,   // half of 21
   sodium: 0.225,  // half of 0.45; stricter than FSA drink 0.3
   satfat: 2.5,    // half of 5 (= FSA drink)
@@ -223,7 +229,9 @@ const CONCENTRATE_QUALIFIER = ', as sold — diluted strength is lower';
 // The FSA cutoff and most package copy talk in SALT, so the rendered figure
 // converts back — reporting "0.24g sodium" invites the reader to compare it to
 // a salt number and conclude the product is low. Sodium × 2.5 = salt.
-function saltFromSodium(sodium) {
+// Exported 2026-08-16 (build step 11) so panel-facts.js converts sodium to
+// salt with this exact function rather than a second hand-typed 2.5.
+export function saltFromSodium(sodium) {
   return sodium * 2.5;
 }
 
@@ -235,9 +243,37 @@ function clean(value, [lo, hi]) {
   return n;
 }
 
+// carbs/energy plausibility bounds (2026-08-15, INGREDIENT_ENGINE_SPEC.md
+// build step 8). 100 is the physical ceiling for carbs (pure sugar/starch).
+// 900 kcal/100g is the physical ceiling for energy — pure fat is ~884
+// kcal/100g, so 900 catches unit-confusion garbage (a kJ value entered into
+// a kcal field, which would read ~4x too high) without dropping a real
+// high-fat product.
+const PLAUSIBLE_CARBS = [0, 100];
+const PLAUSIBLE_ENERGY_KCAL = [0, 900];
+
 // OFF `nutriments` → the normalized per-100g shape. OFF reports sodium in
 // GRAMS already (sodium_100g), and salt separately; prefer sodium, fall back
 // to salt/2.5 when only salt is present.
+//
+// carbs/energy added (build step 8) — captured for the fibre-to-carb ratio
+// and the EU "high protein" (20% of energy) definition. Not consumed by
+// evaluateClaims/renderVerdict yet; that's build step 9, panel-facts.js.
+//
+// sodiumServingMg added (build step 13, 2026-08-16) — the FDA "high sodium"
+// definition (21 CFR 101.54) is >=20% DV per LABELED SERVING, not a per-100g
+// figure, so it needs OFF's own `sodium_serving`/`salt_serving` (already
+// computed by OFF from the product's stated serving_size — no parsing of
+// free-text serving sizes here). Grams -> mg; PLAUSIBLE.sodium's 40g
+// physical ceiling applies the same way, scaled to mg, since a serving is
+// always <= 100g in practice for these products. null when OFF has no
+// serving-size data for this product — panel-facts.js does not fall back to
+// any per-100g figure for this rule; see its own comment for why.
+function sodiumServingMg(n) {
+  const g = n.sodium_serving ?? (n.salt_serving != null ? n.salt_serving / 2.5 : null);
+  return clean(typeof g === 'number' ? g * 1000 : g, [0, 40000]);
+}
+
 export function normalizeOff(nutriments) {
   const n = nutriments || {};
   const sodium = clean(n.sodium_100g, PLAUSIBLE.sodium)
@@ -247,12 +283,19 @@ export function normalizeOff(nutriments) {
     sodium,
     satfat: clean(n['saturated-fat_100g'], PLAUSIBLE.satfat),
     fiber: clean(n.fiber_100g, [0, 100]),
+    carbs: clean(n.carbohydrates_100g, PLAUSIBLE_CARBS),
+    energy: clean(n['energy-kcal_100g'], PLAUSIBLE_ENERGY_KCAL),
+    sodiumServingMg: sodiumServingMg(n),
   };
 }
 
 // USDA `foodNutrients[]` (per 100g) → the same shape. Sodium arrives in MG;
 // convert to grams. Nutrient names are matched loosely because USDA uses
 // several ("Sugars, total including NLEA", "Total Sugars").
+//
+// carbs/energy added (build step 8), same reasoning as normalizeOff above.
+// USDA's "Energy" entry is normally already KCAL — the mJ/kJ guard mirrors
+// sodium's own mg-to-g conversion above rather than assuming the unit.
 export function normalizeUsda(foodNutrients) {
   const list = Array.isArray(foodNutrients) ? foodNutrients : [];
   const find = (re) => list.find((f) => re.test(f?.nutrientName || ''));
@@ -262,12 +305,41 @@ export function normalizeUsda(foodNutrients) {
   let sodium = val(sodiumRaw);
   if (sodium != null && /mg/i.test(sodiumRaw?.unitName || '')) sodium = sodium / 1000;
 
+  const energyRaw = find(/^energy$/i);
+  let energy = val(energyRaw);
+  if (energy != null && /kj/i.test(energyRaw?.unitName || '')) energy = energy / 4.184;
+
   return {
     sugars: clean(val(find(/total sugars|sugars, total/i)), PLAUSIBLE.sugars),
     sodium: clean(sodium, PLAUSIBLE.sodium),
     satfat: clean(val(find(/fatty acids, total saturated|saturated fat/i)), PLAUSIBLE.satfat),
     fiber: clean(val(find(/fiber, total/i)), [0, 100]),
+    carbs: clean(val(find(/carbohydrate, by difference|total carbohydrate/i)), PLAUSIBLE_CARBS),
+    energy: clean(energy, PLAUSIBLE_ENERGY_KCAL),
+    // USDA FDC's foodNutrients[] is per-100g only; per-serving sodium lives
+    // in a separate labelNutrients object usda-lookup.js does not fetch
+    // today. Not a fallback gap to fill here — see normalizeOff's comment,
+    // this rule simply doesn't fire for USDA-sourced products yet.
+    sodiumServingMg: null,
   };
+}
+
+// Fibre-to-carb ratio (§Pillar 1, "Fibre-to-carb ratio"). NOT a published
+// standard — the spec's own §0 rule 7 forbids shipping an unsourced number
+// as a threshold, so this is the ONE deliberate exception: it never appears
+// as its own line, only to decide which quadrant of the sugar 2×2 a product
+// sits in (build step 9). Floored at 10g carbs/100g — below that the
+// denominator is too small for the ratio to mean anything (a product with
+// 2g carbs and 0g fibre would score 0 and read as a problem it doesn't
+// have; cheese, meat, oils and most drinks all sit under this floor).
+// Returns null whenever either field is missing or the floor isn't met —
+// silence, never a misleading number.
+const CARB_FLOOR_FOR_RATIO = 10;
+export function fibreCarbRatio(nutriments) {
+  const n = nutriments || {};
+  if (n.carbs == null || n.fiber == null) return null;
+  if (n.carbs < CARB_FLOOR_FOR_RATIO) return null;
+  return n.fiber / n.carbs;
 }
 
 // The evaluation. Normalized nutriments → the HIGH claims that hold, in a fixed
@@ -344,7 +416,16 @@ export function evaluateClaims(nutriments, opts = {}) {
 //
 // Measured firing rates on the same sample: sugar 3.2%, satfat 0.8%,
 // salt 7.0%, any 10.9%.
-const BTW_BAR = {
+//
+// EXPORTED 2026-08-16 (INGREDIENT_ENGINE_SPEC.md build step 11). The
+// DISPATCH that used to live below this (btwNutritionLine) is gone — the
+// Btw line is now chosen from panel-facts.js's own clinical ranking, so
+// there is one ordering for the teaser and the explain-more detail instead
+// of two that could disagree. These NUMBERS survive that move unchanged and
+// stay here, because they are measured facts about 599 real products, not
+// panel-engine logic: panel-facts.js imports them rather than restating
+// them, so the backtest that produced them still governs what fires.
+export const BTW_BAR = {
   // Share of the product. Both work as a share because both are bulk
   // ingredients — you can meaningfully say a biscuit is "half sugar".
   sugars: 50,
@@ -358,103 +439,28 @@ const BTW_BAR = {
   saltPerDay: 5,
 };
 
-// Salt bands, so the line never claims precision it doesn't have.
-const SALT_BANDS = [
-  { min: 6.25, line: `100g of this is more than a day's salt.` },
-  { min: 3.75, line: `100g of this is a whole day's salt.` },
-  { min: 2.25, line: `100g of this is about half your salt for the day.` },
-];
+// SALT_BANDS (a per-100g band table) was DELETED here 2026-08-16 (build
+// step 13). Salt's Btw trigger is now the FDA "high sodium" definition
+// (21 CFR 101.54, >=20% DV per labeled serving) exclusively — see
+// panel-facts.js's saltBtwText. No per-100g fallback: a product with no
+// OFF serving-size data simply never fires the salt Btw line, rather than
+// falling back to a band that was never the FDA's own standard.
 
-// Returns ONE line, or null. Never two — §4 allows a single `Btw,` per
-// message, and a message that lists three nutrients is a nutrition panel
-// rather than an aside.
+// btwNutritionLine() and visibleNutrient() were DELETED here 2026-08-16
+// (INGREDIENT_ENGINE_SPEC.md build step 11 / Cleanup C5).
 //
-// Order is by how surprising the claim is, not by harm: "over half of this is
-// sugar" is a more arresting fact than a salt figure, and the salt line is the
-// most likely of the three to fire.
+// btwNutritionLine picked the Btw line with its OWN priority order (sugar
+// -> satfat -> salt -> the sugar+fibre combo). panel-facts.js now ranks
+// every fact by the spec's clinical order, and the Btw line is simply the
+// top-ranked eligible fact — so the one-line teaser and the explain-more
+// detail two taps below it read off ONE ranking and cannot contradict each
+// other. The measured BARS that governed it live on above (BTW_BAR,
+// SALT_BANDS), imported by panel-facts.js, so the 599-product backtest
+// still decides what is surprising enough to fire.
 //
-// LOWERCASE INITIAL, because the caller renders it as `Btw, ${line}` and
-// "Btw, Over half of this is sugar." was what actually shipped — a capital
-// mid-sentence, one clause after a comma. The PRD's own example (§6) is
-// lowercase and so is the test that pins the rendered line; the generator was
-// the odd one out. renderWhyExplanation re-capitalizes when it uses the same
-// sentence as a section opener, which is the correct place to decide that.
-export function btwNutritionLine(nutriments, opts = {}) {
-  const n = nutriments || {};
-  const num = (v) => (typeof v === 'number' && !Number.isNaN(v) ? v : null);
-
-  const sugars = num(n.sugars);
-  if (sugars != null && sugars >= BTW_BAR.sugars && sugars <= PLAUSIBLE.sugars[1]) {
-    return `over half of this is sugar.`;
-  }
-
-  const satfat = num(n.satfat);
-  if (satfat != null && satfat >= BTW_BAR.satfat && satfat <= PLAUSIBLE.satfat[1]) {
-    return `a third of this is fat.`;
-  }
-
-  const sodium = num(n.sodium);
-  if (sodium != null && sodium >= 0 && sodium <= PLAUSIBLE.sodium[1]) {
-    const salt = saltFromSodium(sodium);
-    // A drink: 100 g of it is not a thing anyone can picture, so the number is
-    // dropped rather than made up. A vague true sentence beats a precise
-    // misleading one; the figure is one tap away under Explain more.
-    if (opts.isLiquid) {
-      return salt >= 2.25 ? `this is seriously salty.` : null;
-    }
-    for (const band of SALT_BANDS) if (salt >= band.min) return band.line;
-  }
-
-  // High sugar AND low fiber together (2026-08-14) — checked LAST, only when
-  // nothing above already filled this message's one FYI slot: "if relevant,
-  // and we need one." Reuses the SAME "high sugar, low fiber" definition the
-  // rest of the app already uses (evaluateClaims' own HIGH_SOLID.sugars /
-  // LOW_FIBER_SOLID bars) rather than a third set of numbers.
-  //
-  // CALIBRATION CAVEAT, stated plainly because this file has a real history
-  // here: an earlier version of this whole function was rejected after
-  // backtesting fired on 29.4% of 599 real products against a 15%
-  // guardrail (see this function's own header). The three checks above were
-  // recalibrated against that same sample and fire rarely (sugar 3.2%,
-  // satfat 0.8%, salt 7.0%). This new check reuses the ORDINARY claim bars
-  // (21g sugar, not the ~50%-share bar sugar uses above), which are far more
-  // common individually — it has NOT been run against a real sample the way
-  // the others have. Requiring BOTH conditions together should make it
-  // rarer than either alone, but that is reasoning, not a measurement — the
-  // firing rate on real traffic should be checked once there's data, the
-  // same discipline already applied to everything above it.
-  if (!opts.isLiquid) {
-    const fiber = num(n.fiber);
-    if (sugars != null && sugars > HIGH_SOLID.sugars && fiber != null && fiber < LOW_FIBER_SOLID) {
-      return 'this is mostly sugar with little fiber, so it hits your body fast.';
-    }
-  }
-
-  return null;
-}
-
-// The ONE nutrient (if any) THIS scan will actually show the user this turn —
-// via the Btw line, or the sugar+fiber combo section in Explain More
-// (verdict.js's nutrientSection, which renders on that combo even when btw
-// itself is null). Shared by nutrientSection and rebuild-food.js's swap
-// pipeline so a swap suggestion can never cite a claim the verdict and
-// Explain More both stayed silent on.
-//
-// `evaluateClaims`'s own HIGH bar is deliberately much easier to cross than
-// btwNutritionLine's "make the sentence literally true" bar (see that
-// function's header) — evaluateClaims exists to feed OTHER things (like this
-// combo check) at a looser threshold, not to be read as "what we told the
-// user" on its own. Found live 2026-08-15: "Find a swap" recommended a
-// lower-sugar alternative on a scan whose verdict AND Explain More both said
-// nothing about sugar at all — evaluateClaims had a sugar claim (low bar),
-// but nothing crossed the much higher bar that actually put it on screen.
-export function visibleNutrient(claims, btw) {
-  const list = claims || [];
-  const sugarClaim = list.find((c) => c?.nutrient === 'sugars');
-  const fiberClaim = list.find((c) => c?.nutrient === 'fiber');
-  if (sugarClaim && fiberClaim) return 'sugars';
-  if (!btw) return null;
-  if (/sugar/i.test(btw)) return 'sugars';
-  if (/salt/i.test(btw)) return 'sodium';
-  return 'satfat';
-}
+// visibleNutrient decided which nutrient a scan had actually shown by
+// REGEXING the rendered English sentence (/sugar/i -> 'sugars', /salt/i ->
+// 'sodium', else 'satfat'). Its real consumer was the swap engine, deciding
+// which nutrient to try to improve. Facts now carry `section` and
+// `attribute` as structured data, so pickSwapNutrient (verdict.js) reads a
+// field instead of parsing prose.

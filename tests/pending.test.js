@@ -55,6 +55,14 @@ describe('pending — round trip', () => {
     expect(back.choices[0].name).toBe('London');
   });
 
+  it('product_pick round-trips WITH choices (plain product-name strings)', () => {
+    const choices = ['OREO ORIGINAL', 'Oreo Chocolate', 'Oreo Double Creme'];
+    const stored = serializePending({ need: 'product_pick', intent: intent('food'), choices });
+    const back = readPending(stored);
+    expect(back.need).toBe('product_pick');
+    expect(back.choices).toEqual(choices);
+  });
+
   it('reminder_confirm round-trips WITH the reminder payload', () => {
     const reminder = {
       type: 'sunset', day: 'today',
@@ -246,6 +254,14 @@ describe('pending — serialize refuses bad input', () => {
     expect(serializePending({ need: 'city_pick', intent: intent('sunset'), choices: [] })).toBeNull();
   });
 
+  it('product_pick with no choices → null', () => {
+    expect(serializePending({ need: 'product_pick', intent: intent('food') })).toBeNull();
+  });
+
+  it('product_pick with empty choices array → null', () => {
+    expect(serializePending({ need: 'product_pick', intent: intent('food'), choices: [] })).toBeNull();
+  });
+
   it('category_pick without categoryId → null', () => {
     expect(serializePending({ need: 'category_pick', intent: intent('food'), choices: ['A', 'B'] })).toBeNull();
   });
@@ -303,6 +319,16 @@ describe('pending — read validates and resets', () => {
   it('city_pick with non-array choices → null', () => {
     expect(readPending(JSON.stringify({
       need: 'city_pick', intent: intent('sunset'), choices: 'oops',
+    }))).toBeNull();
+  });
+
+  it('product_pick missing choices → null', () => {
+    expect(readPending(JSON.stringify({ need: 'product_pick', intent: intent('food') }))).toBeNull();
+  });
+
+  it('product_pick with empty choices → null', () => {
+    expect(readPending(JSON.stringify({
+      need: 'product_pick', intent: intent('food'), choices: [],
     }))).toBeNull();
   });
 

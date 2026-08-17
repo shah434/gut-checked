@@ -8,9 +8,18 @@
 // pattern already used in kitchen-report.test.js/ask-events.test.js).
 // ============================================
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+// product_pick re-enters handleRebuildFood — a real, heavy function with its
+// own extensive coverage in rebuild-food.test.js. Mocked here so these tests
+// exercise resolveProductPick's OWN logic (matching the reply, clearing the
+// pending, re-entering with the right arguments) in isolation, not the whole
+// downstream pipeline a second time.
+vi.mock('../src/rebuild-food.js', () => ({
+  handleRebuildFood: vi.fn(async () => true),
+}));
 import {
   resolvePending, EARLY_NEEDS, PROFILE_ASK_NEEDS, REGISTERED_NEEDS, resolveDietPickFreeText, applyUnflag, applyRuleUndo,
 } from '../src/pending-registry.js';
+import { handleRebuildFood } from '../src/rebuild-food.js';
 
 const env = {
   SUPABASE_URL: 'https://example.test',
@@ -421,6 +430,59 @@ describe('resolvePending — variance_pick (PROFILE_ASK_NEEDS group)', () => {
     const params = baseParams({ pending, text: '', messageType: 'image', user: { pending_action: pending } });
     expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(false);
     expect(calls.some((c) => c.url.includes('api.anthropic.com'))).toBe(false);
+  });
+});
+
+// product_pick (2026-08-16) — a bare brand name ("Oreo") matched several real
+// distinct products with no way to tell which one was meant. Never guess:
+// ask which one, and only resolve on an actual match against what was
+// offered.
+describe('resolvePending — product_pick (PROFILE_ASK_NEEDS group)', () => {
+  beforeEach(() => { handleRebuildFood.mockClear(); });
+
+  it('a tap (row id = the exact product name) re-enters handleRebuildFood with the disambiguated name, and clears the pending', async () => {
+    mockFetch();
+    const choices = ['OREO ORIGINAL', 'Oreo Chocolate', 'Oreo Double Creme'];
+    const pending = { need: 'product_pick', intent: intent(), choices };
+    const params = baseParams({ pending, text: 'Oreo Chocolate', user: { pending_action: pending } });
+
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.pending_action).toBeNull();
+    expect(handleRebuildFood).toHaveBeenCalledTimes(1);
+    const [phoneArg, textArg, , intentArg] = handleRebuildFood.mock.calls[0];
+    expect(textArg).toBe('Oreo Chocolate');
+    expect(intentArg.params.food_text).toBe('Oreo Chocolate');
+  });
+
+  it('a typed name matches case-insensitively, same as a tap', async () => {
+    mockFetch();
+    const choices = ['OREO ORIGINAL', 'Oreo Chocolate'];
+    const pending = { need: 'product_pick', intent: intent(), choices };
+    const params = baseParams({ pending, text: 'oreo original', user: { pending_action: pending } });
+
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(handleRebuildFood.mock.calls[0][1]).toBe('OREO ORIGINAL');
+  });
+
+  it('an unrecognized reply falls through (returns false) and leaves the pending in place — never guesses', async () => {
+    mockFetch();
+    const choices = ['OREO ORIGINAL', 'Oreo Chocolate'];
+    const pending = { need: 'product_pick', intent: intent(), choices };
+    const params = baseParams({ pending, text: 'something else entirely', user: { pending_action: pending } });
+
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(false);
+    expect(params.user.pending_action).toEqual(pending);
+    expect(handleRebuildFood).not.toHaveBeenCalled();
+  });
+
+  it('a photo mid-flow never resolves the pick — falls through', async () => {
+    mockFetch();
+    const choices = ['OREO ORIGINAL', 'Oreo Chocolate'];
+    const pending = { need: 'product_pick', intent: intent(), choices };
+    const params = baseParams({ pending, text: '', messageType: 'image', user: { pending_action: pending } });
+
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(false);
+    expect(handleRebuildFood).not.toHaveBeenCalled();
   });
 });
 

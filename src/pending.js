@@ -44,7 +44,7 @@ const ALLOWED_JOURNEYS = new Set([
 // (remove_confirm removed 2026-07-26 — allergy-tier unflagging no longer
 // gets an extra Yes/Cancel step; picking it from a removal list IS the
 // confirmation now.)
-const ALLOWED_NEEDS = new Set(['city', 'city_pick', 'fast_pick', 'tithi_followup', 'tithi_food_followup', 'food_followup', 'upvas_pick', 'delete_confirm', 'reminder_confirm', 'diet_pick', 'category_pick', 'variance_pick', 'reset_confirm', 'rule_remove_pick', 'diet_switch_confirm', 'rule_remove_more', 'rule_clear_confirm', 'rule_add_offer', 'rule_add_pick', 'tradition_pick', 'swap_offer']);
+const ALLOWED_NEEDS = new Set(['city', 'city_pick', 'fast_pick', 'tithi_followup', 'tithi_food_followup', 'food_followup', 'upvas_pick', 'delete_confirm', 'reminder_confirm', 'diet_pick', 'category_pick', 'variance_pick', 'reset_confirm', 'rule_remove_pick', 'diet_switch_confirm', 'rule_remove_more', 'rule_clear_confirm', 'rule_add_offer', 'rule_add_pick', 'tradition_pick', 'swap_offer', 'product_pick']);
 // ── Serialize ───────────────────────────────────────────────────────────────
 // Build the JSON string to store in users.pending_action.
 // Returns null if the input is structurally invalid — callers should treat a
@@ -117,9 +117,19 @@ export function serializePending({ need, intent, choices, reminder, categoryId, 
     console.log(`[pending] refuse_serialize swap_offer_without_swap`);
     return null;
   }
+  // product_pick (2026-08-16) — a bare brand name ("Oreo") matched several
+  // real, distinct products with no way to tell which one was meant.
+  // `choices` holds the exact product names OFF returned, so the reply
+  // resolves against what the user actually saw, same discipline as
+  // rule_remove_pick/category_pick above.
+  if (need === 'product_pick' && !isValidTagChoices(choices)) {
+    console.log(`[pending] refuse_serialize product_pick_invalid`);
+    return null;
+  }
 
   const record = { need, intent, created_at: Date.now() };
   if (need === 'city_pick') record.choices = choices;
+  if (need === 'product_pick') record.choices = choices;
   if (need === 'reminder_confirm') record.reminder = reminder;
   if (need === 'swap_offer') record.swap = swap;
   if (need === 'category_pick') {
@@ -204,6 +214,10 @@ export function readPending(storedValue) {
     console.log(`[pending] event=corrupt reason=variance_pick_invalid_swap`);
     return null;
   }
+  if (parsed.need === 'product_pick' && !isValidTagChoices(parsed.choices)) {
+    console.log(`[pending] event=corrupt reason=product_pick_invalid`);
+    return null;
+  }
   if ((parsed.need === 'rule_add_offer' || parsed.need === 'rule_add_pick')
       && !isValidTagChoices(parsed.choices)) {
     console.log(`[pending] event=corrupt reason=${parsed.need}_invalid`);
@@ -239,6 +253,7 @@ export function readPending(storedValue) {
     clean.tag = parsed.tag;
     if (parsed.swap !== undefined) clean.swap = parsed.swap;
   }
+  if (parsed.need === 'product_pick') clean.choices = parsed.choices;
   if (parsed.need === 'rule_remove_pick') clean.choices = parsed.choices;
   if (parsed.need === 'rule_add_offer' || parsed.need === 'rule_add_pick') clean.choices = parsed.choices;
   if (parsed.need === 'rule_clear_confirm') clean.choices = parsed.choices;
@@ -276,6 +291,9 @@ export function readPending(storedValue) {
     rule_clear_confirm: 10 * 60 * 1000,           // 10 min — high stakes (bulk), mirrors delete_confirm/reset_confirm
     city:                7 * 24 * 60 * 60 * 1000,
     city_pick:           7 * 24 * 60 * 60 * 1000,
+    // Tied to one specific just-asked question, not a long-lived browsing
+    // session — same 30-min window as rule_remove_pick/food_followup.
+    product_pick:        30 * 60 * 1000,
   };
   // The UNPROMPTED picker (the removal loop's "here's what's left" offer)
   // expires far sooner than one the user opened. Silence is the intended way

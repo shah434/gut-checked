@@ -9,6 +9,7 @@ import {
   validateUpcChecksum, productNamesRoughlyMatch,
   productNamesExactlyMatch, lookupIngredientsByName, buildSearchQueries,
   englishIngredientsText, isLiquidOff, displayProductName,
+  findBrandOnlyCandidates,
 } from '../src/off-lookup.js';
 
 describe('validateUpcChecksum', () => {
@@ -360,6 +361,98 @@ describe('lookupIngredientsByName', () => {
     let called = false;
     globalThis.fetch = async () => { called = true; return { ok: true, json: async () => ({}) }; };
     expect(await lookupIngredientsByName('', { KV: kv() })).toBe(null);
+    expect(called).toBe(false);
+  });
+});
+
+// findBrandOnlyCandidates (2026-08-16) — a bare brand name ("Oreo") always
+// fails lookupIngredientsByName's strict matcher (no significant token
+// beyond the brand). This finds the real distinct products under that brand
+// so the caller can ask which one, instead of falling back to Claude's
+// unverified training-data memory.
+describe('findBrandOnlyCandidates', () => {
+  const kv = () => ({ get: async () => null, put: async () => {} });
+  const withFetch = (payload, ok = true) => {
+    globalThis.fetch = async () => ({ ok, json: async () => payload });
+  };
+  afterEach(() => { delete globalThis.fetch; });
+
+  it('returns the distinct real products sharing the brand, deduped', async () => {
+    withFetch({ products: [
+      { product_name: 'OREO ORIGINAL', brands: 'Oreo', ingredients_text: 'Wheat flour, sugar.' },
+      { product_name: 'OREO ORIGINAL', brands: 'Oreo', ingredients_text: 'Wheat flour, sugar.' }, // dup
+      { product_name: 'Oreo Chocolate', brands: 'Oreo', ingredients_text: 'Wheat flour, cocoa.' },
+      { product_name: 'Oreo Double Creme', brands: 'Oreo, Mondelez', ingredients_text: 'Wheat flour, sugar, cream.' },
+    ] });
+    const r = await findBrandOnlyCandidates('Oreo', { KV: kv() });
+    expect(r).toEqual(['OREO ORIGINAL', 'Oreo Chocolate', 'Oreo Double Creme']);
+  });
+
+  it('a query that already has a distinguishing word is not treated as brand-only — returns null', async () => {
+    // "Chocolate" is a real significant token beyond the brand (unlike
+    // "Original", which off-lookup.js's own GENERIC_NAME_TOKENS treats as
+    // marketing noise, not a real distinguisher — confirmed live: "Oreo
+    // Original" misses lookupIngredientsByName's strict matcher too, for
+    // the exact same reason). This case should have been resolved by
+    // lookupIngredientsByName's own strict matcher already — this function
+    // correctly declines to offer a picker for a query that isn't
+    // genuinely bare-brand.
+    withFetch({ products: [
+      { product_name: 'OREO ORIGINAL', brands: 'Oreo', ingredients_text: 'Wheat flour, sugar.' },
+      { product_name: 'Oreo Chocolate', brands: 'Oreo', ingredients_text: 'Wheat flour, cocoa.' },
+    ] });
+    const r = await findBrandOnlyCandidates('Oreo Chocolate', { KV: kv() });
+    expect(r).toBe(null);
+  });
+
+  it('fewer than 2 distinct candidates is not a real disambiguation — returns null', async () => {
+    withFetch({ products: [
+      { product_name: 'OREO ORIGINAL', brands: 'Oreo', ingredients_text: 'Wheat flour, sugar.' },
+    ] });
+    const r = await findBrandOnlyCandidates('Oreo', { KV: kv() });
+    expect(r).toBe(null);
+  });
+
+  it('candidates with no ingredients_text are skipped — never offered as a pick with nothing to look up', async () => {
+    withFetch({ products: [
+      { product_name: 'OREO ORIGINAL', brands: 'Oreo', ingredients_text: '' },
+      { product_name: 'Oreo Chocolate', brands: 'Oreo', ingredients_text: 'Wheat flour, cocoa.' },
+    ] });
+    const r = await findBrandOnlyCandidates('Oreo', { KV: kv() });
+    expect(r).toBe(null); // only 1 usable candidate left
+  });
+
+  it('a candidate under an unrelated brand is never offered, even if the name loosely overlaps', async () => {
+    withFetch({ products: [
+      { product_name: 'OREO ORIGINAL', brands: 'Oreo', ingredients_text: 'Wheat flour, sugar.' },
+      { product_name: 'Oreo Cookie Dough Ice Cream', brands: 'Ben & Jerrys', ingredients_text: 'Milk, cream, oreo cookies.' },
+    ] });
+    const r = await findBrandOnlyCandidates('Oreo', { KV: kv() });
+    expect(r).toBe(null); // only 1 real Oreo-brand candidate — not a real disambiguation
+  });
+
+  it('caps at 4 candidates', async () => {
+    withFetch({ products: Array.from({ length: 8 }, (_, i) => ({
+      product_name: `Oreo Variant ${i}`, brands: 'Oreo', ingredients_text: 'Wheat flour, sugar.',
+    })) });
+    const r = await findBrandOnlyCandidates('Oreo', { KV: kv() });
+    expect(r.length).toBe(4);
+  });
+
+  it('returns null on an HTTP error without throwing', async () => {
+    withFetch({}, false);
+    expect(await findBrandOnlyCandidates('Oreo', { KV: kv() })).toBe(null);
+  });
+
+  it('returns null on a network throw without propagating', async () => {
+    globalThis.fetch = async () => { throw new Error('network down'); };
+    expect(await findBrandOnlyCandidates('Oreo', { KV: kv() })).toBe(null);
+  });
+
+  it('returns null for empty input without calling the network', async () => {
+    let called = false;
+    globalThis.fetch = async () => { called = true; return { ok: true, json: async () => ({}) }; };
+    expect(await findBrandOnlyCandidates('', { KV: kv() })).toBe(null);
     expect(called).toBe(false);
   });
 });

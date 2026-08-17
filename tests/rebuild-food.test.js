@@ -41,6 +41,7 @@ vi.mock('../src/off-lookup.js', async (importOriginal) => {
     lookupByUpc: vi.fn(async () => null),
     lookupIngredientsByName: vi.fn(async () => null),
     resolveUncertainVeganStatus: vi.fn(async () => null),
+    findBrandOnlyCandidates: vi.fn(async () => null),
   };
 });
 vi.mock('../src/usda-lookup.js', () => ({
@@ -67,12 +68,12 @@ vi.mock('../src/claude.js', async (importOriginal) => {
 });
 
 const { handleRebuildFood } = await import('../src/rebuild-food.js');
-const { sendMessage, sendButtons } = await import('../src/whatsapp.js');
+const { sendMessage, sendButtons, sendList } = await import('../src/whatsapp.js');
 const { updateUser } = await import('../src/database.js');
 const { callClaude } = await import('../src/claude.js');
 const { identifyImage, extractIngredientsFromLookup } = await import('../src/identify.js');
 const { logScanHistory } = await import('../src/scan-history.js');
-const { lookupByUpc, lookupIngredientsByName } = await import('../src/off-lookup.js');
+const { lookupByUpc, lookupIngredientsByName, findBrandOnlyCandidates } = await import('../src/off-lookup.js');
 const { lookupUsdaByName } = await import('../src/usda-lookup.js');
 
 // ── Fixtures ────────────────────────────────────────────────────────────
@@ -483,6 +484,49 @@ describe('handleRebuildFood — known-PRODUCT fast path, TEXT only ("can I eat O
     expect(callClaude).toHaveBeenCalled();
     const [, msg] = sendMessage.mock.calls.at(-1);
     expect(msg).toMatch(/SAFE/);
+  });
+
+  it('a bare-brand-name miss with real distinct candidates offers a picker instead of falling to Claude prose — never guesses', async () => {
+    const env = makeEnv();
+    const context = makeContext();
+    const intent = makeIntent({ params: { food_text: 'oreo' } });
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+    lookupIngredientsByName.mockResolvedValue(null);
+    lookupUsdaByName.mockResolvedValue(null);
+    findBrandOnlyCandidates.mockResolvedValue(['OREO ORIGINAL', 'Oreo Chocolate', 'Oreo Double Creme']);
+
+    const result = await handleRebuildFood('919999999999', 'can I eat oreo?', user, intent, env, context);
+
+    expect(result).toBe(true);
+    expect(callClaude).not.toHaveBeenCalled();
+    expect(sendList).toHaveBeenCalledTimes(1);
+    const [, body, , rows] = sendList.mock.calls[0];
+    expect(body).toMatch(/which one/i);
+    // Row ids ARE the product names, never numbers (CLAUDE.md's list-picker rule).
+    expect(rows.map((r) => r.id)).toEqual(['OREO ORIGINAL', 'Oreo Chocolate', 'Oreo Double Creme']);
+    await context.ctx.flush();
+    expect(updateUser).toHaveBeenCalledWith(
+      '919999999999',
+      expect.objectContaining({ pending_action: expect.stringContaining('product_pick') }),
+      env
+    );
+  });
+
+  it('a bare-brand-name miss with NO real disambiguation (findBrandOnlyCandidates declines) falls through to Claude prose, unchanged', async () => {
+    const env = makeEnv();
+    const context = makeContext();
+    const intent = makeIntent({ params: { food_text: 'someobscurebrand' } });
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+    lookupIngredientsByName.mockResolvedValue(null);
+    lookupUsdaByName.mockResolvedValue(null);
+    findBrandOnlyCandidates.mockResolvedValue(null);
+    callClaude.mockResolvedValue('✅ SAFE — nothing flagged.');
+
+    const result = await handleRebuildFood('919999999999', 'can I eat someobscurebrand?', user, intent, env, context);
+
+    expect(result).toBe(true);
+    expect(sendList).not.toHaveBeenCalled();
+    expect(callClaude).toHaveBeenCalled();
   });
 
   it('a long, multi-clause message never attempts a name lookup — conservative gate, same shape as the dictionary fast path', async () => {

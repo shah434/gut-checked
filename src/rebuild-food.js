@@ -1128,7 +1128,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         // an untagged name it recognises is tagged correctly anyway.
         if (!extracted.ingredients.length && structuredSplit) {
           extracted.ingredients = structuredSplit.ingredients.map((i) => ({
-            name: i.name, tag: null, confidence: null,
+            name: i.name, tag: null, confidence: null, position: i.position, bucket: i.bucket,
           }));
           console.log(`[extract] model_veto_overridden source=${lookupSource} items=${extracted.ingredients.length}`);
         }
@@ -1185,7 +1185,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       const split = splitIngredientText(text);
       if (split.usable) {
         preExtractedIngredients = split.ingredients.map((i) => ({
-          name: i.name, tag: null, confidence: null,
+          name: i.name, tag: null, confidence: null, position: i.position, bucket: i.bucket,
         }));
         searchSnippets = text;
         response = '';
@@ -1261,7 +1261,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             // splitter, not real evidence there's nothing here.
             if (!extracted.ingredients.length && structuredSplit) {
               extracted.ingredients = structuredSplit.ingredients.map((i) => ({
-                name: i.name, tag: null, confidence: null,
+                name: i.name, tag: null, confidence: null, position: i.position, bucket: i.bucket,
               }));
               console.log(`[extract] model_veto_overridden source=${lookupSource} items=${extracted.ingredients.length}`);
             }

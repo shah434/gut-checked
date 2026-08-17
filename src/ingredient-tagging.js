@@ -88,6 +88,13 @@ export function parseProductNameLine(raw) {
 export function retagAgainstWatchlist(ingredients) {
   if (!ingredients) return null;
   return ingredients.map((ing) => {
+    // Carried through, never computed here — this function only decides
+    // TAGS, never item order. Absent on Claude-JSON/vision-extracted input
+    // (an LLM was never asked to compute position); present when the caller
+    // built its input from a local split (ingredient-split.js's own
+    // withPosition), the only source position can honestly come from. See
+    // panel-facts.js's own "PLUS optional position/bucket" contract.
+    const pos = (ing.position != null) ? { position: ing.position, bucket: ing.bucket } : {};
     const dictTag = findTagByAlias(ing.name);
     if (dictTag) {
       return {
@@ -96,14 +103,15 @@ export function retagAgainstWatchlist(ingredients) {
         confidence: 1,
         source: 'dictionary',
         conflict: !!(ing.tag && ing.tag !== dictTag.id),
+        ...pos,
       };
     }
     // Dictionary miss — trust Claude's tag ONLY if it names a real watchlist
     // tag. An invented/unknown tag is discarded (tag: null), never surfaced.
     if (ing.tag && TAGS[ing.tag]) {
-      return { name: ing.name, tag: ing.tag, confidence: ing.confidence, source: 'model', conflict: false };
+      return { name: ing.name, tag: ing.tag, confidence: ing.confidence, source: 'model', conflict: false, ...pos };
     }
-    return { name: ing.name, tag: null, confidence: ing.confidence, source: null, conflict: false };
+    return { name: ing.name, tag: null, confidence: ing.confidence, source: null, conflict: false, ...pos };
   });
 }
 

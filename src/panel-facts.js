@@ -42,10 +42,15 @@
 // `flavour_enhancer`). Rather than leaving seed-oil and dye facts unbuilt
 // until every tag gets a second, redundant `attributes` entry, this file
 // bridges the two for the groups that map cleanly (see
-// FOOTNOTE_GROUP_BRIDGE below). `antioxidant` has no bridge — it doesn't
-// map to any attribute this spec defines — and is left alone; a `dye` fact
-// depends entirely on this bridge, since no tag carries `attributes:
-// ['dye']` directly yet.
+// FOOTNOTE_GROUP_BRIDGE below). A `dye` fact depends entirely on this
+// bridge, since no tag carries `attributes: ['dye']` directly yet.
+//
+// `antioxidant` bridged 2026-08-16 (follow-up pass) — deliberately its OWN
+// NAME_ONLY_ATTRIBUTES entry, not folded into `preservative`. The watchlist
+// data itself keeps these as two separate footnoteGroups, and while an
+// antioxidant like BHA/BHT is often USED to preserve freshness, merging the
+// label would blur a distinction real users may care about (some watch for
+// "preservatives" specifically) that the data model already preserves.
 // ============================================
 import { TAGS } from './watchlist.js';
 import { HIGH_SOLID, HIGH_LIQUID, LOW_FIBER_SOLID, evaluateClaims, BTW_BAR, teaspoons, plainMultiple } from './nutrition-claims.js';
@@ -63,6 +68,7 @@ const FOOTNOTE_GROUP_BRIDGE = {
   sweetener: 'sweetener',
   preservative: 'preservative',
   flavor_enhancer: 'flavour_enhancer',
+  antioxidant: 'antioxidant',
 };
 
 // The full set of attributes an ingredient carries, from whichever
@@ -517,6 +523,7 @@ const NAME_ONLY_ATTRIBUTES = [
   ['solvent', 'PROCESSING-SOLVENT', 'a processing solvent'],
   ['flavour_enhancer', 'PROCESSING-FLAVOUR-ENHANCER', 'a flavour enhancer'],
   ['dye', 'PROCESSING-DYE', 'a synthetic dye'],
+  ['antioxidant', 'PROCESSING-ANTIOXIDANT', 'an antioxidant'],
 ];
 
 function processingFacts(ingredients) {
@@ -555,7 +562,7 @@ function processingFacts(ingredients) {
 // additive attribute, excluding nutrient_fortification (no tag carries that
 // attribute yet, so the exclusion is currently a no-op, kept for when one
 // does). Always fires — "no threshold, print the number" per Priority 3.
-const ADDITIVE_ATTRIBUTES = ['preservative', 'emulsifier', 'solvent', 'flavour_enhancer', 'dye'];
+const ADDITIVE_ATTRIBUTES = ['preservative', 'emulsifier', 'solvent', 'flavour_enhancer', 'dye', 'antioxidant'];
 function countFacts(ingredients) {
   const additiveCount = (ingredients || [])
     .filter((i) => i.tag && [...attributesOf(i.tag, i.name)].some((a) => ADDITIVE_ATTRIBUTES.includes(a) && a !== 'nutrient_fortification'))

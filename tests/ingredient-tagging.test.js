@@ -145,6 +145,36 @@ describe('retagAgainstWatchlist — dictionary-first (P1-20, P1-82)', () => {
       { name: 'water', tag: null, confidence: 1, source: null, conflict: false },
     ]);
   });
+
+  // position/bucket wiring (2026-08-16 follow-up) — this function only ever
+  // decides TAGS; it must never invent position, but must never drop it
+  // either when the caller already computed it from a real local split
+  // (ingredient-split.js's withPosition). panel-facts.js's position-aware
+  // facts (refined starch, seed oil) read these two fields directly off
+  // what retagAgainstWatchlist returns.
+  it('carries position/bucket through on a dictionary hit', () => {
+    const out = retagAgainstWatchlist([{ name: 'gelatine', tag: null, confidence: null, position: 3, bucket: 'PRIMARY' }]);
+    expect(out[0].position).toBe(3);
+    expect(out[0].bucket).toBe('PRIMARY');
+  });
+
+  it('carries position/bucket through on a model-tag hit', () => {
+    const out = retagAgainstWatchlist([{ name: 'some novel additive', tag: 'carmine', confidence: 0.7, position: 5, bucket: 'MINOR' }]);
+    expect(out[0].position).toBe(5);
+    expect(out[0].bucket).toBe('MINOR');
+  });
+
+  it('carries position/bucket through on an untagged item', () => {
+    const out = retagAgainstWatchlist([{ name: 'water', tag: null, confidence: 1, position: 1, bucket: 'PRIMARY' }]);
+    expect(out[0].position).toBe(1);
+    expect(out[0].bucket).toBe('PRIMARY');
+  });
+
+  it('never invents position/bucket when the input never had it (Claude-JSON/vision path)', () => {
+    const out = retagAgainstWatchlist([{ name: 'gelatine', tag: null, confidence: 0.5 }]);
+    expect('position' in out[0]).toBe(false);
+    expect('bucket' in out[0]).toBe(false);
+  });
 });
 
 // ── tagsFromAllergensTags — OFF's pre-structured allergen declaration ──────

@@ -1289,11 +1289,12 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             if (rec) {
               await sendList(
                 phone,
-                `I found a few different "${queryName}" products — which one did you mean?`,
+                `I found a few different "${queryName}" products — which one did you mean? `
+                + `Not here? Just type the full name.`,
                 'Pick one',
                 rows,
                 env,
-                candidates.map((n) => `- ${n}`).join('\n')
+                candidates.map((n) => `- ${n}`).join('\n') + `\n\nNot here? Just type the full name.`
               );
               await updateUser(phone, { pending_action: rec }, env);
               console.log(`[text] product_pick_offered name="${queryName}" candidates=${candidates.length}`);

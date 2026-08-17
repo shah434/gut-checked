@@ -56,12 +56,15 @@ export function pickActionTemplate(actionKind, hasSwap, hasExplain) {
 }
 
 // Deliberately generic — never repeats what the verdict message (sent first,
-// separately) already said. "Tap below" rather than a second question: the
-// verdict's own "Heads up: ... Want me to flag these from now on?" already
-// asked; this is a continuation, not a re-ask.
+// separately) already said. Written as a factual status update (not an
+// imperative CTA) because Meta classifies template body copy as Marketing
+// vs Utility on exactly that distinction — an earlier "Tap below..." version
+// was rejected for reading as promotional. This is the exact wording
+// approved by Meta on staging's WABA (2026-08-16); if it ever needs to
+// change, it must be resubmitted for review before this constant is edited.
 export const ACTION_TEMPLATE_BODY = {
-  flag: 'Tap below when you’re ready 🙏🏾',
-  diet: 'Tap below to get set up 🙏🏾',
+  flag: 'Your scan found a few things to flag.',
+  diet: 'Your scan needs a diet preference from you.',
 };
 
 export const ACTION_BUTTON_LABEL = {

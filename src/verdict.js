@@ -1880,7 +1880,7 @@ export function renderExplainMorePanel({ evald, panel, ingredients, explained, p
   // first and "what was this checked against" only once someone has read
   // the whole thing and still wants to know.
   const checkedAs = renderCheckedAs(v);
-  if (checkedAs) out.push('', checkedAs, 'Change your profile by typing "my profile".');
+  if (checkedAs) out.push('', checkedAs, '', 'Change your profile by typing "my profile".');
 
   return assemble([out.join('\n')]);
 }

@@ -6,6 +6,7 @@ import { describe, it, expect } from 'vitest';
 import {
   TAG_LIST, TAGS, CATEGORIES, TIERS, VEG_STATUS,
   triggersForCategory, allTriggersForCategory, ancestorsOf, findTagByAlias, findTagByExactAlias,
+  splitCombinedAdvisory,
 } from '../src/watchlist.js';
 
 describe('watchlist — tag shape', () => {
@@ -207,12 +208,65 @@ describe('watchlist — content spot checks', () => {
 
   it('allergy cross-contamination tags always warn and are never a plain trigger', () => {
     const ccTags = TAG_LIST.filter(t => t.id.startsWith('cross_contamination:'));
-    expect(ccTags.length).toBe(8); // + nuts_unspecified (2026-08-10)
+    expect(ccTags.length).toBe(9); // + nuts_unspecified (2026-08-10), + wheat (2026-08-17)
     for (const tag of ccTags) {
       expect(tag.alwaysWarn).toBe(true);
       expect(tag.tier).toBe(TIERS.ALLERGY);
       expect(tag.category.length).toBeGreaterThan(0); // must map to at least one allergen category
     }
+  });
+
+  // splitCombinedAdvisory (2026-08-17) — see its own header comment for the
+  // live miss: a shared-equipment disclosure naming several allergens in one
+  // clause used to fall through to containment and mistag the WHOLE sentence
+  // as a single, arbitrary allergen (whichever word sat earliest in TAG_LIST).
+  describe('splitCombinedAdvisory', () => {
+    it('splits a real combined disclosure into one phrase per allergen, no duplicates', () => {
+      const out = splitCombinedAdvisory(
+        'MANUFACTURED ON EQUIPMENT THAT PROCESSES PEANUT, DAIRY, SOY, SESAME, TREE NUTS, WHEAT AND EGG. MAY CONTAIN NUT SHELL FRAGMENTS.'
+      );
+      expect(out.sort()).toEqual([
+        'may contain dairy', 'may contain egg', 'may contain peanuts', 'may contain sesame',
+        'may contain soy', 'may contain tree nuts', 'may contain wheat',
+      ].sort());
+    });
+
+    it('every returned phrase resolves through the EXACT match path to the right tag', () => {
+      const out = splitCombinedAdvisory('processed in a facility with peanuts, tree nuts and soy');
+      for (const phrase of out) {
+        const tag = findTagByExactAlias(phrase);
+        expect(tag).toBeTruthy();
+        expect(tag.id.startsWith('cross_contamination:')).toBe(true);
+      }
+    });
+
+    it('does not double-count "tree nuts" as also matching bare "nuts"', () => {
+      const out = splitCombinedAdvisory('processed in a facility with tree nuts and soy');
+      expect(out).toEqual(['may contain tree nuts', 'may contain soy']);
+    });
+
+    it('a single-allergen disclosure returns null — left to the existing exact-match path', () => {
+      expect(splitCombinedAdvisory('may contain peanuts')).toBeNull();
+      expect(splitCombinedAdvisory('manufactured on equipment that also processes peanuts')).toBeNull();
+    });
+
+    it('an ordinary ingredient name is never touched', () => {
+      expect(splitCombinedAdvisory('Palm Kernel Oil')).toBeNull();
+      expect(splitCombinedAdvisory('Sunflower Lecithin')).toBeNull();
+    });
+
+    it('a real ingredient list that happens to mention two allergen WORDS is not mistaken for a disclosure', () => {
+      // No disclosure keyword (facility/equipment/shared/manufactured/
+      // processed/produced/contains) present — must not fire on plain
+      // ingredient text just because it names two allergens.
+      expect(splitCombinedAdvisory('Peanut Butter and Soy Sauce Blend')).toBeNull();
+    });
+
+    it('handles null/empty input without throwing', () => {
+      expect(splitCombinedAdvisory(null)).toBeNull();
+      expect(splitCombinedAdvisory('')).toBeNull();
+      expect(splitCombinedAdvisory(undefined)).toBeNull();
+    });
   });
 
   // Shellfish had no representation at all before the profiling audit
@@ -556,7 +610,7 @@ describe('watchlist — panel attributes cannot reach the verdict (build step 5 
     'bone_char_sugar', 'brinjal_figs', 'buttermilk_milk_fat', 'carmine',
     'cross_contamination:dairy', 'cross_contamination:egg', 'cross_contamination:nuts_unspecified',
     'cross_contamination:peanut', 'cross_contamination:sesame', 'cross_contamination:shellfish',
-    'cross_contamination:soy', 'cross_contamination:tree_nut', 'egg', 'egg_binders',
+    'cross_contamination:soy', 'cross_contamination:tree_nut', 'cross_contamination:wheat', 'egg', 'egg_binders',
     'egg_lecithin', 'emulsifier_471_472', 'emulsifier_unspecified', 'fish_derivatives',
     'garlic', 'gelatin', 'ghee_butter_cream', 'ginger_turmeric_fresh', 'glycerin',
     'hing_compounded', 'honey', 'isinglass', 'kimchi', 'l_cysteine', 'lactose', 'lard_tallow',

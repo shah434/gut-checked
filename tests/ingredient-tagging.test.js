@@ -175,6 +175,46 @@ describe('retagAgainstWatchlist — dictionary-first (P1-20, P1-82)', () => {
     expect('position' in out[0]).toBe(false);
     expect('bucket' in out[0]).toBe(false);
   });
+
+  // Combined shared-equipment disclosures (2026-08-17) — live miss: a label
+  // reading "MANUFACTURED ON EQUIPMENT THAT PROCESSES PEANUT, DAIRY, SOY,
+  // SESAME, TREE NUTS, WHEAT AND EGG" arrived as ONE ingredient entry and,
+  // before this, fell through to containment matching and mistagged itself
+  // as a literal 'egg' ingredient (whichever allergen word sat earliest in
+  // TAG_LIST), rendering "Has [the whole sentence] (animal-derived)". See
+  // splitCombinedAdvisory's own comment (watchlist.js) for the full story.
+  it('expands a combined shared-equipment disclosure into one dictionary-tagged entry per allergen', () => {
+    const out = retagAgainstWatchlist([{
+      name: 'MANUFACTURED ON EQUIPMENT THAT PROCESSES PEANUT, DAIRY, SOY, SESAME, TREE NUTS, WHEAT AND EGG. MAY CONTAIN NUT SHELL FRAGMENTS.',
+      tag: null, confidence: 0.9,
+    }]);
+    const tags = out.map((o) => o.tag).sort();
+    expect(tags).toEqual([
+      'cross_contamination:dairy', 'cross_contamination:egg', 'cross_contamination:peanut',
+      'cross_contamination:sesame', 'cross_contamination:soy', 'cross_contamination:tree_nut',
+      'cross_contamination:wheat',
+    ].sort());
+    // None of these must ever be a bare 'egg'/'wheat'/etc — that IS the bug
+    // (the sentence isn't an egg ingredient, it's a caution about six of them).
+    expect(out.every((o) => o.tag.startsWith('cross_contamination:'))).toBe(true);
+    expect(out.every((o) => o.source === 'dictionary')).toBe(true);
+  });
+
+  it('leaves a SINGLE-allergen disclosure to the existing path untouched', () => {
+    const out = retagAgainstWatchlist([{ name: 'may contain peanuts', tag: null, confidence: 0.9 }]);
+    expect(out).toEqual([
+      { name: 'may contain peanuts', tag: 'cross_contamination:peanut', confidence: 1, source: 'dictionary', conflict: false },
+    ]);
+  });
+
+  it('leaves an ordinary ingredient list untouched, even alongside other items', () => {
+    const out = retagAgainstWatchlist([
+      { name: 'Palm Kernel Oil', tag: null, confidence: 0.9 },
+      { name: 'Sugar', tag: null, confidence: 0.9 },
+    ]);
+    expect(out).toHaveLength(2);
+    expect(out.map((o) => o.name)).toEqual(['Palm Kernel Oil', 'Sugar']);
+  });
 });
 
 // ── tagsFromAllergensTags — OFF's pre-structured allergen declaration ──────

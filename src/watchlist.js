@@ -968,6 +968,16 @@ export const TAG_LIST = [
               'processed in a facility with milk', 'made on shared equipment with milk',
               'made in a facility that also processes milk', 'manufactured in a facility that also processes milk'],
     category: ['dairy_free'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL, alwaysWarn: true },
+  // Added 2026-08-17, same reasoning as egg/dairy above — a gluten-free user
+  // deserves the same shared-equipment caution as any other allergy. Was
+  // missing entirely, which mattered once splitCombinedAdvisory (below) started
+  // naming wheat as one of the allergens in a combined shared-equipment clause
+  // — with no tag to land on, that split would have silently dropped wheat.
+  { id: 'cross_contamination:wheat',
+    aliases: ['may contain wheat', 'may contain traces of wheat', 'processed in a facility with wheat',
+              'made on shared equipment with wheat', 'made in a facility that also processes wheat',
+              'manufactured in a facility that also processes wheat'],
+    category: ['gluten_free'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.PLANT, alwaysWarn: true },
 
   // ══════════════════════════════════════════════════════════════════════
   // Build step 7 (2026-08-15, INGREDIENT_ENGINE_SPEC.md §3.3) — the
@@ -1532,6 +1542,74 @@ function aliasPresent(alias, text) {
     return true; // a clean dairy occurrence
   }
   return false;
+}
+
+// splitCombinedAdvisory (2026-08-17) — the "Known limit, not solved here"
+// case documented on the cross_contamination tags above: a shared-equipment
+// disclosure naming SEVERAL allergens in one clause ("manufactured on
+// equipment that also processes peanut, dairy, soy, sesame, tree nuts, wheat
+// and egg") exact-matches none of the single-allergen aliases and falls to
+// whole-word containment, which grabs whichever allergen word happens to
+// appear earliest in TAG_LIST and tags the WHOLE sentence as if that one
+// allergen were a literal ingredient. Found live: the exact sentence above
+// mistagged itself as 'egg' — a real ingredient tag with vegStatus ANIMAL —
+// and rendered "Has [sentence] (animal-derived)", not the six separate
+// shared-equipment cautions it actually states.
+//
+// Deliberately narrow, not a general-purpose sentence parser: only fires
+// when TWO OR MORE distinct allergen words are found together with a
+// generic disclosure keyword. A single-allergen disclosure ("may contain
+// peanuts") is already handled correctly by the existing exact/containment
+// match and is intentionally left alone here — rewriting it through this
+// path too would just be a second way to reach the same answer.
+//
+// Returns each recognized allergen as its own synthetic ingredient name,
+// spelled using the EXACT alias text the matching cross_contamination tag
+// already carries ("may contain peanuts", "may contain dairy", ...) — so
+// each one resolves through findTagByAlias's existing, already-tested EXACT
+// match (step 1), not containment. No new alias vocabulary invented here;
+// this only recombines what already exists into one item per allergen
+// instead of one blob covering all of them. An allergen word with no
+// matching tag (there is no `nuts` line here — 'tree nut'/'nuts' both exist,
+// this is about words with no home at all) is silently dropped rather than
+// guessed at.
+const ADVISORY_DISCLOSURE_RE = /\b(facility|equipment|shared|manufactured|processed|produced|contains?)\b/i;
+const ALLERGEN_WORD_TO_ADVISORY = {
+  'tree nuts': 'may contain tree nuts', 'tree nut': 'may contain tree nuts',
+  peanuts: 'may contain peanuts', peanut: 'may contain peanuts',
+  sesame: 'may contain sesame',
+  soy: 'may contain soy', soya: 'may contain soy', soybeans: 'may contain soy',
+  shellfish: 'may contain shellfish',
+  egg: 'may contain egg', eggs: 'may contain egg',
+  dairy: 'may contain dairy', milk: 'may contain milk',
+  wheat: 'may contain wheat',
+  nuts: 'may contain nuts',
+};
+// Longest phrase first so "tree nuts" claims its words before the bare
+// "nuts" entry can.
+const ALLERGEN_WORDS_BY_LENGTH = Object.keys(ALLERGEN_WORD_TO_ADVISORY).sort((a, b) => b.length - a.length);
+
+export function splitCombinedAdvisory(name) {
+  const text = String(name || '');
+  if (!text.trim() || !ADVISORY_DISCLOSURE_RE.test(text)) return null;
+  const lower = text.toLowerCase();
+  const claimed = new Set(); // character positions already spoken for, so "tree nuts" blocks its own "nuts"
+  const found = [];
+  for (const word of ALLERGEN_WORDS_BY_LENGTH) {
+    const re = new RegExp(`\\b${word}\\b`, 'gi');
+    let m;
+    while ((m = re.exec(lower)) !== null) {
+      const span = `${m.index}-${m.index + word.length}`;
+      if ([...claimed].some((c) => {
+        const [cs, ce] = c.split('-').map(Number);
+        return m.index < ce && m.index + word.length > cs;
+      })) continue;
+      claimed.add(span);
+      const advisory = ALLERGEN_WORD_TO_ADVISORY[word];
+      if (!found.includes(advisory)) found.push(advisory);
+    }
+  }
+  return found.length >= 2 ? found : null;
 }
 
 // EXACT match only (id or alias, case-insensitive) — no whole-word

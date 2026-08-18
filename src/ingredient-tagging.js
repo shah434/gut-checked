@@ -11,7 +11,7 @@
 // or crashed reply (P1-20 acceptance criterion).
 // ============================================
 
-import { findTagByAlias, findAllTagsByAlias, TAGS } from './watchlist.js';
+import { findTagByAlias, findAllTagsByAlias, TAGS, splitCombinedAdvisory } from './watchlist.js';
 
 // The marker Claude appends LAST, after its prose. Matched case-insensitively.
 // Captures everything from the marker to end-of-string, so a malformed or
@@ -87,7 +87,29 @@ export function parseProductNameLine(raw) {
 // never let them drive a ✅/❌ (P1-82).
 export function retagAgainstWatchlist(ingredients) {
   if (!ingredients) return null;
-  return ingredients.map((ing) => {
+  return ingredients.flatMap((ing) => {
+    // A combined shared-equipment disclosure ("...processes peanut, dairy,
+    // soy...") is ONE ingredient entry but names SEVERAL allergens — split it
+    // into one dictionary-sourced entry per allergen before the normal
+    // single-item path below ever runs, so it can't fall through to
+    // containment and mistag itself as whichever allergen word appears
+    // earliest in TAG_LIST (see splitCombinedAdvisory's own comment,
+    // watchlist.js, for the live miss this fixes). Position/bucket are
+    // dropped for these — they describe where in a SPLIT ingredient list an
+    // item sat, which doesn't mean anything once one entry becomes several.
+    const split = splitCombinedAdvisory(ing.name);
+    if (split) {
+      return split.map((advisoryName) => {
+        const dictTag = findTagByAlias(advisoryName);
+        return {
+          name: advisoryName,
+          tag: dictTag ? dictTag.id : null,
+          confidence: 1,
+          source: dictTag ? 'dictionary' : null,
+          conflict: false,
+        };
+      });
+    }
     // Carried through, never computed here — this function only decides
     // TAGS, never item order. Absent on Claude-JSON/vision-extracted input
     // (an LLM was never asked to compute position); present when the caller
@@ -97,21 +119,21 @@ export function retagAgainstWatchlist(ingredients) {
     const pos = (ing.position != null) ? { position: ing.position, bucket: ing.bucket } : {};
     const dictTag = findTagByAlias(ing.name);
     if (dictTag) {
-      return {
+      return [{
         name: ing.name,
         tag: dictTag.id,
         confidence: 1,
         source: 'dictionary',
         conflict: !!(ing.tag && ing.tag !== dictTag.id),
         ...pos,
-      };
+      }];
     }
     // Dictionary miss — trust Claude's tag ONLY if it names a real watchlist
     // tag. An invented/unknown tag is discarded (tag: null), never surfaced.
     if (ing.tag && TAGS[ing.tag]) {
-      return { name: ing.name, tag: ing.tag, confidence: ing.confidence, source: 'model', conflict: false, ...pos };
+      return [{ name: ing.name, tag: ing.tag, confidence: ing.confidence, source: 'model', conflict: false, ...pos }];
     }
-    return { name: ing.name, tag: null, confidence: ing.confidence, source: null, conflict: false, ...pos };
+    return [{ name: ing.name, tag: null, confidence: ing.confidence, source: null, conflict: false, ...pos }];
   });
 }
 

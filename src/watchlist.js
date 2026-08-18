@@ -1056,7 +1056,20 @@ export const TAG_LIST = [
   // One tag for the whole-grain/millet group — quinoa is a pseudocereal,
   // not technically a millet, grouped here anyway since all six get the
   // identical single attribute and identical treatment.
-  { id: 'whole_grains_misc', phrase: 'a whole grain', aliases: ['quinoa', 'brown rice', 'millet', 'bajra', 'jowar', 'ragi'],
+  //
+  // `footnoteLabel` (2026-08-17) — same field palm_oil/alcohol already use,
+  // reusing the tag's own `phrase` wording rather than inventing new copy.
+  // Missing here was a real live bug, not just a stylistic gap: a packet's
+  // OWN wording for a compound ingredient ("Quinoa Crisps", "Millet Puffs")
+  // told a reader nothing on its own — found live when "Also in here: Quinoa
+  // Crisps." landed on someone's screen with no indication that meant
+  // "a whole grain" (positive, category-teaching information, the entire
+  // point of this footnote tier) rather than an unexplained ingredient name.
+  // The category label doesn't replace the packet's wording — footnoteRow
+  // renders both ("a whole grain, listed as 'Quinoa Crisps'") — it just puts
+  // the meaningful part first.
+  { id: 'whole_grains_misc', phrase: 'a whole grain', footnoteLabel: 'a whole grain',
+    aliases: ['quinoa', 'brown rice', 'millet', 'bajra', 'jowar', 'ragi'],
     attributes: ['whole_grain'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
   // Deliberately NOT merged with kefir/yogurt/miso/tempeh above — this is

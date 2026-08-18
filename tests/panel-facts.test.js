@@ -219,41 +219,29 @@ describe('additives — name only, never characterise', () => {
   });
 });
 
-// PROCESSING-FERMENTED name cleanup (2026-08-17) — live miss: this attribute
-// is often reached via aliasAttributes matching a SUB-ingredient phrase
-// ("cultured milk") inside a much longer compound name the packet actually
-// prints ("Medium White Cheddar Cheese (Cultured Milk, Salt, Enzymes)"). The
-// fact's text used to interpolate that raw name unabridged, producing a
-// run-on sentence, not a readable one. shortNotableName (moved here from
-// verdict.js's own footnote-aside logic, same fix already applied there)
-// drops the comma-separated sub-ingredient list, keeping a short alias.
-describe('fermented ingredient — cleans a compound sub-ingredient list out of the name', () => {
-  it('drops the comma-separated sub-ingredient parenthetical', () => {
+// PROCESSING-FERMENTED REMOVED (2026-08-17) — never belonged in this section
+// (see panel-facts.js's own comment on the decision): every other PROCESSING
+// fact is a synthetic additive; fermentation is just how cheese/yogurt are
+// made, and it fired on a huge share of real products, reading as noise next
+// to "No additives." A brief name-cleanup fix landed for this fact earlier
+// the same day (shortNotableName) before the decision to drop it entirely —
+// this test locks in the removal so it isn't silently reintroduced.
+describe('fermented ingredients are not flagged under PROCESSING', () => {
+  it('kefir/cheese/kimchi never produce a PROCESSING-FERMENTED fact', () => {
     const out = computePanelFacts({
-      ingredients: [ing('Medium White Cheddar Cheese (Cultured Milk, Salt, Enzymes)', 'milk_solids')],
+      ingredients: [
+        ing('Medium White Cheddar Cheese (Cultured Milk, Salt, Enzymes)', 'milk_solids'),
+        ing('Kefir', 'milk_solids'),
+        ing('Kimchi', 'kimchi'),
+      ],
       nutriments: {},
     });
-    const f = out.facts.find((x) => x.ruleId === 'PROCESSING-FERMENTED');
-    expect(f).toBeDefined();
-    expect(f.text).toBe('Contains medium white cheddar cheese, a fermented ingredient');
+    expect(out.facts.find((f) => f.ruleId === 'PROCESSING-FERMENTED')).toBeUndefined();
   });
 
-  it('keeps a short alias-shaped parenthetical (no comma, under 20 chars)', () => {
-    const out = computePanelFacts({
-      ingredients: [ing('Kefir (fermented milk)', 'milk_solids')],
-      nutriments: {},
-    });
-    const f = out.facts.find((x) => x.ruleId === 'PROCESSING-FERMENTED');
-    expect(f.text).toBe('Contains kefir (fermented milk), a fermented ingredient');
-  });
-
-  it('evidence keeps the full raw name — only the displayed text is shortened', () => {
-    const out = computePanelFacts({
-      ingredients: [ing('Medium White Cheddar Cheese (Cultured Milk, Salt, Enzymes)', 'milk_solids')],
-      nutriments: {},
-    });
-    const f = out.facts.find((x) => x.ruleId === 'PROCESSING-FERMENTED');
-    expect(f.evidence.ingredient).toBe('Medium White Cheddar Cheese (Cultured Milk, Salt, Enzymes)');
+  it('a fermented ingredient still does not count toward the additive count', () => {
+    const out = computePanelFacts({ ingredients: [ing('Kefir', 'milk_solids')], nutriments: {} });
+    expect(out.counts.additives).toBe(0);
   });
 });
 

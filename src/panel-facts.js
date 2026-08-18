@@ -54,7 +54,6 @@
 // ============================================
 import { TAGS } from './watchlist.js';
 import { HIGH_SOLID, HIGH_LIQUID, LOW_FIBER_SOLID, evaluateClaims, BTW_BAR, teaspoons, plainMultiple } from './nutrition-claims.js';
-import { shortNotableName } from './utils.js';
 import { POSITION_BUCKET } from './ingredient-split.js';
 
 // SUGAR was MERGED INTO BLOOD_SUGAR on 2026-08-17 and the constant removed.
@@ -578,24 +577,19 @@ function processingFacts(ingredients) {
     }));
   }
 
-  const fermentedHits = withAttribute(ingredients, 'fermented');
-  if (fermentedHits.length) {
-    // shortNotableName (2026-08-17 fix) — this attribute is often reached via
-    // aliasAttributes matching a SUB-ingredient phrase ("cultured milk")
-    // inside a much longer compound name printed on the packet ("Medium
-    // White Cheddar Cheese (Cultured Milk, Salt, Enzymes)"). Without this,
-    // the fact's own raw .name went straight into the sentence unabridged —
-    // live miss: "Contains medium white cheddar cheese (cultured milk, salt,
-    // enzymes), a fermented ingredient" reads as a run-on, not a sentence.
-    const name = shortNotableName(fermentedHits[0].name);
-    out.push(fact({
-      ruleId: 'PROCESSING-FERMENTED', section: SECTION.PROCESSING, attribute: 'fermented',
-      severity: SEVERITY.GREEN, reasonType: 'MODERATE_CONCERN', rank: 7,
-      text: `Contains ${name.toLowerCase()}, a fermented ingredient`,
-      evidence: { ingredient: fermentedHits[0].name, tag: fermentedHits[0].tag, source: 'dictionary' },
-      confidence: 'MEDIUM', basis: 'ingredient',
-    }));
-  }
+  // PROCESSING-FERMENTED REMOVED (2026-08-17). It never belonged in this
+  // section: every other PROCESSING fact (preservative/emulsifier/solvent/
+  // flavour_enhancer/dye/antioxidant) is a synthetic additive a shopper might
+  // reasonably want flagged, and PROCESSING-COUNT only ever summed those six.
+  // Fermentation is just how cheese, yogurt, kimchi and pickles are MADE —
+  // grouping it with additive counts implied a relatedness that isn't there,
+  // and it fired on a huge share of real products (any cheese/yogurt/pickle),
+  // so it read as noise sitting right next to "No additives." — live
+  // confusion this exact shape produced. The underlying `fermented`
+  // attribute stays in watchlist.js (kimchi, milk_solids' aliasAttributes,
+  // soy's miso/tempeh/tamari/natto, yeast_fermented's sauerkraut) — nothing
+  // else currently reads it, but it costs nothing to leave as data, and nuking
+  // it would be a bigger, riskier diff than removing the one caller.
 
   return out;
 }

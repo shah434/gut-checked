@@ -173,20 +173,26 @@ describe('renderExplainMorePanel — the four sections, always present', () => {
     expect(msg).toMatch(/🫀 \*FAT\*[\s\S]*trans fat/);
   });
 
+  // Moved off PROCESSING (2026-08-17) — PROCESSING-FERMENTED was this
+  // section's only possible GREEN fact and was removed (it never belonged
+  // there; see panel-facts.js's own comment), so PROCESSING can no longer
+  // exercise the "always keeps a GREEN" rule at all. FAT still can
+  // (FAT-SEED-OIL is GREEN when not positioned), so the invariant — a
+  // general rule in pickSectionFacts, not specific to any one section —
+  // is tested there instead.
   it('caps a section at 3 bullets but always keeps a GREEN when one exists', () => {
     const ingredients = [
-      ing('TBHQ', 'tbhq'), ing('Red 40', 'dye_red_40'), ing('Sodium Benzoate', 'sodium_benzoate'),
-      ing('MSG', 'msg'), ing('Yeast', 'live_cultures'),
+      ing('Vanaspati', 'vanaspati'), ing('Palm Oil', 'palm_oil'), ing('Canola Oil', 'seed_oil_canola'),
     ];
-    const panel = computePanelFacts({ ingredients, nutriments: {} });
+    const panel = computePanelFacts({ ingredients, nutriments: { satfat: 20 } });
     const msg = renderExplainMorePanel({
       evald: { mode: 'verdict', verdict: 'safe' },
       panel, ingredients, productName: 'Snack',
     });
-    const processingBlock = msg.split('🏭 *PROCESSING*')[1].split(/🧂|$/)[0];
-    const bulletCount = (processingBlock.match(/^[🔴🟡🟢]/gm) || []).length;
+    const fatBlock = msg.split('🫀 *FAT*')[1].split(/🏭|$/)[0];
+    const bulletCount = (fatBlock.match(/^[🔴🟡🟢]/gm) || []).length;
     expect(bulletCount).toBeLessThanOrEqual(3);
-    expect(processingBlock).toContain('🟢');
+    expect(fatBlock).toContain('🟢');
   });
 });
 

@@ -5,7 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   renderVerdict, receiptLine, orderNotable, renderExplainMorePanel, renderPreparedFoodVerdict,
-  verdictButtons, swapButtonApplies, displayName, renderNoIngredientsFallback,
+  verdictButtons, explainButton, swapButtonApplies, displayName, renderNoIngredientsFallback,
   SYMBOL, ALLERGY_SELFCHECK, ALLERGY_SELFCHECK_CALM, DISCLOSURE_ORDER,
 } from '../src/verdict.js';
 import * as nc from '../src/nutrition-claims.js';
@@ -322,6 +322,46 @@ describe('verdictButtons (§3.7)', () => {
       allergens: [{ name: 'p', tag: 'peanut' }] });
     expect(b.length).toBeLessThanOrEqual(3);
     for (const x of b) expect(x.title.length).toBeLessThanOrEqual(20);
+  });
+
+  // Scan-scoped Explain more (2026-08-17) — see why-snapshot.js's header for
+  // the live bug this exists to fix: a shared `why` id answered "explain my
+  // LAST scan", which broke on a fast tap racing Cloudflare KV's ~60s-
+  // minimum edge cache (a tap 8 seconds after a fresh scan showed a
+  // DIFFERENT product's verdict). Embedding the scan's own id in the button
+  // means a tap can only ever read the exact row it names.
+  it('embeds whyScanId in the Explain more button id when provided', () => {
+    const b = verdictButtons({ verdict: 'safe', whyScanId: 'abc-123' });
+    expect(b.map((x) => x.id)).toEqual(['why:abc-123']);
+  });
+
+  it('falls back to the bare "why" id when whyScanId is absent (e.g. the write failed)', () => {
+    const b = verdictButtons({ verdict: 'safe' });
+    expect(b.map((x) => x.id)).toEqual(['why']);
+  });
+
+  it('whyScanId rides alongside the other buttons, still capped at 3', () => {
+    const b = verdictButtons({ verdict: 'not_safe', swap: { text: 'y' },
+      allergens: [{ name: 'p', tag: 'peanut' }], flagPendingArmed: true, whyScanId: 'abc-123' });
+    expect(b[b.length - 1].id).toBe('why:abc-123');
+    expect(b.length).toBeLessThanOrEqual(3);
+  });
+});
+
+describe('explainButton', () => {
+  it('returns a scan-scoped id when given a scanId', () => {
+    expect(explainButton('abc-123')).toEqual({ id: 'why:abc-123', title: 'Explain more' });
+  });
+
+  it('returns the bare BUTTON.explain shape with no scanId', () => {
+    expect(explainButton(null)).toEqual({ id: 'why', title: 'Explain more' });
+    expect(explainButton(undefined)).toEqual({ id: 'why', title: 'Explain more' });
+    expect(explainButton()).toEqual({ id: 'why', title: 'Explain more' });
+  });
+
+  it('the title never changes shape or length regardless of which id it carries', () => {
+    expect(explainButton('some-uuid').title).toBe('Explain more');
+    expect(explainButton('some-uuid').title.length).toBeLessThanOrEqual(20);
   });
 });
 

@@ -22,6 +22,7 @@ import { updateUser } from './database.js';
 import { explainIngredients, evaluateVerdict } from './verdict-eval.js';
 import { renderExplainMorePanel } from './verdict.js';
 import { computePanelFacts } from './panel-facts.js';
+import { readWhySnapshot, readLatestWhySnapshot } from './why-snapshot.js';
 import { overlayCategoryFor } from './profiles.js';
 import {
   armDeleteConfirmation, armResetConfirmation, applyConversationalEdit,
@@ -466,15 +467,23 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
   // "🚫 contains ingredients like:" bullet list points at this exact word
   // (a "Type 'details' to see the rest." bullet, shown once a 3rd violation
   // exists), so it has to resolve here too.
-  if (messageType === 'text' && ['why', 'details'].includes(text.trim().toLowerCase())) {
+  //
+  // Two shapes now (2026-08-17, per-scan snapshot rework — see
+  // why-snapshot.js's header for why the old single `why:<phone>` KV key had
+  // to go): a TAPPED "Explain more" button sends its own id back as text,
+  // `why:<scanId>` (worker.js's extractInteractiveText — the id-IS-the-text
+  // convention), which resolves to the EXACT scan that button was attached
+  // to. A bare TYPED "why"/"details" carries no scan id at all, so it falls
+  // back to "the newest scan for this phone" — the same question the old KV
+  // key always answered, just backed by something that gives a correct
+  // answer to it now.
+  const whyTapMatch = messageType === 'text' && /^why:(.+)$/i.exec(text.trim());
+  const isWhyBareKeyword = messageType === 'text' && ['why', 'details'].includes(text.trim().toLowerCase());
+  if (whyTapMatch || isWhyBareKeyword) {
     track('why');
-    let snapshot;
-    try {
-      const raw = await env.KV.get(`why:${phone}`);
-      snapshot = raw ? JSON.parse(raw) : null;
-    } catch {
-      snapshot = null;
-    }
+    const snapshot = whyTapMatch
+      ? await readWhySnapshot(env, phone, whyTapMatch[1])
+      : await readLatestWhySnapshot(env, phone);
     if (!snapshot) {
       await sendMessage(phone, `Nothing recent to explain — scan a label and ask "why" right after 🙏🏾`, env);
       return true;

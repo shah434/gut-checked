@@ -36,7 +36,7 @@ import { parseContainsStatement } from './contains-statement.js';
 import { findTagByExactAlias } from './watchlist.js';
 import { evaluateVerdict, COVERAGE_INSUFFICIENT_MARKER } from './verdict-eval.js';
 import { takeFirstHit } from './profile-edit.js';
-import { renderVerdict, renderPreparedFoodVerdict, verdictButtons, renderNoIngredientsFallback, BUTTON, swapButtonApplies, asideLine, pickBtwFact, pickSwapNutrient } from './verdict.js';
+import { renderVerdict, renderPreparedFoodVerdict, verdictButtons, renderNoIngredientsFallback, BUTTON, explainButton, swapButtonApplies, asideLine, pickBtwFact, pickSwapNutrient } from './verdict.js';
 import { lookupFatsecretFlags } from './fatsecret-lookup.js';
 import { normalizeOff, normalizeUsda, evaluateClaims } from './nutrition-claims.js';
 import { computePanelFacts } from './panel-facts.js';
@@ -45,7 +45,7 @@ import { pickSwapCategory, readCachedCandidates, warmCategoryCache, chooseSaferC
 import { logScanHistory } from './scan-history.js';
 import { logAsk } from './ask-events.js';
 import { buildCacheKey, getCachedVerdict, setCachedVerdict } from './verdict-cache.js';
-import { writeWhySnapshot } from './why-snapshot.js';
+import { writeWhySnapshot, generateWhySnapshotId } from './why-snapshot.js';
 
 
 const TITHI_CLAIM_PATTERNS = [
@@ -397,12 +397,14 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       // what "why"/"Explain more" reads back, and a fire-and-forget write
       // gave no guarantee it existed by the time a fast tap arrived: on any
       // write hiccup (or just losing the race to WhatsApp's round trip),
-      // "why" would silently answer from whatever snapshot was ALREADY in KV
-      // — an earlier, unrelated scan — with no error and no way to tell
-      // (live bug, 2026-08-15: a peanut-allergy user's ❌ verdict was
-      // followed by "why" saying "fits your rules"). The write is small and
-      // best-effort internally (try/catch, never throws), so awaiting it
-      // costs one KV round trip, not a new failure mode.
+      // "why" would silently answer from an earlier, unrelated scan's
+      // snapshot with no error and no way to tell (live bug, 2026-08-15: a
+      // peanut-allergy user's ❌ verdict was followed by "why" saying "fits
+      // your rules"). The write is small and best-effort internally
+      // (try/catch, never throws), so awaiting it costs one round trip, not
+      // a new failure mode. This path sends no button (a plain sendMessage
+      // below), so it doesn't need whyScanId threaded anywhere — the write
+      // still lets a later TYPED "why" find it via the phone-scoped fallback.
       await writeWhySnapshot(env, phone, t0, {
         // This path only ever tags exactly the one food word asked about
         // (build step 12) — genuinely single-ingredient, not an omission.
@@ -1946,6 +1948,14 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // productClaims — see the comment there for why (the swap pipeline needs
     // it too, to know which nutrient it's allowed to talk about).
 
+    // Generated HERE, before either place that needs it (the variance ask's
+    // button slot right below, and verdictButtons' own row further down) —
+    // both must reference the SAME id as the writeWhySnapshot call at the
+    // bottom of this function, so the button always points at the row it's
+    // actually attached to. See why-snapshot.js's header for why this is
+    // per-scan now, not a single shared `why:<phone>` key.
+    const whyScanId = generateWhySnapshotId();
+
     // Explain more + Find a swap can both ride the variance ask's spare
     // button slots (2026-08-14) — but only when each is actually
     // APPLICABLE, using the SAME gates the ordinary verdict buttons use,
@@ -1979,7 +1989,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           ask.buttons = [...ask.buttons, BUTTON.swap];
         }
       }
-      ask.buttons = [...ask.buttons, BUTTON.explain];
+      ask.buttons = [...ask.buttons, explainButton(whyScanId)];
     }
 
     const verdictMsg = imageIntro + renderVerdict({
@@ -2041,8 +2051,19 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // error, and it can disagree with the verdict just shown (live bug: a
     // peanut cross-contamination ❌ was followed by "why" saying "fits your
     // rules"). The write is small and best-effort internally (try/catch,
-    // never throws), so awaiting it costs one KV round trip, not a new
-    // failure mode.
+    // never throws), so awaiting it costs one round trip, not a new failure
+    // mode.
+    //
+    // Moving off KV to a per-scan Supabase row (2026-08-17) closes the
+    // OTHER failure this same await could never reach: Cloudflare KV's own
+    // ~60s-minimum edge cache meant a tap could still read a stale value
+    // from a location that hadn't seen this write yet, no matter how well
+    // the write itself was sequenced — a genuinely different bug from the
+    // ordering race this await was built for, caught live the same day
+    // (a tap 8 seconds after a fresh scan showed a DIFFERENT product's
+    // verdict). See why-snapshot.js's header and whyScanId, generated
+    // earlier in this function specifically so the button attached to THIS
+    // send and the row this write creates always agree.
     // nutriments/isLiquid ride along too (build step 10 wiring, 2026-08-16)
     // — computePanelFacts needs the SAME normalized nutriments this scan's
     // own claims/Btw line already used, not a recomputation, for the same
@@ -2064,7 +2085,10 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       // later from data that's since moved on.
       coverageInsufficient,
       profile: { hasProfile: profile.hasProfile, profileLabel: profile.profileLabel, restrictions: profile.restrictions, overrides: profile.overrides },
-    });
+    // whyScanId passed through explicitly (generated above, before the
+    // variance-ask button slot that also needed it) — must match the id on
+    // whichever "Explain more" button this turn actually sent.
+    }, whyScanId);
 
     // Merges whichever ask won onto this same send (2026-07-27) — one
     // notification, not two. Still the first send of the turn (P1-28: the
@@ -2093,6 +2117,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // verdictButtons enforces that coupling rather than trusting it.
     const verdictRow = verdictButtons({
       ...evald, btw: btwLine, btwPositive, swap: swapOfferActive ? swapSuggestion : null, askRiding: !!ask,
+      whyScanId,
     });
     const askFiredThisTurn = await sendVerdictWithAsk({
       phone, verdictMsg: bodyToSend, ask, env, offerDietButton, buttons: verdictRow,

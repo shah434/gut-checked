@@ -846,16 +846,35 @@ function firstHitClause(ruleId) {
 export const BUTTON = {
   avoid: { id: ADD_PICK_TOKEN, title: 'Yes, avoid it' },
   swap: { id: 'swap', title: 'Find a swap' },
+  // Bare fallback only — a live scan should always have a whyScanId and go
+  // through explainButton() below instead. Kept as the id-less shape for
+  // any caller that genuinely has no scan id to attach (a snapshot write
+  // that failed, or old tests), so "why" typed as plain text still resolves
+  // against it (commands.js's phone-scoped fallback read).
   explain: { id: 'why', title: 'Explain more' },
 };
+
+// Scan-scoped "Explain more" (2026-08-17) — see why-snapshot.js's header for
+// the full story: a shared `why` id answered "explain my LAST scan", which
+// broke on a fast tap racing Cloudflare KV's 60-second edge-cache floor
+// (found live: a tap 8 seconds after a fresh scan showed a DIFFERENT
+// product's verdict). Embedding the snapshot's own scan_id in the button id
+// means a tap can only ever read the exact row it names — no shared slot to
+// go stale on. Falls back to the bare `why` id when no scanId is available
+// (the write failed) — resolves via commands.js's phone-scoped fallback
+// rather than a button that points at nothing.
+export function explainButton(scanId) {
+  return scanId ? { id: `why:${scanId}`, title: 'Explain more' } : BUTTON.explain;
+}
 
 // Priority: avoid → swap → explain, capped at 3, dropping from the middle.
 // `Explain more` therefore always survives — it is the only button present on
 // every state, which makes it the one permanent affordance in the product.
 //
-// Its id is `why`, the command that already exists, so a tap and a typed
-// "why" resolve down one path (the id-IS-the-name convention in CLAUDE.md).
-// Two doors into the same room is how one of them rots unnoticed.
+// Its id is `why` (bare) or `why:<scanId>` (scoped) — either way it starts
+// with the command that already exists, so a tap and a typed "why" resolve
+// down one path (the id-IS-the-name convention in CLAUDE.md), just with the
+// scoped form ALSO carrying which scan to answer about.
 //
 // Returns [] when an ask is riding this message: the ask brings its own
 // buttons, and two button rows cannot both be sent. That is the part of the
@@ -881,7 +900,7 @@ export function verdictButtons(v) {
     out.push(BUTTON.avoid);
   }
   if (swapButtonApplies(v)) out.push(BUTTON.swap);
-  out.push(BUTTON.explain);
+  out.push(explainButton(v?.whyScanId));
   if (out.length > 3) out.splice(1, out.length - 3);
   return out;
 }

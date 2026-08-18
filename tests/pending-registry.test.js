@@ -294,16 +294,19 @@ describe('resolvePending — reset_confirm (EARLY_NEEDS group)', () => {
   // profile fields), and drops the "why" snapshot — a stale snapshot from
   // before the reset caused a real bug where "why" recomputed against the
   // OLD pre-reset profile (a cleared Jain restriction reappearing).
+  //
+  // why_snapshots is a Supabase table now, not a KV key (2026-08-17,
+  // per-scan snapshot rework — see why-snapshot.js's header) — the DELETE
+  // is asserted the same way scan_history's is, via the mocked fetch calls.
   it('YES clears the profile, deletes scan_history, and drops the "why" snapshot', async () => {
     const calls = mockFetch();
-    const kv = makeKV({ 'why:15551234567': JSON.stringify({ productName: 'X', taggedIngredients: [] }) });
     const pending = { need: 'reset_confirm', intent: intent() };
-    const params = baseParams({ pending, text: 'YES', kv });
+    const params = baseParams({ pending, text: 'YES' });
     expect(await resolvePending(params)).toBe(true);
     expect(params.track).toHaveBeenCalledWith('reset_confirm');
     expect(params.user.pending_action).toBeNull();
     expect(calls.some((c) => c.opts?.method === 'DELETE' && c.url.includes('/scan_history'))).toBe(true);
-    expect(kv.delete).toHaveBeenCalledWith('why:15551234567');
+    expect(calls.some((c) => c.opts?.method === 'DELETE' && c.url.includes('/why_snapshots'))).toBe(true);
   });
 
   it('anything else cancels, never deletes scan_history', async () => {

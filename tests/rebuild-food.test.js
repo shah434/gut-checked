@@ -62,6 +62,16 @@ vi.mock('../src/scan-history.js', async (importOriginal) => {
 vi.mock('../src/ask-events.js', () => ({
   logAsk: vi.fn(),
 }));
+// why-snapshot.js is Supabase-backed now (per-scan rows, not a KV key) —
+// mocked as a spy, same convention as logScanHistory/updateUser above,
+// rather than standing up a real fetch mock for a table this file doesn't
+// otherwise touch. writeWhySnapshot's return value (the scan id embedded in
+// the "Explain more" button) is asserted directly where relevant; its
+// arguments (what's WRITTEN) are asserted via .mock.calls.
+vi.mock('../src/why-snapshot.js', () => ({
+  writeWhySnapshot: vi.fn(async () => 'test-scan-id'),
+  generateWhySnapshotId: vi.fn(() => 'test-scan-id'),
+}));
 vi.mock('../src/claude.js', async (importOriginal) => {
   const actual = await importOriginal();
   return { ...actual, callClaude: vi.fn() };
@@ -75,6 +85,7 @@ const { identifyImage, extractIngredientsFromLookup } = await import('../src/ide
 const { logScanHistory } = await import('../src/scan-history.js');
 const { lookupByUpc, lookupIngredientsByName, findBrandOnlyCandidates } = await import('../src/off-lookup.js');
 const { lookupUsdaByName } = await import('../src/usda-lookup.js');
+const { writeWhySnapshot } = await import('../src/why-snapshot.js');
 
 // ── Fixtures ────────────────────────────────────────────────────────────
 function makeEnv() {
@@ -163,9 +174,8 @@ describe('handleRebuildFood — known-ingredient fast path (text, exact tag matc
 
     await handleRebuildFood('919999999999', 'is honey vegan?', user, intent, env, context);
 
-    const raw = await env.KV.get('why:919999999999');
-    expect(raw).not.toBeNull();
-    const snapshot = JSON.parse(raw);
+    expect(writeWhySnapshot).toHaveBeenCalled();
+    const snapshot = writeWhySnapshot.mock.calls[0][3];
     expect(snapshot.singleIngredient).toBe(true);
     expect(snapshot.taggedIngredients).toEqual([
       { name: 'honey', tag: 'honey', confidence: 1, source: 'dictionary' },
@@ -271,7 +281,7 @@ describe('handleRebuildFood — text path, Claude prose + INGREDIENTS_JSON taggi
 
     await handleRebuildFood('919999999999', 'what is in this?', user, intent, env, context);
 
-    const snapshot = JSON.parse(await env.KV.get('why:919999999999'));
+    const snapshot = writeWhySnapshot.mock.calls[0][3];
     expect(snapshot.taggedIngredients.some((t) => t.tag === 'gelatin')).toBe(true);
     const [, msg] = sendMessage.mock.calls[0];
     expect(msg).not.toContain('INGREDIENTS_JSON');
@@ -307,7 +317,7 @@ describe('handleRebuildFood — text path, Claude prose + INGREDIENTS_JSON taggi
     // flagged) is the case that genuinely still has no tags to compute a
     // verdict from — still falls through to the legacy prose path, and
     // still writes no snapshot, unlike the real-tags case above.
-    expect(await env.KV.get('why:919999999999')).toBeNull();
+    expect(writeWhySnapshot).not.toHaveBeenCalled();
   });
 
   it('a Claude API failure sends the plain apology, writes no "why" snapshot, no history update', async () => {
@@ -321,7 +331,7 @@ describe('handleRebuildFood — text path, Claude prose + INGREDIENTS_JSON taggi
 
     const [, msg] = sendMessage.mock.calls[0];
     expect(msg).toMatch(/could not process|try again/i);
-    expect(await env.KV.get('why:919999999999')).toBeNull();
+    expect(writeWhySnapshot).not.toHaveBeenCalled();
     await context.ctx.flush();
     expect(updateUser).not.toHaveBeenCalled();
   });
@@ -348,7 +358,7 @@ describe('handleRebuildFood — labeled ingredient-list paste, TEXT only, no Cla
     expect(lookupIngredientsByName).not.toHaveBeenCalled();
     const verdictCall = sendButtons.mock.calls.at(-1) || sendMessage.mock.calls.at(-1);
     expect(verdictCall[1]).toMatch(/❌/);
-    const snapshot = JSON.parse(await env.KV.get('why:919999999999'));
+    const snapshot = writeWhySnapshot.mock.calls[0][3];
     expect(snapshot.taggedIngredients.some((i) => i.tag === 'gelatin')).toBe(true);
     expect(logScanHistory).toHaveBeenCalled();
     expect(logScanHistory.mock.calls[0][3].input_kind).toBe('text_question');
@@ -366,7 +376,7 @@ describe('handleRebuildFood — labeled ingredient-list paste, TEXT only, no Cla
       user, intent, env, context
     );
 
-    const snapshot = JSON.parse(await env.KV.get('why:919999999999'));
+    const snapshot = writeWhySnapshot.mock.calls[0][3];
     const wheat = snapshot.taggedIngredients.find((i) => i.tag === 'wheat');
     expect(wheat.position).toBe(1);
     expect(wheat.bucket).toBe('PRIMARY');
@@ -452,7 +462,7 @@ describe('handleRebuildFood — known-PRODUCT fast path, TEXT only ("can I eat O
     expect(callClaude).not.toHaveBeenCalled();
     const verdictCall = sendButtons.mock.calls.at(-1) || sendMessage.mock.calls.at(-1);
     expect(verdictCall[1]).toMatch(/❌/);
-    const snapshot = JSON.parse(await env.KV.get('why:919999999999'));
+    const snapshot = writeWhySnapshot.mock.calls[0][3];
     expect(snapshot.taggedIngredients.some((i) => i.tag === 'gelatin')).toBe(true);
     expect(logScanHistory).toHaveBeenCalled();
     expect(logScanHistory.mock.calls[0][3].input_kind).toBe('text_question');
@@ -759,8 +769,7 @@ describe('handleRebuildFood — image branch A (legible label, code-computed ver
 
     await handleRebuildFood('919999999999', '', user, intent, env, context);
 
-    const raw = await env.KV.get('why:919999999999');
-    const snapshot = JSON.parse(raw);
+    const snapshot = writeWhySnapshot.mock.calls[0][3];
     expect(snapshot.taggedIngredients.some((i) => i.tag === 'milk_solids')).toBe(true);
   });
 
@@ -829,8 +838,7 @@ describe('handleRebuildFood — image branch A (legible label, code-computed ver
 
     await handleRebuildFood('919999999999', '', user, intent, env, context);
 
-    const raw = await env.KV.get('why:919999999999');
-    const snapshot = JSON.parse(raw);
+    const snapshot = writeWhySnapshot.mock.calls[0][3];
     expect(snapshot.singleIngredient).toBe(true);
     expect(snapshot.taggedIngredients).toHaveLength(1);
   });
@@ -920,7 +928,7 @@ describe('handleRebuildFood — image branch B (illegible label, resolved via lo
     // one actually carried the verdict rather than assuming which.
     const verdictCall = sendButtons.mock.calls.at(-1) || sendMessage.mock.calls.at(-1);
     expect(verdictCall[1]).toMatch(/❌/);
-    const snapshot = JSON.parse(await env.KV.get('why:919999999999'));
+    const snapshot = writeWhySnapshot.mock.calls[0][3];
     expect(snapshot.taggedIngredients.some((i) => i.tag === 'gelatin')).toBe(true);
   });
 
@@ -965,7 +973,7 @@ describe('handleRebuildFood — image branch B (illegible label, resolved via lo
     expect(callClaude).not.toHaveBeenCalled();
     const [, msg] = sendMessage.mock.calls.at(-1);
     expect(msg).not.toMatch(/❌|✅/);
-    expect(await env.KV.get('why:919999999999')).toBeNull();
+    expect(writeWhySnapshot).not.toHaveBeenCalled();
   });
 
   it('a structured source cut off mid-item (fragment_hyphen) downgrades a would-be ✅ to ❓ — coverage.insufficient via splitGate', async () => {
@@ -1035,7 +1043,7 @@ describe('handleRebuildFood — image branch B (illegible label, resolved via lo
     // can't vouch for -- must not ride along.
     expect(verdictCall[1]).not.toMatch(/day's sodium/i);
 
-    const snapshot = JSON.parse(await env.KV.get('why:919999999999'));
+    const snapshot = writeWhySnapshot.mock.calls[0][3];
     expect(snapshot.coverageInsufficient).toBe(true);
   });
 });

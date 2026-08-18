@@ -80,6 +80,7 @@ import {
 } from './rule-add.js';
 import { logProfileEdit } from './edit-events.js';
 import { deleteScanHistory } from './scan-history.js';
+import { deleteWhySnapshots } from './why-snapshot.js';
 import { handleRebuildFood } from './rebuild-food.js';
 
 // base_diet values that represent a DIET IDENTITY pick when written into
@@ -690,9 +691,7 @@ async function resolveResetConfirm({ phone, text, messageType, user, env, track 
     // Nothing scanned since the reset, so there's nothing for "why" to
     // meaningfully explain anyway — it should say so, not resurrect old data.
     await deleteScanHistory(env, phone);
-    try {
-      await env.KV.delete(`why:${phone}`);
-    } catch {}
+    await deleteWhySnapshots(env, phone);
     await sendMessage(phone, "Done — your profile and scan history are back to a clean slate. Scan a label or tell me what you follow whenever you're ready. 🙏🏾", env);
   } else {
     await sendMessage(phone, "Reset cancelled — your profile is unchanged. 🙏🏾", env);

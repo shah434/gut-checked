@@ -29,6 +29,7 @@ import { resolvePending, armDeleteConfirmation, EARLY_NEEDS, PROFILE_ASK_NEEDS }
 import { deriveAcquiredVia } from './src/acquisition.js';
 import { handleSelectPage, handleSelectApi } from './src/select-route.js';
 import { purgeExpiredSessions } from './src/select-session.js';
+import { purgeExpiredWhySnapshots } from './src/why-snapshot.js';
 // ────────────────────────────────────────────────────────────────────────────
 // Constants
 // ────────────────────────────────────────────────────────────────────────────
@@ -82,6 +83,14 @@ export default {
         await purgeExpiredSessions(env);
       } catch (err) {
         console.log('[select-session] purge cron error:', err.message);
+      }
+      // Per-scan "why"/"Explain more" snapshots (why-snapshot.js) — same
+      // shape as the select-session purge just above, rows past their own
+      // expires_at (24h from the scan, not 7 days like select-sessions).
+      try {
+        await purgeExpiredWhySnapshots(env);
+      } catch (err) {
+        console.log('[why] purge cron error:', err.message);
       }
     }
 

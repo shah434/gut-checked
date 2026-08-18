@@ -12,7 +12,7 @@ import {
 import { updateUser } from './database.js';
 import { buildSystemPrompt, buildHistoryMessages, buildHistoryUpdate, stripTags } from './utils.js';
 import { searchProductIngredients } from './search.js';
-import { validateUpcChecksum, productNamesRoughlyMatch, displayProductName, lookupByUpc, lookupIngredientsByName, resolveUncertainVeganStatus, findBrandOnlyCandidates } from './off-lookup.js';
+import { validateUpcChecksum, productNamesRoughlyMatch, displayProductName, lookupByUpc, lookupIngredientsByName, resolveUncertainVeganStatus, findBrandOnlyCandidates, findVariantCandidates } from './off-lookup.js';
 import { lookupUsdaByUpc, lookupUsdaByName } from './usda-lookup.js';
 import { serializePending } from './pending.js';
 import { DIET_PICKLIST, getCapabilitiesMenu, getWelcomeMessage } from './onboarding.js';
@@ -971,18 +971,66 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             lookupIngredientsByName(productName, env, scan.variant),
             lookupUsdaByName(productName, env, scan.variant),
           ]);
-          if (byName) {
-            snippets = byName.ingredientsText;
-            productNutriments = byName.nutriments || null;
-            productIsLiquid = !!byName.isLiquid;
-            productIsConcentrate = !!byName.isConcentrate;
-            productAdditives = byName.additivesTags || null;
-            productAllergensTags = byName.allergensTags || null;
-            productCategories = byName.categoriesTags || null;
-            productBrand = byName.brands || null;
+          let resolvedByName = byName;
+          // The vision-read `variant` (flavour) has its own documented
+          // fabrication history (identify.js: four live misses on ONE
+          // Culture Pop can, flavours invented from the ingredients list),
+          // and productNamesExactlyMatch treats it as a hard reject gate —
+          // a wrong flavour read silently throws out the correct product,
+          // not just fails to help. Only worth checking on a MISS with a
+          // variant actually supplied; a hit means variant either agreed or
+          // was never asked to disambiguate anything.
+          if (!resolvedByName && scan.variant) {
+            const variantResult = await findVariantCandidates(productName, scan.variant, env);
+            if (variantResult?.resolved) {
+              // Exactly one real candidate matched brand+name once variant
+              // stopped vetoing it — recover silently, no need to ask. A
+              // second lookup by OFF's own exact product_name string always
+              // hits the literal-match branch of the gate (see
+              // lookupIngredientsByName's own comment on that), so this
+              // cannot fail the way the original variant-gated call did.
+              console.log(`[off] variant_auto_corrected from="${productName}" to="${variantResult.resolved}"`);
+              resolvedByName = await lookupIngredientsByName(variantResult.resolved, env);
+              if (resolvedByName) productName = variantResult.resolved;
+            } else if (variantResult?.candidates) {
+              // 2+ real candidates — a genuine choice exists, so ask rather
+              // than guess. Reuses the exact product_pick mechanism the text
+              // journey already uses for brand-only ambiguity
+              // (findBrandOnlyCandidates above): on reply, resolveProductPick
+              // re-enters as a synthetic TEXT scan with the chosen name,
+              // which resolves cleanly through the same literal-match branch
+              // — no image-specific resume plumbing needed.
+              const candidates = variantResult.candidates;
+              const rows = candidates.map((name) => ({ id: name, title: name.slice(0, 24) }));
+              const rec = serializePending({ need: 'product_pick', intent, choices: candidates });
+              if (rec) {
+                await sendList(
+                  phone,
+                  `Which one is this? "${productName}" matched more than one product. Not on the list? Type it out.`,
+                  'Pick one',
+                  rows,
+                  env,
+                  candidates.map((n) => `- ${n}`).join('\n')
+                  + `\n\nNot on the list? Type it out.`
+                );
+                await updateUser(phone, { pending_action: rec }, env);
+                console.log(`[image] variant_pick_offered name="${productName}" variant="${scan.variant}" candidates=${candidates.length}`);
+                return true;
+              }
+            }
+          }
+          if (resolvedByName) {
+            snippets = resolvedByName.ingredientsText;
+            productNutriments = resolvedByName.nutriments || null;
+            productIsLiquid = !!resolvedByName.isLiquid;
+            productIsConcentrate = !!resolvedByName.isConcentrate;
+            productAdditives = resolvedByName.additivesTags || null;
+            productAllergensTags = resolvedByName.allergensTags || null;
+            productCategories = resolvedByName.categoriesTags || null;
+            productBrand = resolvedByName.brands || null;
             offNameUsed = true;
             lookupSource = 'off_name';
-            console.log(`[off] name_sourced product="${byName.productName}" code=${byName.code || 'n/a'}`);
+            console.log(`[off] name_sourced product="${resolvedByName.productName}" code=${resolvedByName.code || 'n/a'}`);
           } else if (usdaByName) {
             snippets = usdaByName.ingredientsText;
             productNutriments = usdaByName.nutriments || null;

@@ -756,6 +756,82 @@ export async function findBrandOnlyCandidates(productName, env) {
   }
 }
 
+// findVariantCandidates (2026-08-17) — companion to findBrandOnlyCandidates
+// above, for the OTHER shape of ambiguity: the vision-read `variant`
+// (flavour) doesn't cleanly resolve lookupIngredientsByName to one candidate.
+// Exists because `variant` has its own documented history of fabrication
+// (identify.js: four live misses on one Culture Pop can alone, flavours
+// invented from the ingredients list) and productNamesExactlyMatch treats it
+// as a hard reject gate — a wrong flavour read silently throws out the
+// correct product, not just fails to help.
+//
+// Deliberately does NOT reuse productNamesExactlyMatch(..., null) as the
+// filter, even though that looks like the obvious "same check, minus the
+// variant step" answer — tried that first and it doesn't work. The realistic
+// failure shape isn't a WRONG flavour baked into productName, it's flavour
+// MISSING from it entirely (a back-of-pack photo whose front, with the real
+// flavour, was never in frame — the same framing every variant live-miss
+// happened under). productNamesExactlyMatch's step 3 requires the
+// significant-token SETS to be identical on both sides; a real candidate's
+// flavour words ("Orange Mango Lime") are significant tokens productName
+// never had, so the sets can never match and every genuine candidate gets
+// rejected right alongside the wrong ones — confirmed by hand before writing
+// this: productNamesExactlyMatch('Culture Pop Kombucha', 'Culture Pop Orange
+// Mango Lime Kombucha', 'Culture Pop', null) is false.
+//
+// So this uses findBrandOnlyCandidates' looser mechanism instead — brand
+// TOKEN OVERLAP against a live OFF text search, not full-name equality. Less
+// precise (a same-brand product from a genuinely different line could
+// surface), but this only ever offers a human a pick-list with a "type it
+// out" escape hatch; it never decides anything on its own. That asymmetry —
+// cast a slightly wide net when a person confirms, stay strict when the code
+// decides alone — is the same one lookupIngredientsByName/
+// productNamesExactlyMatch already draw for the auto-accepted path.
+//
+// Two distinct outcomes, deliberately different shapes so the caller can't
+// confuse them:
+//   - exactly ONE same-brand candidate — the flavour read was very likely
+//     the wrong signal, not the product. Silently recoverable:
+//     `{ resolved: <name> }`, no need to ask anything.
+//   - 2+ candidates — a real choice exists. `{ candidates: [...] }`, same
+//     shape findBrandOnlyCandidates already hands to the product_pick asker.
+export async function findVariantCandidates(productName, variant, env) {
+  if (!variant || !productName) return null;
+  const queryTokens = new Set(nameTokens(productName));
+  if (queryTokens.size === 0) return null;
+  try {
+    const url = `${OFF_SEARCH_API}?search_terms=${encodeURIComponent(productName)}&json=1&page_size=10` +
+      `&fields=product_name,brands,ingredients_text,ingredients_text_en,lang`;
+    const res = await offFetchWithRetry(url, 'variant_candidates');
+    if (!res || !res.ok) return null;
+    const data = await res.json();
+    const products = data?.products || [];
+
+    const seen = new Set();
+    const names = [];
+    for (const p of products) {
+      if (!p.product_name || englishIngredientsText(p) === null) continue;
+      const brandTokens = nameTokens(p.brands).filter((t) => t.length >= 2);
+      if (brandTokens.length === 0 || !brandTokens.some((t) => queryTokens.has(t))) continue;
+      const key = p.product_name.toLowerCase().trim();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      names.push(p.product_name.trim());
+      if (names.length >= 4) break;
+    }
+    if (names.length === 0) return null;
+    if (names.length === 1) {
+      console.log(`[off] variant_recovered name="${productName}" variant="${variant}" recovered="${names[0]}"`);
+      return { resolved: names[0] };
+    }
+    console.log(`[off] variant_ambiguous name="${productName}" variant="${variant}" candidates=${names.length}`);
+    return { candidates: names };
+  } catch (err) {
+    console.log('[off] findVariantCandidates error:', err.message);
+    return null;
+  }
+}
+
 // The single entry point rebuild-food.js calls for item 2. Upgrade-only by
 // design (see the auto-lookup scoping decision): returns 'safe' when OFF
 // corroborates the axis in question, otherwise null — NEVER a stronger

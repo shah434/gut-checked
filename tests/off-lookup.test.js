@@ -9,7 +9,7 @@ import {
   validateUpcChecksum, productNamesRoughlyMatch,
   productNamesExactlyMatch, lookupIngredientsByName, buildSearchQueries,
   englishIngredientsText, isLiquidOff, displayProductName,
-  findBrandOnlyCandidates,
+  findBrandOnlyCandidates, findVariantCandidates,
 } from '../src/off-lookup.js';
 
 describe('validateUpcChecksum', () => {
@@ -481,6 +481,83 @@ describe('findBrandOnlyCandidates', () => {
     globalThis.fetch = async () => { called = true; return { ok: true, json: async () => ({}) }; };
     expect(await findBrandOnlyCandidates('', { KV: kv() })).toBe(null);
     expect(called).toBe(false);
+  });
+});
+
+// findVariantCandidates (2026-08-17) — the vision-read `variant` (flavour)
+// field is a documented fabrication risk (identify.js), and
+// productNamesExactlyMatch treats it as a hard reject gate. This finds real
+// same-brand candidates when a variant mismatch blocks lookupIngredientsByName,
+// via brand-token overlap rather than full-name equality — see the function's
+// own comment for why the stricter check doesn't work here (a real
+// candidate's flavour words are significant tokens productName never had,
+// since the front-of-pack flavour was out of frame).
+describe('findVariantCandidates', () => {
+  const withFetch = (payload, ok = true) => {
+    globalThis.fetch = async () => ({ ok, json: async () => payload });
+  };
+  afterEach(() => { delete globalThis.fetch; });
+
+  it('recovers the single real candidate when a fabricated flavour blocked it', async () => {
+    withFetch({ products: [
+      { product_name: 'Culture Pop Orange Mango Lime Kombucha', brands: 'Culture Pop', ingredients_text: 'Water, cane sugar, kombucha culture.' },
+    ] });
+    const r = await findVariantCandidates('Culture Pop Kombucha', 'Sparkling Ginger', {});
+    expect(r).toEqual({ resolved: 'Culture Pop Orange Mango Lime Kombucha' });
+  });
+
+  it('asks when 2+ real candidates share the brand — does not guess', async () => {
+    withFetch({ products: [
+      { product_name: 'Culture Pop Orange Mango Lime Kombucha', brands: 'Culture Pop', ingredients_text: 'Water, cane sugar, kombucha culture.' },
+      { product_name: 'Culture Pop Ginger Lemon Kombucha', brands: 'Culture Pop', ingredients_text: 'Water, cane sugar, ginger, kombucha culture.' },
+    ] });
+    const r = await findVariantCandidates('Culture Pop Kombucha', 'Sparkling Ginger', {});
+    expect(r).toEqual({ candidates: ['Culture Pop Orange Mango Lime Kombucha', 'Culture Pop Ginger Lemon Kombucha'] });
+  });
+
+  it('the stricter full-name gate would have found nothing here — confirms why this needed its own mechanism', () => {
+    expect(productNamesExactlyMatch(
+      'Culture Pop Kombucha', 'Culture Pop Orange Mango Lime Kombucha', 'Culture Pop', null
+    )).toBe(false);
+  });
+
+  it('returns null when nothing under the brand was found', async () => {
+    withFetch({ products: [] });
+    const r = await findVariantCandidates('Culture Pop Kombucha', 'Sparkling Ginger', {});
+    expect(r).toBe(null);
+  });
+
+  it('a candidate under an unrelated brand is never offered', async () => {
+    withFetch({ products: [
+      { product_name: 'Some Other Kombucha', brands: 'Health-Ade', ingredients_text: 'Water, tea, sugar.' },
+    ] });
+    const r = await findVariantCandidates('Culture Pop Kombucha', 'Sparkling Ginger', {});
+    expect(r).toBe(null);
+  });
+
+  it('returns null with no variant supplied — nothing to disambiguate', async () => {
+    let called = false;
+    globalThis.fetch = async () => { called = true; return { ok: true, json: async () => ({}) }; };
+    expect(await findVariantCandidates('Culture Pop Kombucha', null, {})).toBe(null);
+    expect(called).toBe(false);
+  });
+
+  it('caps at 4 candidates', async () => {
+    withFetch({ products: Array.from({ length: 8 }, (_, i) => ({
+      product_name: `Culture Pop Flavor ${i} Kombucha`, brands: 'Culture Pop', ingredients_text: 'Water, cane sugar.',
+    })) });
+    const r = await findVariantCandidates('Culture Pop Kombucha', 'Sparkling Ginger', {});
+    expect(r.candidates.length).toBe(4);
+  });
+
+  it('returns null on an HTTP error without throwing', async () => {
+    withFetch({}, false);
+    expect(await findVariantCandidates('Culture Pop Kombucha', 'Sparkling Ginger', {})).toBe(null);
+  });
+
+  it('returns null on a network throw without propagating', async () => {
+    globalThis.fetch = async () => { throw new Error('network down'); };
+    expect(await findVariantCandidates('Culture Pop Kombucha', 'Sparkling Ginger', {})).toBe(null);
   });
 });
 

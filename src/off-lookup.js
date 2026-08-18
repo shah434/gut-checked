@@ -652,6 +652,33 @@ export async function lookupIngredientsByName(productName, env, variant = null) 
       match = products.find(gate);
     }
 
+    // Diagnostic only (2026-08-17) — measuring how often `variant` actually
+    // matters before deciding whether/how to change its role (see the
+    // "flavour field" investigation: variant is a hard reject gate today,
+    // and a fabricated flavour reads from vision can silently throw out a
+    // correct match). Never changes what's ACCEPTED — `match` above already
+    // used the real gate; this only counts what a variant-FREE gate would
+    // have accepted, for comparison. Cheap: reuses the products already
+    // fetched, no extra requests.
+    if (variant) {
+      const gateNoVariant = (p) =>
+        englishIngredientsText(p) !== null &&
+        (productNamesExactlyMatch(productName, p.product_name, p.brands, null) ||
+          (p.product_name && p.product_name.trim().toLowerCase() === productName.trim().toLowerCase()));
+      const withoutVariant = products.filter(gateNoVariant);
+      if (!match && withoutVariant.length) {
+        console.log(
+          `[off] variant_would_have_matched name="${productName}" variant="${variant}" ` +
+          `alt_matches=${withoutVariant.map((p) => p.product_name).join(' | ')}`
+        );
+      } else if (match && withoutVariant.length > 1) {
+        console.log(
+          `[off] variant_disambiguated name="${productName}" variant="${variant}" ` +
+          `matched="${match.product_name}" other_candidates=${withoutVariant.length - 1}`
+        );
+      }
+    }
+
     if (!match) {
       console.log(
         '[off] ing_search_miss name=', productName,

@@ -139,16 +139,29 @@ export async function lookupUsdaByName(productName, env, variant = null) {
 
   const queries = buildSearchQueries(productName, variant);
   const gate = (f) => ingredientsOf(f) && productNamesExactlyMatch(productName, f.description, brandOf(f), variant);
+  // Same variant diagnostic as off-lookup.js's lookupIngredientsByName — see
+  // that comment. gateNoVariant is checked on every query's results, same as
+  // the real gate, so the two stay comparable.
+  const gateNoVariant = (f) => ingredientsOf(f) && productNamesExactlyMatch(productName, f.description, brandOf(f), null);
 
   let match = null;
+  let withoutVariantMiss = null;
   for (const q of queries) {
     const url = `${USDA_SEARCH}?api_key=${key}&query=${encodeURIComponent(q)}`
       + `&dataType=Branded&pageSize=10`;
     const data = await fetchJson(url);
-    match = (data?.foods || []).find(gate) || null;
+    const foods = data?.foods || [];
+    match = foods.find(gate) || null;
     if (match) break;
+    if (variant && !withoutVariantMiss) withoutVariantMiss = foods.find(gateNoVariant) || null;
   }
   if (!match) {
+    if (withoutVariantMiss) {
+      console.log(
+        `[usda] variant_would_have_matched name="${productName}" variant="${variant}" ` +
+        `alt_match="${withoutVariantMiss.description}"`
+      );
+    }
     console.log(`[usda] name_miss name="${productName}"`);
     return null;
   }

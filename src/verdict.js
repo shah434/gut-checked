@@ -17,6 +17,7 @@ import { ADD_PICK_TOKEN } from './rule-add.js';
 import { ruleLabel, CATEGORY_RULE_PREFIX } from './profile-edit.js';
 import { askCategoryFor } from './allergen-relevance.js';
 import { SEVERITY } from './panel-facts.js';
+import { shortNotableName } from './utils.js';
 
 // Five sanctioned symbols. No decorative emoji anywhere in a verdict (P1-21).
 //
@@ -121,26 +122,9 @@ export function receiptLine(productName, profileLabel, profileParts = null) {
   return productName ? `${productName} · ${against}` : against;
 }
 
-// Two very different things arrive in parentheses on a label, and only one is
-// worth showing in a one-line summary:
-//
-//   "wheat (maida)"                                    ← an ALIAS. Keep it:
-//       it is often the word the reader actually knows the thing by.
-//   "Cheddar Cheese (cultured milk, salt, enzymes)"    ← a SUB-INGREDIENT
-//       list. Drop it: it turns a scannable line into a paragraph and tells
-//       the reader nothing they can act on. Live example, 2026-07-28.
-//
-// The heuristic is commas and length, and it is deliberately biased toward
-// KEEPING: a gloss with no comma and under 20 characters is an alias, and
-// wrongly keeping one costs a few characters, while wrongly dropping one
-// could remove the name someone recognises. Nothing here affects matching —
-// display only, and the full name still appears under "why".
-function shortNotableName(name) {
-  return String(name || '')
-    .replace(/\s*\(([^)]*)\)/g, (whole, inner) =>
-      (inner.includes(',') || inner.length > 20) ? '' : whole)
-    .trim();
-}
+// shortNotableName moved to utils.js (2026-08-17) so panel-facts.js can use
+// it too, without a circular import (verdict.js already imports FROM
+// panel-facts.js). See utils.js for the full "why" comment.
 
 // ── Footnotes → the `Btw,` aside (2026-08-09, rehomed 2026-08-12) ────────────
 //

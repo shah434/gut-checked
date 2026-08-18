@@ -219,6 +219,44 @@ describe('additives — name only, never characterise', () => {
   });
 });
 
+// PROCESSING-FERMENTED name cleanup (2026-08-17) — live miss: this attribute
+// is often reached via aliasAttributes matching a SUB-ingredient phrase
+// ("cultured milk") inside a much longer compound name the packet actually
+// prints ("Medium White Cheddar Cheese (Cultured Milk, Salt, Enzymes)"). The
+// fact's text used to interpolate that raw name unabridged, producing a
+// run-on sentence, not a readable one. shortNotableName (moved here from
+// verdict.js's own footnote-aside logic, same fix already applied there)
+// drops the comma-separated sub-ingredient list, keeping a short alias.
+describe('fermented ingredient — cleans a compound sub-ingredient list out of the name', () => {
+  it('drops the comma-separated sub-ingredient parenthetical', () => {
+    const out = computePanelFacts({
+      ingredients: [ing('Medium White Cheddar Cheese (Cultured Milk, Salt, Enzymes)', 'milk_solids')],
+      nutriments: {},
+    });
+    const f = out.facts.find((x) => x.ruleId === 'PROCESSING-FERMENTED');
+    expect(f).toBeDefined();
+    expect(f.text).toBe('Contains medium white cheddar cheese, a fermented ingredient');
+  });
+
+  it('keeps a short alias-shaped parenthetical (no comma, under 20 chars)', () => {
+    const out = computePanelFacts({
+      ingredients: [ing('Kefir (fermented milk)', 'milk_solids')],
+      nutriments: {},
+    });
+    const f = out.facts.find((x) => x.ruleId === 'PROCESSING-FERMENTED');
+    expect(f.text).toBe('Contains kefir (fermented milk), a fermented ingredient');
+  });
+
+  it('evidence keeps the full raw name — only the displayed text is shortened', () => {
+    const out = computePanelFacts({
+      ingredients: [ing('Medium White Cheddar Cheese (Cultured Milk, Salt, Enzymes)', 'milk_solids')],
+      nutriments: {},
+    });
+    const f = out.facts.find((x) => x.ruleId === 'PROCESSING-FERMENTED');
+    expect(f.evidence.ingredient).toBe('Medium White Cheddar Cheese (Cultured Milk, Salt, Enzymes)');
+  });
+});
+
 describe('additive + ingredient count', () => {
   it('always reports a count, even at zero', () => {
     const out = computePanelFacts({ ingredients: [ing('Salt', null)], nutriments: {} });

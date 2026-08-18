@@ -78,6 +78,34 @@ export function stripTags(text) {
   return (text || '').replace(/<[^>]*>/g, '').trim();
 }
 
+// Two very different things arrive in parentheses on a label, and only one is
+// worth showing in a one-line summary:
+//
+//   "wheat (maida)"                                    ← an ALIAS. Keep it:
+//       it is often the word the reader actually knows the thing by.
+//   "Cheddar Cheese (cultured milk, salt, enzymes)"    ← a SUB-INGREDIENT
+//       list. Drop it: it turns a scannable line into a paragraph and tells
+//       the reader nothing they can act on. Live example, 2026-07-28.
+//
+// The heuristic is commas and length, and it is deliberately biased toward
+// KEEPING: a gloss with no comma and under 20 characters is an alias, and
+// wrongly keeping one costs a few characters, while wrongly dropping one
+// could remove the name someone recognises. Nothing here affects matching —
+// display only, and the full name still appears under "why".
+//
+// Moved here from verdict.js (2026-08-17) so panel-facts.js can use it too —
+// live miss: PROCESSING-FERMENTED's fact text used the ingredient's raw name
+// directly, so "Medium White Cheddar Cheese (Cultured Milk, Salt, Enzymes)"
+// rendered in full inside "Contains ..., a fermented ingredient", the exact
+// unreadable shape this function exists to fix, just in a module that had
+// never been wired to it.
+export function shortNotableName(name) {
+  return String(name || '')
+    .replace(/\s*\(([^)]*)\)/g, (whole, inner) =>
+      (inner.includes(',') || inner.length > 20) ? '' : whole)
+    .trim();
+}
+
 // Remove unpaired UTF-16 surrogates. A .slice() through an emoji (a surrogate
 // pair like 🙏🏾) leaves a lone surrogate; JSON.stringify escapes it to \udXXX
 // and the Claude API rejects the body with "no low surrogate in string" (400).

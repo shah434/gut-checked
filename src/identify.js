@@ -469,6 +469,29 @@ function normalise(raw, decodedBarcode) {
         }))
     : [];
 
+  // Belt-and-suspenders on top of product_name's own prompt hardening
+  // (2026-08-11 juice-bottle miss, 2026-08-14 Culture Pop miss — both
+  // documented on that field above): a THIRD live miss (2026-08-17, Late
+  // July corn chips, back-of-bag photo with no front name in frame) got past
+  // both rounds by not copying the ingredient list verbatim — it read
+  // "ORGANIC WHOLE GROUND CORN, ORGANIC VEGETABLE OIL..." and reported the
+  // name as "Organic Whole Ground Corn Snack", one invented word past the
+  // first ingredient's own text, which sidesteps a prompt instruction phrased
+  // around exact copying. Prompting alone has now failed this exact shape
+  // three times; this is a code-level net for the same signal, not a
+  // replacement for it — the case where a product's real printed name
+  // legitimately opens with its first ingredient's words (rare) is an
+  // acceptable miss against the alternative, per this field's own rule:
+  // "Omitting is always correct when unsure."
+  const rawProductName = str(raw.product_name);
+  const firstIngredientName = ingredients[0]?.name?.toLowerCase().replace(/\s+/g, ' ').trim() || null;
+  const normalizedName = rawProductName?.toLowerCase().replace(/\s+/g, ' ').trim() || null;
+  const nameIsIngredientDerived = !!(firstIngredientName && normalizedName
+    && (normalizedName === firstIngredientName || normalizedName.startsWith(`${firstIngredientName} `)));
+  if (nameIsIngredientDerived) {
+    console.log(`[identify] name_rejected_ingredient_derived name="${rawProductName}" first_ingredient="${ingredients[0].name}"`);
+  }
+
   return {
     kind: str(raw.kind) || 'unclear',
     ingredientsLegible: legible && ingredients.length > 0,
@@ -476,7 +499,7 @@ function normalise(raw, decodedBarcode) {
     // Only meaningful alongside a legible read — an illegible panel already
     // routes to branch B via a different mechanism, not this flag.
     panelIncomplete: legible && ingredients.length > 0 && raw.panel_possibly_incomplete === true,
-    productName: str(raw.product_name),
+    productName: nameIsIngredientDerived ? null : rawProductName,
     variant: str(raw.variant),
     brand: str(raw.brand),
     barcode: barcode && /^\d{8,14}$/.test(barcode) ? barcode : null,

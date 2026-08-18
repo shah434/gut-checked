@@ -204,6 +204,60 @@ describe('identifyImage — barcode handling', () => {
   });
 });
 
+describe('identifyImage — rejects a name fabricated from the first ingredient', () => {
+  // Live miss (2026-08-17, Late July corn chips): a back-of-bag photo with no
+  // front name in frame, first ingredient "Organic Whole Ground Corn". The
+  // model reported product_name "Organic Whole Ground Corn Snack" — the
+  // first ingredient's own words plus one invented noun, not a printed name.
+  // Same failure shape as the two prior live misses this field's own prompt
+  // hardening was written for (see identify.js), just past the exact-copy
+  // check that hardening relies on.
+  it('drops a name that is the first ingredient plus extra words', async () => {
+    global.fetch.mockResolvedValue(toolReply({
+      kind: 'ingredient_panel', ingredients_legible: true,
+      ingredients: [
+        { name: 'Organic Whole Ground Corn' },
+        { name: 'Organic Vegetable Oil (Safflower And/Or Sunflower)' },
+        { name: 'Sea Salt' },
+      ],
+      product_name: 'Organic Whole Ground Corn Snack',
+    }));
+    const out = await identifyImage(args);
+    expect(out.productName).toBeNull();
+    expect(out.ingredients).toHaveLength(3);
+  });
+
+  it('drops a name that IS the first ingredient, verbatim', async () => {
+    global.fetch.mockResolvedValue(toolReply({
+      kind: 'ingredient_panel', ingredients_legible: true,
+      ingredients: [{ name: 'Organic Whole Ground Corn' }, { name: 'Sea Salt' }],
+      product_name: 'Organic Whole Ground Corn',
+    }));
+    const out = await identifyImage(args);
+    expect(out.productName).toBeNull();
+  });
+
+  it('keeps a name that only shares a WORD with the first ingredient, not the whole phrase', async () => {
+    global.fetch.mockResolvedValue(toolReply({
+      kind: 'ingredient_panel', ingredients_legible: true,
+      ingredients: [{ name: 'Corn Flour' }, { name: 'Sea Salt' }],
+      product_name: 'Corn Ridge Tortilla Chips',
+    }));
+    const out = await identifyImage(args);
+    expect(out.productName).toBe('Corn Ridge Tortilla Chips');
+  });
+
+  it('keeps an unrelated name untouched', async () => {
+    global.fetch.mockResolvedValue(toolReply({
+      kind: 'ingredient_panel', ingredients_legible: true,
+      ingredients: [{ name: 'Organic Whole Ground Corn' }, { name: 'Sea Salt' }],
+      product_name: 'Late July Restaurant Style Tortilla Chips',
+    }));
+    const out = await identifyImage(args);
+    expect(out.productName).toBe('Late July Restaurant Style Tortilla Chips');
+  });
+});
+
 describe('identifyImage — failure contract', () => {
   it('returns null when the API errors', async () => {
     global.fetch.mockResolvedValue(rawReply({ error: { type: 'overloaded_error' } }, 529));

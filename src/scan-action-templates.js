@@ -72,4 +72,15 @@ export const ACTION_BUTTON_LABEL = {
   diet: 'Customize my diet',
 };
 
-export const TEMPLATE_LANGUAGE = 'en_US';
+// 'en_US', not 'en' (2026-08-17 fix) — WhatsApp's own API confirmed the
+// mismatch: sendTemplate for scan_action_flag_explain returned
+// "(#132001) Template name does not exist in the translation... does not
+// exist in en_US" — but WhatsApp Manager's own template card shows the
+// approved language as plain "English", which is the GENERIC `en` locale,
+// distinct from `en_US`. Meta matches template sends on exact name +
+// language code; approved-under-`en` + requested-as-`en_US` fails exactly
+// this way even though the template genuinely exists and is Active. This
+// constant previously said `en_US` "deliberately" per a comment in
+// MEMORY.md that turned out to be an unverified assumption, not a checked
+// fact — corrected here against the actual template card, not a guess.
+export const TEMPLATE_LANGUAGE = 'en';

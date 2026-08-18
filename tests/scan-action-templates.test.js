@@ -54,7 +54,13 @@ describe('the body/label/language constants stay in sync with what was actually 
     expect(ACTION_BUTTON_LABEL.diet.length).toBeLessThanOrEqual(20);
   });
 
-  it('language code matches the submitted "English (US)"', () => {
-    expect(TEMPLATE_LANGUAGE).toBe('en_US');
+  // Was 'en_US' — an unverified assumption, not a checked fact (see
+  // scan-action-templates.js's own comment). WhatsApp Manager's template
+  // card shows the approved language as plain "English" (the generic `en`
+  // locale), and a live sendTemplate call against 'en_US' failed with a real
+  // API error (#132001, "does not exist in en_US") even though the template
+  // is Active. Corrected against the actual template card, 2026-08-17.
+  it('language code matches what WhatsApp Manager actually shows: plain "English"', () => {
+    expect(TEMPLATE_LANGUAGE).toBe('en');
   });
 });

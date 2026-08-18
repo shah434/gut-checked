@@ -230,6 +230,48 @@ describe('footnoteAside — the clause, not the old 🧾 line', () => {
       .toBe('this has Refined Palm Oil — high in saturated fat.');
   });
 
+  // footnoteLabel extended to more ungrouped tags (2026-08-17) — same fix as
+  // palm_oil/alcohol above, applied to every tag whose `phrase` was a real
+  // category abstraction (not just a synonym of its own single alias) but
+  // had never been wired to footnoteLabel. Live miss that started this:
+  // "Also in here: Quinoa Crisps." said nothing about why quinoa was worth
+  // mentioning at all.
+  it('names the category for tags whose packet wording says nothing on its own', () => {
+    expect(footnoteAside([{ name: 'Quinoa Crisps', tag: 'whole_grains_misc', group: null }]))
+      .toBe('this has a whole grain, listed as "Quinoa Crisps".');
+    expect(footnoteAside([{ name: 'Chicory Root Fiber', tag: 'pseudo_fibre_filler', group: null }]))
+      .toBe('this has a fibre supplement, listed as "Chicory Root Fiber".');
+    expect(footnoteAside([{ name: 'Kala Namak', tag: 'kala_namak', group: null }]))
+      .toBe('this has black salt, listed as "Kala Namak".');
+    expect(footnoteAside([{ name: 'Vegetable Ghee', tag: 'vanaspati', group: null }]))
+      .toBe('this has vanaspati, listed as "Vegetable Ghee".');
+    expect(footnoteAside([{ name: 'Guar Gum', tag: 'natural_gums', group: null }]))
+      .toBe('this has a thickening gum, listed as "Guar Gum".');
+  });
+
+  // These four already solved "the packet prints the long chemical name" for
+  // the SPINE via aliasPlainNames (buildSpine, elsewhere in verdict.js) — but
+  // the footnote aside is a completely separate render path that only reads
+  // footnoteLabel, so the same long names still leaked through here
+  // unabridged until this same pass added it.
+  it('uses the short acronym already established for the spine, here too', () => {
+    expect(footnoteAside([{ name: 'Polyglycerol Polyricinoleate', tag: 'pgpr', group: null }]))
+      .toBe('this has PGPR, listed as "Polyglycerol Polyricinoleate".');
+    expect(footnoteAside([{ name: 'Carboxymethylcellulose', tag: 'cmc', group: null }]))
+      .toBe('this has CMC, listed as "Carboxymethylcellulose".');
+    expect(footnoteAside([{ name: 'Sodium Stearoyl Lactylate', tag: 'ssl', group: null }]))
+      .toBe('this has SSL, listed as "Sodium Stearoyl Lactylate".');
+    expect(footnoteAside([{ name: 'Tertiary Butylhydroquinone', tag: 'tbhq', group: null }]))
+      .toBe('this has TBHQ, listed as "Tertiary Butylhydroquinone".');
+  });
+
+  it('still does not stutter on any of the newly-labelled tags when the packet already used the plain word', () => {
+    expect(footnoteAside([{ name: 'Black Salt', tag: 'kala_namak', group: null }]))
+      .toBe('this has Black Salt.');
+    expect(footnoteAside([{ name: 'PGPR', tag: 'pgpr', group: null }]))
+      .toBe('this has PGPR.');
+  });
+
   it('drops a "name" that is just the group word, British spelling included', () => {
     // Three real products list the additive CLASS as the ingredient, giving
     // "a color additive — Colours".

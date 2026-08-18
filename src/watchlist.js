@@ -1040,11 +1040,19 @@ export const TAG_LIST = [
   // supplement" — the same mistake `alcohol` above was just corrected out
   // of. `phrase` stays a generic FOOTNOTE-aside label on purpose; the spine
   // has different needs.
-  { id: 'pseudo_fibre_filler', phrase: 'a fibre supplement',
+  // footnoteLabel added to this tag and several below it (2026-08-17,
+  // same pass as whole_grains_misc above/below) — a real category-teaching
+  // gap, not cosmetic: this tag exists specifically to flag "not real
+  // dietary fibre" (Pillar 1), and none of its aliases (isomalto-
+  // oligosaccharides, chicory root fiber, inulin...) say that on their own.
+  // Without the label, "Also in here: Chicory Root Fiber." states a fact
+  // and communicates nothing — the exact failure whole_grains_misc's own
+  // comment describes.
+  { id: 'pseudo_fibre_filler', phrase: 'a fibre supplement', footnoteLabel: 'a fibre supplement',
     aliases: ['isomalto-oligosaccharides', 'imo', 'polydextrose', 'soluble corn fiber', 'soluble corn fibre', 'chicory root', 'chicory root fiber', 'inulin'],
     attributes: ['pseudo_fibre'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
-  { id: 'kala_namak', phrase: 'black salt', aliases: ['kala namak', 'black salt'], plainName: 'black salt',
+  { id: 'kala_namak', phrase: 'black salt', footnoteLabel: 'black salt', aliases: ['kala namak', 'black salt'], plainName: 'black salt',
     attributes: ['sodium_trigger'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
   { id: 'chaat_masala', aliases: ['chaat masala'],
@@ -1086,7 +1094,7 @@ export const TAG_LIST = [
   // oil" — this app's audience (India-focused, per CLAUDE.md) already
   // recognizes the term; unifying 'dalda' (a brand name) and 'vegetable
   // ghee' onto it is the actual gap this closes.
-  { id: 'vanaspati', phrase: 'vanaspati', aliases: ['vanaspati', 'dalda', 'vegetable ghee'], plainName: 'vanaspati',
+  { id: 'vanaspati', phrase: 'vanaspati', footnoteLabel: 'vanaspati', aliases: ['vanaspati', 'dalda', 'vegetable ghee'], plainName: 'vanaspati',
     attributes: ['trans_fat'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
   // No plainName — "interesterified fat" already IS the common name for
@@ -1094,7 +1102,13 @@ export const TAG_LIST = [
   { id: 'interesterified_fat', aliases: ['interesterified fat', 'esterified oil'],
     attributes: ['trans_fat'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
-  { id: 'pgpr', phrase: 'PGPR', aliases: ['pgpr', 'polyglycerol polyricinoleate', 'e476', 'ins 476'],
+  // footnoteLabel (2026-08-17) — this tag already solved "the packet prints
+  // the long chemical name" for the SPINE via aliasPlainNames, but the
+  // footnote aside is a separate render path that only reads footnoteLabel,
+  // so a packet printing "Polyglycerol Polyricinoleate" still showed that
+  // in full here even though the short form was already known. Same gap,
+  // same fix, on cmc/ssl/tbhq below.
+  { id: 'pgpr', phrase: 'PGPR', footnoteLabel: 'PGPR', aliases: ['pgpr', 'polyglycerol polyricinoleate', 'e476', 'ins 476'],
     aliasPlainNames: { 'polyglycerol polyricinoleate': 'PGPR', e476: 'PGPR', 'ins 476': 'PGPR' },
     attributes: ['emulsifier'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
@@ -1113,18 +1127,18 @@ export const TAG_LIST = [
     },
     attributes: ['emulsifier'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
-  { id: 'cmc', phrase: 'CMC', aliases: ['cmc', 'carboxymethylcellulose', 'cellulose gum', 'e466', 'ins 466'],
+  { id: 'cmc', phrase: 'CMC', footnoteLabel: 'CMC', aliases: ['cmc', 'carboxymethylcellulose', 'cellulose gum', 'e466', 'ins 466'],
     aliasPlainNames: { carboxymethylcellulose: 'CMC', e466: 'CMC', 'ins 466': 'CMC' },
     attributes: ['emulsifier'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
-  { id: 'ssl', phrase: 'SSL', aliases: ['ssl', 'sodium stearoyl lactylate', 'e481', 'ins 481'],
+  { id: 'ssl', phrase: 'SSL', footnoteLabel: 'SSL', aliases: ['ssl', 'sodium stearoyl lactylate', 'e481', 'ins 481'],
     aliasPlainNames: { 'sodium stearoyl lactylate': 'SSL', e481: 'SSL', 'ins 481': 'SSL' },
     attributes: ['emulsifier'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
   { id: 'hexane_solvent', phrase: 'hexane', aliases: ['hexane'],
     attributes: ['solvent'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
-  { id: 'tbhq', phrase: 'TBHQ', aliases: ['tbhq', 'tertiary butylhydroquinone', 'e319', 'ins 319'],
+  { id: 'tbhq', phrase: 'TBHQ', footnoteLabel: 'TBHQ', aliases: ['tbhq', 'tertiary butylhydroquinone', 'e319', 'ins 319'],
     aliasPlainNames: { 'tertiary butylhydroquinone': 'TBHQ', e319: 'TBHQ', 'ins 319': 'TBHQ' },
     attributes: ['preservative'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
@@ -1140,7 +1154,7 @@ export const TAG_LIST = [
   // vinegar, and now live on yeast_fermented below instead. guar/locust
   // bean/acacia/gum arabic stay here: they're plant seed extracts and tree
   // sap, not fermentation products, so the same concern doesn't apply.
-  { id: 'natural_gums', phrase: 'a thickening gum',
+  { id: 'natural_gums', phrase: 'a thickening gum', footnoteLabel: 'a thickening gum',
     aliases: ['guar gum', 'locust bean gum', 'acacia gum', 'gum arabic'],
     attributes: ['natural_gum'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },

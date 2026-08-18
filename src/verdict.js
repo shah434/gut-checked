@@ -272,7 +272,10 @@ function article(word) {
 // and it exists because a length rule cannot separate "OIL" from "INS": both
 // are three caps. Guessing by length gave "Refined Palm OIL" one way and
 // "Ins 471" the other.
-const CAPS_KEEP = /^(E|INS|SIN|FD|C|BHA|BHT|TBHQ|EDTA|MSG|GMO|UHT)$/;
+// PGPR/CMC/SSL added (2026-08-17, found writing the footnoteLabel tests for
+// these three) — same acronym-preservation gap BHA/BHT/TBHQ were already
+// added for; a packet printing "PGPR" was becoming "Pgpr".
+const CAPS_KEEP = /^(E|INS|SIN|FD|C|BHA|BHT|TBHQ|EDTA|MSG|GMO|UHT|PGPR|CMC|SSL)$/;
 
 function softenCaps(name) {
   const s = String(name || '');

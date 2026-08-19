@@ -235,6 +235,32 @@ const ALLERGY_CATEGORIES = ['peanut', 'tree_nut', 'sesame', 'soy', 'shellfish'];
 // both, since it just checks for a leading "None").
 const NONE_BUTTON_LABEL = 'None';
 
+// Button-only display text for the main option (2026-08-19, live user
+// report: a bare "Peanut allergy" button reads as a label, not something to
+// tap — the sentence above it asks a yes/no question, and the button
+// answering it should read like an answer). Same split NONE_BUTTON_LABEL
+// already uses: the id stays the row's own untouched title (what resolution
+// matches on, and what buildCategoryReask/pending-registry.js's re-sent ask
+// still expects to find); only the BUTTON channel's display text changes.
+//
+// Every current 2-row category's label fits "Flag " + label under the
+// 20-char cap except two ("Tree nut allergy", "Shellfish allergy") — those
+// drop the trailing "allergy"/"sensitivity" word rather than truncate
+// mid-word, since the ask's own body sentence already establishes "allergy"
+// a line above. Falls back to a hard truncation only if some future
+// category's label is long enough that even the stripped form overflows —
+// should not happen with today's data, but a button that fails to send
+// (WhatsApp rejects a >20-char title) is worse than one that reads oddly.
+const BUTTON_TITLE_CAP = 20;
+function flagButtonTitle(label) {
+  const withFlag = `Flag ${label}`;
+  if (withFlag.length <= BUTTON_TITLE_CAP) return withFlag;
+  const stripped = label.replace(/\s+(allergy|sensitivity)$/i, '');
+  const strippedWithFlag = `Flag ${stripped}`;
+  if (strippedWithFlag.length <= BUTTON_TITLE_CAP) return strippedWithFlag;
+  return `${withFlag.slice(0, BUTTON_TITLE_CAP - 1).trimEnd()}…`;
+}
+
 // Builds the list-message payload for a category's ask (P1-41). A row's id
 // IS its title (2026-07-27) — numbers are gone from every user-facing option
 // list, and this is the same discipline the rule-removal picker moved to:
@@ -262,7 +288,7 @@ export function buildCategoryAsk(catId) {
   // "None"): the id is what resolution matches on, and it must keep naming
   // the row it came from.
   const buttons = rows.length === 2
-    ? [{ id: rows[0].id, title: rows[0].title }, { id: rows[1].id, title: NONE_BUTTON_LABEL }]
+    ? [{ id: rows[0].id, title: flagButtonTitle(rows[0].title) }, { id: rows[1].id, title: NONE_BUTTON_LABEL }]
     : null;
   const fallbackText = `${body}\n\n${rows.map((r) => `• ${r.title}`).join('\n')}`;
   return { body, buttonLabel: 'Choose', rows, buttons, fallbackText };

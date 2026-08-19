@@ -793,6 +793,7 @@ function isAdvisoryViolation(d) {
 // not a sentence. Three shapes, by what kind of rule id this is:
 function firstHitClause(ruleId) {
   if (!ruleId) return '';
+  let base;
   if (ruleId.startsWith(CATEGORY_RULE_PREFIX)) {
     const catId = ruleId.slice(CATEGORY_RULE_PREFIX.length);
     const label = CATEGORIES[catId]?.label || catId.replace(/_/g, ' ');
@@ -801,16 +802,21 @@ function firstHitClause(ruleId) {
     // uses, reused here for the same reason).
     if (/\b(allergy|sensitivity)$/i.test(label)) {
       const lower = label.toLowerCase();
-      return ` — and you flagged ${article(lower)} ${lower}`;
+      base = `you flagged ${article(lower)} ${lower}`;
+    } else if (/-free$/i.test(label)) {
+      // A "-free" diet category — "Gluten-free" → "you said no gluten".
+      base = `you said no ${label.replace(/-free$/i, '').toLowerCase()}`;
+    } else {
+      base = `you said no ${label.toLowerCase()}`;
     }
-    // A "-free" diet category — "Gluten-free" → "you said no gluten".
-    if (/-free$/i.test(label)) {
-      return ` — and you said no ${label.replace(/-free$/i, '').toLowerCase()}`;
-    }
-    return ` — and you said no ${label.toLowerCase()}`;
+  } else {
+    // A bare personal tag rule — "egg" → "you said no egg".
+    base = `you said no ${ruleLabel(ruleId).toLowerCase()}`;
   }
-  // A bare personal tag rule — "egg" → "you said no egg".
-  return ` — and you said no ${ruleLabel(ruleId).toLowerCase()}`;
+  // The clause names the rule ONCE — the "from now on" tail makes it read as
+  // a one-time teaching note, so its absence on the next scan reads as
+  // "already explained", never "the rule stopped working".
+  return ` — and ${base}, so I'll flag it from now on`;
 }
 
 

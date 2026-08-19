@@ -7,7 +7,7 @@ import { hasConfirmedDiet } from './profiles.js';
 // "you can also" list. Resist growing this back into a six-bullet menu — a new
 // user should know exactly what to do first.
 export function getWelcomeMessage() {
-  return `Hello 🙏🏾 I'm Samta 😄 — I help check your ingredients so you can eat healthy.
+  return `Hello 🙏🏾 I'm Samta 😄 — I check every ingredient against your own rules.
 
 📸 *Try this:* send a photo of any food label and I'll check every ingredient and flag what I think might be high risk.
 
@@ -35,7 +35,7 @@ Just type in your own words!`;
 // sent message; only the id reaches routing. getWelcomeMessage() is the
 // plain-text fallback if the interactive send fails.
 export function getCapabilitiesMenu() {
-  const body = `Hello 🙏🏾 I'm Samta 😄 — I help check your ingredients so you can eat healthy.
+  const body = `Hello 🙏🏾 I'm Samta 😄 — I check every ingredient against your own rules.
 
 📸 Try this: send a photo of any food label and I'll check every ingredient and flag what I think might be high risk.
 

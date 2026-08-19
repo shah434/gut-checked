@@ -1126,7 +1126,7 @@ describe('the "and you said no X" first-hit clause (§3.2)', () => {
     const v = viol({ ruleId: 'egg' });
     const msg = renderVerdict({ ...base, verdict: 'not_safe', productName: 'X',
       violations: [v], firstHitRuleId: 'egg' });
-    expect(msg).toContain('Has egg — and you said no egg.');
+    expect(msg).toContain('Has egg — and you said no egg, so I\'ll flag it from now on.');
   });
 
   it('stays silent when firstHitRuleId is unset — the common case, most scans', () => {
@@ -1170,7 +1170,7 @@ describe('the "and you said no X" first-hit clause (§3.2)', () => {
       source: 'dictionary', ruleId: 'category:peanut' };
     const msg = renderVerdict({ ...base, verdict: 'not_safe', productName: 'X',
       violations: [v], firstHitRuleId: 'category:peanut' });
-    expect(msg).toContain('and you flagged a peanut allergy.');
+    expect(msg).toContain('and you flagged a peanut allergy, so I\'ll flag it from now on.');
     expect(msg).not.toContain('said no peanut allergy');
   });
 
@@ -1179,7 +1179,7 @@ describe('the "and you said no X" first-hit clause (§3.2)', () => {
       source: 'dictionary', ruleId: 'category:egg' };
     const msg = renderVerdict({ ...base, verdict: 'not_safe', productName: 'X',
       violations: [v], firstHitRuleId: 'category:egg' });
-    expect(msg).toContain('and you flagged an egg allergy.');
+    expect(msg).toContain('and you flagged an egg allergy, so I\'ll flag it from now on.');
   });
 
   it('strips "-free" for a diet category rather than saying "said no gluten-free"', () => {
@@ -1187,7 +1187,7 @@ describe('the "and you said no X" first-hit clause (§3.2)', () => {
       source: 'dictionary', ruleId: 'category:gluten_free' };
     const msg = renderVerdict({ ...base, verdict: 'not_safe', productName: 'X',
       violations: [v], firstHitRuleId: 'category:gluten_free' });
-    expect(msg).toContain('and you said no gluten.');
+    expect(msg).toContain('and you said no gluten, so I\'ll flag it from now on.');
   });
 });
 

@@ -1841,7 +1841,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // still gets answered without a second, separate message ahead of the
     // result they're actually waiting for.
     const imageIntro = (isNewUser && messageType === 'image')
-      ? `Hi, I'm Samta 😄 I help check your ingredients so you can eat healthy.\n\n`
+      ? `Hi, I'm Samta 😄 I check every ingredient against your own rules.\n\n`
       : '';
     // -- The ONE ask for this turn (2026-07-27) ----------------------------
     // Decided BEFORE the verdict renders, for two reasons: the verdict's own

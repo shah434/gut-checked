@@ -442,6 +442,39 @@ describe('renderVerdict — disclosure mode (no diet), mirrors verdict mode\'s s
     expect(msg).toContain('🚩 _Allergy_: contains dairy.');
     expect(msg).not.toContain('Not vegetarian');
   });
+
+  // Live bug (2026-08-19): a folded category ask riding a disclosure-mode
+  // scan ("I've flagged peanut a couple of times...") hid the ENTIRE Worth
+  // knowing block, even for a product with an unrelated Wellness fact to
+  // report — the whole block used to be gated on `!askingAboutTags.size`.
+  // Wellness/the footnote tier are never about identity/flagging, so a
+  // riding ask can never actually duplicate them; only Tradition/Allergy
+  // can (a tradition ask's own body already says "has onion, garlic...",
+  // a category ask names the same tags the Allergy row would) — verdict
+  // mode's own Worth-knowing block already had exactly this split.
+  it('an ask riding the message still shows Wellness/footnote — only Tradition/Allergy are ever suppressed', () => {
+    const msg = renderVerdict({
+      mode: 'disclosure', productName: 'Bloem Cool', profileLabel: null,
+      vegCall: { verdict: 'safe' },
+      notable: [{ category: 'peanut', name: 'peanut' }],
+      btw: 'over half of this is sugar.',
+      footnotes: [{ tag: 'palm_oil', name: 'Palm Oil' }],
+      askingAboutTags: new Set(['peanut']),
+    });
+    expect(msg).toContain('*Worth knowing*');
+    expect(msg).toContain('💡 _Wellness_: over half of this is sugar.');
+    expect(msg).toContain('🧾 _Also in here_: Palm Oil — high in saturated fat.');
+    expect(msg).not.toContain('🚩 _Allergy_');
+  });
+
+  it('with no ask riding at all, Tradition/Allergy show too (unchanged from before the fix)', () => {
+    const msg = renderVerdict({
+      mode: 'disclosure', productName: 'Bloem Cool', profileLabel: null,
+      vegCall: { verdict: 'safe' },
+      notable: [{ category: 'peanut', name: 'peanut' }],
+    });
+    expect(msg).toContain('🚩 _Allergy_: contains peanut.');
+  });
 });
 
 describe('never repeats a customization count (2026-07-25, dropped)', () => {

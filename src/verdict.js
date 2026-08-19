@@ -444,7 +444,21 @@ function namedPhrase(xs, cap = ASIDE_NAMES) {
 // clause that may not be what actually matched (rule-add.js's own tradition
 // clause has this exact gap; not fixed here, see open item in
 // docs/PLAN_VERDICT_ROWS_2026-08-17.md §11.1).
-function disclosureWorthKnowingRows(v) {
+// `suppressIdentity` (2026-08-19 fix) — live report: a disclosure-mode scan
+// with a folded category ask riding it ("I've flagged peanut a couple of
+// times...") showed NO Worth knowing block at all, even when the label also
+// had an unrelated nutrition fact to report. The caller used to gate this
+// WHOLE function on `!asking.size`, on the reasoning that the Tradition/
+// Allergy rows can repeat a riding ask's own wording (buildTraditionAsk's
+// body already says "has onion, garlic..."; a category ask names the same
+// tags the Allergy row would) — true for those two, but Wellness and the
+// footnote tier are never about identity/flagging, so a riding ask can never
+// duplicate them. Verdict mode's own Worth-knowing block (renderVerdict,
+// below) already has this exact split — Wellness/footnote fire
+// unconditionally, only the Allergy row's question is ever gated — this
+// brings disclosure mode in line with it instead of a blunter whole-block
+// gate.
+function disclosureWorthKnowingRows(v, { suppressIdentity = false } = {}) {
   const notable = Array.isArray(v.notable) ? v.notable : [];
   const traditionHit = notable.find((n) => n.category === 'onion_garlic_potato');
 
@@ -457,13 +471,13 @@ function disclosureWorthKnowingRows(v) {
   }
 
   const rows = [];
-  if (traditionHit) {
+  if (!suppressIdentity && traditionHit) {
     rows.push(`🍽 _Tradition_: has ${shortNotableName(traditionHit.name)} — some traditions avoid this.`);
   }
   if (v.btw) rows.push(`💡 _Wellness_: ${v.btw}`);
   const footnote = footnoteRow(v.footnotes);
   if (footnote) rows.push(`🧾 _Also in here_: ${footnote}`);
-  if (catLabels.length) rows.push(`🚩 _Allergy_: contains ${namedPhrase(catLabels)}.`);
+  if (!suppressIdentity && catLabels.length) rows.push(`🚩 _Allergy_: contains ${namedPhrase(catLabels)}.`);
   return rows;
 }
 
@@ -1154,10 +1168,11 @@ export function renderVerdict(v) {
     const asking = v.askingAboutTags instanceof Set
       ? v.askingAboutTags
       : new Set(v.askingAboutTags || []);
-    if (!asking.size && !v.askEnumerates) {
-      const rows = disclosureWorthKnowingRows(v);
-      if (rows.length) body.push('', '*Worth knowing*', ...rows);
-    }
+    // Only the Tradition/Allergy rows are ever suppressed now — see
+    // disclosureWorthKnowingRows' own comment for why Wellness/footnote no
+    // longer are.
+    const rows = disclosureWorthKnowingRows(v, { suppressIdentity: !!asking.size || !!v.askEnumerates });
+    if (rows.length) body.push('', '*Worth knowing*', ...rows);
 
     // Promoted allergy line sits WITH the body — this is the "we might be
     // wrong and it matters" case.

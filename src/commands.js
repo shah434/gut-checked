@@ -17,7 +17,7 @@ import { getCapabilitiesMenu, getWelcomeMessage, DIET_PICKLIST, DIET_REPICK_BODY
 import { getProfileViewText, buildRemovableRulesPicker, PROFILE_EDIT_BUTTONS } from './profile-view.js';
 import { buildRecentScansText } from './scan-list.js';
 import { shouldTryProfileEdit } from './edit-parser.js';
-import { hasSelfDeclaredDiet, parseDietAndAllergiesLocally } from './diet-allergy-parser.js';
+import { hasSelfDeclaredDiet, parseDietAndAllergiesLocally, DIET_WORDS } from './diet-allergy-parser.js';
 import { logEvent } from './events.js';
 import { updateUser } from './database.js';
 import { explainIngredients, evaluateVerdict } from './verdict-eval.js';
@@ -98,32 +98,52 @@ function currentDietLabel(user) {
   return entries.find((p) => p.base_diet === user.base_diet && !p.religious_overlay)?.label || null;
 }
 
-// -- Unresolved diet self-declarations: make the miss visible (2026-08-19) --
+// -- Unresolved diet self-declarations: make the miss visible + say so (2026-08-19) --
 // A first-person "I'm X" whose X is NOT a known diet word silently does
 // nothing — the message falls through to the food journey and the intent is
 // lost. Most "I'm X" isn't a diet at all, so this returns the declared term
-// only when a word in it LOOKS diet-ish (-arian/-ism/-ivore/-free/-less);
-// handleCommand logs it + counts it under journey='diet_unresolved_declared'
-// (visible in weekly_journey_mix) so real vocabulary gaps self-report from
-// traffic instead of needing audits. Telemetry only — never changes behavior.
+// only when a word in it LOOKS diet-ish (-arian/-ism/-ivore/-free/-less, a
+// meat-family term, or a negated known diet word); handleCommand logs it +
+// counts it under journey='diet_unresolved_declared' (visible in
+// weekly_journey_mix) so real vocabulary gaps self-report from traffic, and
+// replies with a graceful "we don't support that diet" instead of silence.
 // Exported + covered by tests/diet-miss-visibility.test.js.
 //
 // Rules that keep false positives out:
 //   - the dietish WORD must be ≥5 chars ("I'm free" = time, not a diet), OR
 //   - it's the compound qualifier "free"/"less" with a noun before it
-//     ("dairy free", "sugar less") — "free" alone at position 0 doesn't count.
-const SELF_DECLARE_RE = /i(?:'?m| am) (?:a |an )?([a-z][a-z -]{0,23})/i;
+//     ("dairy free", "sugar less") — "free" alone at position 0 doesn't
+//     count, and a negator ("not free") isn't a noun.
+//   - meat terms ("meat", "fish", "chicken"...) only count as "X eater/lover/
+//     person" ("im a meat eater", "im a fish lover") or under the "i eat X"
+//     prefix — a bare "im a fish" is the zodiac, not a diet.
+//   - "not <known diet word>" ("im not veg", "im not vegetarian") is a
+//     meat-family declaration — the negation is the whole point, and it must
+//     never be read as the positive word.
+const SELF_DECLARE_RE = /i\s*('?m|am|eat)\s+(?:a |an )?([a-z][a-z -]{0,23})/i;
 const DIETISH_SUFFIX_RE = /(?:arian|ism|ivore|free|less)$/i;
+const MEAT_TERMS = new Set(['meat', 'beef', 'chicken', 'pork', 'fish', 'seafood', 'lamb', 'mutton']);
+const MEAT_QUALIFIERS = new Set(['eater', 'lover', 'person']);
+const NOT_NOUNS = new Set(['not', 'no', 'a', 'an', 'the']);
 
 export function unrecognizedDietDeclaration(text) {
-  const phrase = (String(text || '').trim().match(SELF_DECLARE_RE) || [])[1];
+  const match = (String(text || '').trim().match(SELF_DECLARE_RE) || []);
+  const prefix = (match[1] || '').toLowerCase();
+  const phrase = match[2];
   if (!phrase || hasSelfDeclaredDiet(text)) return null;
   const words = phrase.split(' ');
   for (let i = 0; i < words.length; i++) {
     const w = words[i].replace(/[^a-z]/gi, '');
-    const dietish = w.length >= 5 && DIETISH_SUFFIX_RE.test(w);
-    const compound = (w === 'free' || w === 'less') && i > 0;
-    if (dietish || compound) return words.slice(0, i + 1).join(' ').trim();
+    const prev = i > 0 ? words[i - 1].replace(/[^a-z]/gi, '') : '';
+    const next = words[i + 1] ? words[i + 1].replace(/[^a-z]/gi, '') : '';
+    const negatedDiet = w === 'not' && DIET_WORDS.includes(next);
+    const dietish =
+      (w.length >= 5 && DIETISH_SUFFIX_RE.test(w)) ||
+      (prefix === 'eat' && MEAT_TERMS.has(w)) ||
+      (MEAT_TERMS.has(w) && MEAT_QUALIFIERS.has(next)) ||
+      negatedDiet;
+    const compound = (w === 'free' || w === 'less') && i > 0 && !NOT_NOUNS.has(prev);
+    if (dietish || compound) return words.slice(0, i + (negatedDiet ? 2 : 1)).join(' ').trim();
   }
   return null;
 }
@@ -452,7 +472,9 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
   const hasPendingDietPick = readPending(user.pending_action)?.need === 'diet_pick';
 
   // -- Unresolved diet self-declaration: make the miss visible (2026-08-19) --
-  // Telemetry only — never changes behavior. See unrecognizedDietDeclaration.
+  // Telemetry for whatever the reply block below (or nothing) ends up doing —
+  // always logs + counts under journey='diet_unresolved_declared'. See
+  // unrecognizedDietDeclaration for what counts as diet-ish.
   if (messageType === 'text' && !hasPendingDietPick) {
     const declared = unrecognizedDietDeclaration(text);
     if (declared) {
@@ -507,6 +529,40 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
   // nothing written, nothing sent, fall through to normal routing.
   if (messageType === 'text' && !hasPendingDietPick && shouldTryProfileEdit(text)) {
     if (await applyConversationalEdit({ phone, user, text, env, track, waitCtx: ctx })) return true;
+  }
+
+  // -- Unsupported diet self-declaration: say so instead of silence (2026-08-19) --
+  // Runs AFTER the spontaneous-diet and edit paths so a real, handleable
+  // message ("im a gluten free vegetarian", "im vegan") is never stolen by
+  // this reply — only declarations nothing else claimed reach here ("im a
+  // meat eater", "im not veg", "im pescatarian"). The same miss was already
+  // logged + counted above (journey='diet_unresolved_declared'); this is the
+  // behavior half the user asked for (2026-08-19): we don't offer meat-based
+  // diets, so a meat-family or other unsupported declaration gets an honest
+  // "we don't support that diet" instead of falling through silently.
+  //
+  // Reply gates, mirroring the detector's false-positive rules:
+  //   - "X free"/"X less" compounds ("gluten free", "meatless") are a
+  //     RESTRICTION the app can track, not a diet pick — no reply here; the
+  //     edit path (or telemetry) is their home.
+  //   - a declared term that already CONTAINS a known diet word is a variant
+  //     of a supported diet ("lacto-ovo vegetarian") — don't claim it's
+  //     unsupported; only negations ("not veg") are exempt, since those are
+  //     the meat-family declarations.
+  // Skipped while any pending flow is active — the message is likely an
+  // answer to it, not a fresh declaration.
+  if (messageType === 'text' && !readPending(user.pending_action)) {
+    const declared = unrecognizedDietDeclaration(text);
+    const dl = (declared || '').toLowerCase();
+    const isRestrictionCompound = /(?:free|less)$/.test(dl);
+    const isNegation = /\bnot\b/.test(dl);
+    const containsKnownDiet = DIET_WORDS.some((w) => dl.includes(w));
+    if (declared && !isRestrictionCompound && (isNegation || !containsKnownDiet)) {
+      console.log(`[diet] unsupported_self_declared_replied term="${declared}"`);
+      track('diet_unresolved_declared_reply');
+      await sendMessage(phone, `That diet isn't one I support right now — I'm built for Vegetarian, Eggetarian, Vegan, Jain, and Swaminarayan eating 🙏🏾 You can still scan any label and I'll show you exactly what's in it.`, env);
+      return true;
+    }
   }
 
   // -- "why" keyword — explain the last new-engine verdict (P1-25) --------

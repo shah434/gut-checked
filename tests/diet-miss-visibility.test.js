@@ -1,12 +1,16 @@
 // ============================================
 // diet-miss-visibility.test.js — the 2026-08-19 "make the miss visible" half
 // of the hand-maintained-word-list bug-class fix. unrecognizedDietDeclaration
-// is the detector that surfaces a first-person "I'm X" whose X is NOT a known
-// diet word (telemetry only: handleCommand logs + counts the return value
-// under journey='diet_unresolved_declared').
+// surfaces a first-person "I'm X" whose X is NOT a known diet word — the
+// meat-family gap included ("im a meat eater", "im not veg", "i eat meat",
+// "im pescatarian"). handleCommand logs + counts every return under
+// journey='diet_unresolved_declared' (telemetry) AND replies to the
+// genuinely-unsupported ones with "we don't support that diet" instead of
+// silence (2026-08-19, per product: meat-based diets are not offered).
 // ============================================
-import { describe, it, expect } from 'vitest';
-import { unrecognizedDietDeclaration } from '../src/commands.js';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { unrecognizedDietDeclaration, handleCommand } from '../src/commands.js';
+import { serializePending } from '../src/pending.js';
 
 describe('unrecognizedDietDeclaration', () => {
   it('returns the term for a diet-ISH declaration with no known diet word', () => {
@@ -18,6 +22,20 @@ describe('unrecognizedDietDeclaration', () => {
     expect(unrecognizedDietDeclaration("i'm gluten free")).toBe('gluten free');
     expect(unrecognizedDietDeclaration('i am dairy free now')).toBe('dairy free');
     expect(unrecognizedDietDeclaration("i'm pescatarian now")).toBe('pescatarian');
+  });
+
+  it('returns the term for a MEAT-family declaration — the 2026-08-19 gap', () => {
+    expect(unrecognizedDietDeclaration('im a meat eater')).toBe('meat');
+    expect(unrecognizedDietDeclaration("i'm a meat lover")).toBe('meat');
+    expect(unrecognizedDietDeclaration('i eat meat')).toBe('meat');
+    expect(unrecognizedDietDeclaration('i eat fish')).toBe('fish');
+    expect(unrecognizedDietDeclaration('im a fish lover')).toBe('fish');
+    // Negated known diets are meat-family declarations, never the positive word.
+    expect(unrecognizedDietDeclaration('im not veg')).toBe('not veg');
+    expect(unrecognizedDietDeclaration('im not vegetarian')).toBe('not vegetarian');
+    expect(unrecognizedDietDeclaration('im not vegan')).toBe('not vegan');
+    expect(unrecognizedDietDeclaration('i am not vegetarian')).toBe('not vegetarian');
+    expect(unrecognizedDietDeclaration("i'm not veg anymore")).toBe('not veg');
   });
 
   it('returns null for a KNOWN diet declaration (not a miss)', () => {
@@ -33,11 +51,102 @@ describe('unrecognizedDietDeclaration', () => {
     expect(unrecognizedDietDeclaration('i am free')).toBeNull(); // 'free' < 5 chars
     expect(unrecognizedDietDeclaration('i am a runner')).toBeNull();
     expect(unrecognizedDietDeclaration('is this vegan?')).toBeNull(); // not first-person
+    expect(unrecognizedDietDeclaration('im a fish')).toBeNull(); // the zodiac, not a diet
+    expect(unrecognizedDietDeclaration('im a cheese eater')).toBeNull(); // not a meat term
+    expect(unrecognizedDietDeclaration('i eat cheese')).toBeNull();
+    expect(unrecognizedDietDeclaration('i eat everything')).toBeNull();
+    expect(unrecognizedDietDeclaration('im not free')).toBeNull(); // a negator isn't a noun
   });
 
   it('never throws on null/undefined', () => {
     expect(unrecognizedDietDeclaration(null)).toBeNull();
     expect(unrecognizedDietDeclaration(undefined)).toBeNull();
     expect(unrecognizedDietDeclaration('')).toBeNull();
+  });
+});
+
+// The reply half (2026-08-19): handleCommand no longer lets an unsupported
+// diet declaration fall through silently — it says so. Mirrors
+// commands-profile-edit.test.js's fetch-stub harness (Supabase/WhatsApp/
+// Anthropic all stubbed by URL).
+describe('handleCommand — unsupported diet declarations get an honest reply', () => {
+  const env = {
+    SUPABASE_URL: 'https://example.test',
+    SUPABASE_KEY: 'k',
+    PHONE_NUMBER_ID: '123',
+    WHATSAPP_TOKEN: 't',
+    ANTHROPIC_KEY: 'a',
+    KV: { get: vi.fn(async () => null), put: vi.fn(async () => {}), delete: vi.fn(async () => {}) },
+  };
+  const phone = '15551234567';
+  const track = () => {};
+  const baseUser = { base_diet: 'vegetarian', confirmed_profiles: [] };
+
+  function mockAll() {
+    const calls = [];
+    vi.stubGlobal('fetch', vi.fn(async (url, opts) => {
+      const u = String(url);
+      calls.push({ url: u, opts });
+      if (u.includes('api.anthropic.com')) {
+        return { status: 200, json: async () => ({ content: [{ text: '{"action":"unclear","tag":""}' }] }) };
+      }
+      if (u.includes('graph.facebook.com')) return { ok: true, json: async () => ({}) };
+      return { ok: true, json: async () => ([{}]), text: async () => '', headers: { get: () => '0-0/0' } };
+    }));
+    return calls;
+  }
+  const waMessages = (calls) => calls
+    .filter((c) => c.url.includes('graph.facebook.com'))
+    .map((c) => c.opts.body);
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('replies "not supported" to "im a meat eater" and writes nothing', async () => {
+    const calls = mockAll();
+    expect(await handleCommand(phone, 'im a meat eater', 'text', { ...baseUser }, env, track, null)).toBe(true);
+    expect(waMessages(calls).join('\n')).toMatch(/isn't one I support/);
+    expect(calls.filter((c) => c.opts?.method === 'PATCH')).toHaveLength(0); // no profile write
+    expect(calls.filter((c) => c.url.includes('api.anthropic.com'))).toHaveLength(0); // no wasted Claude call
+  });
+
+  it('replies the same to a diet-ISH declaration with no known diet word', async () => {
+    const calls = mockAll();
+    expect(await handleCommand(phone, 'im pescatarian', 'text', { ...baseUser }, env, track, null)).toBe(true);
+    expect(waMessages(calls).join('\n')).toMatch(/isn't one I support/);
+  });
+
+  it('replies the same to "im not veg" — a negated known diet is a meat-family declaration', async () => {
+    const calls = mockAll();
+    expect(await handleCommand(phone, 'im not veg', 'text', { ...baseUser }, env, track, null)).toBe(true);
+    expect(waMessages(calls).join('\n')).toMatch(/isn't one I support/);
+  });
+
+  it('never calls a KNOWN diet unsupported — "im vegan" resolves via the spontaneous path', async () => {
+    const calls = mockAll();
+    expect(await handleCommand(phone, 'im vegan', 'text', { ...baseUser }, env, track, null)).toBe(true);
+    expect(waMessages(calls).join('\n')).not.toMatch(/isn't one I support/);
+  });
+
+  it('leaves "im gluten free" alone — a restriction the app tracks, not a diet pick', async () => {
+    const calls = mockAll();
+    expect(await handleCommand(phone, 'im gluten free', 'text', { ...baseUser }, env, track, null)).toBe(false);
+    expect(waMessages(calls)).toHaveLength(0);
+  });
+
+  it('does not reply to "im a fish" (the zodiac) or "i eat cheese"', async () => {
+    const calls = mockAll();
+    expect(await handleCommand(phone, 'im a fish', 'text', { ...baseUser }, env, track, null)).toBe(false);
+    expect(await handleCommand(phone, 'i eat cheese', 'text', { ...baseUser }, env, track, null)).toBe(false);
+    expect(waMessages(calls)).toHaveLength(0);
+  });
+
+  it('does not reply while a pending flow is active — the message answers it', async () => {
+    const calls = mockAll();
+    const user = {
+      ...baseUser,
+      pending_action: serializePending({ need: 'diet_pick', intent: { journey: 'food', params: {} }, text: 'pick one' }),
+    };
+    expect(await handleCommand(phone, 'im a meat eater', 'text', user, env, track, null)).toBe(false);
+    expect(waMessages(calls)).toHaveLength(0);
   });
 });

@@ -66,6 +66,13 @@ const esc = (s) => s.replace(RE_ESC, '\\$&');
 // inside it, same convention watchlist.js's alias matching already uses.
 const DIET_WORDS_BY_LENGTH = Object.keys(DIET_WORD_TO_PICK_KEY).sort((a, b) => b.length - a.length);
 
+// The plain (unsorted) word list, same single source of truth. commands.js's
+// unrecognizedDietDeclaration uses it to recognize a NEGATED known diet
+// ("im not veg", "im not vegetarian") as a meat-family declaration rather
+// than a miss of the positive word — the negation is the whole point, and
+// "im not veg" must never resolve to Vegetarian.
+export const DIET_WORDS = Object.keys(DIET_WORD_TO_PICK_KEY);
+
 // Exposed for tests/vocabulary-integrity.test.js — the structural guards
 // behind the recurring "hand-made word list silently misses a phrase /
 // matches the wrong one" bug class. Same __test convention as ask-ledger.js.

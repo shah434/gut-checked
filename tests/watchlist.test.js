@@ -267,6 +267,19 @@ describe('watchlist — content spot checks', () => {
       expect(splitCombinedAdvisory('')).toBeNull();
       expect(splitCombinedAdvisory(undefined)).toBeNull();
     });
+
+    // 2026-08-19 advisory audit: the EU family terms ("crustaceans",
+    // "molluscs") and the two-word spelling "shell fish" were MISSED, so a
+    // combined line like "may contain crustaceans and peanuts" split to
+    // peanuts only — the shellfish half was silently lost.
+    it('splits the EU family terms and two-word "shell fish" into the shellfish advisory', () => {
+      expect(splitCombinedAdvisory('may contain crustaceans and peanuts'))
+        .toEqual(['may contain shellfish', 'may contain peanuts']);
+      expect(splitCombinedAdvisory('may contain molluscs and soy'))
+        .toEqual(['may contain shellfish', 'may contain soy']);
+      expect(splitCombinedAdvisory('may contain shell fish and tree nuts'))
+        .toEqual(['may contain shellfish', 'may contain tree nuts']);
+    });
   });
 
   // Shellfish had no representation at all before the profiling audit

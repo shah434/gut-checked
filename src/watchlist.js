@@ -1629,12 +1629,19 @@ function aliasPresent(alias, text) {
 // this is about words with no home at all) is silently dropped rather than
 // guessed at.
 const ADVISORY_DISCLOSURE_RE = /\b(facility|equipment|shared|manufactured|processed|produced|contains?)\b/i;
-const ALLERGEN_WORD_TO_ADVISORY = {
+export const ALLERGEN_WORD_TO_ADVISORY = {
   'tree nuts': 'may contain tree nuts', 'tree nut': 'may contain tree nuts',
   peanuts: 'may contain peanuts', peanut: 'may contain peanuts',
   sesame: 'may contain sesame',
   soy: 'may contain soy', soya: 'may contain soy', soybeans: 'may contain soy',
   shellfish: 'may contain shellfish',
+  // 2026-08-19 advisory audit (same class as the category/diet audits): the
+  // EU family terms and the two-word spelling were MISSED, so a combined
+  // line like "may contain crustaceans and peanuts" split to peanuts only —
+  // the shellfish half was silently lost.
+  crustaceans: 'may contain shellfish', crustacean: 'may contain shellfish',
+  molluscs: 'may contain shellfish', mollusc: 'may contain shellfish',
+  'shell fish': 'may contain shellfish',
   egg: 'may contain egg', eggs: 'may contain egg',
   dairy: 'may contain dairy', milk: 'may contain milk',
   wheat: 'may contain wheat',

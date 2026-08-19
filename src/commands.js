@@ -18,6 +18,7 @@ import { getProfileViewText, buildRemovableRulesPicker, PROFILE_EDIT_BUTTONS } f
 import { buildRecentScansText } from './scan-list.js';
 import { shouldTryProfileEdit } from './edit-parser.js';
 import { hasSelfDeclaredDiet, parseDietAndAllergiesLocally } from './diet-allergy-parser.js';
+import { logEvent } from './events.js';
 import { updateUser } from './database.js';
 import { explainIngredients, evaluateVerdict } from './verdict-eval.js';
 import { renderExplainMorePanel } from './verdict.js';
@@ -95,6 +96,36 @@ function currentDietLabel(user) {
     return entries.find((p) => p.religious_overlay === user.religious_overlay)?.label || null;
   }
   return entries.find((p) => p.base_diet === user.base_diet && !p.religious_overlay)?.label || null;
+}
+
+// -- Unresolved diet self-declarations: make the miss visible (2026-08-19) --
+// A first-person "I'm X" whose X is NOT a known diet word silently does
+// nothing — the message falls through to the food journey and the intent is
+// lost. Most "I'm X" isn't a diet at all, so this returns the declared term
+// only when a word in it LOOKS diet-ish (-arian/-ism/-ivore/-free/-less);
+// handleCommand logs it + counts it under journey='diet_unresolved_declared'
+// (visible in weekly_journey_mix) so real vocabulary gaps self-report from
+// traffic instead of needing audits. Telemetry only — never changes behavior.
+// Exported + covered by tests/diet-miss-visibility.test.js.
+//
+// Rules that keep false positives out:
+//   - the dietish WORD must be ≥5 chars ("I'm free" = time, not a diet), OR
+//   - it's the compound qualifier "free"/"less" with a noun before it
+//     ("dairy free", "sugar less") — "free" alone at position 0 doesn't count.
+const SELF_DECLARE_RE = /i(?:'?m| am) (?:a |an )?([a-z][a-z -]{0,23})/i;
+const DIETISH_SUFFIX_RE = /(?:arian|ism|ivore|free|less)$/i;
+
+export function unrecognizedDietDeclaration(text) {
+  const phrase = (String(text || '').trim().match(SELF_DECLARE_RE) || [])[1];
+  if (!phrase || hasSelfDeclaredDiet(text)) return null;
+  const words = phrase.split(' ');
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i].replace(/[^a-z]/gi, '');
+    const dietish = w.length >= 5 && DIETISH_SUFFIX_RE.test(w);
+    const compound = (w === 'free' || w === 'less') && i > 0;
+    if (dietish || compound) return words.slice(0, i + 1).join(' ').trim();
+  }
+  return null;
 }
 
 // Pending-reply resolution for delete_confirm/reset_confirm/remove_confirm/
@@ -419,6 +450,16 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
   // this guard the edit parser would claim the message and the diet would
   // never be set (live bug, 2026-07-24).
   const hasPendingDietPick = readPending(user.pending_action)?.need === 'diet_pick';
+
+  // -- Unresolved diet self-declaration: make the miss visible (2026-08-19) --
+  // Telemetry only — never changes behavior. See unrecognizedDietDeclaration.
+  if (messageType === 'text' && !hasPendingDietPick) {
+    const declared = unrecognizedDietDeclaration(text);
+    if (declared) {
+      console.log(`[diet] unresolved_self_declared term="${declared}"`);
+      logEvent(env, ctx, phone, { journey: 'diet_unresolved_declared', message_type: 'text' });
+    }
+  }
 
   // -- Spontaneous diet statement ("im vegetarian", no diet_pick pending) --
   // Before this fix, "I'm vegetarian"/"I'm vegan"/etc. only ever did anything

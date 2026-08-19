@@ -82,6 +82,20 @@ describe('renderVerdict — the new anatomy (§3.1–3.3, 2026-08-12; rows relab
     expect(msg).not.toContain('🚫');
   });
 
+  // Live bug (2026-08-19): the Why row named the ingredient straight from
+  // `d.name` with no shortNotableName pass, so a multi-cheese blend's raw
+  // label sub-ingredient list ("Medium White Cheddar Cheese (Cultured Milk,
+  // Salt, Enzymes)") rendered in full — the exact shape shortNotableName
+  // exists to strip (its own doc comment in utils.js uses this string as the
+  // textbook example), just never wired into violationPhrase. Every other
+  // row that names an ingredient already ran it; this was the one gap.
+  it('strips a raw label sub-ingredient list from the Why row (shortNotableName)', () => {
+    const msg = renderVerdict({ ...base, verdict: 'not_safe', productName: 'Tillamook Mexican Blend',
+      violations: [viol('Medium White Cheddar Cheese (Cultured Milk, Salt, Enzymes)', 'milk_solids')] });
+    expect(msg).not.toContain('Cultured Milk, Salt, Enzymes');
+    expect(msg).toContain('Medium White Cheddar Cheese');
+  });
+
   it('never puts a reason on a ✅ — silence means it passed', () => {
     const msg = renderVerdict({ ...base, verdict: 'safe', productName: 'X' });
     expect(msg.split('\n').filter(Boolean)).toHaveLength(2);

@@ -267,7 +267,7 @@ describe('handleRebuildFood — text path, Claude prose + INGREDIENTS_JSON taggi
 
     await handleRebuildFood('919999999999', 'can I eat this random snack with gelatin?', user, intent, env, context);
 
-    const [, msg] = sendMessage.mock.calls[0];
+    const [, msg] = sendButtons.mock.calls[0] || sendMessage.mock.calls[0];
     expect(msg).toContain('Better skip this');
     expect(msg).not.toContain('INGREDIENTS_JSON');
     expect(msg).not.toContain('"tag"');
@@ -292,7 +292,7 @@ describe('handleRebuildFood — text path, Claude prose + INGREDIENTS_JSON taggi
 
     const snapshot = writeWhySnapshot.mock.calls[0][3];
     expect(snapshot.taggedIngredients.some((t) => t.tag === 'gelatin')).toBe(true);
-    const [, msg] = sendMessage.mock.calls[0];
+    const [, msg] = sendButtons.mock.calls[0] || sendMessage.mock.calls[0];
     expect(msg).not.toContain('INGREDIENTS_JSON');
 
     // input_kind: migrations/006_scan_history.sql's own column comment
@@ -904,7 +904,7 @@ describe('handleRebuildFood — image branch A (legible label, code-computed ver
 
     expect(result).toBe(true);
     expect(callClaude).not.toHaveBeenCalled();
-    const [, msg] = sendMessage.mock.calls.at(-1);
+    const [, msg] = sendButtons.mock.calls.at(-1) || sendMessage.mock.calls.at(-1);
     expect(msg).toMatch(/❌/);
     expect(msg).toContain('Test Snack');
   });
@@ -937,7 +937,7 @@ describe('handleRebuildFood — image branch A (legible label, code-computed ver
 
     await handleRebuildFood('919999999999', '', user, intent, env, context);
 
-    const [, msg] = sendMessage.mock.calls.at(-1);
+    const [, msg] = sendButtons.mock.calls.at(-1) || sendMessage.mock.calls.at(-1);
     expect(msg).toMatch(/Your call/);
     expect(msg).not.toMatch(/✅/);
     expect(msg).toMatch(/couldn't read the whole label/i);
@@ -958,6 +958,53 @@ describe('handleRebuildFood — image branch A (legible label, code-computed ver
 
     const verdictCall = sendButtons.mock.calls.at(-1) || sendMessage.mock.calls.at(-1);
     expect(verdictCall[1]).toMatch(/❌/);
+  });
+
+  // Live bug (2026-08-19): a ❌ verdict with no swap suggestion available (no
+  // nutrition claim, no palm-oil footnote — nothing for swap-suggestions.js's
+  // pickReason to key off) used to fall all the way through to a PLAIN
+  // sendMessage, silently dropping "Explain more" along with it — because the
+  // old gate only sent buttons when the row carried more than just Explain
+  // more. A rejected product must always carry a way to ask why; only a
+  // genuinely clean ✅ pass gets to skip the interactive row.
+  it('a ❌ with no swap to offer still sends Explain more — it must never depend on the swap button also qualifying', async () => {
+    const env = makeEnv();
+    const context = makeImageContext();
+    const intent = makeIntent();
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+    identifyImage.mockResolvedValue(legibleScan({
+      ingredients: [{ name: 'Honey', tag: 'honey', confidence: 0.9 }],
+    }));
+
+    await handleRebuildFood('919999999999', '', user, intent, env, context);
+
+    const [, msg, buttons] = sendButtons.mock.calls.at(-1);
+    expect(msg).toMatch(/❌/);
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0].title).toBe('Explain more');
+  });
+
+  // Live bug (2026-08-19): writeWhySnapshot's return value used to be
+  // discarded, so a failed write still left the button pointing at a
+  // scan_id no row was ever written for — tapping it would find nothing.
+  // why-snapshot.js's own header documents the intended contract: a failed
+  // write means "no button available this turn", falling back to the bare
+  // phone-scoped 'why' id — this proves that fallback is actually reached.
+  it('falls back to the bare "why" id when the snapshot write fails, instead of pointing at nothing', async () => {
+    const env = makeEnv();
+    const context = makeImageContext();
+    const intent = makeIntent();
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+    identifyImage.mockResolvedValue(legibleScan({
+      ingredients: [{ name: 'Honey', tag: 'honey', confidence: 0.9 }],
+    }));
+    writeWhySnapshot.mockResolvedValueOnce(null);
+
+    await handleRebuildFood('919999999999', '', user, intent, env, context);
+
+    const [, , buttons] = sendButtons.mock.calls.at(-1);
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]).toEqual({ id: 'why', title: 'Explain more' });
   });
 
   it('an illegible panel falls through to branch B (product lookup), never renders a verdict from a guess', async () => {
@@ -1106,7 +1153,7 @@ describe('handleRebuildFood — image branch B (illegible label, resolved via lo
     const result = await handleRebuildFood('919999999999', '', user, intent, env, context);
 
     expect(result).toBe(true);
-    const [, msg] = sendMessage.mock.calls.at(-1);
+    const [, msg] = sendButtons.mock.calls.at(-1) || sendMessage.mock.calls.at(-1);
     expect(msg).toMatch(/❌/);
     expect(msg).not.toMatch(/couldn't get a reliable/i);
   });

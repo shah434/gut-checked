@@ -226,7 +226,7 @@ const SET_DIET_BUTTON = [{ id: 'Set my diet', title: 'Set my diet' }];
 
 async function sendVerdictWithAsk({
   phone, verdictMsg, ask, env, offerDietButton = false, buttons = [], foldAskIntoHeadsUp = false,
-  selectCta = null,
+  selectCta = null, isCleanPass = false,
 }) {
   if (!ask) {
     if (offerDietButton) {
@@ -240,11 +240,21 @@ async function sendVerdictWithAsk({
       await sendButtons(phone, verdictMsg, SET_DIET_BUTTON, env);
       return false;
     }
-    // §3.7's row. Only when it carries something beyond `Explain more`:
-    // a lone button on every clean ✅ is a permanent affordance in theory and
-    // furniture in practice, and it would turn every scan into an interactive
-    // message for no gain. The typed `why` still works, and always has.
-    if (buttons.length > 1) {
+    // §3.7's row. INGREDIENT_ENGINE_SPEC.md states the invariant directly:
+    // "Explain more is already the one button present on every state." A lone
+    // button is furniture ONLY on a genuinely clean ✅ pass (isCleanPass) —
+    // there, showing just Explain more on every scan turns each one into an
+    // interactive message for no gain, and the typed `why` still works.
+    //
+    // On any other state (❌, ❓, or a no-profile disclosure), a solo Explain
+    // more is not furniture — it is the one way to see why, and it must not
+    // depend on `Find a swap` also happening to qualify. Live bug (2026-08-19):
+    // a flaky OFF nutrient lookup (branch A's piggy-backed nutriments call,
+    // rebuild-food.js's scannedUpc block) made the swap button miss on a ❌
+    // verdict, and because Explain more only rode along when buttons.length
+    // was already >1, the whole button row silently disappeared with it — a
+    // rejected product with no way to ask why short of typing "why" blind.
+    if (buttons.length > 1 || !isCleanPass) {
       await sendButtons(phone, verdictMsg, buttons, env);
       return false;
     }
@@ -2156,7 +2166,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // time, which by then already includes any OFF-additive/CONTAINS-
     // declaration entries merged in above and would undercount as "not
     // single-ingredient" on a product that genuinely is.
-    await writeWhySnapshot(env, phone, t0, {
+    const writtenWhyScanId = await writeWhySnapshot(env, phone, t0, {
       productName, taggedIngredients, claims: productClaims, btw: btwLine,
       nutriments: normalizedNutriments, isLiquid: productIsLiquid,
       singleIngredient: labelIngredientCount === 1,
@@ -2169,6 +2179,21 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // variance-ask button slot that also needed it) — must match the id on
     // whichever "Explain more" button this turn actually sent.
     }, whyScanId);
+
+    // Live bug (2026-08-19): writeWhySnapshot's own return value used to be
+    // discarded here, so a failed write (null) still left whyScanId — the
+    // pre-generated id, baked into ask.buttons at the variance-ask block
+    // above, well before this write ran — wired into the button that went
+    // out. why-snapshot.js's own header documents the intended contract:
+    // "callers must treat null the same as 'no button available this turn'
+    // ... falls back to the bare, phone-scoped 'why' id" — but nothing
+    // actually exercised that fallback, since the button was already built.
+    // verdictRow below is built AFTER this write (no reorder needed there —
+    // it already reads whyScanId fresh), but ask.buttons was built earlier
+    // and needs the same correction applied after the fact.
+    if (!writtenWhyScanId && ask?.buttons) {
+      ask.buttons = ask.buttons.map((b) => (b.id === `why:${whyScanId}` ? BUTTON.explain : b));
+    }
 
     // Merges whichever ask won onto this same send (2026-07-27) — one
     // notification, not two. Still the first send of the turn (P1-28: the
@@ -2197,11 +2222,22 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // verdictButtons enforces that coupling rather than trusting it.
     const verdictRow = verdictButtons({
       ...evald, btw: btwLine, btwPositive, swapNutrient, swap: swapOfferActive ? swapSuggestion : null, askRiding: !!ask,
-      whyScanId,
+      // The CONFIRMED id (null on a failed write), not the pre-generated
+      // whyScanId — this call already runs after writeWhySnapshot resolves,
+      // so no reorder was needed here; explainButton(null) falls back to
+      // the bare 'why' id on its own.
+      whyScanId: writtenWhyScanId,
     });
     const askFiredThisTurn = await sendVerdictWithAsk({
       phone, verdictMsg: bodyToSend, ask, env, offerDietButton, buttons: verdictRow,
       foldAskIntoHeadsUp, selectCta,
+      // A clean ✅ pass, with a profile actually checked against — the one
+      // case §3.7's furniture rule is for. Disclosure mode (no profile) is
+      // deliberately NOT included (spec: "a good reason to tap Explain more
+      // before you've told the app anything, which is exactly when you most
+      // want one"), and a bare `mode==='verdict'` check without the `safe`
+      // half would wrongly cover ❌/❓ too.
+      isCleanPass: evald.mode === 'verdict' && evald.verdict === 'safe',
     });
     if (askFiredThisTurn) {
       ledger = recordShown(ledger, ask.key, ask.appearances);

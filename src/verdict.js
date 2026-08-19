@@ -769,8 +769,17 @@ function glossFor(tag) {
 }
 
 // One violation, rendered. Gloss wins over detail; neither is required.
+//
+// `shortNotableName` before `softenCaps` (2026-08-19 fix — live bug: a
+// multi-cheese blend's watchlist hit carried its own label sub-ingredient
+// list straight into this row, "Medium White Cheddar Cheese (Cultured Milk,
+// Salt, Enzymes) (animal-derived)" — the exact shape shortNotableName exists
+// to strip (utils.js's own doc comment uses this string as the textbook
+// example), just never wired into this call site. Every other row that
+// names an ingredient already runs it (verdict.js:312, :461, :1344); the Why
+// row was the one gap.
 function violationPhrase(d) {
-  const name = softenCaps(d.name);
+  const name = softenCaps(shortNotableName(d.name));
   const gloss = glossFor(d.tag);
   if (gloss) return `${name} — ${gloss}`;
   return d.detail ? `${name} (${d.detail})` : name;

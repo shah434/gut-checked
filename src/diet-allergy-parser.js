@@ -45,12 +45,18 @@ import { callClaude } from './claude.js';
 // (2026-07-24) — that phrasing should fall through unresolved, not silently
 // resolve to Jain or BAPS on our own guess.
 const DIET_WORD_TO_PICK_KEY = {
-  vegetarian: '1', veg: '1',
-  eggetarian: '2',
-  vegan: '3',
-  jain: '4',
+  // 2026-08-19 diet-word audit (same class as the category-alias audit):
+  // 'veggie'/'vegetarianism'/'veganism'/'jainism'/'eggitarian' were MISSES —
+  // "I'm veggie" silently fell through unresolved. Worse, 'non veg' (the
+  // space variant) matched the bare 'veg' entry and resolved to VEGETARIAN —
+  // the exact opposite of what it means. Longest-first matching (below) keeps
+  // every two-word entry ahead of the bare 'veg' it contains.
+  vegetarian: '1', veg: '1', veggie: '1', vegetarianism: '1',
+  eggetarian: '2', eggitarian: '2',
+  vegan: '3', veganism: '3',
+  jain: '4', jainism: '4',
   swaminarayan: '6', baps: '6',
-  'non-vegetarian': '7', 'non vegetarian': '7', nonveg: '7', 'non-veg': '7', nonvegetarian: '7',
+  'non-vegetarian': '7', 'non vegetarian': '7', nonveg: '7', 'non-veg': '7', nonvegetarian: '7', 'non veg': '7',
 };
 
 const RE_ESC = /[.*+?^${}()|[\]\\]/g;

@@ -25,9 +25,26 @@ describe('parseDietAndAllergiesLocally — diet only', () => {
   });
 
   it('recognizes common non-vegetarian spellings', () => {
-    for (const phrase of ['non-vegetarian', 'non vegetarian', 'nonveg', 'non-veg']) {
+    for (const phrase of ['non-vegetarian', 'non vegetarian', 'nonveg', 'non-veg', 'non veg']) {
       expect(parseDietAndAllergiesLocally(phrase).diet.base_diet).toBe('non_vegetarian');
     }
+  });
+
+  // Diet-word audit (2026-08-19): 'non veg' (space variant) used to match the
+  // bare 'veg' entry and resolve to VEGETARIAN — the opposite of what it
+  // means. Longest-first matching must keep the two-word entry ahead of 'veg'.
+  it('"non veg" is non-vegetarian, never vegetarian — the space-variant bug', () => {
+    expect(parseDietAndAllergiesLocally('non veg').diet.base_diet).toBe('non_vegetarian');
+  });
+
+  // Diet-word audit (2026-08-19): common casual and derived spellings were
+  // all MISSES — "I'm veggie" silently fell through unresolved.
+  it('recognizes the common casual/derived spellings (veggie, -ism forms)', () => {
+    expect(parseDietAndAllergiesLocally('veggie').diet.base_diet).toBe('vegetarian');
+    expect(parseDietAndAllergiesLocally('vegetarianism').diet.base_diet).toBe('vegetarian');
+    expect(parseDietAndAllergiesLocally('eggitarian').diet.base_diet).toBe('eggetarian');
+    expect(parseDietAndAllergiesLocally('veganism').diet.base_diet).toBe('vegan');
+    expect(parseDietAndAllergiesLocally('jainism').diet.religious_overlay).toBe('jain');
   });
 
   it('recognizes baps as a synonym for swaminarayan', () => {

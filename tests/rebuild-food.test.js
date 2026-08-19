@@ -1198,5 +1198,64 @@ describe('handleRebuildFood — image branch B (illegible label, resolved via lo
     const snapshot = writeWhySnapshot.mock.calls[0][3];
     expect(snapshot.coverageInsufficient).toBe(true);
   });
+
+  // ── Early product-name acknowledgment (2026-08-19, cost/UX plan §6) ──────
+  it('branch B with a readable name sends "checking ingredients…" early, then the real answer', async () => {
+    const env = makeEnv();
+    const context = makeImageContext();
+    const intent = makeIntent();
+    const user = makeUser({ confirmed_profiles: ['vegetarian'] });
+    // Name read off the front; nothing resolves in the lookup chain — the
+    // early acknowledgment must fire regardless of what the lookups do.
+    identifyImage.mockResolvedValue(illegibleScan({ productName: 'Mystery Snack' }));
+    lookupByUpc.mockResolvedValue(null);
+    lookupIngredientsByName.mockResolvedValue(null);
+    lookupUsdaByName.mockResolvedValue(null);
+
+    const result = await handleRebuildFood('919999999999', '', user, intent, env, context);
+    await context.ctx.flush();
+
+    expect(result).toBe(true);
+    const msgs = sendMessage.mock.calls.map((c) => c[1]);
+    expect(msgs.some((m) => m === '*Mystery Snack* — checking ingredients… 🙏🏾')).toBe(true);
+    // The final answer still comes (guided retry here — nothing resolved).
+    const last = sendMessage.mock.calls.at(-1)[1];
+    expect(last).not.toBe('*Mystery Snack* — checking ingredients… 🙏🏾');
+  });
+
+  it('branch B with NO readable name sends no early message — nothing honest to show', async () => {
+    const env = makeEnv();
+    const context = makeImageContext();
+    const intent = makeIntent();
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+    identifyImage.mockResolvedValue(illegibleScan({ kind: 'unclear' })); // productName null
+    lookupByUpc.mockResolvedValue(null);
+
+    await handleRebuildFood('919999999999', '', user, intent, env, context);
+    await context.ctx.flush();
+
+    const msgs = sendMessage.mock.calls.map((c) => c[1]);
+    expect(msgs.some((m) => m.includes('checking ingredients'))).toBe(false);
+  });
+
+  it('branch A (legible label) never sends the early message — it is already fast', async () => {
+    const env = makeEnv();
+    const context = makeImageContext();
+    const intent = makeIntent();
+    const user = makeUser({ confirmed_profiles: ['vegetarian'] });
+    identifyImage.mockResolvedValue({
+      kind: 'ingredient_panel', ingredientsLegible: true,
+      ingredients: [{ name: 'Sugar', tag: null, confidence: null }],
+      productName: 'Test Snack', variant: null, brand: null, barcode: null,
+      containsStatementText: null, panelIncomplete: false,
+      dishName: null, typicalConcerns: [], notes: null, empty: false,
+    });
+
+    await handleRebuildFood('919999999999', '', user, intent, env, context);
+    await context.ctx.flush();
+
+    const msgs = sendMessage.mock.calls.map((c) => c[1]);
+    expect(msgs.some((m) => m.includes('checking ingredients'))).toBe(false);
+  });
 });
 

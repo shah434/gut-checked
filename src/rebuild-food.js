@@ -885,6 +885,18 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         scanBranch = 'B';
         console.log(`[image] branch=B product="${productName || ''}" barcode=${scan.barcode || 'none'} latency=${Date.now() - t0}ms`);
 
+        // -- Early product-name acknowledgment (2026-08-19, cost/UX plan §6) --
+        // Branch B's lookups + verdict take ~2s more from here, so surface the
+        // name the moment we have it instead of leaving the user staring at a
+        // typing indicator. The PERF_LATENCY_PLAN's "two-message pattern" also
+        // wants a misread visible immediately, not only in the final verdict.
+        // Non-blocking on purpose — ctx.waitUntil keeps the Worker alive, so
+        // this never adds to time-to-verdict. Only when a name was actually
+        // read: a barcode-only frame has nothing honest to show yet.
+        if (productName) {
+          ctx.waitUntil(sendMessage(phone, `*${productName}* — checking ingredients… 🙏🏾`, env));
+        }
+
         let snippets = null;
 
         // -- Ranks 2 & 3: the two BARCODE lookups, fired together ----------

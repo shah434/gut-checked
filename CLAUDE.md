@@ -91,3 +91,22 @@ See `ARCHITECTURE.md` for the full picture. Key points for day-to-day work:
 - Never log a raw phone number — use `hashPhone()` from `src/utils.js` (same hash keys the `events` analytics table).
 - `sun_date: 'tomorrow'` in intent params causes `getSunForPlace(place, 'tomorrow')` to fetch the next day's times. The sunrise-sunset.org API accepts a `date` param.
 - Spend tracking in `claude.js` is best-effort (KV has no atomic increment). Thresholds are set conservatively; the Anthropic billing alert is the real backstop.
+
+## Skill routing
+
+When the user's request matches an available skill, invoke it via the Skill tool. When in doubt, invoke the skill.
+
+Key routing rules:
+- Product ideas/brainstorming → invoke /office-hours
+- Strategy/scope → invoke /plan-ceo-review
+- Architecture → invoke /plan-eng-review
+- Design system/plan review → invoke /design-consultation or /plan-design-review
+- Full review pipeline → invoke /autoplan
+- Bugs/errors → invoke /investigate
+- QA/testing site behavior → invoke /qa or /qa-only
+- Code review/diff check → invoke /review
+- Visual polish → invoke /design-review
+- Ship/deploy/PR → invoke /ship or /land-and-deploy
+- Save progress → invoke /context-save
+- Resume context → invoke /context-restore
+- Author a backlog-ready spec/issue → invoke /spec

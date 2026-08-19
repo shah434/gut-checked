@@ -1,181 +1,145 @@
-# Samta — WhatsApp Ingredient Safety Checker
+# Ask Samta — WhatsApp Ingredient-Safety Bot
 
-A WhatsApp bot that checks food, ingredients, and labels against each
-user's own dietary profile — allergies, vegetarian/vegan/eggless, Jain and
-other religious rules, and personal rules the user sets themselves. Started
-as a Jain-only assistant (fasting, tithi, sunset times); those features are
-kept, and the ingredient-safety engine now serves any profile, not just Jain.
-Deployed on Cloudflare Workers at `asksamta.greenbitenyc.workers.dev`.
+Ask Samta is a WhatsApp bot that tells people whether a food — or a cosmetic,
+supplement, or medicine — is safe for **their** diet: their
+vegetarian/eggetarian/vegan profile, Jain or Swaminarayan observance,
+allergies, and any personal rules they set. Send a photo of a label
+(ingredient list or product front) or ask a question in text; Samta reads the
+ingredients, looks the product up, and returns a clear verdict with reasons.
 
----
-
-## What Samta Does
-
-- **Dietary guidance** — checks if food, dishes, or ingredients are safe
-- **Food label scanning** — reads ingredient lists from photos and flags concerns
-- **Cosmetic and skincare scanning** — checks personal care product ingredients
-- **Restaurant finder** — finds Jain-friendly restaurants nearby via Google Places
-- **Fasting / pachkhan guidance** — Jain menu: Upvas Chovihar, Upvas Tivihar, Ekasan, Ayambil, Biyasan, Chauvihar, Tivihar, Navkarsi — each with a YouTube video link; bare "upvas" prompts a Chovihar/Tivihar sub-question; anything beyond the 8-option menu (complex fasts) handled by Claude
-- **Jain tithi calendar** — live data from YJA calendar; today's observance, upcoming tithis with 7-day window, correct day names per timezone
-- **Sunrise and sunset** — exact times for any city worldwide, today or tomorrow; offers tithi check after sunset reply
-- **Ingredient substitution** — suggests community-compliant alternatives with exact ratios
-- **Medicine and supplement checking** — text or photo; flags gelatin capsules, D3/lanolin source, omega-3, collagen, shellac, carmine, protein powder, probiotics; safe swap per flag; prescription medication disclaimer always included
-- **Multi-language** — responds in the language the user writes in including Gujarati and Hindi
-- **City memory** — remembers your city for sunset and restaurant queries
+Live at **www.isitjain.us**, deployed on Cloudflare Workers
+(`asksamta-ingredient`). A separate `asksamta-ingredient-staging` worker is
+the test environment.
 
 ---
 
-## Profiles Supported
+## What Samta does
 
-Vegetarian, eggetarian, vegan, non-vegetarian as the base diet, plus
-religious overlays (Jain, Swaminarayan/BAPS, halal) and personal rules
-(allergies, dairy-free, gluten-free, and any ingredient the user flags
-themselves). Strictness LEVELS are legacy — see `ARCHITECTURE.md` — Jain
-and BAPS both moved onto the same watchlist evaluator every other profile
-uses; a profile today is a diet identity plus a set of personal rules,
-not a level to pick.
+### Scan a label (photo)
+- **Ingredient-list photo** — reads and evaluates every ingredient against
+  your profile.
+- **Product-front photo** — reads the barcode, resolves the real product
+  (OpenFoodFacts → USDA → Brave), and evaluates its ingredients.
+- The answer is a clear verdict (safe / unsafe / uncertain) **with reasons**:
+  the flagged ingredients, a "may contain" advisory if present, and a panel
+  of nutrition/claims facts when the label has the data.
+
+### Answer text questions
+- "is this vegetarian?", "can I eat this?", "what's in this?"
+- Bare product names ("Oreo") resolve through real lookups, not guesses.
+- "why" explains the last verdict against your profile as it was at scan time.
+
+### Know your profile
+- Base diets: **Vegetarian, Eggetarian, Vegan**. Religious overlays: **Jain,
+  Swaminarayan/BAPS**. Personal rules: allergies, dairy-free, gluten-free, and
+  any ingredient you flag yourself.
+- Set it by typing ("vegetarian, allergic to peanuts and sesame"), tapping a
+  picker, or editing later ("remove peanut", "I'm vegan now").
+- This is a **vegetarian-focused app** — halal and non-vegetarian are never
+  offered, but a user who already holds one keeps it and is answered against
+  it honestly.
+
+### Correct and refine
+- **undo** / "remove a rule" reverts a rule you no longer want.
+- **Swap suggestions** point at a safer alternative when one exists.
+
+### The Jain roots (kept)
+Fasting/pachkhan rules, the tithi calendar, sunrise/sunset times, temples and
+vegetarian-friendly spots nearby, and sunset/tithi reminders — all still work.
+
+### Language
+Responds in the language you write in, including Gujarati and Hindi.
+
+---
+
+## How the verdict is decided
+
+Mostly **deterministic code, not a vibe**. The scan pipeline:
+
+1. **Read** — vision extracts the ingredient list (and product name/barcode
+   when visible).
+2. **Tag** — every ingredient phrase is matched against a maintained watchlist
+   of ~125 tags with aliases, categories, and a "may contain" advisory
+   dictionary — including the hidden-animal-ingredient knowledge (gelatin,
+   meat stock, fish sauce, E-numbers, lanolin-derived D3, …).
+3. **Evaluate** — your profile's rules are applied to the tags; hard bans,
+   personal rules, and genuinely uncertain cases are handled separately.
+4. **Answer** — a verdict line plus reasons and panel facts (claims vs
+   reality, sugar / refined-carbs / sodium checks when nutrition data is on
+   the label), with a swap suggestion when useful.
+
+Anything the engine can't answer deterministically gets a constrained help
+path — never a silent guess. The full specification lives in
+`docs/INGREDIENT_ENGINE_SPEC.md`.
+
+---
+
+## Profiles supported
+
+| Base diet | Religious overlay | Personal rules |
+|---|---|---|
+| Vegetarian | Jain | Allergies |
+| Eggetarian | Swaminarayan / BAPS | Dairy-free, gluten-free |
+| Vegan | Halal (existing holders only, never offered) | Any ingredient you flag |
 
 ---
 
 ## Stack
 
-| Service | Purpose | Cost |
-|---------|---------|------|
-| WhatsApp Meta Cloud API | Messaging | Free |
-| Cloudflare Workers | Bot infrastructure | Free |
-| Supabase (PostgreSQL) | User database | Free |
-| Anthropic Claude Sonnet | AI responses | ~$0.31/month |
-| Google Places API | Restaurant finder | Free tier |
-| Open-Meteo | Geocoding | Free |
-| sunrise-sunset.org | Sun times | Free |
-| YJA Google Calendar | Jain tithi calendar | Free |
+| Service | Role |
+|---|---|
+| Cloudflare Workers | Bot runtime (`worker.js`) + KV cache |
+| Supabase (PostgreSQL) | Users, profiles, rules, events, scan history, undo rows |
+| Anthropic Claude | Vision (read labels), structured extraction, constrained text help |
+| WhatsApp Meta Cloud API | Messaging |
+| OpenFoodFacts | Product lookup (barcode + name) |
+| USDA FoodData Central | Product lookup (ranked below OFF) |
+| FatSecret | Allergen/vegan flags only (never raw ingredients) |
+| Brave Search | Fallback product-ingredient lookup |
+| Google Places | Temples / vegetarian-friendly spots |
 
-**Total cost at pilot scale (50 msg/day): ~$0.31/month**
+**Deployment:** GitHub Actions deploys **prod** on every push to `main`.
+Staging deploys manually: `npx wrangler deploy --env staging`.
 
 ---
 
-## Project Structure
+## Project layout
 
 ```
-worker.js                    — Main Cloudflare Worker handler (dispatch only)
-wrangler.toml                — Cloudflare deployment config
-.github/workflows/           — GitHub Actions auto-deploy
+worker.js            — Cloudflare Worker entry (routing only)
+wrangler.toml        — deployment config (prod + staging)
+migrations/          — Supabase schema, one numbered SQL file per change
 src/
-  prompts.js                 — All dietary rules and use case prompts
-  classify.js                — Single classify() call; returns structured intent
-  database.js                — Supabase user management (getUser / updateUser)
-  whatsapp.js                — Meta WhatsApp API functions
-  claude.js                  — Anthropic API with prompt caching + spend tracking
-  location.js                — Google Places restaurant search
-  onboarding.js              — Welcome message and diet question text
-  utils.js                   — buildSystemPrompt() — static/dynamic two-block split
-  calendar.js                — Jain ICS calendar fetch, KV cache, formatEventsForClaude
-  sunset.js                  — Sunrise/sunset lookup (today + tomorrow)
-  pending.js                 — serializePending / readPending with validation
-  fasting-rules.js           — Code-driven fasting rules, menus, YouTube links
-  fasting-match.js           — Fuzzy matching for transliterated fast names
-  search.js                  — searchProductIngredients (Brave); product identification happens inside rebuild-food.js's single Claude call
-  resolveLocation.js         — Open-Meteo geocoder
-  reverseGeocode.js          — Reverse geocoding from coordinates
-  route-fallback.js          — Haiku re-router for ambiguous messages
-  rebuild-city-journey.js    — Shared resolve/pending/resume core for city journeys
-  rebuild-food.js            — Food and image handler (catch-all)
-  rebuild-sunset.js          — Sunset/sunrise journey
-  rebuild-restaurant.js      — Restaurant journey
-  rebuild-tithi.js           — Tithi/calendar journey
-  rebuild-city-update.js     — Explicit city-update journey
-  rebuild-profile-update.js  — Diet and religious-overlay update (no Claude)
+  rebuild-food.js    — the label-scan journey (image → verdict)
+  ingredient-tagging.js / watchlist.js — ingredient → tags / categories / advisories
+  verdict-eval.js / verdict.js / panel-facts.js — evaluation, message, facts
+  off-lookup.js / usda-lookup.js / fatsecret-lookup.js / search.js — lookups
+  commands.js / pending-registry.js — text commands, profile edits, pending flows
+  diet-allergy-parser.js — typed diet/allergy declarations ("vegetarian, allergic to…")
+  profiles.js / profile-edit.js / profile-view.js — profile model + editing
+  reminders.js / calendar.js / sunset.js / rebuild-restaurant.js — Jain features
+  onboarding.js / select-form.js — pickers + the web onboarding form
+  supabase.js / database.js / whatsapp.js / claude.js — service clients
+  classify.js — one structured-intent call that routes each message
+tests/               — vitest suite
 ```
 
 ---
 
-## File Ownership
+## Development
 
-| File | Owner | Notes |
-|------|-------|-------|
-| worker.js | Core team | Main handler — touch carefully |
-| src/prompts.js | Content team | Edit dietary rules and use cases here |
-| src/fasting-rules.js | Content team | Fast menu text, rules, YouTube links |
-| src/database.js | Core team | Supabase functions |
-| src/whatsapp.js | Core team | Meta API functions |
-| src/claude.js | Core team | Anthropic API with caching |
-| src/location.js | Core team | Google Places integration |
-| src/onboarding.js | Either | Welcome and diet question text |
-| src/utils.js | Core team | System prompt builder |
-| src/calendar.js | Either | Jain calendar integration |
-| src/sunset.js | Either | Sunrise/sunset integration |
-| src/fasting-match.js | Either | Add new fast name variants here |
+- **Tests:** `npx vitest run` — 77 files, ~2,300 tests, runs in seconds.
+- **No local dev server** — the worker only runs on Cloudflare. Test live
+  behaviour by deploying to staging and messaging the WhatsApp number.
+- **Structure guards:** `tests/vocabulary-integrity.test.js` locks the
+  user-facing word lists (diet words, category aliases, "may contain"
+  advisories) so a hand-edited list can't silently break a match.
 
 ---
 
-## Database Schema
+## Memory & specs
 
-Supabase `users` table:
-
-```sql
-phone_number       text    -- WhatsApp phone number
-base_diet          text    -- vegetarian | eggetarian | vegan | non_vegetarian
-religious_overlay  text    -- jain | swaminarayan | halal | none
-language           text    -- en | gu | hi | other
-city               text    -- stored city for sunset/restaurant queries
--- strictness/overlay_strictness and observance were dropped (migration
--- 021_drop_overlay_strictness.sql). Jain and BAPS moved onto the same
--- watchlist evaluator every profile uses — see ARCHITECTURE.md.
-message_count      integer -- total messages sent
-history_1_q        text    -- most recent question
-history_1_a        text    -- most recent answer
-history_2_q        text    -- second most recent question
-history_2_a        text    -- second most recent answer
-history_3_q        text    -- third most recent question
-history_3_a        text    -- third most recent answer
-pending_action     text    -- validated JSON; shape: { need, intent, choices? }
-```
-
----
-
-## Key Features
-
-### Fasting Menu
-Options 1–7 are fully code-driven — no Claude involved:
-1. Upvas Chovihar (no food, no water)
-2. Upvas Tivihar (no food, boiled water allowed)
-3. Ekasan, 4. Ayambil, 5. Biyasan, 6. Chauvihar, 7. Tivihar, 8. Navkarsi
-
-Option 8 (complex / custom fasts) invokes Claude.
-Each reply includes rules + a YouTube video link + elders disclaimer.
-Typing bare "upvas" triggers a Chovihar/Tivihar sub-question.
-Typing compound terms ("upvas chovihar") goes directly to the right rules.
-
-### Response Continuity
-Short follow-up replies ("sure", "yes", "ok") are handled with context:
-- After tithi response ending with `?` → clarifying question
-- After food response ending with `?` → "What would you like to know?"
-- After sunset → "yes" routes to tithi check
-
-### Prompt Caching
-Static content (dietary rules, use cases) is cached by Anthropic.
-Saves ~70% on Claude API costs for repeat users.
-
-### Conversation Threading
-Last 3 exchanges stored in Supabase and passed to Claude.
-Enables natural follow-up questions without repeating context.
-
-### City Memory
-When a user provides a city for sunset or restaurant queries it is
-stored in Supabase and reused automatically. Users can update anytime
-by mentioning a new city.
-
----
-
-## Updating Dietary Rules
-
-All dietary rules and use cases live in `src/prompts.js`.
-Fast menu text and YouTube links live in `src/fasting-rules.js`.
-No infrastructure knowledge needed to update either.
-
-```
-1. Edit the file in GitHub
-2. Commit with a clear message
-3. GitHub Actions deploys in 30 seconds
-4. Test on WhatsApp
-```
+- `MEMORY.md` — durable context: decisions, environment traps, and open work.
+  Read this first; §7 has session histories, §8 is the backlog/handoff.
+- `docs/INGREDIENT_ENGINE_SPEC.md` — the ingredient engine specification.
+- `PRODUCT.md`, `ARCHITECTURE.md` — product and architecture notes.

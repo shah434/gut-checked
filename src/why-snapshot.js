@@ -23,14 +23,7 @@
 // ============================================
 import { hashPhone } from './utils.js';
 import { ruleSetVersion } from './rule-set-version.js';
-
-const WHY_SNAPSHOTS_URL = (env) => `${env.SUPABASE_URL}/rest/v1/why_snapshots`;
-const SB_HEADERS = (env, extra = {}) => ({
-  apikey: env.SUPABASE_KEY,
-  Authorization: `Bearer ${env.SUPABASE_KEY}`,
-  'Content-Type': 'application/json',
-  ...extra,
-});
+import { sbTableUrl, sbHeaders, sbSelectFirst, sbDelete, sbPurgeExpired } from './supabase.js';
 
 const SNAPSHOT_TTL_MS = 24 * 60 * 60 * 1000; // 24h — P1-25's acceptance window
 
@@ -56,9 +49,9 @@ export function generateWhySnapshotId() {
 export async function writeWhySnapshot(env, phone, scannedAt, payload, scanId = generateWhySnapshotId()) {
   try {
     const ruleSet = await ruleSetVersion();
-    const res = await fetch(WHY_SNAPSHOTS_URL(env), {
+    const res = await fetch(sbTableUrl(env, 'why_snapshots'), {
       method: 'POST',
-      headers: SB_HEADERS(env),
+      headers: sbHeaders(env),
       body: JSON.stringify({
         scan_id: scanId,
         phone_number: phone,
@@ -85,47 +78,27 @@ export async function writeWhySnapshot(env, phone, scannedAt, payload, scanId = 
 // leaked/forwarded button from ever serving one phone's allergy data to a
 // different phone, and it costs nothing to always apply it.
 export async function readWhySnapshot(env, phone, scanId) {
-  try {
-    const res = await fetch(
-      `${WHY_SNAPSHOTS_URL(env)}?scan_id=eq.${encodeURIComponent(scanId)}&phone_number=eq.${encodeURIComponent(phone)}&limit=1`,
-      { headers: SB_HEADERS(env) }
-    );
-    if (!res.ok) {
-      console.log(`[why] snapshot_read_error status=${res.status}`);
-      return null;
-    }
-    const data = await res.json();
-    const row = Array.isArray(data) && data[0] ? data[0] : null;
-    if (!row) return null;
-    if (new Date(row.expires_at).getTime() <= Date.now()) return null;
-    return row.payload;
-  } catch (err) {
-    console.log(`[why] snapshot_read_error err=${err.message}`);
-    return null;
-  }
+  const row = await sbSelectFirst(
+    env, 'why_snapshots',
+    `scan_id=eq.${encodeURIComponent(scanId)}&phone_number=eq.${encodeURIComponent(phone)}&limit=1`,
+    'why'
+  );
+  if (!row) return null;
+  if (new Date(row.expires_at).getTime() <= Date.now()) return null;
+  return row.payload;
 }
 
 // Bare typed "why"/"details" fallback — no scan id in the text, so this
 // answers "explain my last scan" the same way the old KV key always did.
 export async function readLatestWhySnapshot(env, phone) {
-  try {
-    const res = await fetch(
-      `${WHY_SNAPSHOTS_URL(env)}?phone_number=eq.${encodeURIComponent(phone)}&order=created_at.desc&limit=1`,
-      { headers: SB_HEADERS(env) }
-    );
-    if (!res.ok) {
-      console.log(`[why] snapshot_read_error status=${res.status}`);
-      return null;
-    }
-    const data = await res.json();
-    const row = Array.isArray(data) && data[0] ? data[0] : null;
-    if (!row) return null;
-    if (new Date(row.expires_at).getTime() <= Date.now()) return null;
-    return row.payload;
-  } catch (err) {
-    console.log(`[why] snapshot_read_error err=${err.message}`);
-    return null;
-  }
+  const row = await sbSelectFirst(
+    env, 'why_snapshots',
+    `phone_number=eq.${encodeURIComponent(phone)}&order=created_at.desc&limit=1`,
+    'why'
+  );
+  if (!row) return null;
+  if (new Date(row.expires_at).getTime() <= Date.now()) return null;
+  return row.payload;
 }
 
 // Reset/clean-slate (pending-registry.js's reset_confirm) — drops every
@@ -135,33 +108,11 @@ export async function readLatestWhySnapshot(env, phone) {
 // cleared is exactly the bug this existed to prevent even under the old KV
 // design (2026-07-25).
 export async function deleteWhySnapshots(env, phone) {
-  try {
-    const res = await fetch(
-      `${WHY_SNAPSHOTS_URL(env)}?phone_number=eq.${encodeURIComponent(phone)}`,
-      { method: 'DELETE', headers: SB_HEADERS(env, { Prefer: 'return=minimal' }) }
-    );
-    if (!res.ok) {
-      console.log(`[why] snapshot_delete_error status=${res.status}`);
-      return false;
-    }
-    return true;
-  } catch (err) {
-    console.log(`[why] snapshot_delete_error err=${err.message}`);
-    return false;
-  }
+  return sbDelete(env, 'why_snapshots', `phone_number=eq.${encodeURIComponent(phone)}`, 'why');
 }
 
 // Purge cron (mirrors select-session.js's purgeExpiredSessions) — rows past
 // their own expires_at. Called from worker.js's scheduled() alongside it.
 export async function purgeExpiredWhySnapshots(env) {
-  const cutoff = new Date().toISOString();
-  try {
-    const res = await fetch(
-      `${WHY_SNAPSHOTS_URL(env)}?expires_at=lt.${encodeURIComponent(cutoff)}`,
-      { method: 'DELETE', headers: SB_HEADERS(env) }
-    );
-    if (!res.ok) console.log(`[why] purge_error status=${res.status}`);
-  } catch (err) {
-    console.log(`[why] purge_error err=${err.message}`);
-  }
+  await sbPurgeExpired(env, 'why_snapshots', 'why');
 }

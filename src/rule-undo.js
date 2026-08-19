@@ -24,14 +24,7 @@
 // cache) closes the timing half as a side effect of fixing the shape.
 // ============================================
 import { hashPhone } from './utils.js';
-
-const RULE_UNDOS_URL = (env) => `${env.SUPABASE_URL}/rest/v1/rule_undos`;
-const SB_HEADERS = (env, extra = {}) => ({
-  apikey: env.SUPABASE_KEY,
-  Authorization: `Bearer ${env.SUPABASE_KEY}`,
-  'Content-Type': 'application/json',
-  ...extra,
-});
+import { sbTableUrl, sbHeaders, sbSelectFirst, sbDelete, sbPurgeExpired } from './supabase.js';
 
 const UNDO_TTL_MS = 15 * 60 * 1000; // 15 min, matching the old KV TTL
 
@@ -49,9 +42,9 @@ export async function writeRuleUndo(env, phone, rules) {
   const undoId = generateRuleUndoId();
   const now = Date.now();
   try {
-    const res = await fetch(RULE_UNDOS_URL(env), {
+    const res = await fetch(sbTableUrl(env, 'rule_undos'), {
       method: 'POST',
-      headers: SB_HEADERS(env),
+      headers: sbHeaders(env),
       body: JSON.stringify({
         undo_id: undoId,
         phone_number: phone,
@@ -76,24 +69,14 @@ export async function writeRuleUndo(env, phone, rules) {
 // forwarded button from ever undoing a DIFFERENT phone's removal, and it
 // costs nothing to always apply it. Returns the removed rules array or null.
 export async function readRuleUndo(env, phone, undoId) {
-  try {
-    const res = await fetch(
-      `${RULE_UNDOS_URL(env)}?undo_id=eq.${encodeURIComponent(undoId)}&phone_number=eq.${encodeURIComponent(phone)}&limit=1`,
-      { headers: SB_HEADERS(env) }
-    );
-    if (!res.ok) {
-      console.log(`[undo] read_error status=${res.status}`);
-      return null;
-    }
-    const data = await res.json();
-    const row = Array.isArray(data) && data[0] ? data[0] : null;
-    if (!row) return null;
-    if (new Date(row.expires_at).getTime() <= Date.now()) return null;
-    return row.rules;
-  } catch (err) {
-    console.log(`[undo] read_error err=${err.message}`);
-    return null;
-  }
+  const row = await sbSelectFirst(
+    env, 'rule_undos',
+    `undo_id=eq.${encodeURIComponent(undoId)}&phone_number=eq.${encodeURIComponent(phone)}&limit=1`,
+    'undo'
+  );
+  if (!row) return null;
+  if (new Date(row.expires_at).getTime() <= Date.now()) return null;
+  return row.rules;
 }
 
 // Consume a successfully-undone row (the old KV design deleted its key after
@@ -101,20 +84,7 @@ export async function readRuleUndo(env, phone, undoId) {
 // same button says "Nothing recent to undo" instead of re-running the undo).
 // Scoped to undo_id, never a blanket phone delete.
 export async function deleteRuleUndo(env, undoId) {
-  try {
-    const res = await fetch(
-      `${RULE_UNDOS_URL(env)}?undo_id=eq.${encodeURIComponent(undoId)}`,
-      { method: 'DELETE', headers: SB_HEADERS(env, { Prefer: 'return=minimal' }) }
-    );
-    if (!res.ok) {
-      console.log(`[undo] delete_error status=${res.status}`);
-      return false;
-    }
-    return true;
-  } catch (err) {
-    console.log(`[undo] delete_error err=${err.message}`);
-    return false;
-  }
+  return sbDelete(env, 'rule_undos', `undo_id=eq.${encodeURIComponent(undoId)}`, 'undo');
 }
 
 // Reset/clean-slate (pending-registry.js's reset_confirm) — drops every
@@ -123,33 +93,11 @@ export async function deleteRuleUndo(env, undoId) {
 // able to resurrect rules onto the freshly-cleared profile the user just set
 // up (the rows would otherwise linger up to their 15-min TTL).
 export async function deleteRuleUndos(env, phone) {
-  try {
-    const res = await fetch(
-      `${RULE_UNDOS_URL(env)}?phone_number=eq.${encodeURIComponent(phone)}`,
-      { method: 'DELETE', headers: SB_HEADERS(env, { Prefer: 'return=minimal' }) }
-    );
-    if (!res.ok) {
-      console.log(`[undo] delete_error status=${res.status}`);
-      return false;
-    }
-    return true;
-  } catch (err) {
-    console.log(`[undo] delete_error err=${err.message}`);
-    return false;
-  }
+  return sbDelete(env, 'rule_undos', `phone_number=eq.${encodeURIComponent(phone)}`, 'undo');
 }
 
 // Purge cron (mirrors why-snapshot.js's purgeExpiredWhySnapshots) — rows past
 // their own expires_at. Called from worker.js's scheduled() alongside it.
 export async function purgeExpiredRuleUndos(env) {
-  const cutoff = new Date().toISOString();
-  try {
-    const res = await fetch(
-      `${RULE_UNDOS_URL(env)}?expires_at=lt.${encodeURIComponent(cutoff)}`,
-      { method: 'DELETE', headers: SB_HEADERS(env) }
-    );
-    if (!res.ok) console.log(`[undo] purge_error status=${res.status}`);
-  } catch (err) {
-    console.log(`[undo] purge_error err=${err.message}`);
-  }
+  await sbPurgeExpired(env, 'rule_undos', 'undo');
 }

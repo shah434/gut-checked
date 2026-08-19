@@ -21,6 +21,7 @@
 // ============================================
 
 import { hashPhone } from './utils.js';
+import { sbPurgeExpired } from './supabase.js';
 
 const SELECT_SESSIONS_URL = (env) => `${env.SUPABASE_URL}/rest/v1/select_sessions`;
 const SB_HEADERS = (env, extra = {}) => ({
@@ -207,14 +208,7 @@ export async function commitSession(token, env) {
 // snapshot for at most 7 days past its own 12h expiry, then this purge
 // deletes the row outright.
 export async function purgeExpiredSessions(env) {
-  const cutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
-  try {
-    const res = await fetch(
-      `${SELECT_SESSIONS_URL(env)}?expires_at=lt.${encodeURIComponent(cutoff)}`,
-      { method: 'DELETE', headers: SB_HEADERS(env) }
-    );
-    if (!res.ok) console.log(`[select-session] purge_error status=${res.status}`);
-  } catch (err) {
-    console.log(`[select-session] purge_error err=${err.message}`);
-  }
+  // The 7-day grace is the ONLY difference from the other tables' purges —
+  // see the comment block above for why sessions keep a post-expiry window.
+  await sbPurgeExpired(env, 'select_sessions', 'select-session', { cutoffMsAgo: 7 * 24 * 60 * 60 * 1000 });
 }

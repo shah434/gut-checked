@@ -18,14 +18,7 @@
 // accumulates (the combine is bounded to two photos).
 // ============================================
 import { hashPhone } from './utils.js';
-
-const PENDING_PHOTOS_URL = (env) => `${env.SUPABASE_URL}/rest/v1/pending_photos`;
-const SB_HEADERS = (env, extra = {}) => ({
-  apikey: env.SUPABASE_KEY,
-  Authorization: `Bearer ${env.SUPABASE_KEY}`,
-  'Content-Type': 'application/json',
-  ...extra,
-});
+import { sbTableUrl, sbHeaders, sbSelectFirst, sbDelete, sbPurgeExpired } from './supabase.js';
 
 const PENDING_PHOTO_TTL_MS = 10 * 60 * 1000; // 10 min, matching the old KV TTL
 
@@ -35,12 +28,12 @@ const PENDING_PHOTO_TTL_MS = 10 * 60 * 1000; // 10 min, matching the old KV TTL
 export async function writePendingPhoto(env, phone, { base64, mimeType }) {
   const now = Date.now();
   try {
-    const res = await fetch(PENDING_PHOTOS_URL(env), {
+    const res = await fetch(sbTableUrl(env, 'pending_photos'), {
       method: 'POST',
       // Upsert by phone_number (the primary key): re-arming REPLACES the
       // row rather than appending, which is what bounds the combine to the
       // two most recent photos.
-      headers: SB_HEADERS(env, { Prefer: 'resolution=merge-duplicates' }),
+      headers: sbHeaders(env, { Prefer: 'resolution=merge-duplicates' }),
       body: JSON.stringify({
         phone_number: phone,
         base64,
@@ -64,57 +57,21 @@ export async function writePendingPhoto(env, phone, { base64, mimeType }) {
 // state tables), expiry-checked. Returns null on any failure — the caller
 // degrades to an ordinary fresh scan, never a crash.
 export async function readPendingPhoto(env, phone) {
-  try {
-    const res = await fetch(
-      `${PENDING_PHOTOS_URL(env)}?phone_number=eq.${encodeURIComponent(phone)}&limit=1`,
-      { headers: SB_HEADERS(env) }
-    );
-    if (!res.ok) {
-      console.log(`[coverage] pending_photo_read_error status=${res.status}`);
-      return null;
-    }
-    const data = await res.json();
-    const row = Array.isArray(data) && data[0] ? data[0] : null;
-    if (!row) return null;
-    if (new Date(row.expires_at).getTime() <= Date.now()) return null;
-    return { base64: row.base64, mimeType: row.mime_type };
-  } catch (err) {
-    console.log(`[coverage] pending_photo_read_error err=${err.message}`);
-    return null;
-  }
+  const row = await sbSelectFirst(env, 'pending_photos', `phone_number=eq.${encodeURIComponent(phone)}&limit=1`, 'coverage');
+  if (!row) return null;
+  if (new Date(row.expires_at).getTime() <= Date.now()) return null;
+  return { base64: row.base64, mimeType: row.mime_type };
 }
 
 // Consume a combined row (pending-registry-style "clears the stash"): the
 // first photo was just used, so it must not be left to combine with a third,
 // unrelated photo. Returns true on success, false on any failure — best-effort.
 export async function deletePendingPhoto(env, phone) {
-  try {
-    const res = await fetch(
-      `${PENDING_PHOTOS_URL(env)}?phone_number=eq.${encodeURIComponent(phone)}`,
-      { method: 'DELETE', headers: SB_HEADERS(env, { Prefer: 'return=minimal' }) }
-    );
-    if (!res.ok) {
-      console.log(`[coverage] pending_photo_delete_error status=${res.status}`);
-      return false;
-    }
-    return true;
-  } catch (err) {
-    console.log(`[coverage] pending_photo_delete_error err=${err.message}`);
-    return false;
-  }
+  return sbDelete(env, 'pending_photos', `phone_number=eq.${encodeURIComponent(phone)}`, 'coverage');
 }
 
 // Purge cron (mirrors rule-undo.js's purgeExpiredRuleUndos) — rows past their
 // own expires_at. Called from worker.js's scheduled() alongside it.
 export async function purgeExpiredPendingPhotos(env) {
-  const cutoff = new Date().toISOString();
-  try {
-    const res = await fetch(
-      `${PENDING_PHOTOS_URL(env)}?expires_at=lt.${encodeURIComponent(cutoff)}`,
-      { method: 'DELETE', headers: SB_HEADERS(env) }
-    );
-    if (!res.ok) console.log(`[coverage] pending_photo_purge_error status=${res.status}`);
-  } catch (err) {
-    console.log(`[coverage] pending_photo_purge_error err=${err.message}`);
-  }
+  await sbPurgeExpired(env, 'pending_photos', 'coverage');
 }

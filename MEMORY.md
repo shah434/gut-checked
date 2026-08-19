@@ -11,7 +11,7 @@ copy is worse than no copy.
 delete entries once they stop being true. Prune aggressively; length is the
 enemy of this file being read.
 
-**Last updated:** 2026-07-28
+**Last updated:** 2026-08-19
 
 ---
 
@@ -86,9 +86,11 @@ Also flagged in `docs/CODE_ANALYSIS_2026-07-26.md` §5.1: `APP_SECRET` unset.
 
 ## 4. Current state
 
-**`main` is deployed to PRODUCTION** (2026-08-10, worker `asksamta-ingredient`,
-version `75e200d2`). Staging tracks the same commit. **Migration 022 has been
-run in BOTH Supabase projects.**
+**`main` is deployed to PRODUCTION** (2026-08-19, worker `asksamta-ingredient`,
+HEAD `5ea6779`; prod deploys via CI on every push, staging via `npx wrangler
+deploy --env staging`). **Migrations 022–027 have all been run in BOTH Supabase
+projects** (026/027 run by Parth on 2026-08-17). The last three commits are the
+2026-08-19 vocabulary/meat-diet session — see §7m.
 
 **Read §7i before touching the scan path, claims, or the watchlist's numeric
 aliases.** The short version: this was the session where "fixture-tested" and
@@ -1238,9 +1240,108 @@ produces mediocre suggestions for this user base at the highest cost.
 
 ---
 
+## 7m. The hand-maintained-vocabulary bug class, miss visibility, and meat-diet declarations (2026-08-19)
+
+Three commits, all from the recurring "a hand-maintained free-text word list
+silently misses a phrase / matches the wrong one" bug class:
+
+- **e8033fd — structural prevention instead of another audit.**
+  `tests/vocabulary-integrity.test.js` walks every user-facing free-text
+  vocabulary (`DIET_WORD_TO_PICK_KEY`, `CATEGORY_ALIASES`,
+  `ALLERGEN_WORD_TO_ADVISORY`) and locks the invariants: keys trimmed/unique,
+  targets valid, whole-word matching, and the shadowing rule — a shorter key
+  that is a whole word inside a differently-meaning longer key must be strictly
+  shorter so longest-first matching claims the longer one (`non veg` over
+  `veg`, `tree nuts` over `nuts`). It exposes the two private maps for this
+  (`diet-allergy-parser.js`'s `__test`, `watchlist.js`'s export).
+- **Advisory audit (same commit):** `crustaceans`/`crustacean`/`molluscs`/
+  `mollusc`/`'shell fish'` were missing from the advisory split — "may contain
+  crustaceans and peanuts" split to peanuts only, silently losing the
+  shellfish half. Now splits correctly.
+- **Miss visibility (same commit):** a first-person "I'm X" whose X is not a
+  known diet word used to fall through silently. `unrecognizedDietDeclaration`
+  (commands.js) detects diet-ish declarations (`pescatarian`, `omnivore`,
+  `gluten free`); handleCommand logs each + counts them under
+  `journey='diet_unresolved_declared'` in the events table (visible in
+  `weekly_journey_mix`). Telemetry only at that point.
+
+**Meat-related diets (3fe214a) — the product call.** Parth: "we don't account
+for meat related diets"; decision was *say "we don't support it currently"*
+rather than resolve or offer (§5's halal/non-veg never-offered decision
+stands). An unsupported first-person diet declaration now gets a real reply
+("That diet isn't one I support right now — I'm built for Vegetarian,
+Eggetarian, and Vegan eating 🙏🏾 …"). The copy names only the plant-based base
+diets — Parth cut Jain/Swaminarayan from the list (5ea6779); a test locks the
+exact copy.
+
+The detector was widened to the meat family: "im a meat eater" / "i eat meat" /
+"im a fish lover" (meat term + eater/lover/person, or the "i eat X" prefix) and
+negated known diets ("im not veg", "im not vegetarian") via a new `DIET_WORDS`
+export from diet-allergy-parser — the negation is the point, never the positive
+word. False-positive guards: a bare "im a fish" is the zodiac; "im not free"
+isn't a noun+free compound; "i eat cheese" isn't meat.
+
+Reply placement + gates are what keep it from being a wrong answer: it runs
+AFTER the spontaneous-diet and edit paths, is skipped while any pending flow is
+active, and never fires for a KNOWN diet ("im vegan" resolves as before), a
+trackable restriction ("im gluten free", "meatless"), or a variant of a
+supported diet ("lacto-ovo vegetarian").
+
+**Deliberately NOT done:**
+- Meat-family phrasings are NOT mapped to the existing `non_vegetarian`
+  profile (`DIET_PICK_MAP[7]`) — Parth chose the honest "not supported" reply
+  over resolving, and offering in the picker stays off (§5). The positive
+  "im non veg" still resolves to non_vegetarian exactly as before.
+- `'not vegetarian'`/`'not veg'` were deliberately NOT added as
+  `DIET_WORD_TO_PICK_KEY` keys: longest-first matching would then claim the
+  negation and misresolve "im not vegetarian, im vegan" to non_vegetarian —
+  the exact wrong-match class the integrity tests exist to stop.
+- `omnivore`/`no onion garlic` still resolve to nothing (no such setting) —
+  but they now self-report through the telemetry instead of needing a fifth
+  audit.
+
+Test count 2,281 → 2,306. All pushed; prod via CI; staging deployed.
+
+---
+
 ## 8. Next, in order
 
-**Open from the ask-layer rebuild (§7e), highest value first:**
+**Handoff as of 2026-08-19.** State: `main` = `5ea6779`, prod (via CI) +
+staging deployed, 2,306 tests passing, working tree clean. Everything in §7m
+is live. There is no local dev server — staging IS the test environment.
+
+1. **Live-test the shipped fixes on staging (~5 min).** Message the staging
+   bot and confirm:
+   - "im a meat eater" / "im pescatarian" / "im not veg" → the "isn't one I
+     support" reply (and `wrangler tail` shows
+     `[diet] unsupported_self_declared_replied`)
+   - "im omnivore" → same reply (was telemetry-only before this session)
+   - "im vegan" → resolves normally, NO not-supported reply
+   - a "may contain crustaceans and peanuts" label → BOTH halves flagged
+2. **Watch the telemetry before deciding the meat-diet question.** The
+   `diet_unresolved_declared` journey count in `weekly_journey_mix` (and its
+   reply sibling) decides the open product question: should meat-eaters be
+   resolved to the existing `non_vegetarian` profile, or offered in the
+   picker? Both were deliberately NOT done (§7m/§5). Real traffic tells you
+   whether the reply alone is enough.
+3. **CONTAINS-statement live verification** — the five `it.todo`s in
+   `tests/contains-statement-live-verification.test.js`: pull real OFF
+   records and check `parseContainsStatement` against real printed
+   formatting, `allergens_tags` population share, and regex-vs-
+   allergens_tags disagreement.
+4. **`fibreCarbRatio()` re-measurement** before it can be consumed by the
+   sugar quadrant (`panel-facts.js:447` comment) — swapping it in would
+   silently invalidate step 13's measured 14.3% Btw firing rate without a
+   re-measurement pass.
+5. **`plainName` coverage** — 55 of 125 tags have human-friendly names; the
+   rest are still owed (`docs/INGREDIENT_ENGINE_SPEC.md`, step 10 section).
+6. **Remaining vocabulary sweeps** — "may contain" and command-phrase word
+   lists. The integrity tests now guard the lists from breaking; the sweeps
+   find words still missing. (Diet words now self-report via §7m's telemetry.)
+
+**Older backlog — still valid, lower priority:**
+
+**Open from the ask-layer rebuild (§7e):**
 
 0a. **Audit the other entry points for phrasing coverage.** Three of the three
     live bugs found on 2026-07-28 came from typing something natural that the
@@ -1279,7 +1380,7 @@ Run the query before building any of these:**
 5. Verdict-call streaming, so the verdict line can send before the full
    response completes.
 
-**New from this session (2026-08-10), highest value first:**
+**From the 2026-08-10 session, still open:**
 
 6. **Watch the real numbers for a few days before building anything else.**
    Claims-vs-reality and the E-number work are both live now, generating real

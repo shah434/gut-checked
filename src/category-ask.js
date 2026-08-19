@@ -231,9 +231,15 @@ const ALLERGY_CATEGORIES = ['peanut', 'tree_nut', 'sesame', 'soy', 'shellfish'];
 // titles at 20 chars, and every category's actual "None — just this/those
 // ingredient(s)" row is 27-29 chars, too long to render as a button. The
 // LIST channel keeps the full, more descriptive phrasing; this is ONLY the
-// short display text for the button channel (isNoneRow still recognizes
-// both, since it just checks for a leading "None").
-const NONE_BUTTON_LABEL = 'None';
+// short display text for the button channel.
+//
+// "Don't flag" (2026-08-19, live request) — reads as the direct answer to
+// the ask's own yes/no question, matching "Flag X" above it. The row's id
+// stays "None — just this ingredient/those ingredients" (unchanged) —
+// resolution matches on that, and isNoneRow's `/^None\b/i` check still
+// recognizes it regardless of what this display constant says, so this is
+// purely cosmetic, same as the "Flag " prefix change above it.
+const NONE_BUTTON_LABEL = "Don't flag";
 
 // Button-only display text for the main option (2026-08-19, live user
 // report: a bare "Peanut allergy" button reads as a label, not something to

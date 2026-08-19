@@ -185,7 +185,7 @@ describe('buildCategoryAsk', () => {
     // the row it came from.
     expect(ask.buttons).toEqual([
       { id: 'Peanut allergy', title: 'Flag Peanut allergy' },
-      { id: 'None — just this ingredient', title: 'None' },
+      { id: 'None — just this ingredient', title: "Don't flag" },
     ]);
     // Every button title must actually fit WhatsApp's 20-char cap.
     for (const b of ask.buttons) expect(b.title.length).toBeLessThanOrEqual(20);

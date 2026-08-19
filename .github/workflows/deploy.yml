@@ -18,6 +18,11 @@ jobs:
           node-version: '22'
       - name: Install Wrangler
         run: npm install -g wrangler@4
+      - name: Install dependencies
+        # wrangler's module collector resolves src/barcode-decode.js's
+        # 'zxing-wasm/reader/zxing_reader.wasm' import from node_modules —
+        # without this, every deploy died with ENOENT on that .wasm file.
+        run: npm ci
       - name: Deploy and set secrets
         run: |
           wrangler deploy

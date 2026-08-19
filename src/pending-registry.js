@@ -81,6 +81,7 @@ import {
 import { logProfileEdit } from './edit-events.js';
 import { deleteScanHistory } from './scan-history.js';
 import { deleteWhySnapshots } from './why-snapshot.js';
+import { deleteRuleUndo, deleteRuleUndos, readRuleUndo, RULE_UNDO_PREFIX, writeRuleUndo } from './rule-undo.js';
 import { handleRebuildFood } from './rebuild-food.js';
 
 // base_diet values that represent a DIET IDENTITY pick when written into
@@ -343,10 +344,17 @@ export async function applyUnflag(phone, user, tags, env, { waitCtx, source = 'c
   // the wrong pair on a safety rule: a mis-tap could previously only be walked
   // back by knowing to type the ingredient's name again.
   if (plan.removed.length) {
-    await stashUndo(phone, plan.removed, env);
-    await sendButtons(phone, lines.join('\n\n'), [
-      { id: RULE_UNDO_TOKEN, title: 'Undo' },
-    ], env);
+    const undoId = await stashUndo(phone, plan.removed, env);
+    // A failed stash means no resolvable row to point a button at — send the
+    // confirmation without the button rather than a dead one (same contract
+    // why-snapshot.js's writeWhySnapshot null carries: null = no button).
+    if (undoId) {
+      await sendButtons(phone, lines.join('\n\n'), [
+        { id: `${RULE_UNDO_PREFIX}:${undoId}`, title: 'Undo' },
+      ], env);
+    } else {
+      await sendMessage(phone, lines.join('\n\n'), env);
+    }
   } else if (lines.length) {
     await sendMessage(phone, lines.join('\n\n'), env);
   }
@@ -367,45 +375,44 @@ export async function applyUnflag(phone, user, tags, env, { waitCtx, source = 'c
 }
 
 // ── Undo ────────────────────────────────────────────────────────────────────
-// Deliberately KV, not a pending_action. A removal is immediately followed by
-// the "remove another" picker, which OWNS pending_action — so parking undo
-// there would mean the two affordances could not coexist, and the picker
-// (arriving second) would always win. KV also lets the Undo button stay live
-// across whatever the user does in between.
-export const RULE_UNDO_TOKEN = 'rule_undo';
-const UNDO_TTL_SECONDS = 15 * 60;
-const undoKey = (phone) => `undo:${phone}`;
-
+// Deliberately NOT a pending_action: a removal is immediately followed by the
+// "remove another" picker, which OWNS pending_action — so parking undo there
+// would mean the two affordances could not coexist, and the picker (arriving
+// second) would always win. The Undo button also stays live across whatever
+// the user does in between.
+//
+// Storage is Supabase, one row PER REMOVAL (rule-undo.js, migration 026), not
+// KV. The old `undo:<phone>` KV key had two live bugs (2026-08-17, same class
+// as why-snapshot.js's): Cloudflare KV's hard ~60s-minimum edge cache could
+// serve "nothing to undo" to a fast tap right after a removal, and — worse,
+// with no timing race needed — one shared slot per phone meant the LAST
+// removal always won, so tapping an OLDER Undo button undid the newer,
+// unrelated removal. Each button now carries its own removal's id, so a tap
+// can only ever read the exact row it names.
 async function stashUndo(phone, rules, env) {
-  try {
-    await env.KV.put(undoKey(phone), JSON.stringify(rules), { expirationTtl: UNDO_TTL_SECONDS });
-  } catch (err) {
-    // Best-effort, exactly like the spend counters: losing an undo offer is
-    // survivable, failing the removal reply over it is not.
-    console.log(`[undo] stash_error err=${err.message}`);
-  }
+  // Best-effort: writeRuleUndo never throws, returns null on any failure.
+  // Losing an undo offer is survivable; failing the removal reply over it is
+  // not — and a null means "no button" (see applyUnflag).
+  return writeRuleUndo(env, phone, rules);
 }
 
-// Put back exactly what the last removal took off. Two mechanisms, because
+// Put back exactly what one specific removal took off. Two mechanisms, because
 // that's how the rules came off: a VARIANCE POINT was switched off with an
 // 'allow' override (so undo is removing that override — planVariance's
 // `avoid` side), while everything else was a rule the user owned (so undo is
 // re-adding it — planAddRules). Using planAddRules for both would leave a
 // variance point with a personal restricted_ingredients entry it never had,
 // which planUnflag's own docs call out as the thing not to do.
-export async function applyRuleUndo(phone, user, env, waitCtx) {
-  let rules = null;
-  try {
-    const raw = await env.KV.get(undoKey(phone));
-    rules = raw ? JSON.parse(raw) : null;
-  } catch {
-    rules = null;
-  }
+//
+// `undoId` comes off the tapped button's own id (`rule_undo:<undoId>` —
+// commands.js's RULE_UNDO_TAP_RE), so this can only ever read the exact row
+// that button was attached to — never a different, newer removal.
+export async function applyRuleUndo(phone, user, undoId, env, waitCtx) {
+  const rules = await readRuleUndo(env, phone, undoId);
   if (!Array.isArray(rules) || !rules.length) {
     await sendMessage(phone, `Nothing recent to undo — say "my profile" to see your rules 🙏🏾`, env);
     return;
   }
-  try { await env.KV.delete(undoKey(phone)); } catch {}
 
   const variance = rules.filter((r) => parseRuleId(r).kind === 'tag' && isVariancePoint(user, r));
   const owned = rules.filter((r) => !variance.includes(r));
@@ -422,6 +429,12 @@ export async function applyRuleUndo(phone, user, env, waitCtx) {
       Object.assign(user, plan.fields);
     }
   }
+
+  // Consumed — the old KV design deleted its stash after reading, so a second
+  // tap of the same button says "nothing to undo" instead of re-running the
+  // undo. Best-effort (deleteRuleUndo never throws), scoped to undo_id so it
+  // never touches a DIFFERENT removal's still-live row.
+  try { await deleteRuleUndo(env, undoId); } catch {}
 
   // Undo also cancels whatever the removal armed — the picker offered off the
   // back of a change the user has just taken back.
@@ -692,6 +705,10 @@ async function resolveResetConfirm({ phone, text, messageType, user, env, track 
     // meaningfully explain anyway — it should say so, not resurrect old data.
     await deleteScanHistory(env, phone);
     await deleteWhySnapshots(env, phone);
+    // Same clean-slate reasoning as the why snapshots just above: an "Undo"
+    // button sent before the reset must not be able to resurrect rules onto
+    // the freshly-cleared profile.
+    await deleteRuleUndos(env, phone);
     await sendMessage(phone, "Done — your profile and scan history are back to a clean slate. Scan a label or tell me what you follow whenever you're ready. 🙏🏾", env);
   } else {
     await sendMessage(phone, "Reset cancelled — your profile is unchanged. 🙏🏾", env);

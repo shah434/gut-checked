@@ -34,7 +34,7 @@ import { parseIngredientsJson, parseProductNameLine, retagAgainstWatchlist,
 import { splitIngredientText, LEADING_LABEL } from './ingredient-split.js';
 import { parseContainsStatement } from './contains-statement.js';
 import { findTagByExactAlias } from './watchlist.js';
-import { evaluateVerdict, COVERAGE_INSUFFICIENT_MARKER } from './verdict-eval.js';
+import { evaluateVerdict } from './verdict-eval.js';
 import { takeFirstHit } from './profile-edit.js';
 import { renderVerdict, renderPreparedFoodVerdict, verdictButtons, renderNoIngredientsFallback, BUTTON, explainButton, swapButtonApplies, asideLine, pickBtwFact, pickSwapNutrient } from './verdict.js';
 import { lookupFatsecretFlags } from './fatsecret-lookup.js';
@@ -43,6 +43,7 @@ import { computePanelFacts } from './panel-facts.js';
 import { suggestSwap, verifiedSwap } from './swap-suggestions.js';
 import { pickSwapCategory, readCachedCandidates, warmCategoryCache, chooseSaferCandidate, candidateLabel } from './swap-discovery.js';
 import { logScanHistory } from './scan-history.js';
+import { readPendingPhoto, writePendingPhoto, deletePendingPhoto } from './pending-photo.js';
 import { logAsk } from './ask-events.js';
 import { buildCacheKey, getCachedVerdict, setCachedVerdict } from './verdict-cache.js';
 import { writeWhySnapshot, generateWhySnapshotId } from './why-snapshot.js';
@@ -568,42 +569,38 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       //
       // No .catch here: lookupByUpc already returns null on any failure, and
       // the promise is always consumed via await below.
-      // coverage.insufficient follow-up (2026-08-16) — a photo arriving right
-      // after this exact ask (history_1_a still carries the marker text) is
-      // treated as the REST of the same label, not a new scan. Detection is
-      // the AND of two signals, neither trusted alone: the history match
-      // (the bot's own last reply was this specific ask — not a bare time
-      // window, so an unrelated photo of a different product doesn't
-      // false-positive just because it arrived soon after) and the cached
-      // photo actually still being there (it can expire, or never have been
-      // written if the first scan somehow skipped it — either way this
-      // degrades to an ordinary fresh scan, never a crash).
+      // coverage.insufficient follow-up — a photo arriving after the "send a
+      // clearer picture" ask is treated as the REST of the same label, not a
+      // new scan: the first photo's bytes sit in a pending_photos Supabase
+      // row (one per phone, 10-min TTL, migration 027) and are combined with
+      // the follow-up into ONE vision call.
+      //
+      // 2026-08-18, moved off KV + the history_1_a marker gate. The old
+      // design gated the read on `user.history_1_a` containing the ask's
+      // marker text — a KV-cached field worker.js never reconciles from
+      // Supabase, so a stale value silently skipped the combine. Now the
+      // question "is there a photo worth combining" is asked directly of the
+      // row: every photo attempts readPendingPhoto (cheap, one indexed
+      // lookup); a live row combines, no row (expired, or never written)
+      // degrades to an ordinary fresh scan — never a crash. Postgres's
+      // read-your-writes consistency also closes the ~60s KV edge-cache gap
+      // that could hide the write from a fast follow-up.
       //
       // No new pending_action state: `pending.js`'s ALLOWED_NEEDS is a
       // small, deliberately closed vocabulary, and this doesn't need its
-      // own entry there — a plain KV cache entry with a TTL is a better fit
-      // for "hold these bytes for a few minutes", the same way `why:*` and
-      // `log:image:*` already work in this file.
+      // own entry there — a plain table row with a TTL is a better fit for
+      // "hold these bytes for a few minutes".
       let identifyBase64 = base64;
       let identifyMimeType = mimeType;
       let secondImage = null;
-      let consumedPendingPhotoKey = null;
-      if (typeof user.history_1_a === 'string' && user.history_1_a.includes(COVERAGE_INSUFFICIENT_MARKER)) {
-        try {
-          const cached = await env.KV.get(`pending_photo:${phone}`);
-          if (cached) {
-            const first = JSON.parse(cached);
-            if (first?.base64 && first?.mimeType) {
-              identifyBase64 = first.base64;
-              identifyMimeType = first.mimeType;
-              secondImage = { base64, mimeType }; // this NEW photo is the follow-up
-              consumedPendingPhotoKey = `pending_photo:${phone}`;
-              console.log(`[coverage] combining_with_cached_photo`);
-            }
-          }
-        } catch (err) {
-          console.log(`[coverage] pending_photo_read_error err=${err.message}`);
-        }
+      let combinedWithPending = false;
+      const first = await readPendingPhoto(env, phone);
+      if (first?.base64 && first?.mimeType) {
+        identifyBase64 = first.base64;
+        identifyMimeType = first.mimeType;
+        secondImage = { base64, mimeType }; // this NEW photo is the follow-up
+        combinedWithPending = true;
+        console.log(`[coverage] combining_with_pending_photo`);
       }
 
       let speculativeUpc = null;
@@ -700,19 +697,19 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         // coverage.insufficient — a real list WAS read, but the panel may
         // have continued past what's visible. Read by evaluateVerdict below.
         panelIncomplete = scan.panelIncomplete;
-        // A cached first photo just used above is consumed either way —
+        // A pending first photo just used above is consumed either way —
         // never combined a third time, and never left around to be
         // mistakenly reused by an unrelated later scan.
-        if (consumedPendingPhotoKey) ctx.waitUntil(env.KV.delete(consumedPendingPhotoKey));
+        if (combinedWithPending) await deletePendingPhoto(env, phone);
         // Re-arm with the MOST RECENT photo's bytes if still incomplete —
         // bounded to combining the two most recent photos at once, never
         // accumulating three+. A user who needs a third round gets asked
-        // again, same as the first time.
+        // again, same as the first time. The upsert replaces, so a THIRD
+        // photo never appends. Awaited (2026-08-18): this write feeds a
+        // near-term read by the very next photo, so it must land before the
+        // reply goes out.
         if (panelIncomplete) {
-          ctx.waitUntil(
-            env.KV.put(`pending_photo:${phone}`, JSON.stringify({ base64, mimeType }), { expirationTtl: 600 })
-              .catch((err) => console.log(`[coverage] pending_photo_write_error err=${err.message}`))
-          );
+          await writePendingPhoto(env, phone, { base64, mimeType });
         }
         response = '';
         // A barcode read off the same photo is NOT used for the verdict — the

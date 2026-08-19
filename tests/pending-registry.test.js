@@ -1063,6 +1063,25 @@ describe('resolvePending — clear all allergies', () => {
 
 // Removal stays instant — the tap IS the deliberate act — but instant AND
 // irreversible is the wrong pair on a safety rule.
+//
+// applyRuleUndo reads Supabase (rule-undo.js, migration 026), not KV, so the
+// tests below stub the fetch responses instead of seeding a KV store.
+function mockUndoFetch(ruleUndoRow) {
+  const calls = [];
+  vi.stubGlobal('fetch', vi.fn(async (url, opts) => {
+    const u = String(url);
+    calls.push({ url: u, opts });
+    if (u.includes('graph.facebook.com')) return { ok: true, json: async () => ({}) };
+    if (u.includes('/rule_undos') && (!opts || opts.method === undefined || opts.method === 'GET')) {
+      return { ok: true, json: async () => (ruleUndoRow ? [ruleUndoRow] : []) };
+    }
+    return { ok: true, json: async () => ([{}]), text: async () => '', headers: { get: () => '0-0/0' } };
+  }));
+  return calls;
+}
+
+const liveUndoRow = (rules) => ({ rules, expires_at: new Date(Date.now() + 60 * 1000).toISOString() });
+
 describe('applyUnflag — undo', () => {
   it('offers Undo on the confirmation, in the message it was already sending', async () => {
     const calls = mockFetch();
@@ -1070,18 +1089,26 @@ describe('applyUnflag — undo', () => {
     await applyUnflag('15551234567', user, 'peanut', { ...env, KV: makeKV() });
     const wa = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
     const confirmation = wa.find((b) => b.includes('unflagged'));
-    expect(confirmation).toContain('rule_undo');
+    // The button carries the SAME id the row was just written under — a tap
+    // can only ever read the removal it was attached to.
+    const undoPost = calls.find((c) => c.url.includes('/rule_undos') && c.opts.method === 'POST');
+    expect(undoPost).toBeTruthy();
+    const posted = JSON.parse(undoPost.opts.body);
+    expect(confirmation).toContain(`rule_undo:${posted.undo_id}`);
     expect(confirmation).toContain('"title":"Undo"');
   });
 
   it('stashes what came off so it can be put back', async () => {
-    mockFetch();
+    const calls = mockFetch();
     const kv = makeKV();
     const user = { restricted_ingredients: [{ tag: 'peanut' }] };
     await applyUnflag('15551234567', user, 'peanut', { ...env, KV: kv });
-    expect(kv.put).toHaveBeenCalledWith(
-      'undo:15551234567', JSON.stringify(['peanut']), expect.anything()
-    );
+    const undoPost = calls.find((c) => c.url.includes('/rule_undos') && c.opts.method === 'POST');
+    expect(undoPost).toBeTruthy();
+    expect(JSON.parse(undoPost.opts.body)).toMatchObject({
+      phone_number: '15551234567',
+      rules: ['peanut'],
+    });
   });
 
   // Restored through planAddRules, the same front door a typed "flag peanut"
@@ -1089,13 +1116,19 @@ describe('applyUnflag — undo', () => {
   // carries the cross-contamination tags), not as the bare tag it may have
   // been stored as before. Undo restores the canonical, stricter form; on a
   // safety rule that is the right direction to round.
-  it('applyRuleUndo puts the rule back and clears the stash', async () => {
-    const calls = mockFetch();
-    const kv = makeKV({ 'undo:15551234567': JSON.stringify(['peanut']) });
+  it('applyRuleUndo puts the rule back and consumes the row', async () => {
+    const calls = mockUndoFetch(liveUndoRow(['peanut']));
     const user = { restricted_ingredients: [], ingredient_overrides: [], confirmed_profiles: [] };
-    await applyRuleUndo('15551234567', user, { ...env, KV: kv });
+    await applyRuleUndo('15551234567', user, 'undo-abc', { ...env, KV: makeKV() });
     expect(user.confirmed_profiles).toContain('peanut');
-    expect(kv.delete).toHaveBeenCalledWith('undo:15551234567');
+    // Read is scoped to BOTH the button's undo_id and the requesting phone —
+    // a leaked/guessed undo_id must never serve a different phone.
+    const readCall = calls.find((c) => c.url.includes('/rule_undos') && (!c.opts.method || c.opts.method === 'GET'));
+    expect(readCall.url).toContain('undo_id=eq.undo-abc');
+    expect(readCall.url).toContain('phone_number=eq.15551234567');
+    // The row is consumed, scoped to its own id — never a blanket delete.
+    const del = calls.find((c) => c.url.includes('/rule_undos') && c.opts?.method === 'DELETE');
+    expect(del.url).toContain('undo_id=eq.undo-abc');
     const wa = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
     expect(wa.some((b) => b.includes('Put back'))).toBe(true);
   });
@@ -1103,22 +1136,38 @@ describe('applyUnflag — undo', () => {
   // A variance point came off via an 'allow' OVERRIDE, so undo is removing
   // that override — not adding a personal rule the user never had.
   it('undoes a variance point by dropping the override, not by adding a personal rule', async () => {
-    mockFetch();
-    const kv = makeKV({ 'undo:15551234567': JSON.stringify(['potato']) });
+    mockUndoFetch(liveUndoRow(['potato']));
     const user = {
       religious_overlay: 'jain', restricted_ingredients: [],
       ingredient_overrides: [{ tag: 'potato', action: 'allow', source: 'picker' }],
     };
-    await applyRuleUndo('15551234567', user, { ...env, KV: kv });
+    await applyRuleUndo('15551234567', user, 'undo-v', { ...env, KV: makeKV() });
     expect(user.ingredient_overrides.some((o) => o.tag === 'potato')).toBe(false);
     expect((user.restricted_ingredients || []).some((r) => r.tag === 'potato')).toBe(false);
   });
 
   it('says so plainly when there is nothing to undo', async () => {
-    const calls = mockFetch();
-    await applyRuleUndo('15551234567', {}, { ...env, KV: makeKV() });
+    const calls = mockUndoFetch(null); // no row for this undo_id
+    await applyRuleUndo('15551234567', {}, 'undo-none', { ...env, KV: makeKV() });
     const wa = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
     expect(wa.some((b) => b.includes('Nothing recent to undo'))).toBe(true);
+  });
+
+  // THE test this whole rework exists for (Bug B): remove rule A (Undo #1),
+  // then remove rule B (Undo #2). The old single `undo:<phone>` KV slot made
+  // Undo #1 undo rule B. Each button now carries its OWN removal's id, so
+  // tapping Undo #1 restores rule A and leaves rule B untouched.
+  it('an OLDER Undo button undoes its OWN removal, never a newer one', async () => {
+    const calls = mockUndoFetch(liveUndoRow(['peanut'])); // only undo-old's row
+    const user = { restricted_ingredients: [], ingredient_overrides: [], confirmed_profiles: [] };
+    await applyRuleUndo('15551234567', user, 'undo-old', { ...env, KV: makeKV() });
+    // The OLDER removal is restored...
+    expect(user.confirmed_profiles).toContain('peanut');
+    // ...and the NEWER, unrelated removal is untouched — this button named
+    // undo-old, so undo-new's row was never even in the query.
+    expect(user.confirmed_profiles).not.toContain('sesame');
+    const readCall = calls.find((c) => c.url.includes('/rule_undos') && (!c.opts.method || c.opts.method === 'GET'));
+    expect(readCall.url).toContain('undo_id=eq.undo-old');
   });
 });
 

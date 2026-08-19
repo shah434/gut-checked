@@ -30,6 +30,8 @@ import { deriveAcquiredVia } from './src/acquisition.js';
 import { handleSelectPage, handleSelectApi } from './src/select-route.js';
 import { purgeExpiredSessions } from './src/select-session.js';
 import { purgeExpiredWhySnapshots } from './src/why-snapshot.js';
+import { purgeExpiredRuleUndos } from './src/rule-undo.js';
+import { purgeExpiredPendingPhotos } from './src/pending-photo.js';
 // ────────────────────────────────────────────────────────────────────────────
 // Constants
 // ────────────────────────────────────────────────────────────────────────────
@@ -91,6 +93,20 @@ export default {
         await purgeExpiredWhySnapshots(env);
       } catch (err) {
         console.log('[why] purge cron error:', err.message);
+      }
+      // Per-removal "Undo" rows (rule-undo.js) — same purge, rows past their
+      // own expires_at (15 min from the removal).
+      try {
+        await purgeExpiredRuleUndos(env);
+      } catch (err) {
+        console.log('[undo] purge cron error:', err.message);
+      }
+      // Per-phone pending-photo rows (pending-photo.js) — same purge, rows
+      // past their own expires_at (10 min from the ask).
+      try {
+        await purgeExpiredPendingPhotos(env);
+      } catch (err) {
+        console.log('[pending_photo] purge cron error:', err.message);
       }
     }
 

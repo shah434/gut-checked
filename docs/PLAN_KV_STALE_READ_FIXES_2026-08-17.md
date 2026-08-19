@@ -1,6 +1,9 @@
 # Plan — fix the remaining KV stale-read risks (`undo`, `pending_photo`)
 
-**Status:** not built. Written 2026-08-17, after the "why"/"Explain more" fix
+**Status:** §2 (`undo`) BUILT 2026-08-18 — `src/rule-undo.js`, `pending-registry.js`,
+`commands.js`, `worker.js`, migration 026, plus tests. §3 (`pending_photo`)
+BUILT 2026-08-18 — `src/pending-photo.js`, `rebuild-food.js`, `worker.js`,
+migration 027, plus tests. Written 2026-08-17, after the "why"/"Explain more" fix
 (`src/why-snapshot.js`, `migrations/025_why_snapshots.sql`) surfaced the same
 bug class and a follow-up audit found two more live instances.
 **Read first:** `src/why-snapshot.js`'s header comment — the mechanism this

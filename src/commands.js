@@ -23,13 +23,21 @@ import { explainIngredients, evaluateVerdict } from './verdict-eval.js';
 import { renderExplainMorePanel } from './verdict.js';
 import { computePanelFacts } from './panel-facts.js';
 import { readWhySnapshot, readLatestWhySnapshot } from './why-snapshot.js';
+import { RULE_UNDO_PREFIX } from './rule-undo.js';
 import { overlayCategoryFor } from './profiles.js';
 import {
   armDeleteConfirmation, armResetConfirmation, applyConversationalEdit,
   applyDietStatement, armDietSwitchConfirmation,
-  presentRemovableRulesPicker, applyRuleUndo, RULE_UNDO_TOKEN,
+  presentRemovableRulesPicker, applyRuleUndo,
   armClearAllergiesConfirmation,
 } from './pending-registry.js';
+
+// A tapped "Undo" button sends its own id back as text, `rule_undo:<undoId>`
+// (worker.js's extractInteractiveText — the id-IS-the-text convention). Only
+// an id-carrying tap resolves here: every undo button is scoped to a specific
+// removal, so the old literal 'rule_undo' id (which could only ever undo the
+// MOST RECENT removal) is gone.
+const RULE_UNDO_TAP_RE = new RegExp(`^${RULE_UNDO_PREFIX}:(.+)$`, 'i');
 
 // The vin family/goodbye/stay images used to accompany this flow lived in a
 // now-gone repo — raw.githubusercontent.com can't serve a private repo's
@@ -310,10 +318,12 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
   // Handled here rather than as a pending because the removal confirmation is
   // immediately followed by the "remove another" picker, which owns
   // pending_action — the two affordances have to be able to coexist. The undo
-  // payload lives in KV with its own TTL (applyRuleUndo).
-  if (messageType === 'text' && text.trim() === RULE_UNDO_TOKEN) {
+  // payload lives in Supabase, one row PER REMOVAL (rule-undo.js, migration
+  // 026), id `rule_undo:<undoId>` — the id IS the row the tap resolves.
+  const undoTapMatch = messageType === 'text' && RULE_UNDO_TAP_RE.exec(text.trim());
+  if (undoTapMatch) {
     track('rule_undo');
-    await applyRuleUndo(phone, user, env, ctx);
+    await applyRuleUndo(phone, user, undoTapMatch[1], env, ctx);
     return true;
   }
 

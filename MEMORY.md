@@ -450,9 +450,14 @@ pending it doesn't own — the offer used to discard an in-flight city/food ask.
 
 **Undo, not a confirm step.** Removal stays instant (the tap IS the deliberate
 act — live feedback, twice). The confirmation the app already sends now
-carries an `Undo` button; payload in KV (`undo:<phone>`, 15 min), NOT in
+carries an `Undo` button; payload per-removal in Supabase (`rule_undos`,
+migration 026, button id `rule_undo:<undoId>`, 15 min), NOT in
 `pending_action`, because the "remove another" picker owns that field and
-would always win. Undo routes variance points through `planVariance.avoid`
+would always win. It left KV on 2026-08-18 for the same two live bugs as
+`why` (PLAN_KV_STALE_READ_FIXES_2026-08-17.md): KV's ~60s edge-cache lag made
+a fast tap say "nothing to undo", and one shared slot per phone meant the
+LAST removal won, so an older Undo button undid the newer unrelated removal.
+Undo routes variance points through `planVariance.avoid`
 (dropping the `allow` override) and everything else through `planAddRules` —
 using the latter for both would give a variance point a personal
 `restricted_ingredients` entry it never had. Note it restores a declared

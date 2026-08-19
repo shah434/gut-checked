@@ -10,6 +10,7 @@ import { describe, it, expect } from 'vitest';
 import { nextAsk } from '../src/next-ask.js';
 import { readLedger, loadLedger, recordShown, recordOutcome, recordScan, stopAsking, DIET_ASK_KEY } from '../src/ask-ledger.js';
 import { effectiveRestrictions } from '../src/profiles.js';
+import { CATEGORY_YES } from '../src/category-ask.js';
 
 const intent = { journey: 'food', params: {} };
 
@@ -352,6 +353,36 @@ const alliumScan = (extra = []) => [
   ing('onion powder', 'onion'), ing('garlic powder', 'garlic'),
   ing('potato starch', 'potato'), ...extra,
 ];
+
+// 2026-08-19 rework — a 3+-row category ask (eggless/vegan/dairy_free) used
+// to go straight out as a WhatsApp list message with no button row at all,
+// so there was no free slot for Explain more. Same fix as tradition_pick: a
+// "Yes, let's pick?" opener fires first; the real list only sends once
+// "yes" is answered (pending-registry.js's resolveCategoryWhichPickReply).
+describe('the multi-row category ask (3+ rows — eggless/vegan/dairy_free)', () => {
+  it('fires the "Yes, let\'s pick?" opener, not the list, for a 3+-row category', () => {
+    // dairy_free (3 rows: Dairy-free / Lactose-free / None), not eggless —
+    // a plain "vegetarian" user's own restrictions already imply eggless in
+    // this app's ontology (pure-veg = no egg too), so eggless can never be
+    // the one that fires for vegUser(). Dairy is untouched by that.
+    const ask = callWithScan(vegUser(), verdictOn('milk_solids', 'Vegetarian'), [
+      ing('milk powder', 'milk_solids'),
+    ], { flagHits: { milk_solids: 1 } });
+    expect(ask.kind).toBe('category_which_pick');
+    expect(ask.key).toBe('dairy_free');
+    expect(ask.buttons).toEqual([{ id: CATEGORY_YES, title: "Yes, let's pick" }]);
+    // No list yet — that's the whole point of the opener.
+    expect(ask.rows).toBeNull();
+  });
+
+  it('a 2-row category (gluten_free/peanut/etc) is UNCHANGED — still the direct list-or-buttons ask', () => {
+    const ask = call(vegUser(), verdictOn('wheat', 'Vegetarian'), {
+      flagHits: { wheat: 1 }, scanTags: ['wheat'],
+    });
+    expect(ask.kind).toBe('category_pick');
+    expect(ask.buttons).not.toBeNull();
+  });
+});
 
 describe('the tradition ask', () => {
   it('fires on a qualifying scan when the loop cannot serve it', () => {

@@ -40,7 +40,7 @@
 import { serializePending } from './pending.js';
 import { DIET_PICKLIST } from './onboarding.js';
 import { CATEGORIES } from './watchlist.js';
-import { findTriggeredCategory, buildCategoryAsk, appearancesForCategory } from './category-ask.js';
+import { findTriggeredCategory, buildCategoryAsk, appearancesForCategory, CATEGORY_YES } from './category-ask.js';
 import { ALLERGY_PRIORITY } from './ask-queue.js';
 import {
   scanSuggestsTradition, traditionAskEligible, buildTraditionAsk, TRADITION_ASK_KEY,
@@ -222,6 +222,29 @@ export function nextAsk({ user, profile, evald, flagHits, currentScanTags, tagge
     // reply is interpreted against the question actually shown, not the
     // standalone wording buildCategoryAsk reconstructs — pending-registry.js).
     const folded = (evald?.allergens || []).some((a) => coversTags.includes(a.tag));
+
+    // 3+ rows (vegetarian/vegan/eggless/dairy_free) — buildCategoryAsk's own
+    // `buttons` is null here (WhatsApp's list message can't carry buttons
+    // alongside it, so there's no free slot for Explain more the way the
+    // 2-row categories get one). Reworked 2026-08-19, same shape as
+    // tradition_pick: a "Yes, let's pick?" opener fires first (its `buttons`
+    // is truthy, so rebuild-food.js's existing append-Explain block picks
+    // it up with no changes there beyond adding this kind to its check).
+    // Tapping "yes" arms the ACTUAL list as its own category_pick pending —
+    // unchanged from how that already worked before this rework.
+    if (ask.buttons === null) {
+      const pending = serializePending({ need: 'category_which_pick', intent, categoryId: catId, folded });
+      if (!pending) return null;
+      return {
+        kind: 'category_which_pick', key: catId,
+        appearances: appearancesForCategory(catId, flagHits),
+        coversTags, folded,
+        body: ask.body, buttons: [{ id: CATEGORY_YES, title: "Yes, let's pick" }],
+        rows: null, buttonLabel: null, fallbackSuffix: categoryFallbackSuffix(ask),
+        pending, fields: {},
+      };
+    }
+
     const pending = serializePending({
       need: 'category_pick', intent, categoryId: catId,
       choices: ask.rows.map((r) => r.title),

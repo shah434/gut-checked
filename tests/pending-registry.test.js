@@ -646,6 +646,52 @@ describe('resolvePending — category_pick fuzzy replies (context-aware fallback
   });
 });
 
+// category_which_pick (2026-08-19) — the "Yes, let's pick?" opener in front
+// of a 3+-row category list, same rework as tradition_pick: frees a button
+// slot for Explain more on an ask that used to go out as a buttonless list.
+describe('resolvePending — category_which_pick (PROFILE_ASK_NEEDS group)', () => {
+  const openerPending = () => ({ need: 'category_which_pick', intent: intent(), categoryId: 'dairy_free' });
+
+  it('"__cat_yes__" (tap) arms the real category_pick list and sends it — no Claude call', async () => {
+    const calls = mockFetch();
+    const pending = openerPending();
+    const params = baseParams({ pending, text: '__cat_yes__', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(calls.some((c) => c.url.includes('api.anthropic.com'))).toBe(false);
+    const armed = JSON.parse(params.user.pending_action);
+    expect(armed.need).toBe('category_pick');
+    expect(armed.categoryId).toBe('dairy_free');
+    expect(armed.choices).toEqual(['Dairy-free', 'Lactose-free (certified dairy OK)', 'None — just those ingredients']);
+    const waBodies = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(waBodies.some((b) => b.includes('Pick one'))).toBe(true);
+  });
+
+  it('a typed "yes" resolves the same way as the button tap', async () => {
+    mockFetch();
+    const pending = openerPending();
+    const params = baseParams({ pending, text: 'yes', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(JSON.parse(params.user.pending_action).need).toBe('category_pick');
+  });
+
+  it('a typed "no" declines outright — same outcome as the list\'s own "None" row', async () => {
+    const calls = mockFetch();
+    const pending = openerPending();
+    const params = baseParams({ pending, text: 'no', user: { pending_action: pending, declined_asks: [] } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.pending_action).toBeNull();
+    const patchBodies = calls.filter((c) => c.url.includes('supabase') || c.url.includes(env.SUPABASE_URL)).map((c) => c.opts?.body || '');
+    expect(patchBodies.some((b) => b.includes('dairy_free'))).toBe(true);
+  });
+
+  it('an ambiguous reply falls through — never guesses', async () => {
+    mockFetch();
+    const pending = openerPending();
+    const params = baseParams({ pending, text: 'maybe later', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(false);
+    expect(params.user.pending_action).toEqual(pending); // still waiting, not stranded
+  });
+});
 
 // Live feedback (twice): picking a rule from the list, then STILL being
 // asked "you want me to stop flagging X?" was a redundant double-

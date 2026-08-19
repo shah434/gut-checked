@@ -63,6 +63,15 @@ function isNoneRow(label) {
   return /^None\b/i.test(label || '');
 }
 
+// The "Yes, let's pick?" opener's own sentinel (2026-08-19) — see
+// next-ask.js's categoryDescriptor for the full shape. A 3+-row category
+// (buildCategoryAsk's `buttons: null` case below) has no free button slot
+// for Explain more, since WhatsApp's list message can't carry buttons
+// alongside it. Same fix as tradition_pick: a short opener with a real
+// button slot fires first; "yes" arms the actual list as its own
+// category_pick pending, unchanged from how it already worked.
+export const CATEGORY_YES = '__cat_yes__';
+
 // Whichever religious_overlay is the more SPECIFIC one wins a merge —
 // generic over CATEGORIES' extends graph (watchlist.js), not a hardcoded
 // pair. `extends` points child → parent, e.g. vegan extends vegetarian.

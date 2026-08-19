@@ -51,7 +51,7 @@ import { renderSwapSuggestion } from './verdict.js';
 import { updateUser, deleteUser } from './database.js';
 import { DIET_PICK_MAP, DIET_PICKLIST, DIET_CHAIN_BODY } from './onboarding.js';
 import { parseDietAndAllergiesLocally, resolveUnresolvedAllergyTerms } from './diet-allergy-parser.js';
-import { resolveCategoryPick, buildCategoryAsk, buildCategoryReask } from './category-ask.js';
+import { resolveCategoryPick, buildCategoryAsk, buildCategoryReask, CATEGORY_YES } from './category-ask.js';
 import { buildVarianceAsk, buildVarianceReask, varianceLabel } from './variance-ask.js';
 import { interpretPendingReply } from './pending-interpreter.js';
 import { classifyYesNo } from './yes-no.js';
@@ -1344,6 +1344,63 @@ async function resolveCategoryPickReply({ phone, trimmed, messageType, user, env
   return true;
 }
 
+// The "Yes, let's pick?" opener's own resolver (2026-08-19) — see
+// next-ask.js's categoryDescriptor for why this exists (a 3+-row category
+// has no free button slot for Explain more without this extra step).
+// Deliberately simple: a real yes/no question, not an N-way choice, so a
+// plain classifyYesNo pre-check is enough — no interpreter fallback, same
+// as this codebase treats every other bare yes/no. An ambiguous reply
+// just falls through (returns false) rather than guessing.
+async function resolveCategoryWhichPickReply({ phone, trimmed, messageType, user, env, ctx: waitCtx, track, pending }) {
+  if (messageType !== 'text') return false;
+  const norm = (trimmed || '').trim().toLowerCase();
+  const isYes = norm === CATEGORY_YES.toLowerCase() || classifyYesNo(trimmed) === 'yes';
+  const isNo = !isYes && classifyYesNo(trimmed) === 'no';
+
+  if (isNo) {
+    // Same outcome the real list's own "None" row already resolves to
+    // (resolveCategoryPickReply's decline branch) — reproduced directly
+    // here since this step never built the list, so there's no row to
+    // resolve against, only a bare yes/no.
+    track('category_which_declined');
+    const declined = Array.isArray(user.declined_asks) ? user.declined_asks : [];
+    await updateUser(phone, {
+      pending_action: null,
+      declined_asks: [...new Set([...declined, pending.categoryId])],
+    }, env);
+    user.pending_action = null;
+    await saveLedger(updateUser, phone,
+      recordOutcome(loadLedger(user), pending.categoryId, 'declined'), env);
+    await sendMessage(phone, `Got it — I'll leave that alone and just flag the specific ingredients 🙏🏾`, env);
+    logAsk(env, waitCtx, phone, 'category_pick', 'declined');
+    return true;
+  }
+
+  if (!isYes) return false; // not an answer to this — falls through to routing
+
+  track('category_which_yes');
+  const ask = buildCategoryAsk(pending.categoryId);
+  const rec = serializePending({
+    need: 'category_pick', intent: pending.intent, categoryId: pending.categoryId,
+    choices: ask.rows.map((r) => r.title), folded: pending.folded,
+  });
+  if (!rec) {
+    // Can't arm the real list — fall back to the plain-text version rather
+    // than leave the user stuck with an unanswerable "yes".
+    await updateUser(phone, { pending_action: null }, env);
+    user.pending_action = null;
+    await sendMessage(phone, ask.fallbackText, env);
+    return true;
+  }
+  await updateUser(phone, { pending_action: rec }, env);
+  user.pending_action = rec;
+  // Short, no recap — "yes" was just said, same reasoning as
+  // buildTraditionWhichAsk's own follow-up body.
+  await sendList(phone, 'Pick one:', ask.buttonLabel, ask.rows, env, `Pick one:\n\n${ask.rows.map((r) => `• ${r.title}`).join('\n')}`);
+  logAsk(env, waitCtx, phone, 'category_pick', 'shown');
+  return true;
+}
+
 async function resolveVariancePick({ phone, trimmed, messageType, user, env, ctx: waitCtx, pending }) {
   const tag = pending.tag;
 
@@ -1834,6 +1891,7 @@ const HANDLERS = {
   rule_remove_pick: resolveRuleRemovePick,
   diet_pick: resolveDietPick,
   category_pick: resolveCategoryPickReply,
+  category_which_pick: resolveCategoryWhichPickReply,
   variance_pick: resolveVariancePick,
   diet_switch_confirm: resolveDietSwitchConfirm,
   rule_remove_more: resolveRuleRemoveMore,
@@ -1866,7 +1924,7 @@ export const EARLY_NEEDS = ['delete_confirm', 'reset_confirm', 'rule_remove_pick
 // EARLY_NEEDS and needed a 5-min TTL and an ownership guard to stop a stale
 // one swallowing real messages — putting these in the later group avoids
 // that class of problem rather than mitigating it.
-export const PROFILE_ASK_NEEDS = ['diet_pick', 'category_pick', 'variance_pick', 'rule_add_offer', 'rule_add_pick', 'tradition_pick', 'tradition_which_pick', 'product_pick'];
+export const PROFILE_ASK_NEEDS = ['diet_pick', 'category_pick', 'category_which_pick', 'variance_pick', 'rule_add_offer', 'rule_add_pick', 'tradition_pick', 'tradition_which_pick', 'product_pick'];
 
 // params: { phone, text, trimmed?, messageType, user, env, ctx, track, pending }
 // `trimmed` is optional — derived from `text` if omitted, so callers that

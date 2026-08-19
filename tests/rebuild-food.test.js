@@ -1031,6 +1031,27 @@ describe('handleRebuildFood — image branch A (legible label, code-computed ver
     expect(buttons.length).toBeLessThanOrEqual(3);
   });
 
+  // Same live fix, the OTHER shape (2026-08-19): a 3+-row category ask
+  // (dairy_free) used to go straight out as a WhatsApp list with no button
+  // at all — now it's the "Yes, let's pick?" opener, which DOES carry
+  // buttons, so it should reach this same append-Explain path end to end.
+  it('a 3+-row category ask (dairy_free) opener carries Explain more too', async () => {
+    const env = makeEnv();
+    const context = makeImageContext();
+    const intent = makeIntent();
+    const user = makeUser({ confirmed_profiles: ['vegetarian'] });
+    identifyImage.mockResolvedValue(legibleScan({
+      ingredients: [{ name: 'Milk powder', tag: 'milk_solids', confidence: 0.95 }],
+    }));
+
+    await handleRebuildFood('919999999999', '', user, intent, env, context);
+
+    const [, , buttons] = sendButtons.mock.calls.at(-1);
+    expect(buttons.map((b) => b.title)).toContain("Yes, let's pick");
+    expect(buttons.map((b) => b.title)).toContain('Explain more');
+    expect(buttons.length).toBeLessThanOrEqual(3);
+  });
+
   it('an illegible panel falls through to branch B (product lookup), never renders a verdict from a guess', async () => {
     const env = makeEnv();
     const context = makeImageContext();

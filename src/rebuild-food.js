@@ -1997,7 +1997,11 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // disagree. When true, the category ask's own sentence ("I've noticed a
     // few things...") would just repeat a question the Heads-up line already
     // asked, so it's dropped from the merged send below (2026-08-12).
-    const foldAskIntoHeadsUp = ask?.kind === 'category_pick' && !!ask.folded;
+    // category_which_pick (2026-08-19) included too — it's the SAME
+    // underlying category question, just riding the "Yes, let's pick?"
+    // opener instead of the direct list; folding decides whether the
+    // Heads-up line absorbed IT, not which pending shape answers it.
+    const foldAskIntoHeadsUp = (ask?.kind === 'category_pick' || ask?.kind === 'category_which_pick') && !!ask.folded;
 
     // The "Set my diet" button (2026-07-28) — only when nothing else is
     // claiming this message's one interactive slot, and only for someone who
@@ -2101,19 +2105,32 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // get Explain — it's sent from pending-registry.js as a reply to a tap,
     // never riding a verdict, so there's nothing for it to explain.
     //
-    // Still NOT extended to a multi-row `category_pick` (buildCategoryAsk
-    // returns `buttons: null` for 3+ rows — that's a WhatsApp LIST message,
-    // a different mechanism, not a button row with a spare slot).
-    // `ask.buttons` is checked truthy for exactly this reason — it's null
-    // on the list-only shape. Explicitly NOT going into diet_pick/lifestyle
-    // category lists either way (2026-08-19 product decision) — a real
-    // Explain more BUTTON there needs a second message, scoped separately.
+    // `category_which_pick` joined this list 2026-08-19, same reasoning as
+    // tradition_pick: a multi-row `category_pick` (buildCategoryAsk returns
+    // `buttons: null` for 3+ rows) used to go straight out as a WhatsApp
+    // LIST message with no button row at all, so there was no slot for
+    // Explain more — a list and buttons can't share one message (WhatsApp
+    // constraint, not a design choice; confirmed against the actual
+    // `sendList` request shape). Reworked to the SAME "Yes, let's pick?"
+    // opener shape as tradition_pick — next-ask.js's categoryDescriptor now
+    // returns kind 'category_which_pick' with a real `buttons` array for
+    // this case, so it needs no different handling here beyond being
+    // included in this check; `ask.buttons` stays the right truthy test.
+    //
+    // `diet_pick` deliberately still NOT here — it already gets Explain
+    // more through a different, EXISTING mechanism: the select-form
+    // template system (scan-action-templates.js's `scan_action_diet_explain`
+    // etc.), which — unlike a plain interactive message — can mix a URL
+    // button with quick-reply buttons in one approved template. Adding
+    // diet_pick to this block would build a second, redundant path for a
+    // gap that's already closed elsewhere.
     //
     // Safe even when `selectCta` (the template two-message flow) ends up
     // used instead: `ask.buttons` still backs `sendActionFollowUp`'s
     // `nativeFallback` if the template send itself fails, so this also
     // closes that same gap on the fallback path, not just the plain one.
-    if ((ask?.kind === 'rule_add_offer' || ask?.kind === 'category_pick' || ask?.kind === 'tradition_pick') && ask.buttons) {
+    if ((ask?.kind === 'rule_add_offer' || ask?.kind === 'category_pick' || ask?.kind === 'tradition_pick'
+      || ask?.kind === 'category_which_pick') && ask.buttons) {
       // whyScanId, not writtenWhyScanId — same pre-generated id variance_pick
       // uses above; writeWhySnapshot hasn't run yet at this point in the
       // function. The later reconciliation (after that write resolves)

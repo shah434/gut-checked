@@ -1007,6 +1007,30 @@ describe('handleRebuildFood — image branch A (legible label, code-computed ver
     expect(buttons[0]).toEqual({ id: 'why', title: 'Explain more' });
   });
 
+  // Live bug (2026-08-19): a folded category_pick ask ("I've flagged peanut
+  // a couple of times — want me to always call that out for you?" / "Peanut
+  // allergy" / "None") sent with NO Explain more at all — verdictButtons()
+  // returns [] whenever an ask rides the message (the whole row belongs to
+  // the ask), and only variance_pick ever re-added it. category_pick and
+  // rule_add_offer both always carry exactly 2 buttons, same free 3rd slot
+  // variance_pick already uses — extended here, but deliberately NOT to
+  // tradition_pick (already fills all 3 slots with real answer choices).
+  it('a folded category_pick ask still carries Explain more as its 3rd button', async () => {
+    const env = makeEnv();
+    const context = makeImageContext();
+    const intent = makeIntent();
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+    identifyImage.mockResolvedValue(legibleScan({
+      ingredients: [{ name: 'Peanut', tag: 'peanut', confidence: 0.95 }],
+    }));
+
+    await handleRebuildFood('919999999999', '', user, intent, env, context);
+
+    const [, , buttons] = sendButtons.mock.calls.at(-1);
+    expect(buttons.map((b) => b.title)).toContain('Explain more');
+    expect(buttons.length).toBeLessThanOrEqual(3);
+  });
+
   it('an illegible panel falls through to branch B (product lookup), never renders a verdict from a guess', async () => {
     const env = makeEnv();
     const context = makeImageContext();

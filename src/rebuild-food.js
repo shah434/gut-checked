@@ -2082,6 +2082,37 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       ask.buttons = [...ask.buttons, explainButton(whyScanId)];
     }
 
+    // Same fix, extended to the other two-button asks (2026-08-19 — live
+    // report: a folded category ask ["Peanut allergy" / "None"] sent with
+    // no Explain more at all, on a ❌-adjacent disclosure scan). Both
+    // `rule_add_offer` (buildAddOffer's "Pick them"/"Not right now") and
+    // the 2-row `category_pick` shape (buildCategoryAsk's main option/
+    // "None") always carry exactly 2 buttons, so there is always a free
+    // 3rd slot — same room `variance_pick` already uses above. Explain
+    // needs no gate here either, same reasoning as the comment above: it
+    // is a global keyword, resolved before any pending is consulted.
+    //
+    // Deliberately NOT extended to `tradition_pick` (Jain/Swaminarayan/
+    // Neither already fills all 3 WhatsApp button slots — there is no room
+    // without removing a real answer choice) or to a multi-row
+    // `category_pick` (buildCategoryAsk returns `buttons: null` for 3+ rows
+    // — that's a WhatsApp LIST message, a different mechanism, not a button
+    // row with a spare slot). `ask.buttons` is checked truthy for exactly
+    // this reason — it's null on the list-only shape.
+    //
+    // Safe even when `selectCta` (the template two-message flow) ends up
+    // used instead: `ask.buttons` still backs `sendActionFollowUp`'s
+    // `nativeFallback` if the template send itself fails, so this also
+    // closes that same gap on the fallback path, not just the plain one.
+    if ((ask?.kind === 'rule_add_offer' || ask?.kind === 'category_pick') && ask.buttons) {
+      // whyScanId, not writtenWhyScanId — same pre-generated id variance_pick
+      // uses above; writeWhySnapshot hasn't run yet at this point in the
+      // function. The later reconciliation (after that write resolves)
+      // already does a generic id-match replace across `ask.buttons`, so it
+      // corrects THIS button too on a failed write, not just variance_pick's.
+      ask.buttons = [...ask.buttons, explainButton(whyScanId)];
+    }
+
     const verdictMsg = imageIntro + renderVerdict({
       ...evald, productName, claims: productClaims, btw: btwLine, btwPositive, swapNutrient,
       swap: swapOfferActive ? swapSuggestion : null,

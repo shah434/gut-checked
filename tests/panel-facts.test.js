@@ -338,6 +338,21 @@ describe('singleIngredient — narrower than the old blanket suppression, not a 
     expect(count.text).toBe('0 additives out of 1 ingredient');
   });
 
+  // Live bug (2026-08-19): Natamycin had zero entries anywhere in the
+  // watchlist, so a real preservative printed right on the label ("NATAMYCIN
+  // (NATURAL MOLD INHIBITOR)") was invisible to this count — a 6-ingredient
+  // cheese blend that actually carried a preservative read "0 additives out
+  // of 6 ingredients". Fixed by adding the missing watchlist entry; this
+  // pins the count actually reflecting it now.
+  it('counts Natamycin as a preservative additive (watchlist gap fixed 2026-08-19)', () => {
+    const out = computePanelFacts({
+      ingredients: [ing('Cheddar Cheese', 'milk_solids'), ing('Natamycin', 'natamycin')],
+      nutriments: {}, singleIngredient: false,
+    });
+    const count = out.facts.find((f) => f.ruleId === 'PROCESSING-COUNT');
+    expect(count.text).toBe('1 additive out of 2 ingredients');
+  });
+
   it('KEEPS a stable-fat GREEN fact even at the ordinary satfat bar, since it is not per_100g', () => {
     const out = computePanelFacts({
       ingredients: [ing('Ghee', 'ghee_butter_cream')], nutriments: { satfat: 2 }, singleIngredient: true,

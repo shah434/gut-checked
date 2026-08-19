@@ -853,6 +853,18 @@ export const TAG_LIST = [
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'preservative', vegStatus: VEG_STATUS.PLANT },
   { id: 'potassium_sorbate', aliases: ['potassium sorbate', 'e202', 'ins 202'], plainName: 'potassium sorbate',
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'preservative', vegStatus: VEG_STATUS.PLANT },
+  // Natamycin (2026-08-19) — a real gap, not a variant of an existing entry:
+  // had zero matches anywhere in this file before now. Live miss: a cheese
+  // blend's own label named it explicitly ("NATAMYCIN (NATURAL MOLD
+  // INHIBITOR)") and it was invisible to both the watchlist AND
+  // panel-facts.js's additive counter (PROCESSING-COUNT only counts tagged
+  // ingredients carrying a `preservative`/etc. attribute), so a scan with a
+  // real preservative on the label read "0 additives out of 6 ingredients."
+  // Fermentation-derived (produced by Streptomyces natalensis), not animal —
+  // same disclosure-only vegStatus as every other preservative in this
+  // group, per the group comment above.
+  { id: 'natamycin', aliases: ['natamycin', 'e235', 'ins 235', 'pimaricin'], plainName: 'natamycin',
+    category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'preservative', vegStatus: VEG_STATUS.PLANT },
   { id: 'calcium_propionate', aliases: ['calcium propionate', 'e282', 'ins 282'], plainName: 'calcium propionate',
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'preservative', vegStatus: VEG_STATUS.PLANT },
   // sodium nitrite and sodium nitrate are different compounds sharing one

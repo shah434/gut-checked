@@ -9,8 +9,8 @@
 import { describe, it, expect } from 'vitest';
 import {
   scanSuggestsTradition, flagSuggestsTradition, traditionAskEligible,
-  buildTraditionAsk, resolveTraditionPick, traditionExtras,
-  TRADITION_JAIN, TRADITION_BAPS, TRADITION_NEITHER, TRADITION_DECLINED_TEXT,
+  buildTraditionAsk, buildTraditionWhichAsk, resolveTraditionPick, traditionExtras,
+  TRADITION_JAIN, TRADITION_BAPS, TRADITION_NEITHER, TRADITION_YES, TRADITION_DECLINED_TEXT,
 } from '../src/tradition-ask.js';
 
 const ing = (name, tag) => ({ name, tag, confidence: 1, source: 'dictionary' });
@@ -77,9 +77,13 @@ describe('eligibility', () => {
 });
 
 describe('the ask itself', () => {
-  it('offers BOTH traditions and a way out — never guesses one', () => {
+  // 2026-08-19: down to 2 buttons (was 3) so a verdict-riding ask has a
+  // free 3rd slot for Explain more. Jain/Swaminarayan moved to the
+  // buildTraditionWhichAsk follow-up below — never guesses, still offers
+  // both, just one tap later for the button-only path.
+  it('offers a yes/no and a way out — never guesses a tradition', () => {
     const ask = buildTraditionAsk();
-    expect(ask.buttons.map((b) => b.id)).toEqual([TRADITION_JAIN, TRADITION_BAPS, TRADITION_NEITHER]);
+    expect(ask.buttons.map((b) => b.id)).toEqual([TRADITION_YES, TRADITION_NEITHER]);
     for (const b of ask.buttons) expect(b.title.length).toBeLessThanOrEqual(20);
   });
 
@@ -90,6 +94,14 @@ describe('the ask itself', () => {
 
   it('explains itself when raised off a scan instead', () => {
     expect(buildTraditionAsk().body).toContain('onion, garlic');
+  });
+});
+
+describe('the "which one?" follow-up', () => {
+  it('offers BOTH traditions, no way out (that already happened at the opener)', () => {
+    const which = buildTraditionWhichAsk();
+    expect(which.buttons.map((b) => b.id)).toEqual([TRADITION_JAIN, TRADITION_BAPS]);
+    for (const b of which.buttons) expect(b.title.length).toBeLessThanOrEqual(20);
   });
 });
 
@@ -105,6 +117,17 @@ describe('resolving a pick', () => {
     expect(resolveTraditionPick('Swaminarayan')).toEqual({ religious_overlay: 'swaminarayan' });
     expect(resolveTraditionPick('baps')).toEqual({ religious_overlay: 'swaminarayan' });
     expect(resolveTraditionPick('neither')).toEqual({ decline: true });
+  });
+
+  // 2026-08-19: a typed "I'm Jain" at the OPENING question still resolves
+  // straight to the overlay — the two-step dance is a button-UI necessity
+  // (WhatsApp's 3-button cap), never forced on someone who typed the
+  // answer outright. Covered above; this section covers the NEW third
+  // outcome, the button-only path's "yes" step.
+  it('maps "Yes, one of these" (tap or typed) to needsFollowUp, not an overlay', () => {
+    expect(resolveTraditionPick(TRADITION_YES)).toEqual({ needsFollowUp: true });
+    expect(resolveTraditionPick('yes')).toEqual({ needsFollowUp: true });
+    expect(resolveTraditionPick('Yes, one of these')).toEqual({ needsFollowUp: true });
   });
 
   it('returns null for anything else, rather than guessing', () => {

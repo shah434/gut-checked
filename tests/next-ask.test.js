@@ -361,7 +361,9 @@ describe('the tradition ask', () => {
     const ask = callWithScan(user, verdictOn('onion', 'Vegetarian'), alliumScan(),
       { flagHits: { onion: 1, garlic: 1, potato: 1 } });
     expect(ask?.kind).toBe('tradition_pick');
-    expect(ask.buttons.map((b) => b.title)).toEqual(['Jain', 'Swaminarayan', 'Neither']);
+    // 2026-08-19: down to 2 buttons (was 3) — Jain/Swaminarayan moved to
+    // the buildTraditionWhichAsk follow-up, freeing a slot for Explain more.
+    expect(ask.buttons.map((b) => b.title)).toEqual(['Yes, one of these', 'Neither']);
   });
 
   it('never fires for someone who already has a tradition', () => {

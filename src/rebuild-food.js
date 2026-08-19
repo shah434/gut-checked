@@ -2092,19 +2092,28 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // needs no gate here either, same reasoning as the comment above: it
     // is a global keyword, resolved before any pending is consulted.
     //
-    // Deliberately NOT extended to `tradition_pick` (Jain/Swaminarayan/
-    // Neither already fills all 3 WhatsApp button slots — there is no room
-    // without removing a real answer choice) or to a multi-row
-    // `category_pick` (buildCategoryAsk returns `buttons: null` for 3+ rows
-    // — that's a WhatsApp LIST message, a different mechanism, not a button
-    // row with a spare slot). `ask.buttons` is checked truthy for exactly
-    // this reason — it's null on the list-only shape.
+    // `tradition_pick` joined this list 2026-08-19: it used to always fill
+    // all 3 WhatsApp button slots with Jain/Swaminarayan/Neither, leaving no
+    // room — reworked to a 2-step flow instead (tradition-ask.js's
+    // TRADITION_YES), so the opening question is down to 2 real buttons
+    // (Yes, one of these / Neither) with the same free 3rd slot as the
+    // others. The "Which one?" follow-up (buildTraditionWhichAsk) does NOT
+    // get Explain — it's sent from pending-registry.js as a reply to a tap,
+    // never riding a verdict, so there's nothing for it to explain.
+    //
+    // Still NOT extended to a multi-row `category_pick` (buildCategoryAsk
+    // returns `buttons: null` for 3+ rows — that's a WhatsApp LIST message,
+    // a different mechanism, not a button row with a spare slot).
+    // `ask.buttons` is checked truthy for exactly this reason — it's null
+    // on the list-only shape. Explicitly NOT going into diet_pick/lifestyle
+    // category lists either way (2026-08-19 product decision) — a real
+    // Explain more BUTTON there needs a second message, scoped separately.
     //
     // Safe even when `selectCta` (the template two-message flow) ends up
     // used instead: `ask.buttons` still backs `sendActionFollowUp`'s
     // `nativeFallback` if the template send itself fails, so this also
     // closes that same gap on the fallback path, not just the plain one.
-    if ((ask?.kind === 'rule_add_offer' || ask?.kind === 'category_pick') && ask.buttons) {
+    if ((ask?.kind === 'rule_add_offer' || ask?.kind === 'category_pick' || ask?.kind === 'tradition_pick') && ask.buttons) {
       // whyScanId, not writtenWhyScanId — same pre-generated id variance_pick
       // uses above; writeWhySnapshot hasn't run yet at this point in the
       // function. The later reconciliation (after that write resolves)

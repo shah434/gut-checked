@@ -71,7 +71,7 @@ import { parseProfileEdit, shouldTryProfileEdit, isActionableEdit } from './edit
 import { logAsk } from './ask-events.js';
 import { loadLedger, recordOutcome, resetAsk, saveLedger, canAsk, recordShown, dietClock, DIET_ASK_KEY } from './ask-ledger.js';
 import {
-  traditionAskEligible, buildTraditionAsk, resolveTraditionPick, traditionExtras,
+  traditionAskEligible, buildTraditionAsk, buildTraditionWhichAsk, resolveTraditionPick, traditionExtras,
   flagSuggestsTradition, TRADITION_ASK_KEY, TRADITION_DECLINED_TEXT,
 } from './tradition-ask.js';
 import {
@@ -1699,13 +1699,13 @@ async function sendTraditionAsk(phone, user, env, { justFlagged = null } = {}) {
   return true;
 }
 
-async function resolveTraditionPickReply({ phone, trimmed, messageType, user, env, ctx: waitCtx, track }) {
-  if (messageType !== 'text') return false;
-  const action = resolveTraditionPick(trimmed);
-  if (!action) return false;   // not an answer to this — falls through to routing
-
-  const ledger = loadLedger(user);
-
+// Shared by both resolvers below (2026-08-19 two-step rework) — the actual
+// decline/accept outcome is identical whichever question it was answered
+// from: "Neither" typed at the "Which one?" follow-up is just as much a
+// change-of-mind decline as "Neither" at the opening question, and Jain/
+// Swaminarayan resolve the same way whether typed straight at the opener
+// (skipping the two-step dance entirely) or picked from the follow-up.
+async function applyTraditionOutcome(action, { phone, user, env, ctx: waitCtx, track, ledger }) {
   if (action.decline) {
     track('tradition_declined');
     await updateUser(phone, { pending_action: null }, env);
@@ -1743,6 +1743,53 @@ async function resolveTraditionPickReply({ phone, trimmed, messageType, user, en
   const extras = traditionExtras(overlay).filter((t) => !isRestricted(user, t));
   if (extras.length) await sendAddPicker(phone, user, extras, env);
   return true;
+}
+
+async function resolveTraditionPickReply({ phone, trimmed, messageType, user, env, ctx: waitCtx, track }) {
+  if (messageType !== 'text') return false;
+  const action = resolveTraditionPick(trimmed);
+  if (!action) return false;   // not an answer to this — falls through to routing
+
+  const ledger = loadLedger(user);
+
+  // "Yes, one of these" (tap or typed) — not a final answer, arm the
+  // follow-up instead of writing a profile field. A typed "I'm Jain"/"I'm
+  // Swaminarayan" never reaches this branch at all — resolveTraditionPick
+  // resolves those directly, so the two-step dance is a BUTTON-UI necessity
+  // (WhatsApp's 3-button cap), never forced on someone who just typed the
+  // answer outright.
+  if (action.needsFollowUp) {
+    track('tradition_yes');
+    const rec = serializePending({ need: 'tradition_which_pick', intent: { journey: 'food', params: {} } });
+    if (!rec) {
+      // Can't arm the follow-up — fall back to a typed instruction rather
+      // than leave the user stuck with an unanswerable "yes".
+      await updateUser(phone, { pending_action: null }, env);
+      user.pending_action = null;
+      await sendMessage(phone, 'Which one — Jain or Swaminarayan?', env);
+      return true;
+    }
+    await updateUser(phone, { pending_action: rec }, env);
+    user.pending_action = rec;
+    const which = buildTraditionWhichAsk();
+    await sendButtons(phone, which.body, which.buttons, env);
+    logAsk(env, waitCtx, phone, 'tradition_pick', 'yes');
+    return true;
+  }
+
+  return applyTraditionOutcome(action, { phone, user, env, ctx: waitCtx, track, ledger });
+}
+
+// The "Which one?" follow-up's own resolver — armed only after "Yes, one of
+// these". "Neither" here reads as a change of mind (decline), same outcome
+// as declining the opener; "yes" is meaningless here (nothing left to say
+// yes to) so it falls through unresolved rather than looping the follow-up.
+async function resolveTraditionWhichPickReply({ phone, trimmed, messageType, user, env, ctx: waitCtx, track }) {
+  if (messageType !== 'text') return false;
+  const action = resolveTraditionPick(trimmed);
+  if (!action || action.needsFollowUp) return false;
+  const ledger = loadLedger(user);
+  return applyTraditionOutcome(action, { phone, user, env, ctx: waitCtx, track, ledger });
 }
 
 // product_pick (2026-08-16) — rebuild-food.js's text product-name fast path
@@ -1794,6 +1841,7 @@ const HANDLERS = {
   rule_add_offer: resolveRuleAddOffer,
   rule_add_pick: resolveRuleAddPick,
   tradition_pick: resolveTraditionPickReply,
+  tradition_which_pick: resolveTraditionWhichPickReply,
   product_pick: resolveProductPick,
 };
 
@@ -1818,7 +1866,7 @@ export const EARLY_NEEDS = ['delete_confirm', 'reset_confirm', 'rule_remove_pick
 // EARLY_NEEDS and needed a 5-min TTL and an ownership guard to stop a stale
 // one swallowing real messages — putting these in the later group avoids
 // that class of problem rather than mitigating it.
-export const PROFILE_ASK_NEEDS = ['diet_pick', 'category_pick', 'variance_pick', 'rule_add_offer', 'rule_add_pick', 'tradition_pick', 'product_pick'];
+export const PROFILE_ASK_NEEDS = ['diet_pick', 'category_pick', 'variance_pick', 'rule_add_offer', 'rule_add_pick', 'tradition_pick', 'tradition_which_pick', 'product_pick'];
 
 // params: { phone, text, trimmed?, messageType, user, env, ctx, track, pending }
 // `trimmed` is optional — derived from `text` if omitted, so callers that

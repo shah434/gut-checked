@@ -436,6 +436,74 @@ describe('resolvePending — variance_pick (PROFILE_ASK_NEEDS group)', () => {
   });
 });
 
+// tradition_pick (2026-08-19 rework) — down to 2 buttons (Yes, one of
+// these / Neither) so a verdict-riding ask has a free 3rd slot for Explain
+// more; Jain/Swaminarayan moved to a "Which one?" follow-up (its own
+// tradition_which_pick pending), only reached after "yes".
+describe('resolvePending — tradition_pick / tradition_which_pick (PROFILE_ASK_NEEDS group)', () => {
+  it('"Yes, one of these" arms the follow-up and sends "Which one?" — does not resolve an overlay yet', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'tradition_pick', intent: intent() };
+    const params = baseParams({ pending, text: '__trad_yes__', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.religious_overlay).toBeUndefined();
+    // pending_action is stored serialized (a JSON string, matching the real
+    // Supabase text column) — same shape readPending() parses in production.
+    expect(JSON.parse(params.user.pending_action).need).toBe('tradition_which_pick');
+    const waBodies = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(waBodies.some((b) => b.includes('Which one?'))).toBe(true);
+  });
+
+  // Swaminarayan, not Jain, on purpose — Jain's own extras step
+  // (traditionExtras) arms a FOLLOW-UP rule_add_pick pending for leafy_veg
+  // right after accepting, which would make "pending_action is null"
+  // assertions here fail for an unrelated, pre-existing reason. That extras
+  // behavior is real and correct, just not what these tests are about.
+  it('a typed "I\'m Swaminarayan" at the OPENING question still resolves immediately — the two-step dance is a button-UI-only necessity', async () => {
+    mockFetch();
+    const pending = { need: 'tradition_pick', intent: intent() };
+    const params = baseParams({ pending, text: 'swaminarayan', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.religious_overlay).toBe('swaminarayan');
+    expect(params.user.pending_action).toBeNull();
+  });
+
+  it('"Neither" at the opening question declines outright, same as before the rework', async () => {
+    mockFetch();
+    const pending = { need: 'tradition_pick', intent: intent() };
+    const params = baseParams({ pending, text: '__trad_neither__', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.religious_overlay).toBeUndefined();
+    expect(params.user.pending_action).toBeNull();
+  });
+
+  it('the "Which one?" follow-up: tapping Swaminarayan resolves the overlay and clears the pending', async () => {
+    mockFetch();
+    const pending = { need: 'tradition_which_pick', intent: intent() };
+    const params = baseParams({ pending, text: '__trad_baps__', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.religious_overlay).toBe('swaminarayan');
+    expect(params.user.pending_action).toBeNull();
+  });
+
+  it('the "Which one?" follow-up: "Neither" reads as a change of mind — declines, does not loop', async () => {
+    mockFetch();
+    const pending = { need: 'tradition_which_pick', intent: intent() };
+    const params = baseParams({ pending, text: '__trad_neither__', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.religious_overlay).toBeUndefined();
+    expect(params.user.pending_action).toBeNull();
+  });
+
+  it('the "Which one?" follow-up: a bare "yes" means nothing here — falls through unresolved', async () => {
+    mockFetch();
+    const pending = { need: 'tradition_which_pick', intent: intent() };
+    const params = baseParams({ pending, text: '__trad_yes__', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(false);
+    expect(params.user.pending_action).toEqual(pending); // still waiting, not stranded
+  });
+});
+
 // product_pick (2026-08-16) — a bare brand name ("Oreo") matched several real
 // distinct products with no way to tell which one was meant. Never guess:
 // ask which one, and only resolve on an actual match against what was

@@ -678,6 +678,21 @@ describe('swapButtonApplies — the ✅/GREEN-Btw bug caught in review', () => {
   it('no swap candidate at all means no button, no matter what the aside says', () => {
     expect(swapButtonApplies({ verdict: 'safe', btw: 'over half of this is sugar.', swap: null })).toBe(false);
   });
+
+  // Step 11's deliberately-unresolved edge case, resolved 2026-08-19: a ✅
+  // whose Btw slot was won by a GREEN fact can still hide a real RED/MAYBE
+  // nutrient concern elsewhere in the panel. pickSwapNutrient finds it and
+  // the swap suggestion is built for it — the button must now appear.
+  it('a hidden RED/MAYBE nutrient concern (swapNutrient set) shows the button even when the Btw line is GREEN', () => {
+    expect(swapButtonApplies({
+      verdict: 'safe', btw: 'no additives or preservatives in this one.', btwPositive: true,
+      swapNutrient: 'sodium', swap: {},
+    })).toBe(true);
+    // Still no button without a real swap candidate.
+    expect(swapButtonApplies({
+      verdict: 'safe', btwPositive: true, swapNutrient: 'sodium', swap: null,
+    })).toBe(false);
+  });
 });
 
 // ============================================

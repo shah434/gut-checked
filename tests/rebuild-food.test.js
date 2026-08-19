@@ -688,6 +688,50 @@ describe('handleRebuildFood — known-PRODUCT fast path, TEXT only ("can I eat O
 
     expect(updateUser.mock.calls.some((c) => c[1]?.pending_action?.includes('food_followup'))).toBe(false);
   });
+
+  // Step 11's deliberately-unresolved edge case, resolved 2026-08-19: a ✅
+  // whose Btw slot was won by a GREEN fact can hide a real RED nutrient
+  // concern (salt) elsewhere in the panel. The swap suggestion is built for
+  // it (pickSwapNutrient finds it); the button must now appear.
+  it('a ✅ with a GREEN Btw line but a hidden RED salt concern still shows the swap button', async () => {
+    const env = makeEnv();
+    const context = makeContext();
+    const intent = makeIntent({ params: { food_text: 'test crackers' } });
+    const user = makeUser({ confirmed_profiles: ['vegetarian'] });
+    lookupIngredientsByName.mockResolvedValue({
+      productName: 'Test Crackers', brands: 'X',
+      ingredientsText: 'Maize Flour, Sugar, Vegetable Oil, Salt',
+      // Low sugar + low satfat (GREEN facts for the ✅ Btw slot) AND high
+      // sodium (a RED SALT-HIGH fact pickSwapNutrient finds independently).
+      nutriments: {
+        sodium_100g: 1.2, sugars_100g: 5, fiber_100g: 8,
+        fat_100g: 5, 'saturated-fat_100g': 2,
+      },
+      isLiquid: false, isConcentrate: false,
+      additivesTags: null, allergensTags: null, categoriesTags: null,
+    });
+    extractIngredientsFromLookup.mockResolvedValue({
+      productName: null,
+      ingredients: [
+        { name: 'Maize Flour', tag: null, confidence: null },
+        { name: 'Sugar', tag: null, confidence: null },
+        { name: 'Vegetable Oil', tag: null, confidence: null },
+        { name: 'Salt', tag: null, confidence: null },
+      ],
+    });
+
+    const result = await handleRebuildFood('919999999999', 'can I eat these crackers?', user, intent, env, context);
+
+    expect(result).toBe(true);
+    const verdictSend = sendButtons.mock.calls.at(-1) || sendMessage.mock.calls.at(-1);
+    // Safe for a vegetarian — ✅, not ❌/❓.
+    expect(verdictSend[1]).toMatch(/✅/);
+    expect(verdictSend[1]).not.toMatch(/❌|❓/);
+    // The hidden salt concern earns the swap button even though the Btw slot
+    // was won by a GREEN fact (the edge case this widening exists for).
+    const buttons = sendButtons.mock.calls.at(-1)?.[2] || [];
+    expect(buttons.some((b) => b.id === 'swap')).toBe(true);
+  });
 });
 
 describe('handleRebuildFood — coverage.insufficient second-photo combine (build step, 2026-08-16)', () => {

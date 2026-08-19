@@ -954,8 +954,19 @@ function swapWorthyAside(v) {
 // re-deriving it and risking drift. `swapWorthyAside`, not `asideLine`
 // directly — see that function's own comment for the ✅/GREEN Btw bug this
 // guards against.
+//
+// `swapNutrient` added to the gate 2026-08-19 (INGREDIENT_ENGINE_SPEC.md
+// step 11's deliberately-unresolved edge case, now resolved): a ✅ whose Btw
+// slot was won by a GREEN fact can still hide a real RED/MAYBE nutrient
+// concern (salt/sugar/satfat) elsewhere in the panel — pickSwapNutrient
+// finds it and the swap suggestion is built for it, but nothing showed the
+// button. A real, findable concern is never invisible: if swapNutrient
+// exists, the button appears for it.
 export function swapButtonApplies(v) {
-  return !!v?.swap && (v.verdict === 'not_safe' || v.verdict === 'uncertain' || !!swapWorthyAside(v));
+  return !!v?.swap && (
+    v.verdict === 'not_safe' || v.verdict === 'uncertain'
+    || !!swapWorthyAside(v) || !!v.swapNutrient
+  );
 }
 
 // ============================================

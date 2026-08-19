@@ -2047,7 +2047,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // — treated the same as ignoring it, so it still returns on a later scan
     // through the normal schedule.
     if (ask?.kind === 'variance_pick') {
-      if (swapButtonApplies({ ...evald, btw: btwLine, btwPositive, swap: swapSuggestion })) {
+      if (swapButtonApplies({ ...evald, btw: btwLine, btwPositive, swapNutrient, swap: swapSuggestion })) {
         const rec = serializePending({ need: 'variance_pick', intent, tag: ask.key, swap: swapSuggestion });
         if (rec) {
           ask.pending = rec;
@@ -2058,7 +2058,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     }
 
     const verdictMsg = imageIntro + renderVerdict({
-      ...evald, productName, claims: productClaims, btw: btwLine, btwPositive,
+      ...evald, productName, claims: productClaims, btw: btwLine, btwPositive, swapNutrient,
       swap: swapOfferActive ? swapSuggestion : null,
       askRiding: !!ask, firstHitRuleId: firstHit.ruleId,
       // No footer hint when an ask is riding this same message
@@ -2181,7 +2181,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // a rule_add_offer pending to resolve against, and nothing arms one here.
     // verdictButtons enforces that coupling rather than trusting it.
     const verdictRow = verdictButtons({
-      ...evald, btw: btwLine, btwPositive, swap: swapOfferActive ? swapSuggestion : null, askRiding: !!ask,
+      ...evald, btw: btwLine, btwPositive, swapNutrient, swap: swapOfferActive ? swapSuggestion : null, askRiding: !!ask,
       whyScanId,
     });
     const askFiredThisTurn = await sendVerdictWithAsk({

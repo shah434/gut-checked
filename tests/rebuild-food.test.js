@@ -309,7 +309,7 @@ describe('handleRebuildFood — text path, Claude prose + INGREDIENTS_JSON taggi
     expect(historyCall[1].history_1_q).toBe('what is in this?');
   });
 
-  it('a malformed INGREDIENTS_JSON block degrades to prose-only, never a crash or a leak, and writes no "why" snapshot', async () => {
+  it('a malformed INGREDIENTS_JSON block with no resolvable product gets the label-ask, never raw prose, and writes no "why" snapshot', async () => {
     const env = makeEnv();
     const context = makeContext();
     const intent = makeIntent({ params: { food_text: 'a random snack' } });
@@ -321,11 +321,10 @@ describe('handleRebuildFood — text path, Claude prose + INGREDIENTS_JSON taggi
     ).resolves.toBe(true);
 
     const [, msg] = sendMessage.mock.calls[0];
-    expect(msg).toContain('Some prose about the snack.');
-    // No parseable ingredient list at all (not merely one with nothing
-    // flagged) is the case that genuinely still has no tags to compute a
-    // verdict from — still falls through to the legacy prose path, and
-    // still writes no snapshot, unlike the real-tags case above.
+    // Step 14 (2026-08-19): Claude's unparseable prose is discarded — no
+    // label, no product, no tags → the honest label-ask, never a guess.
+    expect(msg).not.toContain('Some prose about the snack.');
+    expect(msg).toMatch(/photo of the \*ingredients list\*/);
     expect(writeWhySnapshot).not.toHaveBeenCalled();
   });
 
@@ -407,11 +406,16 @@ describe('handleRebuildFood — labeled ingredient-list paste, TEXT only, no Cla
     expect(msg).toMatch(/✅/);
   });
 
-  it('an ordinary sentence with commas but no "Ingredients:" label never triggers the splitter — falls through unchanged', async () => {
+  it('an ordinary sentence with commas but no "Ingredients:" label never triggers the splitter — falls to the lookup, then the label-ask', async () => {
     const env = makeEnv();
     const context = makeContext();
     const intent = makeIntent({ params: { food_text: 'a random snack' } });
     const user = makeUser({ confirmed_profiles: ['vegan'] });
+    // Explicit nulls: clearAllMocks does NOT reset implementations set by
+    // earlier tests in this file, and a leaked hit would change the path.
+    lookupIngredientsByName.mockResolvedValue(null);
+    lookupUsdaByName.mockResolvedValue(null);
+    findBrandOnlyCandidates.mockResolvedValue(null);
     callClaude.mockResolvedValue('✅ SAFE — nothing flagged.');
 
     const result = await handleRebuildFood(
@@ -423,10 +427,13 @@ describe('handleRebuildFood — labeled ingredient-list paste, TEXT only, no Cla
     expect(result).toBe(true);
     expect(callClaude).toHaveBeenCalled();
     const [, msg] = sendMessage.mock.calls.at(-1);
-    expect(msg).toMatch(/SAFE/);
+    // Step 14 (2026-08-19): a total miss gets the label-ask, never a
+    // training-data "SAFE" guess.
+    expect(msg).toMatch(/photo of the \*ingredients list\*/);
+    expect(msg).not.toMatch(/SAFE/);
   });
 
-  it('a labeled list that the splitter cannot parse (unusable) falls through to the product-name/prose path, never a dead end', async () => {
+  it('a labeled list that the splitter cannot parse (unusable) gets the label-ask, never a dead end', async () => {
     const env = makeEnv();
     const context = makeContext();
     const intent = makeIntent();
@@ -437,6 +444,8 @@ describe('handleRebuildFood — labeled ingredient-list paste, TEXT only, no Cla
 
     expect(result).toBe(true);
     expect(callClaude).toHaveBeenCalled();
+    const [, msg] = sendMessage.mock.calls.at(-1);
+    expect(msg).toMatch(/photo of the \*ingredients list\*/);
   });
 });
 
@@ -505,7 +514,7 @@ describe('handleRebuildFood — known-PRODUCT fast path, TEXT only ("can I eat O
     expect(verdictCall[1]).toMatch(/❌|✅|❓/);
   });
 
-  it('no OFF/USDA match falls straight through to the existing Claude prose path, unchanged', async () => {
+  it('no OFF/USDA match and no tags gets the label-ask, never a training-data prose guess', async () => {
     const env = makeEnv();
     const context = makeContext();
     const intent = makeIntent({ params: { food_text: 'some obscure snack' } });
@@ -520,7 +529,10 @@ describe('handleRebuildFood — known-PRODUCT fast path, TEXT only ("can I eat O
     expect(lookupIngredientsByName).toHaveBeenCalled();
     expect(callClaude).toHaveBeenCalled();
     const [, msg] = sendMessage.mock.calls.at(-1);
-    expect(msg).toMatch(/SAFE/);
+    // Step 14 (2026-08-19): the legacy prose fallback is gone; a total miss
+    // asks for the real label instead of echoing Claude's training data.
+    expect(msg).toMatch(/photo of the \*ingredients list\*/);
+    expect(msg).not.toMatch(/SAFE/);
   });
 
   it('a bare-brand-name miss with real distinct candidates offers a picker instead of falling to Claude prose — never guesses', async () => {
@@ -549,7 +561,7 @@ describe('handleRebuildFood — known-PRODUCT fast path, TEXT only ("can I eat O
     );
   });
 
-  it('a bare-brand-name miss with NO real disambiguation (findBrandOnlyCandidates declines) falls through to Claude prose, unchanged', async () => {
+  it('a bare-brand-name miss with NO real disambiguation (findBrandOnlyCandidates declines) gets the label-ask, never a prose guess', async () => {
     const env = makeEnv();
     const context = makeContext();
     const intent = makeIntent({ params: { food_text: 'someobscurebrand' } });
@@ -564,9 +576,11 @@ describe('handleRebuildFood — known-PRODUCT fast path, TEXT only ("can I eat O
     expect(result).toBe(true);
     expect(sendList).not.toHaveBeenCalled();
     expect(callClaude).toHaveBeenCalled();
+    const [, msg] = sendMessage.mock.calls.at(-1);
+    expect(msg).toMatch(/photo of the \*ingredients list\*/);
   });
 
-  it('a long, multi-clause message never attempts a name lookup — conservative gate, same shape as the dictionary fast path', async () => {
+  it('a long, multi-clause message skips the pre-Claude gate but still gets ONE post-tagging lookup before the label-ask', async () => {
     const env = makeEnv();
     const context = makeContext();
     const intent = makeIntent({ params: { food_text: 'oreo' } });
@@ -574,12 +588,17 @@ describe('handleRebuildFood — known-PRODUCT fast path, TEXT only ("can I eat O
     callClaude.mockResolvedValue('✅ SAFE — nothing flagged.');
 
     const longText = 'can I eat oreo, and also is it okay during my fast, and does it have dairy in it too?';
-    expect(longText.length).toBeGreaterThan(50);
+    expect(longText.length).toBeGreaterThan(80);
 
     await handleRebuildFood('919999999999', longText, user, intent, env, context);
 
-    expect(lookupIngredientsByName).not.toHaveBeenCalled();
+    // Step 14 (2026-08-19): the widened pre-Claude gate (≤80 chars, ≤2 '?')
+    // still skips this one, but the post-tagging retry now runs once on its
+    // food_text — a long sentence can still name a real product.
+    expect(lookupIngredientsByName).toHaveBeenCalledTimes(1);
     expect(callClaude).toHaveBeenCalled();
+    const [, msg] = sendMessage.mock.calls.at(-1);
+    expect(msg).toMatch(/photo of the \*ingredients list\*/);
   });
 
   it('the extraction model vetoing (says nothing found) still renders from the local split — same guard as branch B', async () => {
@@ -600,6 +619,74 @@ describe('handleRebuildFood — known-PRODUCT fast path, TEXT only ("can I eat O
     expect(result).toBe(true);
     const verdictCall = sendButtons.mock.calls.at(-1) || sendMessage.mock.calls.at(-1);
     expect(verdictCall[1]).toMatch(/❌|✅|❓/);
+  });
+
+  // Step 14 remaining scope (2026-08-19): a tagging-empty text question gets
+  // ONE post-tagging lookup attempt, then the label-ask — never a training-
+  // data prose guess.
+  it('a long message that resolves post-tagging renders a real verdict, not the label-ask', async () => {
+    const env = makeEnv();
+    const context = makeContext();
+    const intent = makeIntent({ params: { food_text: 'oreo' } });
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+    callClaude.mockResolvedValue('Some prose, no INGREDIENTS_JSON block.');
+    lookupIngredientsByName.mockResolvedValue({
+      productName: 'Oreo Original', brands: 'Oreo',
+      ingredientsText: 'Wheat Flour, Sugar, Palm Oil, Cocoa, Gelatin',
+      nutriments: {}, isLiquid: false, isConcentrate: false,
+      additivesTags: null, allergensTags: null,
+    });
+    extractIngredientsFromLookup.mockResolvedValue({
+      productName: null,
+      ingredients: [
+        { name: 'Wheat Flour', tag: 'wheat', confidence: 0.9 },
+        { name: 'Sugar', tag: null, confidence: null },
+        { name: 'Gelatin', tag: 'gelatin', confidence: 0.95 },
+      ],
+    });
+
+    const longText = 'can I eat oreo, and also is it okay during my fast, and does it have dairy in it too?';
+    const result = await handleRebuildFood('919999999999', longText, user, intent, env, context);
+
+    expect(result).toBe(true);
+    expect(callClaude).toHaveBeenCalledTimes(1);
+    const verdictCall = sendButtons.mock.calls.at(-1) || sendMessage.mock.calls.at(-1);
+    expect(verdictCall[1]).toMatch(/❌/);
+    expect(verdictCall[1]).not.toMatch(/photo of the \*ingredients list\*/);
+  });
+
+  it('a genuinely unanswerable text question gets the label-ask — never a guessed verdict', async () => {
+    const env = makeEnv();
+    const context = makeContext();
+    const intent = makeIntent({ params: { food_text: 'pizza' } });
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+    // Explicit nulls — clearAllMocks does NOT reset implementations set by
+    // earlier tests (a leaked Oreo hit would render a verdict instead).
+    lookupIngredientsByName.mockResolvedValue(null);
+    lookupUsdaByName.mockResolvedValue(null);
+    findBrandOnlyCandidates.mockResolvedValue(null);
+    callClaude.mockResolvedValue('Pizza is usually fine but check for cheese...');
+
+    await handleRebuildFood('919999999999', 'can I eat pizza?', user, intent, env, context);
+
+    const [, msg] = sendMessage.mock.calls.at(-1);
+    expect(msg).toMatch(/photo of the \*ingredients list\*/);
+    expect(msg).not.toMatch(/Pizza is usually fine/);
+  });
+
+  it('the label-ask never arms a food_followup pending', async () => {
+    const env = makeEnv();
+    const context = makeContext();
+    const intent = makeIntent({ params: { food_text: 'pizza' } });
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+    lookupIngredientsByName.mockResolvedValue(null);
+    lookupUsdaByName.mockResolvedValue(null);
+    findBrandOnlyCandidates.mockResolvedValue(null);
+    callClaude.mockResolvedValue('Some prose with no ingredients block.');
+
+    await handleRebuildFood('919999999999', 'can I eat pizza?', user, intent, env, context);
+
+    expect(updateUser.mock.calls.some((c) => c[1]?.pending_action?.includes('food_followup'))).toBe(false);
   });
 });
 

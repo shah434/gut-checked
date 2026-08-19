@@ -10,7 +10,7 @@ import {
   pickActionTemplate, ACTION_TEMPLATE_BODY, ACTION_BUTTON_LABEL, TEMPLATE_LANGUAGE,
 } from './scan-action-templates.js';
 import { updateUser } from './database.js';
-import { buildSystemPrompt, buildHistoryMessages, buildHistoryUpdate, stripTags } from './utils.js';
+import { buildSystemPrompt, buildHistoryMessages, buildHistoryUpdate } from './utils.js';
 import { searchProductIngredients } from './search.js';
 import { validateUpcChecksum, productNamesRoughlyMatch, displayProductName, lookupByUpc, lookupIngredientsByName, resolveUncertainVeganStatus, findBrandOnlyCandidates, findVariantCandidates } from './off-lookup.js';
 import { lookupUsdaByUpc, lookupUsdaByName } from './usda-lookup.js';
@@ -62,6 +62,15 @@ const TITHI_CLAIM_PATTERNS = [
 // OpenFoodFacts/search grounding, with no vision call at all.
 const SCAN_FAILED_RETRY =
   `Couldn't read that one clearly 🙏🏾\n\nTry a sharper photo of the *ingredients list* — or just type the product name and I'll look it up instead.`;
+
+// Tagging-empty TEXT question fallback (step 14, 2026-08-19): a typed message
+// with no label, no resolvable product, and no tagged ingredients gets an
+// honest ask for the real label instead of a training-data guess. Mirrors
+// SCAN_FAILED_RETRY's "cheaper next action" rule — the same verdict engine is
+// reachable via photo or pasted list.
+const ASK_FOR_LABEL =
+  `I can only check ingredients from a real label 🙏🏾\n\n`
+  + `Send a photo of the *ingredients list* — or paste it here, like: Ingredients: sugar, salt, wheat flour.`;
 
 // Scan acknowledgement (PRD-verdict-message.md §3.8.1).
 //
@@ -530,6 +539,85 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // Set by Stage 1 when the photo's ingredient list was legible — bypasses the
   // prose INGREDIENTS_JSON parse further down. See docs/LOOKUP_ARCHITECTURE.
   let preExtractedIngredients = null;
+  let productLookupAttempted = false;
+
+  // -- Shared TEXT helpers (step 14, 2026-08-19) --------------------------
+  // Both the pre-Claude bare-product fast path (step 15b) and the
+  // post-tagging retry below apply a resolved OFF/USDA hit through the SAME
+  // split/extract wiring — one copy, so the two can't drift.
+  const applyProductLookupHit = async ({ hit, byName, usdaByName, queryName }) => {
+    lookupSource = byName ? 'off_name' : 'usda_name';
+    productName = hit.productName || queryName;
+    productNutriments = hit.nutriments || null;
+    productIsLiquid = !!hit.isLiquid;
+    productIsConcentrate = !!hit.isConcentrate;
+    productAdditives = byName?.additivesTags || null;
+    productAllergensTags = byName?.allergensTags || null;
+    productCategories = byName?.categoriesTags || null;
+    productBrand = byName?.brands || usdaByName?.brand || null;
+    searchSnippets = hit.ingredientsText;
+    productRawIngredientsText = hit.ingredientsText;
+
+    const split = splitIngredientText(hit.ingredientsText);
+    let extractionInput = hit.ingredientsText;
+    let structuredSplit = null;
+    if (split.usable) {
+      structuredSplit = split;
+      const verification = verifySplitPreservesTags(hit.ingredientsText, split.ingredients);
+      const reason = rawLabelReason(split, verification);
+      extractionInput = buildExtractionInput(hit.ingredientsText, split, reason);
+      splitGate = reason || 'clean';
+      console.log(`[split] items=${split.ingredients.length} gate=${splitGate} source=${lookupSource}`);
+    } else {
+      splitGate = 'unusable';
+      console.log(`[split] unusable warnings=${split.warnings.join(',')}`);
+    }
+
+    const extracted = await extractIngredientsFromLookup({
+      productName, snippets: extractionInput, env, ctx,
+    });
+    if (extracted !== null) {
+      // Same model-veto-override as branch B: a structured source's
+      // ingredient list is an ingredient list by definition, so a
+      // `false`/empty extraction is the cheap model outvoting the
+      // splitter, not real evidence there's nothing here.
+      if (!extracted.ingredients.length && structuredSplit) {
+        extracted.ingredients = structuredSplit.ingredients.map((i) => ({
+          name: i.name, tag: null, confidence: null, position: i.position, bucket: i.bucket,
+        }));
+        console.log(`[extract] model_veto_overridden source=${lookupSource} items=${extracted.ingredients.length}`);
+      }
+      if (extracted.ingredients.length) {
+        productName = extracted.productName || productName;
+        preExtractedIngredients = extracted.ingredients;
+        response = '';
+        console.log(`[text] product_lookup_hit name="${queryName}" resolved="${productName}" ingredients=${extracted.ingredients.length} latency=${Date.now() - t0}ms`);
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // A confirmed brand-only miss ("Oreo" with several real, distinct
+  // products under the brand) asks which one, never guesses. Returns true
+  // once the picker is on screen.
+  const offerProductPick = async (queryName, candidates) => {
+    const rows = candidates.map((name) => ({ id: name, title: name.slice(0, 24) }));
+    const rec = serializePending({ need: 'product_pick', intent, choices: candidates });
+    if (!rec) return false;
+    await sendList(
+      phone,
+      `Which one did you mean by "${queryName}"? Not on the list? Type it out, like "coca cola zero".`,
+      'Pick one',
+      rows,
+      env,
+      candidates.map((n) => `- ${n}`).join('\n')
+        + `\n\nNot on the list? Type it out, like "coca cola zero".`
+    );
+    await updateUser(phone, { pending_action: rec }, env);
+    console.log(`[text] product_pick_offered name="${queryName}" candidates=${candidates.length}`);
+    return true;
+  };
 
   if (messageType === 'image') {
     // Cover the silence before any work begins — see SCAN_ACK. Deliberately
@@ -1243,6 +1331,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       await sendMessage(phone, 'I could not process that image. Please try a clearer photo or type out the ingredients list.', env);
       return true;
     }
+
   } else {
     // -- Labeled ingredient-list paste, TEXT only, NO Claude call (build
     // step 15) --------------------------------------------------------------
@@ -1287,10 +1376,16 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // extraction failure) this falls straight through to the existing
     // claudeMessages/prose path below — never a dead end of its own.
     const trimmedText = text.trim();
-    const looksBareProduct = trimmedText.length <= 50 && (trimmedText.match(/\?/g) || []).length <= 1;
+    // Step 14 (2026-08-19): widened from ≤50 chars/≤1 '?' — longer and
+    // multi-part product questions ("is oreo or hide and seek cookies
+    // vegan?") are still worth ONE real lookup before the label-ask; the
+    // exact-match gate inside lookupIngredientsByName keeps a widened gate
+    // from misfiring on a compound sentence.
+    const looksBareProduct = trimmedText.length <= 80 && (trimmedText.match(/\?/g) || []).length <= 2;
     let productLookupDone = false;
     if (!labeledListDone && looksBareProduct && intent.params.food_text) {
       const queryName = intent.params.food_text.trim();
+      productLookupAttempted = true;
       try {
         const [byName, usdaByName] = await Promise.all([
           lookupIngredientsByName(queryName, env),
@@ -1298,55 +1393,11 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         ]);
         const hit = byName || usdaByName;
         if (hit && hit.ingredientsText) {
-          lookupSource = byName ? 'off_name' : 'usda_name';
-          productName = hit.productName || queryName;
-          productNutriments = hit.nutriments || null;
-          productIsLiquid = !!hit.isLiquid;
-          productIsConcentrate = !!hit.isConcentrate;
-          productAdditives = byName?.additivesTags || null;
-          productAllergensTags = byName?.allergensTags || null;
-          productCategories = byName?.categoriesTags || null;
-          productBrand = byName?.brands || usdaByName?.brand || null;
-          searchSnippets = hit.ingredientsText;
-          productRawIngredientsText = hit.ingredientsText;
-
-          const split = splitIngredientText(hit.ingredientsText);
-          let extractionInput = hit.ingredientsText;
-          let structuredSplit = null;
-          if (split.usable) {
-            structuredSplit = split;
-            const verification = verifySplitPreservesTags(hit.ingredientsText, split.ingredients);
-            const reason = rawLabelReason(split, verification);
-            extractionInput = buildExtractionInput(hit.ingredientsText, split, reason);
-            splitGate = reason || 'clean';
-            console.log(`[split] items=${split.ingredients.length} gate=${splitGate} source=${lookupSource}`);
-          } else {
-            splitGate = 'unusable';
-            console.log(`[split] unusable warnings=${split.warnings.join(',')}`);
-          }
-
-          const extracted = await extractIngredientsFromLookup({
-            productName, snippets: extractionInput, env, ctx,
-          });
-
-          if (extracted !== null) {
-            // Same model-veto-override as branch B: a structured source's
-            // ingredient list is an ingredient list by definition, so a
-            // `false`/empty extraction is the cheap model outvoting the
-            // splitter, not real evidence there's nothing here.
-            if (!extracted.ingredients.length && structuredSplit) {
-              extracted.ingredients = structuredSplit.ingredients.map((i) => ({
-                name: i.name, tag: null, confidence: null, position: i.position, bucket: i.bucket,
-              }));
-              console.log(`[extract] model_veto_overridden source=${lookupSource} items=${extracted.ingredients.length}`);
-            }
-            if (extracted.ingredients.length) {
-              productName = extracted.productName || productName;
-              preExtractedIngredients = extracted.ingredients;
-              response = '';
-              productLookupDone = true;
-              console.log(`[text] product_lookup_hit name="${queryName}" resolved="${productName}" ingredients=${extracted.ingredients.length} latency=${Date.now() - t0}ms`);
-            }
+          // Shared hit wiring (applyProductLookupHit, defined with the other
+          // TEXT helpers above) — the same split/extract/retag both this
+          // fast path and the post-tagging retry use, so they can't drift.
+          if (await applyProductLookupHit({ hit, byName, usdaByName, queryName })) {
+            productLookupDone = true;
           }
         } else {
           console.log(`[text] product_lookup_miss name="${queryName}"`);
@@ -1358,23 +1409,8 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           // (findBrandOnlyCandidates returns null unless it found 2+ real
           // distinct products).
           const candidates = await findBrandOnlyCandidates(queryName, env);
-          if (candidates) {
-            const rows = candidates.map((name) => ({ id: name, title: name.slice(0, 24) }));
-            const rec = serializePending({ need: 'product_pick', intent, choices: candidates });
-            if (rec) {
-              await sendList(
-                phone,
-                `Which one did you mean by "${queryName}"? Not on the list? Type it out, like "coca cola zero".`,
-                'Pick one',
-                rows,
-                env,
-                candidates.map((n) => `- ${n}`).join('\n')
-                + `\n\nNot on the list? Type it out, like "coca cola zero".`
-              );
-              await updateUser(phone, { pending_action: rec }, env);
-              console.log(`[text] product_pick_offered name="${queryName}" candidates=${candidates.length}`);
-              return true;
-            }
+          if (candidates && await offerProductPick(queryName, candidates)) {
+            return true;
           }
         }
       } catch (err) {
@@ -1424,8 +1460,39 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // no prose to parse. Everything else still parses the INGREDIENTS_JSON block.
   // Both arrive in the same shape, so retagAgainstWatchlist is unchanged and
   // the watchlist remains the tagging authority either way.
-  const taggedIngredients = retagAgainstWatchlist(preExtractedIngredients || parsedIngredients);
+  let taggedIngredients = retagAgainstWatchlist(preExtractedIngredients || parsedIngredients);
   response = strippedResponse;
+
+  // -- Tagging-empty TEXT: one more lookup before the label-ask (step 14) ---
+  // The pre-Claude bare-product gate above is deliberately conservative
+  // (short, single-question). A message that skipped it AND came back with
+  // no tags is still worth ONE real OFF/USDA lookup on its food text before
+  // giving up — a long sentence can still name a real product. Hit → same
+  // code-computed engine. Miss → the label-ask at the bottom, never a
+  // training-data guess.
+  if (
+    messageType === 'text' && !productLookupAttempted
+    && !taggedIngredients?.length && intent.params.food_text
+  ) {
+    const queryName = intent.params.food_text.trim();
+    const [byName, usdaByName] = await Promise.all([
+      lookupIngredientsByName(queryName, env),
+      lookupUsdaByName(queryName, env),
+    ]);
+    const hit = byName || usdaByName;
+    if (hit && hit.ingredientsText) {
+      if (await applyProductLookupHit({ hit, byName, usdaByName, queryName })) {
+        taggedIngredients = retagAgainstWatchlist(preExtractedIngredients);
+        console.log(`[text] post_tagging_lookup_resolved name="${queryName}"`);
+      }
+    } else {
+      console.log(`[text] post_tagging_lookup_miss name="${queryName}"`);
+      const candidates = await findBrandOnlyCandidates(queryName, env);
+      if (candidates && await offerProductPick(queryName, candidates)) {
+        return true;
+      }
+    }
+  }
   // Snapshot BEFORE the two merges below push synthetic additive entries onto
   // this same array — a single-ingredient product ("Sugar", "Ghee") must not
   // start reading as multi-ingredient just because an additive code was also
@@ -1529,7 +1596,8 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // in the Jain migration (Phase 3) — CATEGORIES.jain (watchlist.js) carries
   // the per-ingredient nuance that used to live in strictness.js's THRESHOLD
   // table, with ingredient_overrides customizing per user. Any scan without
-  // usable tags falls through to the existing prose path unchanged.
+  // usable tags falls through to the label-ask below (text) or the dead-end
+  // returns above (image) — the legacy prose path is gone (step 14, 2026-08-19).
   //
   // build step 14 (2026-08-16): a TYPED ingredient question now qualifies
   // too, not only a photo. parseIngredientsJson/retagAgainstWatchlist
@@ -2193,105 +2261,18 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // explicitly, to NEVER use those words or emit the marker. So every one of
   // these correction paths was chasing output the model can no longer
   // produce.
-  let cleanResponse = stripTags(response)
-    .replace(/TODAY_IS_TITHI:\s*(true|false)/gi, '')
-    .replace(/TODAY_TITHI_NAME:.*$/gim, '')
-    .trim();
 
-  // -- Verdict guards (prose path only) ----------------------------------
-  // These are NOT strictness machinery and stay: they upgrade a verdict when
-  // the header contradicts the ingredient lines beneath it, which is a
-  // model-drift problem, not a levels problem.
-  //
-  //   UNCERTAIN header + a ✗ line → NOT SAFE. An always-banned ingredient
-  //   (gelatin) must beat a merely uncertain one (natural flavors) for the
-  //   header; Claude sometimes lets the uncertain item win.
-  //   SAFE header + a ✗ line → NOT SAFE.
-  //   SAFE header + a ⚠️ line inside a label scan → UNCERTAIN. The
-  //   *Ingredients:* header is required, since ⚠️ appears in ordinary prose
-  //   too and would otherwise false-positive.
-  //
-  // The `if (!multiLevelVerdict)` wrapper that used to gate all three is
-  // gone with the marker. So is the `!user.overlay_strictness` condition on
-  // the last two — and that one was a live safety hole, not just dead
-  // weight. Its comment claimed "the hasSafeVerdict block below covers set
-  // users"; there is no such block anywhere in this file. It was deleted at
-  // some point and the gate outlived it, so any user still carrying an
-  // overlay_strictness value from before the migrations got NO ✅→✋ upgrade
-  // at all: a prose label scan listing a ✗ ingredient could be headed ✅ SAFE
-  // and reach them uncorrected. Now every user is guarded.
-  if (/^⚠️\s*UNCERTAIN/i.test(cleanResponse.trimStart()) && /^✗/m.test(cleanResponse)) {
-    cleanResponse = cleanResponse.replace(/^⚠️\s*UNCERTAIN/, '✋ NOT SAFE');
-    console.log('[verdict] upgraded UNCERTAIN→NOT SAFE: always-banned ✗ ingredient present');
-  }
-  if (/^✅\s*SAFE/i.test(cleanResponse.trimStart())) {
-    if (/^✗/m.test(cleanResponse)) {
-      cleanResponse = cleanResponse.replace(/^✅\s*SAFE/, '✋ NOT SAFE');
-      console.log('[verdict] upgraded SAFE→NOT SAFE: ✗ ingredient present');
-    } else if (/^\*Ingredients:\*\s*$/m.test(cleanResponse) && /^⚠️/m.test(cleanResponse)) {
-      cleanResponse = cleanResponse.replace(/^✅\s*SAFE/, '⚠️ UNCERTAIN');
-      console.log('[verdict] upgraded SAFE→UNCERTAIN: ⚠️ ingredient in label scan');
-    }
-  }
-
-  // Strip self-correction blocks: Claude writes "Wait — [reason]\n\n[full corrected response]".
-  // Keep only the corrected version after the "Wait" paragraph. Punctuation
-  // right after "Wait" is REQUIRED ("Wait —", "Wait,", "Wait:") so legit
-  // fasting text like "Wait until sunset..." or "Wait 48 minutes after
-  // sunrise..." can never trigger the stripper and chop a real verdict.
-  const waitMatch = cleanResponse.match(/\n\s*Wait\s*[—–\-,.:][^\n]*\n+((?:✋|✅|⚠️)[\s\S]+)/i);
-  if (waitMatch) {
-    cleanResponse = waitMatch[1].trim();
-    console.log('[response] stripped self-correction block');
-  }
-
-
-  // -- Tithi-claim guard: prevent hallucinated tithi claims -------------------
-  const calendarHadToday = /TODAY_IS_TITHI:\s*true/i.test(calendarData);
-  if (!calendarHadToday && TITHI_CLAIM_PATTERNS.some(p => p.test(cleanResponse))) {
-    const sentences = cleanResponse.split(/(?<=[.!?])\s+/);
-    cleanResponse = sentences.filter(s => !TITHI_CLAIM_PATTERNS.some(p => p.test(s))).join(' ').trim()
-      || "Let me know what you'd like to check 🙏🏾";
-  }
-
-  // Food answers (typed or photo scan) must NOT carry a "Today is <tithi>"
-  // line — the user asked about food, not the day. We no longer prepend it
-  // (see send below); this strips it if the model opens with it anyway
-  // ("Today is Pancham 🙏🏾", "Yes, today is Pancham"). Trailing char class is
-  // emoji/punct only, so it can't eat a verdict or same-line content. Tithi/
-  // fasting info belongs in the tithi journey (an explicit "is today tithi?").
-  if (tithiFact) {
-    const esc = m[1].trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    cleanResponse = cleanResponse.replace(
-      new RegExp(`^\\s*(?:yes|yeah|yep|yup)?[\\s,.!]*today is ${esc}[^\\w\\n]*(?:\\n+|$)`, 'i'),
-      ''
-    ).trim();
-  }
-
-  // -- Send ------------------------------------------------------------------
-  // No more strictness nudge here (removed with the BAPS strictness-removal
-  // migration — jain and baps were the only two communities whose prompts
-  // ever emitted MULTILEVEL, and both are on RULES_GENERAL now, which never
-  // does). shouldAskStrictness/getDietNudgeListPicker/the whole reactive
-  // "specify your diet" picker are gone with strictness.js.
-  if (!cleanResponse) cleanResponse = "Let me know what you'd like to check 🙏🏾";
-  // No "Today is <tithi>" line on food answers — typed OR scanned. The user
-  // asked about food; the day/fast isn't part of that answer. (The tithi
-  // journey still shows it, because there the user explicitly asked.) The
-  // leading-restatement strip above is the backstop if the model adds it.
-  await sendMessage(phone, cleanResponse, env);
-
-  // -- Food follow-up pending ------------------------------------------------
-  // Set when Claude ended with a question OR generated a numbered menu.
-  // Numbered menus (e.g. "1 — X\n2 — Y") need the same pending so the user's
-  // "2" reply falls through to Claude (which sees the menu in history) instead
-  // of hitting the orphaned-bare-number trap.
-  const hasNumberedMenu = /^[1-9][\s.—–-]/m.test(cleanResponse);
-  if (cleanResponse.trimEnd().endsWith('?') || hasNumberedMenu) {
-    const rec = serializePending({ need: 'food_followup', intent });
-    if (rec) await updateUser(phone, { pending_action: rec }, env);
-  }
+  // -- Tagging-empty TEXT: the honest label-ask (step 14, 2026-08-19) ------
+  // The entire legacy prose-correction block (verdict guards, the "Wait —"
+  // self-correction stripper, the tithi-claim guards) is DELETED. It existed
+  // to patch Claude's free-form prose answers; those answers no longer exist
+  // anywhere: images never reach this line (every image outcome returns
+  // above) and a text message that reaches here has no label, no resolvable
+  // product, and no tagged ingredients. The only honest reply is to ask for
+  // the real label — never a training-data guess.
   console.log(`[perf] sent=${Date.now() - t0}ms TOTAL`);
+  await sendMessage(phone, ASK_FOR_LABEL, env);
+
 
   // -- History (deferred) ----------------------------------------------------
   // Every image outcome (branch A/B/C, an unresolved dead end, or a processing
@@ -2299,7 +2280,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // own early returns. This code is reachable for TEXT only, so the raw typed
   // message is always what belongs in history here; no photo placeholder
   // needed (that case is handled by useNewEngine's own history write above).
-  ctx.waitUntil(updateUser(phone, buildHistoryUpdate(user, text, cleanResponse), env));
+  ctx.waitUntil(updateUser(phone, buildHistoryUpdate(user, text, ASK_FOR_LABEL), env));
 
   return true;
 }

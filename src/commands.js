@@ -560,7 +560,7 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
     if (declared && !isRestrictionCompound && (isNegation || !containsKnownDiet)) {
       console.log(`[diet] unsupported_self_declared_replied term="${declared}"`);
       track('diet_unresolved_declared_reply');
-      await sendMessage(phone, `That diet isn't one I support right now — I'm built for Vegetarian, Eggetarian, Vegan, Jain, and Swaminarayan eating 🙏🏾 You can still scan any label and I'll show you exactly what's in it.`, env);
+      await sendMessage(phone, `That diet isn't one I support right now — I'm built for Vegetarian, Eggetarian, and Vegan eating 🙏🏾 You can still scan any label and I'll show you exactly what's in it.`, env);
       return true;
     }
   }

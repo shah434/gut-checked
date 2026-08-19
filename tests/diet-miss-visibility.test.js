@@ -104,7 +104,12 @@ describe('handleCommand — unsupported diet declarations get an honest reply', 
   it('replies "not supported" to "im a meat eater" and writes nothing', async () => {
     const calls = mockAll();
     expect(await handleCommand(phone, 'im a meat eater', 'text', { ...baseUser }, env, track, null)).toBe(true);
-    expect(waMessages(calls).join('\n')).toMatch(/isn't one I support/);
+    const reply = waMessages(calls).join('\n');
+    expect(reply).toMatch(/isn't one I support/);
+    // Copy decision (2026-08-19): only the plant-based base diets are named —
+    // the religious overlays (Jain, Swaminarayan) are deliberately not listed.
+    expect(reply).toMatch(/Vegetarian, Eggetarian, and Vegan/);
+    expect(reply).not.toMatch(/Jain/);
     expect(calls.filter((c) => c.opts?.method === 'PATCH')).toHaveLength(0); // no profile write
     expect(calls.filter((c) => c.url.includes('api.anthropic.com'))).toHaveLength(0); // no wasted Claude call
   });

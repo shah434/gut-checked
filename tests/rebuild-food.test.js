@@ -1217,10 +1217,10 @@ describe('handleRebuildFood — image branch B (illegible label, resolved via lo
 
     expect(result).toBe(true);
     const msgs = sendMessage.mock.calls.map((c) => c[1]);
-    expect(msgs.some((m) => m === '*Mystery Snack* — checking ingredients… 🙏🏾')).toBe(true);
+    expect(msgs.some((m) => m === '*Mystery Snack* — let me check the ingredients… 🙏🏾')).toBe(true);
     // The final answer still comes (guided retry here — nothing resolved).
     const last = sendMessage.mock.calls.at(-1)[1];
-    expect(last).not.toBe('*Mystery Snack* — checking ingredients… 🙏🏾');
+    expect(last).not.toBe('*Mystery Snack* — let me check the ingredients… 🙏🏾');
   });
 
   it('branch B with NO readable name sends no early message — nothing honest to show', async () => {

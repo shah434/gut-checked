@@ -892,9 +892,12 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         // wants a misread visible immediately, not only in the final verdict.
         // Non-blocking on purpose — ctx.waitUntil keeps the Worker alive, so
         // this never adds to time-to-verdict. Only when a name was actually
-        // read: a barcode-only frame has nothing honest to show yet.
+        // read: a barcode-only frame has nothing honest to show yet. The verb
+        // is deliberately soft ("let me check", not "checking") so a later
+        // "couldn't get a reliable list" or a name the lookup corrects doesn't
+        // read as a broken promise.
         if (productName) {
-          ctx.waitUntil(sendMessage(phone, `*${productName}* — checking ingredients… 🙏🏾`, env));
+          ctx.waitUntil(sendMessage(phone, `*${productName}* — let me check the ingredients… 🙏🏾`, env));
         }
 
         let snippets = null;

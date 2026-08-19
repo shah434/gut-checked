@@ -40,6 +40,21 @@ describe('buildCacheKey — identity', () => {
     const k2 = await buildCacheKey(null, [ing('Milk'), ing('Sugar')], profile('Vegan', []));
     expect(k1).not.toBe(k2);
   });
+
+  // Re-scan freshness (2026-08-19): the key now carries the ingredient
+  // fingerprint even when a product name exists, so a re-scan of a CHANGED
+  // label gets a fresh verdict instead of a stale 90-day cache hit.
+  it('same product name + same read → same key (consistency preserved)', async () => {
+    const k1 = await buildCacheKey('Parle-G Gold', [ing('Milk'), ing('Sugar')], profile('Vegan', []));
+    const k2 = await buildCacheKey('Parle-G Gold', [ing('sugar'), ing('Milk')], profile('Vegan', [])); // OCR casing/order noise
+    expect(k1).toBe(k2);
+  });
+
+  it('same product name + DIFFERENT read → different key (a reformulated label is never served stale)', async () => {
+    const k1 = await buildCacheKey('Parle-G Gold', [ing('Milk'), ing('Sugar')], profile('Vegan', []));
+    const k2 = await buildCacheKey('Parle-G Gold', [ing('Milk'), ing('Sugar'), ing('Gelatin')], profile('Vegan', []));
+    expect(k1).not.toBe(k2);
+  });
 });
 
 describe('buildCacheKey — profile fingerprint', () => {

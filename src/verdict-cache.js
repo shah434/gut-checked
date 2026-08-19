@@ -27,14 +27,29 @@ async function sha256Hex(str) {
   return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-// Product identity: prefer productName (branch B, from Claude's PRODUCT: line)
-// — the strongest signal. Branch A never extracts a name, so fall back to a
-// fingerprint of the extracted ingredient names themselves (sorted + lower-
-// cased so trivial OCR noise like casing/whitespace doesn't fragment the cache).
+// Product identity: the product NAME alone (branch B) or the ingredient
+// fingerprint alone (branch A, when no name was read) — PLUS the ingredient
+// fingerprint always (2026-08-19).
+//
+// The fingerprint is the "what was actually read" half, and it is what makes
+// a re-scan of a CHANGED label produce a fresh verdict instead of a stale
+// cache hit. Before this change, identity was name-only whenever a name
+// existed, so a reformulated product that was re-photographed (or whose OFF
+// record updated) served the OLD verdict for up to 90 days even though the
+// pipeline had just re-read the new label. Now a re-read of the same label
+// yields the same fingerprint and still hits (consistency preserved), while
+// a genuinely different read yields a different key and a fresh evaluation.
+// The deliberate cost: OCR/extraction noise on a re-scan of the SAME
+// unchanged label can also miss the cache — that re-scan re-evaluates,
+// which is never wrong, just not cached. Names sorted + lowercased so
+// trivial casing/whitespace noise doesn't fragment the cache.
 function productIdentity(productName, taggedIngredients) {
-  if (productName && productName.trim()) return `name:${productName.trim().toLowerCase()}`;
   const names = (taggedIngredients || []).map((i) => (i.name || '').trim().toLowerCase()).filter(Boolean).sort();
-  return `ingredients:${names.join('|')}`;
+  const ingredientFingerprint = names.join('|');
+  if (productName && productName.trim()) {
+    return `name:${productName.trim().toLowerCase()}|ingredients:${ingredientFingerprint}`;
+  }
+  return `ingredients:${ingredientFingerprint}`;
 }
 
 // Profile fingerprint: the exact rule set the verdict was computed against.
@@ -130,6 +145,12 @@ function profileFingerprint(profile) {
 // missed Kettle chips (verdict=safe, cache=hit) on the FIRST scan after this
 // exact fix was deployed, because the pre-fix ✅ was already sitting in KV
 // under a key this fix does not change.
+// v11 → v11 (2026-08-19): productIdentity now appends the ingredient
+// fingerprint to the name segment (see its comment) — a NEW SEGMENT in the
+// key string, so every key this deploy produces already differs from every
+// key before it, which is the same self-invalidating effect a bump exists to
+// create. CACHE_SCHEMA_VERSION stays reserved for changes to the cached evald
+// object's shape, per the changelog above.
 const CACHE_SCHEMA_VERSION = 'v11';
 
 export async function buildCacheKey(productName, taggedIngredients, profile) {

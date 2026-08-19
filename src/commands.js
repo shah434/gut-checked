@@ -560,7 +560,34 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
     if (declared && !isRestrictionCompound && (isNegation || !containsKnownDiet)) {
       console.log(`[diet] unsupported_self_declared_replied term="${declared}"`);
       track('diet_unresolved_declared_reply');
-      await sendMessage(phone, `That diet isn't one I support right now — I'm built for Vegetarian, Eggetarian, and Vegan eating 🙏🏾 You can still scan any label and I'll show you exactly what's in it.`, env);
+      if (isNegation) {
+        // "im not veg" IS a meat-family declaration (2026-08-19) — the
+        // negation is the point, and it must reach the same outcome as the
+        // positive "im non veg" instead of the generic refusal. Deliberately
+        // NOT auto-applied and NOT a new DIET_WORD_TO_PICK_KEY key: adding
+        // "not vegetarian" as a key would make longest-first matching claim
+        // the negation in "im not vegetarian, im vegan" — the wrong-match
+        // class the vocabulary-integrity tests exist to stop. So the reply
+        // hands over the working incantation ("I'm non veg" resolves via
+        // hasSelfDeclaredDiet today) plus the general invitation.
+        await sendMessage(phone, `Got it — ${declared} 🙏🏾 We don't offer meat-based diets as a pick, but reply *"I'm non veg"* and I'll set your profile to Non-vegetarian. Tell me any other diet in your own words and I'll set that instead.`, env);
+      } else {
+        // Genuinely-unsupported diet ("im pescatarian", "im omnivore"): the
+        // reply must end with a real next step, not silence (2026-08-19
+        // dead-end fix). Arms the SAME diet_pick picker the first-scan flow
+        // uses — a tap or typed diet resolves through the normal path, and a
+        // photo is never treated as an answer to it (pending-registry.js).
+        await sendMessage(phone, `That diet isn't one I support right now — I'm built for Vegetarian, Eggetarian, and Vegan eating 🙏🏾`, env);
+        const rec = serializePending({ need: 'diet_pick', intent: { journey: 'food', params: {} } });
+        if (rec) {
+          const rows = dietRowsFor(user);
+          const body = 'Want me to set one of these instead? 👇';
+          const fallbackText = `${body}\n\n${rows.map((r) => r.id).join(' · ')}`;
+          await updateUser(phone, { pending_action: rec }, env);
+          user.pending_action = rec;
+          await sendList(phone, body, DIET_PICKLIST.buttonLabel, rows, env, fallbackText);
+        }
+      }
       return true;
     }
   }

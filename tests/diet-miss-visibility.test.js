@@ -101,16 +101,24 @@ describe('handleCommand — unsupported diet declarations get an honest reply', 
 
   afterEach(() => vi.unstubAllGlobals());
 
-  it('replies "not supported" to "im a meat eater" and writes nothing', async () => {
+  it('replies "not supported" to "im a meat eater" and offers the supported-diet picker as the next step', async () => {
     const calls = mockAll();
     expect(await handleCommand(phone, 'im a meat eater', 'text', { ...baseUser }, env, track, null)).toBe(true);
-    const reply = waMessages(calls).join('\n');
-    expect(reply).toMatch(/isn't one I support/);
-    // Copy decision (2026-08-19): only the plant-based base diets are named —
-    // the religious overlays (Jain, Swaminarayan) are deliberately not listed.
-    expect(reply).toMatch(/Vegetarian, Eggetarian, and Vegan/);
-    expect(reply).not.toMatch(/Jain/);
-    expect(calls.filter((c) => c.opts?.method === 'PATCH')).toHaveLength(0); // no profile write
+    const messages = waMessages(calls);
+    // The refusal sentence names only the plant-based base diets (copy
+    // decision 2026-08-19) — the religious overlays are not listed there.
+    const refusal = messages[0];
+    expect(refusal).toMatch(/isn't one I support/);
+    expect(refusal).toMatch(/Vegetarian, Eggetarian, and Vegan/);
+    expect(refusal).not.toMatch(/Jain/);
+    // Dead-end fix (2026-08-19): the refusal arms the diet_pick picker so the
+    // user has a real next step. The picker itself offers ALL supported diets
+    // (Jain/Swaminarayan included). A pending_action write, never a diet applied.
+    const reply = messages.join('\n');
+    expect(reply).toMatch(/Want me to set one of these instead/);
+    const patchBodies = calls.filter((c) => c.opts?.method === 'PATCH').map((c) => JSON.parse(c.opts.body));
+    expect(patchBodies.some((b) => b.pending_action && String(b.pending_action).includes('diet_pick'))).toBe(true);
+    expect(patchBodies.some((b) => b.base_diet)).toBe(false);
     expect(calls.filter((c) => c.url.includes('api.anthropic.com'))).toHaveLength(0); // no wasted Claude call
   });
 
@@ -120,10 +128,15 @@ describe('handleCommand — unsupported diet declarations get an honest reply', 
     expect(waMessages(calls).join('\n')).toMatch(/isn't one I support/);
   });
 
-  it('replies the same to "im not veg" — a negated known diet is a meat-family declaration', async () => {
+  it('"im not veg" gets the meat-family path — same destination as "im non veg", never the generic refusal', async () => {
     const calls = mockAll();
     expect(await handleCommand(phone, 'im not veg', 'text', { ...baseUser }, env, track, null)).toBe(true);
-    expect(waMessages(calls).join('\n')).toMatch(/isn't one I support/);
+    const reply = waMessages(calls).join('\n');
+    expect(reply).toMatch(/I'm non veg/);
+    expect(reply).not.toMatch(/isn't one I support/);
+    // No profile write, no picker — just the working instruction.
+    expect(calls.filter((c) => c.opts?.method === 'PATCH')).toHaveLength(0);
+    expect(reply).not.toMatch(/Want me to set one of these instead/);
   });
 
   it('never calls a KNOWN diet unsupported — "im vegan" resolves via the spontaneous path', async () => {

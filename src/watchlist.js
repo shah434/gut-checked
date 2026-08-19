@@ -1406,7 +1406,7 @@ export const CATEGORIES = {
 // decision (P1-13) that this has no business making silently.
 export const CATEGORY_ALIASES = {
   gluten_free: ['gluten', 'gluten free', 'gluten-free', 'celiac', 'coeliac',
-    'celiac disease', 'gluten intolerant', 'gluten intolerance'],
+    'celiac disease', 'coeliac disease', 'gluten intolerant', 'gluten intolerance', 'gluten sensitivity'],
   // 'milk' resolves HERE rather than to the milk_solids tag: a milk allergy
   // covers ghee/paneer/butter too, and tapping "Dairy-free" already restricts
   // all of them, so the typed path was the weaker one (a user who typed
@@ -1414,8 +1414,13 @@ export const CATEGORY_ALIASES = {
   // deliberately absent — "lactose intolerant" is the narrower `lactose` tag,
   // which is what the category ask's own "Lactose-free (certified dairy OK)"
   // row writes.
+  // The intolerant/intolerance/sensitivity forms mirror gluten_free's
+  // (2026-08-19, alias-symmetry audit): "dairy intolerant" previously
+  // resolved to NOTHING while "gluten intolerant" worked — same concept,
+  // incomplete vocabulary.
   dairy_free: ['dairy', 'dairy free', 'dairy-free', 'dairy products',
-    'all dairy', 'milk', 'milk products', 'milk allergy'],
+    'all dairy', 'milk', 'milk products', 'milk allergy',
+    'dairy intolerant', 'dairy intolerance', 'milk intolerant', 'milk intolerance', 'dairy sensitivity'],
 };
 
 // EXACT match only, like findTagByExactAlias — the caller has already split

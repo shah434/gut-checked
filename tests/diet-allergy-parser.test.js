@@ -252,10 +252,12 @@ describe('hasSelfDeclaredDiet', () => {
 // ============================================
 describe('resolveRestrictionTerm — category vs tag', () => {
   it('resolves the words with no single tag to a category', () => {
-    for (const term of ['gluten', 'celiac', 'gluten intolerant']) {
+    for (const term of ['gluten', 'celiac', 'coeliac', 'gluten intolerant', 'gluten intolerance',
+      'celiac disease', 'coeliac disease', 'gluten sensitivity']) {
       expect(resolveRestrictionTerm(term)).toEqual({ kind: 'category', id: 'gluten_free' });
     }
-    for (const term of ['dairy', 'milk', 'dairy products']) {
+    for (const term of ['dairy', 'milk', 'dairy products', 'dairy intolerant', 'dairy intolerance',
+      'milk intolerant', 'milk intolerance', 'dairy sensitivity']) {
       expect(resolveRestrictionTerm(term)).toEqual({ kind: 'category', id: 'dairy_free' });
     }
   });
@@ -273,6 +275,20 @@ describe('resolveRestrictionTerm — category vs tag', () => {
   // category ask's own "Lactose-free (certified dairy OK)" row exists for.
   it('does not widen lactose to the whole dairy category', () => {
     expect(resolveRestrictionTerm('lactose')).toEqual({ kind: 'tag', id: 'lactose' });
+  });
+
+  // Alias-symmetry audit (2026-08-19): the dairy list was missing the
+  // intolerant/intolerance/sensitivity forms gluten_free already had, so
+  // "dairy intolerant" resolved to NOTHING (fell through to Claude) while
+  // "gluten intolerant" worked. Same-construction phrasings must behave
+  // identically across both categories.
+  it('dairy and gluten tolerate the SAME phrasing shapes (alias symmetry)', () => {
+    for (const shape of ['intolerant', 'intolerance', 'sensitivity']) {
+      expect(resolveRestrictionTerm(`dairy ${shape}`)).toEqual({ kind: 'category', id: 'dairy_free' });
+      expect(resolveRestrictionTerm(`gluten ${shape}`)).toEqual({ kind: 'category', id: 'gluten_free' });
+    }
+    // The UK spelling must work as well as the US one.
+    expect(resolveRestrictionTerm('coeliac disease')).toEqual({ kind: 'category', id: 'gluten_free' });
   });
 
   it('returns null for something genuinely unknown', () => {

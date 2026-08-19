@@ -90,10 +90,11 @@ Also flagged in `docs/CODE_ANALYSIS_2026-07-26.md` §5.1: `APP_SECRET` unset.
 ## 4. Current state
 
 **`main` is deployed to PRODUCTION** (2026-08-19, worker `asksamta-ingredient`,
-HEAD `5ea6779`; prod deploys via CI on every push, staging via `npx wrangler
+HEAD `f854e97`; prod deploys via CI on every push, staging via `npx wrangler
 deploy --env staging`). **Migrations 022–027 have all been run in BOTH Supabase
-projects** (026/027 run by Parth on 2026-08-17). The last three commits are the
-2026-08-19 vocabulary/meat-diet session — see §7m.
+projects** (026/027 run by Parth on 2026-08-17). The 2026-08-19 sessions are
+§7m (vocabulary integrity + meat-diet replies) and §7n (cost/UX review fixes,
+6a early message, fresh re-scans).
 
 **Read §7i before touching the scan path, claims, or the watchlist's numeric
 aliases.** The short version: this was the session where "fixture-tested" and
@@ -1307,20 +1308,72 @@ Test count 2,281 → 2,306. All pushed; prod via CI; staging deployed.
 
 ---
 
+## 7n. Cost/UX review fixes + fresh re-scans (2026-08-19)
+
+Two commits after §7m's three, from a user-perspective walkthrough of the bot:
+
+- **6a — early product-name acknowledgment (9d8cc15).** Front-of-pack (branch
+  B) scans send "*<name>* — let me check the ingredients… 🙏🏾" the moment the
+  vision read lands, before the ~2s lookup — fire-and-forget via
+  `ctx.waitUntil` (zero wall time). Gated to branch B with a readable name
+  (branch A is already fast; a barcode-only frame has nothing honest to show).
+  This is PERF_LATENCY_PLAN's §6 "two-message pattern" — and it surfaces a
+  misread name immediately, by design.
+- **#1 negated diets (961301a).** "im not veg" was getting the generic
+  "not supported" refusal while "im non veg" applied the profile — same
+  meaning, opposite outcomes. Negations now get a meat-family reply with the
+  working incantation ("reply \"I'm non veg\" to set Non-vegetarian").
+  Deliberately NOT new `DIET_WORD_TO_PICK_KEY` keys: longest-first matching
+  would misresolve "im not vegetarian, im vegan" — the wrong-match class.
+- **#2 dead-end reply (961301a).** A genuinely-unsupported diet ("im
+  pescatarian") now ends with the supported-diet picker — arms the same
+  `diet_pick` pending the first-scan flow uses; a photo is never treated as
+  an answer to it (pending-registry's "a photo mid-flow" test proves it).
+- **#4 (961301a).** The 6a early copy is deliberately soft ("let me check",
+  not "checking") so a later lookup failure or name correction doesn't read
+  as a broken promise.
+- **#6 photo-failure reasons (961301a).** Verified ALREADY BUILT — every
+  failure path names the cause + next step (`SCAN_FAILED_RETRY`, and the
+  "too blurry" / "couldn't make out the product" asks in rebuild-food.js).
+- **Fresh re-scans (961301a).** `buildCacheKey` now appends the ingredient
+  fingerprint to the name segment. A re-scan of a CHANGED label (reformulation,
+  OFF record update) produces a different key → fresh verdict, instead of the
+  stale 90-day cached one; a same-read re-scan still hits. New key segment =
+  self-invalidating, so NO `CACHE_SCHEMA_VERSION` bump (v11 → v11, same
+  precedent as v9 → v9's ruleSetVersion segment). Deliberate cost: OCR noise
+  on a same-label re-scan can miss the cache and re-evaluate — never wrong,
+  just not cached.
+
+Watch in traffic: the 6a name bubble uses the VISION name while the verdict
+header uses the lookup-corrected one — a user may see two slightly different
+names in one flow. That's the intended misread-surfacing, but if it bothers
+real users, the fix is a generic "checking…" bubble (drop the name).
+
+Test count 2,306 → 2,311. All pushed; prod via CI; staging deployed.
+
+---
+
 ## 8. Next, in order
 
-**Handoff as of 2026-08-19.** State: `main` = `5ea6779`, prod (via CI) +
-staging deployed, 2,306 tests passing, working tree clean. Everything in §7m
-is live. There is no local dev server — staging IS the test environment.
+**Handoff as of 2026-08-19.** State: `main` = `f854e97`, prod (via CI) +
+staging deployed, 2,311 tests passing, working tree clean. Everything in §7m
+and §7n is live. There is no local dev server — staging IS the test
+environment.
 
 1. **Live-test the shipped fixes on staging (~5 min).** Message the staging
    bot and confirm:
-   - "im a meat eater" / "im pescatarian" / "im not veg" → the "isn't one I
-     support" reply (and `wrangler tail` shows
-     `[diet] unsupported_self_declared_replied`)
-   - "im omnivore" → same reply (was telemetry-only before this session)
+   - "im a meat eater" / "im pescatarian" → the "isn't one I support" reply
+     **plus the supported-diet picker** (the 2026-08-19 dead-end fix)
+   - "im not veg" → the meat-family reply ("reply \"I'm non veg\"…"), NOT the
+     refusal; then "im non veg" → profile set to Non-vegetarian
+   - "im omnivore" → same (was telemetry-only before this session)
    - "im vegan" → resolves normally, NO not-supported reply
    - a "may contain crustaceans and peanuts" label → BOTH halves flagged
+   - a front-of-pack photo → "*<name>* — let me check the ingredients…" early
+     bubble, then the verdict (watch for the vision-name vs lookup-name
+     mismatch — §7n's "watch in traffic")
+   - re-scan the SAME product after a cacheable verdict → same answer, fast
+     (and a re-scan of a CHANGED label now re-evaluates — §7n)
 2. **Watch the telemetry before deciding the meat-diet question.** The
    `diet_unresolved_declared` journey count in `weekly_journey_mix` (and its
    reply sibling) decides the open product question: should meat-eaters be

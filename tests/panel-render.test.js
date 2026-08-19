@@ -402,6 +402,37 @@ describe('the spine — plainName coverage (build step, 2026-08-16)', () => {
     expect(spine([ing('Sugar', null), ing('Cashew', 'tree_nut')])).toBe('Sugar and cashew.');
     expect(spine([ing('Sugar', null), ing('Shrimp', 'shellfish')])).toBe('Sugar and shrimp.');
   });
+
+  // Fourth plainName sweep (2026-08-18) — 5 more tags, all jargon aliases
+  // hiding behind technical protein names, a marketing euphemism, or a
+  // recipe abbreviation. Same discipline as every prior pass: only map the
+  // opaque alias, never merge genuinely distinct things.
+  it('albumin/albumen/ovalbumin resolve to "egg white" — meringue stays as printed', () => {
+    expect(spine([ing('Sugar', null), ing('Albumin', 'egg')])).toBe('Sugar and egg white.');
+    expect(spine([ing('Sugar', null), ing('Albumen', 'egg')])).toBe('Sugar and egg white.');
+    expect(spine([ing('Sugar', null), ing('Ovalbumin', 'egg')])).toBe('Sugar and egg white.');
+    expect(spine([ing('Sugar', null), ing('Meringue', 'egg')])).toBe('Sugar and meringue.');
+  });
+
+  it('globulin/livetin/vitellin resolve to "egg protein" — technical names for egg binders', () => {
+    expect(spine([ing('Sugar', null), ing('Globulin', 'egg_binders')])).toBe('Sugar and egg protein.');
+    expect(spine([ing('Sugar', null), ing('Livetin', 'egg_binders')])).toBe('Sugar and egg protein.');
+    expect(spine([ing('Sugar', null), ing('Vitellin', 'egg_binders')])).toBe('Sugar and egg protein.');
+  });
+
+  it('caseinate resolves to "casein" — whey/casein already plain, stay as printed', () => {
+    expect(spine([ing('Sugar', null), ing('Caseinate', 'whey_casein')])).toBe('Sugar and casein.');
+    expect(spine([ing('Sugar', null), ing('Whey', 'whey_casein')])).toBe('Sugar and whey.');
+  });
+
+  it('"natural charcoal-filtered sugar" (the bone-char euphemism) resolves to "bone char sugar"', () => {
+    expect(spine([ing('Sugar', null), ing('Natural Charcoal-Filtered Sugar', 'bone_char_sugar')])).toBe('Sugar and bone char sugar.');
+  });
+
+  it('evoo (the recipe abbreviation) resolves to "extra virgin olive oil"', () => {
+    expect(spine([ing('Sugar', null), ing('EVOO', 'olive_oil')])).toBe('Sugar and extra virgin olive oil.');
+    expect(spine([ing('Sugar', null), ing('Extra Virgin Olive Oil', 'olive_oil')])).toBe('Sugar and extra virgin olive oil.');
+  });
 });
 
 // ============================================

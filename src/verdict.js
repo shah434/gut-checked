@@ -1592,9 +1592,11 @@ function plainNameOf(ingredient) {
     }
   }
   if (tag?.plainName) return tag.plainName;
-  // No tag, or a tag with no plainName yet (plainName coverage is scoped to
-  // `wheat` only as of build step 5) — falls back to the label text itself,
-  // lowercased, exactly as §"The spine" specifies.
+  // No tag, or a tag with no plainName yet — falls back to the label text
+  // itself, lowercased, exactly as §"The spine" specifies. Coverage is a
+  // deliberate subset of TAG_LIST; the honest fallback IS the designed
+  // behavior for everything not mapped (see INGREDIENT_ENGINE_SPEC.md's
+  // "plainName coverage" section).
   return name.toLowerCase();
 }
 

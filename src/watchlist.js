@@ -98,6 +98,11 @@ export const TAG_LIST = [
   { id: 'omega_3_fish', phrase: "fish oil", aliases: ['omega-3', 'fish oil (fortified)'],
     category: ['vegetarian', 'vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'bone_char_sugar', phrase: "bone-char sugar", aliases: ['natural charcoal-filtered sugar', 'bone char sugar'],
+    // plainName coverage (2026-08-18): "natural charcoal-filtered sugar"
+    // is the marketing euphemism this tag exists to catch — same class as
+    // shellac's "confectioner's glaze" → shellac. The spine must not echo
+    // the euphemism when the honest plain name is the tag's own meaning.
+    aliasPlainNames: { 'natural charcoal-filtered sugar': 'bone char sugar' },
     category: ['vegan'], tier: TIERS.LIFESTYLE, vegStatus: VEG_STATUS.POSSIBLY_ANIMAL, gloss: "sugar that may have been filtered through cattle bone" },
 
   // ── Eggless ──────────────────────────────────────────────────────────
@@ -117,6 +122,12 @@ export const TAG_LIST = [
   // protein), and both appear on real labels. Whole-word matching means the
   // existing alias never covered it.
   { id: 'egg', aliases: ['egg white', 'egg yolk', 'albumin', 'albumen', 'ovalbumin', 'meringue'],
+    // plainName coverage (2026-08-18): albumin/albumen/ovalbumin are the
+    // technical protein names for egg white — same class as milk_solids'
+    // lactalbumin → milk protein, obscure to a non-technical reader. The
+    // rest of the alias set (egg white, egg yolk, meringue) is already
+    // plain and stays as printed.
+    aliasPlainNames: { albumin: 'egg white', albumen: 'egg white', ovalbumin: 'egg white' },
     category: ['eggless', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'lysozyme', aliases: ['e1105'],
     aliasPlainNames: { e1105: 'lysozyme' },
@@ -124,6 +135,10 @@ export const TAG_LIST = [
   { id: 'egg_lecithin', aliases: ['lecithin (egg)'],
     category: ['eggless', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'egg_binders', aliases: ['globulin', 'livetin', 'vitellin'],
+    // plainName coverage (2026-08-18): these are named egg proteins, not
+    // obviously "egg" to a non-technical reader — same treatment as
+    // milk_solids' lactalbumin/lactoglobulin → milk protein.
+    aliasPlainNames: { globulin: 'egg protein', livetin: 'egg protein', vitellin: 'egg protein' },
     category: ['eggless', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
   { id: 'mayonnaise', aliases: ['aioli'],
     category: ['eggless', 'vegan'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
@@ -144,6 +159,10 @@ export const TAG_LIST = [
     aliasPlainNames: { e901: 'beeswax' },
     category: ['vegan'], tier: TIERS.RELIGIOUS, vegStatus: VEG_STATUS.ANIMAL, gloss: "a wax made by bees" },
   { id: 'whey_casein', aliases: ['whey', 'casein', 'caseinate', 'non-dairy creamer (casein)'],
+    // plainName coverage (2026-08-18): caseinate is the technical name for
+    // a casein salt (sodium/calcium caseinate) — "casein" is what a reader
+    // understands. whey/casein themselves are already the plain terms.
+    aliasPlainNames: { caseinate: 'casein' },
     category: ['vegan', 'dairy_free'], tier: TIERS.ALLERGY, vegStatus: VEG_STATUS.ANIMAL },
 
   // ── Jain ─────────────────────────────────────────────────────────────
@@ -1159,6 +1178,10 @@ export const TAG_LIST = [
     attributes: ['natural_gum'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
   { id: 'olive_oil', aliases: ['olive oil', 'extra virgin olive oil', 'evoo'],
+    // plainName coverage (2026-08-18): "evoo" is a recipe-abbreviation
+    // acronym, opaque to anyone not reading food blogs — translate toward
+    // the full plain form, the same direction the BHA/BHT mappings run.
+    aliasPlainNames: { evoo: 'extra virgin olive oil' },
     attributes: ['stable_fat'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
   { id: 'avocado_oil', aliases: ['avocado oil'],

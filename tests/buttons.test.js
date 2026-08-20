@@ -4,7 +4,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { extractInteractiveText } from '../src/utils.js';
 import { getCapabilitiesMenu, DIET_PICKLIST, DIET_PICK_MAP } from '../src/onboarding.js';
-import { sendButtons, sendReaction } from '../src/whatsapp.js';
+import { sendButtons, sendReaction, sendTemplate } from '../src/whatsapp.js';
 import { classify } from '../src/classify.js';
 
 describe('extractInteractiveText — taps become typed tokens', () => {
@@ -153,6 +153,53 @@ describe('getCapabilitiesMenu — shape + every row id still routes to its journ
 
   it('body teaches the label-scan magic moment', () => {
     expect(body.toLowerCase()).toContain('photo');
+  });
+});
+
+// Live bug, 2026-08-20: sendTemplate never built a quick_reply component for
+// a template's own quick-reply buttons (only body/url), so a template's
+// "Explain more" button always went out with its static approval-time
+// payload, never the scan-specific `why:<scanId>` a tap needs to resolve
+// anything. See scan-action-templates.js's explainButtonIndex and
+// rebuild-food.js's sendActionFollowUp for the callers this protects.
+describe('sendTemplate — quick-reply payload overrides', () => {
+  const env = { PHONE_NUMBER_ID: 'pnid', WHATSAPP_TOKEN: 'tok' };
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('sends a quick_reply button component with the given payload at the given index', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', fetchMock);
+    await sendTemplate('1', 'scan_action_flag_explain', 'en', [], 'tok123', env, [
+      { index: 1, payload: 'why:abc-123' },
+    ]);
+    const payload = JSON.parse(fetchMock.mock.calls[0][1].body);
+    const btn = payload.template.components.find((c) => c.sub_type === 'quick_reply');
+    expect(btn).toEqual({
+      type: 'button', sub_type: 'quick_reply', index: '1',
+      parameters: [{ type: 'payload', payload: 'why:abc-123' }],
+    });
+  });
+
+  it('the url button and the quick_reply override coexist as separate components', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', fetchMock);
+    await sendTemplate('1', 'scan_action_flags', 'en', [], 'tok123', env, [
+      { index: 2, payload: 'why:abc-123' },
+    ]);
+    const payload = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(payload.template.components).toEqual([
+      { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: 'tok123' }] },
+      { type: 'button', sub_type: 'quick_reply', index: '2', parameters: [{ type: 'payload', payload: 'why:abc-123' }] },
+    ]);
+  });
+
+  it('no overrides → no quick_reply components at all, unchanged from before this fix', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', fetchMock);
+    await sendTemplate('1', 'scan_action_flag_swap', 'en', [], 'tok123', env);
+    const payload = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(payload.template.components.some((c) => c.sub_type === 'quick_reply')).toBe(false);
   });
 });
 

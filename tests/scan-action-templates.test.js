@@ -1,7 +1,22 @@
 import { describe, it, expect } from 'vitest';
 import {
-  pickActionTemplate, ACTION_TEMPLATE_BODY, ACTION_BUTTON_LABEL, TEMPLATE_LANGUAGE,
+  pickActionTemplate, explainButtonIndex, ACTION_TEMPLATE_BODY, ACTION_BUTTON_LABEL, TEMPLATE_LANGUAGE,
 } from '../src/scan-action-templates.js';
+
+describe('explainButtonIndex — where "Explain more" sits in each template', () => {
+  it('no explain button at all → null (nothing to override)', () => {
+    expect(explainButtonIndex(true, false)).toBeNull();
+    expect(explainButtonIndex(false, false)).toBeNull();
+  });
+
+  it('explain only (url@0, explain@1)', () => {
+    expect(explainButtonIndex(false, true)).toBe(1);
+  });
+
+  it('swap AND explain (url@0, swap@1, explain@2) — swap pushes explain back one slot', () => {
+    expect(explainButtonIndex(true, true)).toBe(2);
+  });
+});
 
 describe('pickActionTemplate — the 6 approved templates (2026-08-15 rework)', () => {
   it('flag + swap + explain → the 3-button template', () => {

@@ -47,6 +47,22 @@ const DIET_TEMPLATES = {
 // tradition set yet, or no diet at all — tradition_pick / diet_pick).
 // Returns the approved template name, or null when neither swap nor explain
 // applies (use sendCtaUrl instead — see module header).
+// Index of the "Explain more" quick-reply button within whichever template
+// pickActionTemplate returns, so its payload can be overridden with the
+// scan-specific `why:<scanId>` at send time (whatsapp.js's sendTemplate).
+// Every template's URL button ("Flag and customize" / "Customize my diet")
+// is index 0 (matches verdictButtons' own priority order, avoid → swap →
+// explain — these templates never carry an "avoid" button, so it's just
+// swap before explain): "Find a swap", when present, takes index 1 and
+// pushes explain to index 2; explain takes index 1 on its own. Not
+// independently verified against the approved template's actual button
+// order in Meta Business Manager — if a sendTemplate call comes back with a
+// button-related error, this mapping is the first thing to check.
+export function explainButtonIndex(hasSwap, hasExplain) {
+  if (!hasExplain) return null;
+  return hasSwap ? 2 : 1;
+}
+
 export function pickActionTemplate(actionKind, hasSwap, hasExplain) {
   const table = actionKind === 'diet' ? DIET_TEMPLATES : FLAG_TEMPLATES;
   if (hasSwap && hasExplain) return table.both;

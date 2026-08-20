@@ -7,7 +7,7 @@ import { sendMessage, sendList, sendButtons, sendCtaUrl, sendTemplate } from './
 import { buildSelectModel } from './select-form.js';
 import { createSession } from './select-session.js';
 import {
-  pickActionTemplate, ACTION_TEMPLATE_BODY, ACTION_BUTTON_LABEL, TEMPLATE_LANGUAGE,
+  pickActionTemplate, explainButtonIndex, ACTION_TEMPLATE_BODY, ACTION_BUTTON_LABEL, TEMPLATE_LANGUAGE,
 } from './scan-action-templates.js';
 import { updateUser } from './database.js';
 import { buildSystemPrompt, buildHistoryMessages, buildHistoryUpdate } from './utils.js';
@@ -61,7 +61,7 @@ const TITHI_CLAIM_PATTERNS = [
 // apology — typing the product name reaches the same verdict engine via
 // OpenFoodFacts/search grounding, with no vision call at all.
 const SCAN_FAILED_RETRY =
-  `Couldn't read that one clearly 🙏🏾\n\nTry a sharper photo of the *ingredients list* — or just type the product name and I'll look it up instead.`;
+  `Couldn't read that one clearly 🙏🏾\n\nTry a clearer photo — hold steady, get more light, and fill the frame with the *ingredients list*. Or just type the product name and I'll look it up instead.`;
 
 // Tagging-empty TEXT question fallback (step 14, 2026-08-19): a typed message
 // with no label, no resolvable product, and no tagged ingredients gets an
@@ -310,7 +310,7 @@ async function sendVerdictWithAsk({
 // every WhatsApp send fails, so the question is never left unanswerable
 // (§10.1: "the user must never be left with a question they cannot answer").
 async function sendActionFollowUp(phone, selectCta, ask, env) {
-  const { actionKind, hasSwap, hasExplain, url, token } = selectCta;
+  const { actionKind, hasSwap, hasExplain, url, token, whyScanId } = selectCta;
   const buttonLabel = ACTION_BUTTON_LABEL[actionKind];
   const templateName = pickActionTemplate(actionKind, hasSwap, hasExplain);
   const nativeFallback = () => sendAskBody(phone, ask.body, ask, env);
@@ -320,7 +320,18 @@ async function sendActionFollowUp(phone, selectCta, ask, env) {
     return;
   }
 
-  const sent = await sendTemplate(phone, templateName, TEMPLATE_LANGUAGE, [], token, env);
+  // "Explain more"'s payload must carry THIS scan's id, or a tap resolves
+  // nothing — see sendTemplate's own header for why nothing did this before.
+  // whyScanId can be null (the snapshot write failed, or hasExplain was
+  // true off asideLine alone with no scan behind it) — explainButton's own
+  // bare-fallback convention applies here too: fall back to the phone-scoped
+  // 'why' keyword rather than a scan id that points at nothing.
+  const explainIndex = explainButtonIndex(hasSwap, hasExplain);
+  const quickReplyOverrides = explainIndex != null
+    ? [{ index: explainIndex, payload: whyScanId ? `why:${whyScanId}` : 'why' }]
+    : [];
+
+  const sent = await sendTemplate(phone, templateName, TEMPLATE_LANGUAGE, [], token, env, quickReplyOverrides);
   if (!sent) {
     // A template can fail for reasons a plain message never does — paused
     // for quality, rejected wording, a typo in the name — so this is a
@@ -449,6 +460,12 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // branch A reads the label directly, which outranks any lookup. Recorded for
   // scan_history so scans still carry a durable product key.
   let scannedUpc = null;
+  // C1 (SPEC_SCAN_IMPROVEMENTS 2026-08-20): the PRIMARY photo's bytes, held at
+  // function scope so the shared scan_history write further down (which also
+  // serves TEXT questions that never had an image) can pass them to
+  // logScanHistory, which computes the blur score inside its own deferred task
+  // — never on the reply path. Set only in the image branch; stays null for text.
+  let scanHistoryBase64 = null;
   // Shared by every scan_history write below — 'barcode' when the UPC
   // fast-path resolved this scan, else the existing branch-based kind.
   // 'text_question' (build step 14, 2026-08-16) was already the documented
@@ -692,6 +709,8 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       let identifyMimeType = mimeType;
       let secondImage = null;
       let combinedWithPending = false;
+      // C1: hold the primary photo for the deferred blur telemetry write.
+      scanHistoryBase64 = identifyBase64;
       const first = await readPendingPhoto(env, phone);
       if (first?.base64 && first?.mimeType) {
         identifyBase64 = first.base64;
@@ -755,7 +774,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           flagged_tags: [],
           verdict: 'uncertain',
           profile_snapshot: profile.profileLabel ? [profile.profileLabel] : [],
-        });
+        }, scanHistoryBase64);
 
         const historyQuestion = `[sent a photo of ${dishName}]`;
         ctx.waitUntil(updateUser(phone, buildHistoryUpdate(user, historyQuestion, msg), env));
@@ -1210,8 +1229,17 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             // point at, where "back label" left them to work that out.
             ask = `I found *${productName}* but couldn't get its ingredient list 🙏🏾\n\nSend a photo of the *ingredients list* on the back and I'll read it directly.`;
           } else if (scan.kind === 'ingredient_panel') {
-            ask = `That's the ingredient panel, but it's too blurry for me to read 🙏🏾\n\nTry a closer shot of just the ingredients — or type the product name and I'll look it up.`;
-          } else if (scan.barcode || scan.kind === 'barcode') {
+            ask = `That's the ingredient panel, but it's too blurry for me to read 🙏🏾\n\nTry again — hold steady, tap to focus, get more light, and fill the frame with the ingredients. Or type the product name and I'll look it up.`;
+          } else if (scan.kind === 'barcode' && !scan.barcode) {
+            // A1 (SPEC_SCAN_IMPROVEMENTS 2026-08-20): a barcode was SEEN but not
+            // decoded — the common cause is a symbol too small in frame
+            // (measured ~200px absolute-width limit, barcode-decode.js). The fix
+            // is capture, not a different lookup, so the ask names the capture
+            // change. Deliberately distinct from the branch below, where the
+            // barcode decoded fine and the DATABASE failed to match it —
+            // opposite causes, opposite asks.
+            ask = `I can see a barcode but couldn't read it 🙏🏾\n\nMove closer so the barcode fills most of the frame and hold steady — or type the product name and I'll look it up.`;
+          } else if (scan.barcode) {
             ask = `I can see a barcode but couldn't match it to a product 🙏🏾\n\nSend a photo of the ingredients list — or type the product name instead.`;
           } else {
             ask = `I couldn't make out the product 🙏🏾\n\nTry a closer, steadier photo of the ingredients list — or just type the product name and I'll look it up.`;
@@ -1231,7 +1259,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             flagged_tags: [],
             verdict: 'unresolved',
             profile_snapshot: profile.profileLabel ? [profile.profileLabel] : [],
-          });
+          }, scanHistoryBase64);
           await sendMessage(phone, ask, env);
           return true;
         }
@@ -1932,6 +1960,16 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // which the send path treats identically to "not built" — the existing
     // native buttons/list go out instead, same as before this feature
     // existed. Never blocks the verdict on this.
+    //
+    // Hoisted up from further below (was generated right before the
+    // variance_pick button-slot code) so selectCta can carry it too — the
+    // template follow-up's own "Explain more" quick-reply button needs the
+    // SAME id the later writeWhySnapshot call uses, or its tap resolves
+    // nothing (live bug, 2026-08-20: sendTemplate never overrode the
+    // quick-reply payload at all, so it always used the template's static
+    // default — see whatsapp.js's sendTemplate and the fix below).
+    const whyScanId = generateWhySnapshotId();
+
     const CTA_ASK_KINDS = new Set(['rule_add_offer', 'tradition_pick', 'diet_pick']);
     let selectCta = null;
     if (ask && CTA_ASK_KINDS.has(ask.kind) && env.SELECT_FORM_ORIGIN) {
@@ -1949,14 +1987,15 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             // that question can never disagree about whether a tradition is
             // "open".
             const includeTradition = traditionAskEligible(user) && scanSuggestsTradition(taggedIngredients);
-            // Same alreadyNamed input next-ask.js passed to buildAddOffer
-            // for this same ask (evald.allergens) — the verdict's own
-            // allergen line has already stood down for rule_add_offer, so
-            // in practice this rarely fires, but the collapsing rule must
-            // match exactly or the two wordings could disagree about
-            // whether something was "already said".
-            const alreadyNamed = (evald?.allergens || []).map((a) => a.tag).filter(Boolean);
-            body = buildFormOfferBody(ask.coversTags, { alreadyNamed, includeTradition });
+            // No alreadyNamed here — the verdict's own allergen line has
+            // ALWAYS stood down for rule_add_offer (verdict.js's
+            // askEnumerates), so this offer is the only place these tags
+            // get named. Passing evald.allergens as alreadyNamed used to
+            // match next-ask.js's buildAddOffer call, but both were dropping
+            // the names on every turn: live bug, 2026-08-20, "✅ Fits your
+            // rules / Want me to flag these from now on?" with wheat/milk
+            // never mentioned despite triggering the ask.
+            body = buildFormOfferBody(ask.coversTags, { includeTradition });
           } else {
             // tradition_pick / diet_pick already carry the right content
             // sentence (buildTraditionAsk / DIET_PICKLIST's own body) — no
@@ -1976,7 +2015,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             || evald?.verdict !== 'safe';
           selectCta = {
             url: `https://${env.SELECT_FORM_ORIGIN}/select?token=${token}`,
-            token, body, actionKind, hasSwap, hasExplain,
+            token, body, actionKind, hasSwap, hasExplain, whyScanId,
           };
         }
       } catch (err) {
@@ -2047,8 +2086,9 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // both must reference the SAME id as the writeWhySnapshot call at the
     // bottom of this function, so the button always points at the row it's
     // actually attached to. See why-snapshot.js's header for why this is
-    // per-scan now, not a single shared `why:<phone>` key.
-    const whyScanId = generateWhySnapshotId();
+    // per-scan now, not a single shared `why:<phone>` key. (Generated
+    // further up now — see the comment there — but the id itself, and every
+    // use of it below, is unchanged.)
 
     // Explain more + Find a swap can both ride the variance ask's spare
     // button slots (2026-08-14) — but only when each is actually
@@ -2251,6 +2291,10 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     if (!writtenWhyScanId && ask?.buttons) {
       ask.buttons = ask.buttons.map((b) => (b.id === `why:${whyScanId}` ? BUTTON.explain : b));
     }
+    // Same correction for the template follow-up's Explain more button —
+    // selectCta was built earlier with the pre-generated id; a failed write
+    // means that id points at a row that was never saved.
+    if (selectCta) selectCta.whyScanId = writtenWhyScanId || null;
 
     // Merges whichever ask won onto this same send (2026-07-27) — one
     // notification, not two. Still the first send of the turn (P1-28: the
@@ -2316,7 +2360,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       profile_snapshot: profile.restrictions.length
         ? profile.restrictions.map((r) => r.label)
         : (profile.profileLabel ? [profile.profileLabel] : []),
-    });
+    }, scanHistoryBase64);
 
     // History write (deferred) so "what did I just scan?" resolves. verdictMsg
     // is footer-free here on purpose — history never sees the forward line.
@@ -2346,7 +2390,23 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // fail the flag_hits update too — and flag_hits is what every ask
     // threshold counts. Both are deferred; neither blocks the reply.
     if (incremented) ctx.waitUntil(updateUser(phone, { flag_hits: updatedFlagHits }, env));
-    ctx.waitUntil(saveLedger(updateUser, phone, ledger, env));
+    // The ledger save is deferred on most turns — but NOT on a turn where an
+    // ask was just shown. The "shown" record is what arms the 0/3/8 backoff,
+    // and it matters THIS turn (ask-ledger.js's own contract: "the caller
+    // decides whether to await (an ask being SHOWN, where the record matters
+    // this turn)"). A deferred write dies with the invocation when a scan
+    // exceeds the CPU ceiling (outcome=exceededCpu aborts waitUntil tasks),
+    // and a lost shown-record means the NEXT scan believes it has never asked
+    // — the user is asked the same question every scan, forever. The message
+    // is already sent by now (sendVerdictWithAsk above), so awaiting this one
+    // PATCH adds no perceived latency; it guarantees the backoff survives a
+    // later CPU death. Recorded live 2026-08-20: 3 identical flag-offers on 3
+    // consecutive scans of the same product.
+    if (askFiredThisTurn) {
+      await saveLedger(updateUser, phone, ledger, env);
+    } else {
+      ctx.waitUntil(saveLedger(updateUser, phone, ledger, env));
+    }
     // Consume the first-hit baseline this same scan just spent (§3.2) — a
     // separate write, same reasoning as flag_hits above: bundling it with a
     // PATCH naming a column absent on this environment would fail the whole

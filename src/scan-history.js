@@ -8,11 +8,27 @@
 // tied to the account, not analytics — it dies with deleteUser via the
 // table's ON DELETE CASCADE (BUSINESS_PLAN §5), same posture as history/
 // pending/profile fields on the users row itself.
+//
+// blur_score (C1, SPEC_SCAN_IMPROVEMENTS 2026-08-20): when an image scan's
+// base64 is passed as the 4th arg, the sharpness score is computed INSIDE this
+// same deferred task — never on the reply path. The JPEG decode is ~200-450ms
+// of pure-JS CPU (jpeg-js, image-quality.js), and the one place it is allowed
+// to run is off the hot path. A decode failure means the row inserts with
+// blur_score null, never a failed insert.
 // ============================================
 
-export function logScanHistory(env, ctx, phone, fields) {
+import { blurScoreFromBase64 } from './image-quality.js';
+
+export function logScanHistory(env, ctx, phone, fields, base64 = null) {
   const task = (async () => {
     try {
+      // C1: blur telemetry, computed in THIS deferred task — off the reply
+      // path (see the module header). Fail-open: a bad/undecodable image
+      // yields null, never a thrown insert.
+      let blurScore = null;
+      if (typeof base64 === 'string' && base64) {
+        try { blurScore = blurScoreFromBase64(base64); } catch { blurScore = null; }
+      }
       const res = await fetch(`${env.SUPABASE_URL}/rest/v1/scan_history`, {
         method: 'POST',
         headers: {
@@ -21,10 +37,10 @@ export function logScanHistory(env, ctx, phone, fields) {
           'Content-Type': 'application/json',
           Prefer: 'return=minimal',
         },
-        body: JSON.stringify({ phone, ...fields }),
+        body: JSON.stringify({ phone, ...fields, ...(blurScore !== null ? { blur_score: blurScore } : {}) }),
       });
       if (!res.ok) {
-        console.log(`[scan_history] insert_failed status=${res.status} input_kind=${fields.input_kind}`);
+        console.log(`[scan_history] insert_failed status=${res.status} input_kind=${fields.input_kind} blur=${blurScore !== null ? blurScore.toFixed(0) : 'null'}`);
       }
     } catch (err) {
       console.log(`[scan_history] insert_error err=${err.message}`);

@@ -291,11 +291,15 @@ export function nextAsk({ user, profile, evald, flagHits, currentScanTags, tagge
   if (flaggable.length >= 2 && canAsk(ledger, ADD_ASK_KEY, ledgerScans(ledger))) {
     const pending = serializePending({ need: 'rule_add_offer', intent, choices: flaggable });
     if (pending) {
-      // The verdict's "⚠️ I also found:" block has already listed its
-      // allergy-tier hits by the time this renders onto the same message —
-      // the offer must not enumerate them a second time.
-      const alreadyNamed = (evald?.allergens || []).map((a) => a.tag).filter(Boolean);
-      const offer = buildAddOffer(flaggable, { alreadyNamed });
+      // The verdict's own "⚠️ I also found:" block stands down whenever
+      // THIS ask rides (verdict.js's askEnumerates, gated on
+      // kind === 'rule_add_offer' — which is always true here), so nothing
+      // has named these tags yet. Passing evald.allergens as alreadyNamed
+      // used to be correct before askEnumerates existed; now it just
+      // silently drops the names from both messages. Live bug, 2026-08-20:
+      // "✅ Fits your rules / Want me to flag these from now on?" with no
+      // mention of the wheat/milk that triggered the ask.
+      const offer = buildAddOffer(flaggable);
       return {
         kind: 'rule_add_offer', key: ADD_ASK_KEY,
         appearances: ledgerScans(ledger),

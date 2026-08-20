@@ -152,8 +152,10 @@ describe('renderVerdict — the new anatomy (§3.1–3.3, 2026-08-12; rows relab
 
   it('the Allergy row FACT appears on every state, including ❌', () => {
     // The row splits: the fact is safety information and is never withheld;
-    // only the question waits for a scan where they might actually eat it.
-    // We do not know they won't eat it — we know we told them not to.
+    // only the question waits — for a scan where they might actually eat it
+    // AND (2026-08-20) for a tappable answer to exist. With no ask riding and
+    // no flag button armed, "want me to remember that?" would be a question
+    // the user can only answer by typing, so it is suppressed; the fact stays.
     //
     // Named by the ALLERGEN CATEGORY, not by "pistachios" the ingredient
     // (2026-08-12, live user report — see the shortens/caps/category tests
@@ -163,7 +165,9 @@ describe('renderVerdict — the new anatomy (§3.1–3.3, 2026-08-12; rows relab
     const ok = renderVerdict({ ...base, verdict: 'safe', productName: 'X', allergens });
     const no = renderVerdict({ ...base, verdict: 'not_safe', productName: 'X', allergens,
       violations: [viol('egg', 'egg')] });
-    expect(ok).toContain('🚩 _Allergy_: has tree nuts. Want me to remember that?');
+    expect(ok).toContain('🚩 _Allergy_: has tree nuts.');
+    // No ask riding and no flag button armed → no question (2026-08-20).
+    expect(ok).not.toContain('Want me to remember');
     // "also has" is gone (2026-08-17) — it existed to point back at
     // unlabelled prose above it; a labelled row needs no antecedent.
     expect(no).toContain('🚩 _Allergy_: has tree nuts.');
@@ -209,7 +213,7 @@ describe('renderVerdict — the new anatomy (§3.1–3.3, 2026-08-12; rows relab
         name: 'Enriched Flour Bleached (Wheat Flour, Niacin, Iron, Thiamin Mononitrate, Riboflavin, Folic Acid)',
         tag: 'wheat',
       }] });
-    expect(msg).toBe('*X*\n*✅ Fits your rules*\n\n*Worth knowing*\n🚩 _Allergy_: has gluten. Want me to remember that?');
+    expect(msg).toBe('*X*\n*✅ Fits your rules*\n\n*Worth knowing*\n🚩 _Allergy_: has gluten.');
   });
 
   it('collapses milk, whey and ghee — three tags, one concern — into one "dairy"', () => {

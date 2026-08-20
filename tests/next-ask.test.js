@@ -242,6 +242,25 @@ describe('the ADD loop vs the category ask', () => {
     expect(ask.body).toContain('wheat and sesame');
   });
 
+  // Live bug, 2026-08-20: evald.allergens is populated (evaluateWithProfile
+  // always fills it with not-yet-restricted allergy-tier hits, regardless of
+  // verdict outcome) with the SAME tags this offer covers. The verdict's own
+  // "⚠️ I also found:" line stands down for rule_add_offer (verdict.js's
+  // askEnumerates), so the offer here is the ONLY place these tags can be
+  // named — it must not also stand down against evald.allergens, or nothing
+  // in the whole turn ever names them ("✅ Fits your rules / Want me to flag
+  // these from now on?" with wheat/milk never mentioned).
+  it('names the tags even when evald.allergens already lists them — the verdict line stood down for this exact ask', () => {
+    const ask = callWithScan(
+      vegUser(),
+      { mode: 'verdict', verdict: 'safe', allergens: [{ name: 'Wheat', tag: 'wheat' }, { name: 'Milk', tag: 'sesame' }] },
+      [ing('wheat flour', 'wheat'), ing('sesame seeds', 'sesame')],
+      { flagHits: { wheat: 1, sesame: 1 } },
+    );
+    expect(ask.kind).toBe('rule_add_offer');
+    expect(ask.body).toContain('wheat and sesame');
+  });
+
   it('ONE flaggable ingredient stays with the category ask', () => {
     const ask = callWithScan(vegUser(), verdictOn('wheat', 'Vegetarian'), [
       ing('wheat flour', 'wheat'),

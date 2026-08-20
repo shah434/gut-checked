@@ -1386,24 +1386,18 @@ export function renderVerdict(v) {
     // ("and N more"), a different rule from every other row in the message.
     // namedPhrase applies the one shared cap+tail.
     const directPhrase = namedPhrase(direct);
-    const asking = v.askingAboutTags instanceof Set
-      ? v.askingAboutTags
-      : new Set(v.askingAboutTags || []);
-    // The question is suppressed on ❌. When a DIFFERENT ask is riding this
-    // same turn but covers different tags (e.g. a vegetarian picker while
-    // this row is about gluten), it stays suppressed — "want me to flag
-    // these" would refer to the wrong thing. But when next-ask.js already
-    // decided this ask's tags overlap what's named right here
-    // (v.combineAskWithHeadsUp, 2026-08-12) — a category ask offering to flag
-    // the exact allergen(s) just listed — the question folds into this row
-    // instead of repeating itself as its own sentence a breath later
-    // (rebuild-food.js drops that ask's standalone body in this case). The
-    // decision is made once, in next-ask.js, and threaded through here rather
-    // than recomputed — so the pending record's `folded` flag (read back by
-    // pending-registry.js when interpreting a free-text reply) can never
-    // disagree with what this row actually renders.
+    // The question is asked ONLY when a tap can answer it (2026-08-20
+    // decision): either the riding ask's own buttons cover these tags
+    // (combineAskWithHeadsUp — its buttons are the answer), or the "Yes,
+    // avoid it" flag button is armed (flagPendingArmed — never set today;
+    // verdictButtons keeps the coupling explicit). Asking "want me to
+    // remember that?" with no tappable answer would leave a question the user
+    // can only answer by typing. The FACT renders either way — safety info is
+    // never withheld — only the question waits for an affordance. The
+    // decision lives in next-ask.js (combineAskWithHeadsUp) so the pending's
+    // `folded` flag can never disagree with what this row renders.
     const ridingSameTags = !!v.combineAskWithHeadsUp;
-    const askable = v.verdict !== 'not_safe' && (!asking.size || ridingSameTags);
+    const askable = v.verdict !== 'not_safe' && (ridingSameTags || !!v.flagPendingArmed);
     const phrases = [];
     if (direct.length) phrases.push(`has ${directPhrase}`);
     if (advisory.length) phrases.push(joinList(advisory));

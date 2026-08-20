@@ -28,7 +28,8 @@
 // ============================================
 
 import { callClaudeStructured } from './claude.js';
-import { decodeBarcode } from './barcode-decode.js';
+import { decodeBarcodeWithVariants, decodeBarcodeCropped } from './barcode-decode.js';
+import { normalizeBbox } from './image-quality.js';
 
 // ── Why these two calls carry their OWN tiny system prompt ──────────────────
 // Both calls used to be handed buildSystemPrompt()'s full output — ~7,600
@@ -282,6 +283,28 @@ export const SCAN_TOOL = {
           'Never guess, approximate or reconstruct — a wrong barcode fetches a different ' +
           'product\'s ingredients. Omitting the field is always safer than an uncertain read.',
       },
+      // A2 (SPEC_SCAN_IMPROVEMENTS 2026-08-20): the barcode's LOCATION, used to
+      // crop + upscale + re-decode when the local decoder missed on the full
+      // frame. Normalized 0-1 fractions of the image, deliberately — Claude
+      // resizes images internally, and pixel coordinates would be relative to
+      // ITS resized copy, not the original we crop. The decoder's measured
+      // limit is ~200px absolute barcode width, so this only rescues a symbol
+      // that is small-in-frame but still resolvable — never sub-130px. Omit
+      // when no barcode is visible or the location is uncertain: a wrong crop
+      // is just a second miss, but a missing field must not gate anything.
+      barcode_bbox: {
+        type: 'object',
+        description:
+          'The bounding box of the barcode, ONLY if a barcode is clearly visible and its location is certain: ' +
+          'an object {x, y, w, h} where x,y are the top-left corner and w,h the width and height, ' +
+          'each as a fraction of the image (0 to 1). Omit entirely if no barcode is present or its position is uncertain.',
+        properties: {
+          x: { type: 'number', description: 'left edge as a fraction of image width (0-1)' },
+          y: { type: 'number', description: 'top edge as a fraction of image height (0-1)' },
+          w: { type: 'number', description: 'width as a fraction of image width (0-1)' },
+          h: { type: 'number', description: 'height as a fraction of image height (0-1)' },
+        },
+      },
       dish_name: {
         type: 'string',
         description: 'For kind=prepared_food only: the dish or drink name.',
@@ -377,10 +400,53 @@ export const INGREDIENTS_TOOL = {
   },
 };
 
+// ── Ingredient-tag cache (2026-08-20, latency: skip the ~2.2s extract call) ─
+// extractIngredientsFromLookup labels the SAME ingredient text on every scan —
+// a second Haiku call after the vision call, seen running even on verdict-cache
+// hits. The tags are deterministic given the text (temperature 0, fixed model,
+// prompt: "use ONLY what appears above"), and retagAgainstWatchlist re-applies
+// the dictionary afterward anyway, so caching the labeled result keyed on the
+// EXACT text is safe. Bump TAGS_CACHE_VERSION when INGREDIENTS_TOOL /
+// EXTRACTION_SYSTEM / MODEL changes, or cached tags go stale (same convention
+// as verdict-cache.js's CACHE_SCHEMA_VERSION).
+const TAGS_CACHE_VERSION = 'v1';
+// 30d — matches the OFF/USDA record caches. A reformulation changes the text,
+// which changes the key; it never needs early invalidation.
+const TAGS_CACHE_TTL = 60 * 60 * 24 * 30;
+
+async function sha256Hex(str) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
+  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function tagsCacheKey(snippets) {
+  return `ingtags:${TAGS_CACHE_VERSION}:${await sha256Hex(snippets)}`;
+}
+
 // Returns { productName, ingredients } — ingredients is [] when nothing
 // reliable was found, which the caller must treat as "ask the user", never as
 // "no concerning ingredients". NULL on API failure.
+//
+// Cached by the exact ingredient text (see above). Fail-open both ways: a
+// cache read/write error or a miss just means the Claude call runs, exactly as
+// before these lines existed. On a hit the object is a fresh JSON.parse copy,
+// so callers that mutate `extracted.ingredients` (the model-veto override) are
+// never mutating shared cache state.
 export async function extractIngredientsFromLookup({ productName, snippets, env, ctx }) {
+  let cacheKey = null;
+  if (env?.KV && typeof snippets === 'string' && snippets) {
+    try {
+      cacheKey = await tagsCacheKey(snippets);
+      const cached = await env.KV.get(cacheKey);
+      if (cached) {
+        console.log(`[extract] cache_hit`);
+        return JSON.parse(cached);
+      }
+    } catch (err) {
+      console.log(`[extract] cache_error err=${err.message}`);
+    }
+  }
+
   const raw = await callClaudeStructured(
     [{
       role: 'user',
@@ -410,12 +476,25 @@ export async function extractIngredientsFromLookup({ productName, snippets, env,
         }))
     : [];
 
-  return {
+  const result = {
     productName: typeof raw.product_name === 'string' && raw.product_name.trim()
       ? raw.product_name.trim()
       : null,
     ingredients,
   };
+
+  // Write-back, best-effort — a failed write just means the next scan pays
+  // the Claude call again. Never cache a null result (that means API failure,
+  // not "no ingredients" — the caller treats null as retry-worthy).
+  if (cacheKey) {
+    try {
+      await env.KV.put(cacheKey, JSON.stringify(result), { expirationTtl: TAGS_CACHE_TTL });
+    } catch (err) {
+      console.log(`[extract] cache_write_error err=${err.message}`);
+    }
+  }
+
+  return result;
 }
 
 // ── Local barcode decode (seam) ─────────────────────────────────────────────
@@ -438,7 +517,9 @@ export async function extractIngredientsFromLookup({ productName, snippets, env,
 // that justified it). mimeType is unused: the decoder reads the image bytes
 // directly and sniffs the format itself.
 async function decodeBarcodeFromImage(base64 /* , mimeType */) {
-  return decodeBarcode(base64);
+  // A3 (SPEC_SCAN_IMPROVEMENTS 2026-08-20): primary option set first, then the
+  // bounded rescue ladder (binarizer / add-on / downscale) on a clean miss.
+  return decodeBarcodeWithVariants(base64);
 }
 
 // Normalises the tool's raw input into the shape the caller relies on. Every
@@ -573,7 +654,7 @@ export async function identifyImage({ base64, mimeType, caption, env, ctx, onBar
     });
   }
 
-  const [raw, decoded] = await Promise.all([
+  const [raw, primaryDecoded] = await Promise.all([
     callClaudeStructured(
       [{
         role: 'user',
@@ -591,15 +672,34 @@ export async function identifyImage({ base64, mimeType, caption, env, ctx, onBar
   if (!raw) {
     // The model call failed. A locally decoded barcode is still a complete
     // identity on its own, so this is NOT necessarily a dead end.
-    if (decoded) {
+    if (primaryDecoded) {
       return {
         kind: 'barcode', ingredientsLegible: false, ingredients: [],
-        productName: null, variant: null, brand: null, barcode: decoded,
+        productName: null, variant: null, brand: null, barcode: primaryDecoded,
         containsStatementText: null,
         dishName: null, typicalConcerns: [], notes: 'vision call failed', empty: false,
       };
     }
     return null;
+  }
+
+  // A2 (SPEC_SCAN_IMPROVEMENTS 2026-08-20): the full-frame decode (with the A3
+  // ladder) missed, but the model located the barcode. Crop + upscale + sharpen
+  // that region and re-decode — the only chance a small-in-frame symbol has.
+  // Runs AFTER the vision call (the bbox comes from the model) and only on a
+  // miss, so the ~300-500ms jpeg-decode cost is bounded and off the common
+  // path. A wrong crop is just a second miss; the same ambiguity/checksum gates
+  // apply downstream either way. onBarcode fires here too so the speculative
+  // lookup overlaps the caller's downstream work, same as the primary decode.
+  let decoded = primaryDecoded;
+  const bbox = normalizeBbox(raw.barcode_bbox);
+  if (!decoded && bbox) {
+    decoded = await decodeBarcodeCropped(base64, bbox);
+    if (decoded && onBarcode) {
+      try { onBarcode(decoded); } catch (err) {
+        console.log(`[identify] on_barcode_error err=${err.message}`);
+      }
+    }
   }
 
   const out = normalise(raw, decoded);

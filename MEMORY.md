@@ -1351,6 +1351,34 @@ real users, the fix is a generic "checking…" bubble (drop the name).
 
 Test count 2,306 → 2,311. All pushed; prod via CI; staging deployed.
 
+## 7o. Scan pipeline: barcode rescue, blur telemetry, ingredient cache — and a CPU ceiling that broke asks (2026-08-20)
+
+Full spec: `docs/SPEC_SCAN_IMPROVEMENTS.md`. Shipped in one commit (`39622bf`), deployed to prod (`cc5d84ef`) and staging (`85bf67f0`).
+
+**What landed (the good half):**
+- **S0 — the decoder choice.** jpeg-js (pure JS) over @jsquash/jpeg: the latter needs `new Worker` (browser) / `worker_threads` (Node), neither of which exists in Cloudflare Workers. jpeg-js is guaranteed to run anywhere JS runs — at a CPU price (below).
+- **A3 — zxing rescue ladder.** Primary options unchanged; on a clean miss only, tries binarizer GlobalHistogram → eanAddOnSymbol Read → explicit downscale. `normalizeAddOn` strips a 2/5-digit supplement before the ambiguity check (14/15/18-digit reads are base+add-on, not two symbols). Ambiguous primary refuses immediately.
+- **A2 — bbox crop rescue.** `SCAN_TOOL` gained optional `barcode_bbox` (normalized 0-1 coords — Claude resizes images, so pixel coords would be relative to its copy). On a miss + a bbox, crop + 2x-upscale + sharpen the region and re-decode via `readBarcodes(ImageData)`. A wrong crop is just `crop_failed`, never a wrong barcode.
+- **C1 — blur telemetry.** `blur_score` (variance-of-Laplacian; sharp ~16k vs 9x9-blurred ~0.7k) written through scan_history. **No hard skip in v1** — a skip can regress answer rate (a blurry name/barcode still resolves today via branch B).
+- **A1/C2 — copy.** The barcode recovery ask now distinguishes "barcode seen but NOT decoded" (→ move closer / fill the frame) from "decoded but unmatched" (→ coverage). Specific blur retake guidance.
+- **Ingredient-tag cache.** `extractIngredientsFromLookup` results cached by the EXACT ingredient text (`ingtags:v1:<sha256>`), so repeat scans of the same product skip the ~2.2s second Claude call (was running even on verdict-cache hits). Deterministic (temperature 0, "use ONLY what appears above") and retagAgainstWatchlist re-applies the dictionary afterward, so caching is safe. Bump `TAGS_CACHE_VERSION` if INGREDIENTS_TOOL/EXTRACTION_SYSTEM/MODEL changes.
+
+**The CPU ceiling, and the two bugs it caused (the ugly half):**
+
+`outcome: exceededCpu` at `cpuTime≈2000ms`. Cloudflare's enforced budget here is ~2s — neither the 10ms free-plan figure nor the 30s paid figure in the docs. Three lessons:
+
+1. **jpeg-js is pure-JS and costs pixels.** Measured 141ms @1MP → 357ms @4MP → ~1.4s @16MP. A phone photo through the A2 crop decode killed the scan BEFORE the verdict (user got nothing back). Fixed with a **JPEG-header dimension gate** (`MAX_DECODE_PIXELS = 1.5MP`): every decode first reads width/height from the SOF marker (~1-20ms, no pixel decode) and refuses anything over budget. Over-budget images no-op the crop AND the blur. Raising the gate requires measuring real scan cpuTime in the tail first.
+2. **waitUntil CPU counts toward the same invocation budget.** "Fire-and-forget" is not free — a decode in a waitUntil task can still kill the invocation.
+3. **exceededCpu aborts pending waitUntil tasks.** This is the sneaky one: a killed invocation loses EVERYTHING still queued in waitUntil — scan_history, events, history, AND the ask-ledger save. That produced two live user-visible bugs:
+   - **Repeated flag offers.** The ask-ledger "shown" record was saved via `ctx.waitUntil(saveLedger(...))` (rebuild-food.js). On an exceededCpu death the save was lost, so the NEXT scan genuinely believed it had never asked → the 0/3/8 backoff never engaged → the same offer every scan (user saw it 3× in a row). **Fix:** await the ledger save on turns where an ask was shown — the message is already sent by then, so no perceived latency; the backoff now survives a later CPU death.
+   - **Buttonless "Want me to remember that?"** — pre-existing, unrelated to CPU, fixed by decision (below).
+
+**The no-button question (2026-08-20 decision):** the verdict's inline `🚩 _Allergy_: … Want me to remember that?` rendered whenever no dedicated ask rode the message, but its "Yes, avoid it" button requires `flagPendingArmed` — deliberately NEVER set (verdict.js scaffolding, verdictButtons keeps the coupling explicit). So it asked a question with no tappable answer. **Decision: suppress the question when no tap can answer it.** `askable` is now `verdict !== 'not_safe' && (combineAskWithHeadsUp || flagPendingArmed)`. The FACT always renders (safety info never withheld); only the question waits for an affordance.
+
+**Also in this commit** (same-day WIP, had been uncommitted): whatsapp sendTemplate quickReplyOverrides, the rule_add_offer naming fix (next-ask.js), scan-action-templates. Commit everything together because the working-tree deploys had already shipped it.
+
+Test count 2,311 → 2,383.
+
 ---
 
 ## 8. Next, in order

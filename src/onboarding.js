@@ -3,11 +3,19 @@ import { hasConfirmedDiet } from './profiles.js';
 // onboarding.js — Welcome message + strictness question text
 // ============================================
 
+// The line every user meets first, on day one. Shared verbatim by the
+// welcome message, the capabilities menu, and getAboutMessage() below — a
+// user asking "who are you?" should hear the same opening they already
+// know, not a second description of the same app. Keep it here, in ONE
+// place: typed twice, the two would drift the first time either gets
+// reworded (SPEC_ANSWER_ENGINE_2026-08-21.md §2.2).
+export const WELCOME_OPENING = "Hello 🙏🏾 I'm Samta 😄 — I check every ingredient against your own rules.";
+
 // One clear first action (the label scan is the "magic moment"), then a short
 // "you can also" list. Resist growing this back into a six-bullet menu — a new
 // user should know exactly what to do first.
 export function getWelcomeMessage() {
-  return `Hello 🙏🏾 I'm Samta 😄 — I check every ingredient against your own rules.
+  return `${WELCOME_OPENING}
 
 📸 *Try this:* send a photo of any food label and I'll check every ingredient and flag what I think might be high risk.
 
@@ -19,6 +27,23 @@ You can also ask:
 • Swap onion, garlic, gelatin & more
 
 Just type in your own words!`;
+}
+
+// About Samta (SPEC_ANSWER_ENGINE_2026-08-21.md §2.2) — a fixed, hand-written
+// answer to "who are you / how do you know this / is my data safe". No model
+// ever generates this: a paraphrase of "here's what I can't do" is how a
+// promise we can't keep gets invented. Reached only via commands.js's
+// isAboutRequest() keyword match — never offered, never a menu row
+// (§0.2 — these are questions people already ask; we answer, we don't
+// advertise).
+export function getAboutMessage() {
+  return `${WELCOME_OPENING}
+
+*How I do it*
+Send me a photo of any food label — I read every ingredient and flag what might be a problem for you. That checking is done by code against a fixed ingredient list, not guessed from memory.
+
+*Your information*
+Your rules and your scans belong to you. Type *delete me* any time and all of it goes.`;
 }
 
 // Capabilities welcome — a MIX, shown on a new user's first message, on "help",
@@ -35,7 +60,7 @@ Just type in your own words!`;
 // sent message; only the id reaches routing. getWelcomeMessage() is the
 // plain-text fallback if the interactive send fails.
 export function getCapabilitiesMenu() {
-  const body = `Hello 🙏🏾 I'm Samta 😄 — I check every ingredient against your own rules.
+  const body = `${WELCOME_OPENING}
 
 📸 Try this: send a photo of any food label and I'll check every ingredient and flag what I think might be high risk.
 

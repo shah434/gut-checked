@@ -47,6 +47,28 @@ export async function sbSelectFirst(env, table, query, logLabel) {
   }
 }
 
+// GET ...?query and return every matching row (or []). Same never-throws
+// contract as sbSelectFirst — for a caller that genuinely needs more than
+// one row (comparison, SPEC_ANSWER_ENGINE_2026-08-21.md §5.3, which reads
+// the two most recent why_snapshots rows for a phone).
+export async function sbSelectMany(env, table, query, logLabel) {
+  try {
+    const res = await fetch(
+      `${sbTableUrl(env, table)}?${query}`,
+      { headers: sbHeaders(env) }
+    );
+    if (!res.ok) {
+      console.log(`[${logLabel}] read_error status=${res.status}`);
+      return [];
+    }
+    const data = await res.json();
+    return Array.isArray(data) ? data : [];
+  } catch (err) {
+    console.log(`[${logLabel}] read_error err=${err.message}`);
+    return [];
+  }
+}
+
 // Scoped DELETE (...?col=eq.val). Returns true/false, never throws. Used for
 // both single-row consumption (undo_id) and phone-scoped clean-slate deletes.
 export async function sbDelete(env, table, query, logLabel) {

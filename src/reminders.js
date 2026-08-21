@@ -182,7 +182,20 @@ export async function dispatchDueReminders(env, now = new Date()) {
     await updateUser(phone, { scheduled_reminders: pruned }, env);
 
     // 2) Then SEND. A reminder past due can't be usefully retried, so even a
-    //    closed session is just logged — it stays marked, no re-fire.
+    //    closed session is just logged — it stays marked, no re-fire. A
+    //    paused user (SPEC_ANSWER_ENGINE_2026-08-21.md §6.1 — "stop"/"pause"
+    //    in commands.js) gets the identical treatment: marked sent, never
+    //    delivered, same skip-and-log shape as a closed session, not a new
+    //    mechanism. Reminders are the ONLY thing `paused` gates — decided
+    //    2026-08-21: the [0,3,8] profiling ask (ask-ledger.js) that can ride
+    //    on a scan reply is deliberately NOT touched by this flag, because
+    //    it only ever attaches to a reply the user themselves triggered by
+    //    scanning, never something the app starts on its own.
+    if (u.paused) {
+      console.log(`[reminder] skip_paused to=${await hashPhone(phone)} due=${due.length}`);
+      skipped += due.length;
+      continue;
+    }
     if (!sessionOpen) {
       console.log(`[reminder] skip_closed_session to=${await hashPhone(phone)} due=${due.length}`);
       skipped += due.length;

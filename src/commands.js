@@ -13,7 +13,8 @@ import { sendMessage, sendButtons, sendList, sendCtaUrl } from './whatsapp.js';
 import { buildSelectModel } from './select-form.js';
 import { createSession } from './select-session.js';
 import { clearReminders, activeReminders, cancelSummary, listRemindersText } from './reminders.js';
-import { getCapabilitiesMenu, getWelcomeMessage, DIET_PICKLIST, DIET_REPICK_BODY, DIET_PICK_MAP, dietRowsFor, dietFallbackSuffix } from './onboarding.js';
+import { getCapabilitiesMenu, getWelcomeMessage, getAboutMessage, DIET_PICKLIST, DIET_REPICK_BODY, DIET_PICK_MAP, dietRowsFor, dietFallbackSuffix } from './onboarding.js';
+import { buildHistoryUpdate } from './utils.js';
 import { getProfileViewText, buildRemovableRulesPicker, PROFILE_EDIT_BUTTONS } from './profile-view.js';
 import { buildRecentScansText } from './scan-list.js';
 import { shouldTryProfileEdit } from './edit-parser.js';
@@ -22,8 +23,8 @@ import { logEvent } from './events.js';
 import { updateUser } from './database.js';
 import { explainIngredients, evaluateVerdict } from './verdict-eval.js';
 import { renderExplainMorePanel } from './verdict.js';
-import { computePanelFacts } from './panel-facts.js';
-import { readWhySnapshot, readLatestWhySnapshot } from './why-snapshot.js';
+import { computePanelFacts, SECTION } from './panel-facts.js';
+import { readWhySnapshot, readLatestWhySnapshot, readRecentWhySnapshots } from './why-snapshot.js';
 import { RULE_UNDO_PREFIX } from './rule-undo.js';
 import { overlayCategoryFor } from './profiles.js';
 import {
@@ -65,6 +66,235 @@ export function isBareGreeting(text) {
 export function isHelpRequest(text) {
   const t = (text || '').trim().toLowerCase().replace(/[!.?]+$/, '').trim();
   return /^(help|help me|pls help|please help|i need help|need help|can you help( me)?|menu|options|show( me)?( the)? (menu|options))$/.test(t);
+}
+
+// ── Answer engine — SPEC_ANSWER_ENGINE_2026-08-21.md ────────────────────────
+// About Samta (§2.2), personal medical (§2.1), pause/resume (§6.1). Every
+// list below is Appendix A of that spec, kept in sync by hand — widen the
+// spec first, then this file, same discipline as command-phrasing.test.js.
+
+// Lowercase, trim, unify curly/straight apostrophes, drop trailing
+// punctuation. Appendix A's own stated convention (intro to Appendix A).
+function normalizeAsk(text) {
+  return (text || '')
+    .toLowerCase()
+    .replace(/[’]/g, "'")
+    .trim()
+    .replace(/[?.!]+$/, '')
+    .trim();
+}
+
+// Appendix A.1 — whole-message match, same discipline as isHelpRequest:
+// these are complete questions, not fragments, so a bare Set membership
+// check can't swallow an unrelated sentence that merely mentions "data" or
+// "safe". All three families (identity/trust/privacy) answer with the same
+// message (§2.2) — anyone asking any of them is asking one underlying
+// question, "should I trust you."
+const ABOUT_PHRASES = new Set([
+  // identity
+  'who are you', 'what are you', 'who is samta', 'what is samta', 'who r u',
+  'are you a real person', 'are you a person', 'are you human', 'r u human',
+  'are you a bot', 'is this a bot', 'is this a robot', 'are you a robot',
+  'are you ai', 'are you an ai', 'is this ai', 'is this an ai',
+  'is this automated', 'is this a machine', 'am i talking to a person',
+  'am i talking to a human', 'is there a human', 'is someone reading this',
+  'is anyone there', 'who am i talking to', 'who made you', 'who built you',
+  'who created you', 'who runs this', 'who is behind this',
+  'are you chatgpt', 'are you google',
+  // trust and accuracy
+  'how do you know', 'how do you know this', 'how do you know that',
+  'how do you know so much', 'where do you get this',
+  'where does this come from', 'where is this from', 'what is your source',
+  'what are your sources', 'how accurate are you', 'how accurate is this',
+  'are you accurate', 'are you always right', 'are you ever wrong',
+  'can you be wrong', 'do you make mistakes', 'how sure are you',
+  'are you sure about this', 'who checks this', 'who verifies this',
+  'is this verified', 'is this reliable', 'can i trust you',
+  'can i trust this', 'should i trust this', 'how does this work',
+  'how do you work', 'how does it work', 'what do you check against',
+  'what do you compare against',
+  // privacy
+  'is my data safe', 'is my information safe', 'is my info safe',
+  'what do you do with my data', 'what happens to my data',
+  'where is my data', 'where do you store my data', 'do you store my photos',
+  'do you save my photos', 'do you keep my photos', 'do you keep my messages',
+  'do you save my messages', 'do you share my data', 'do you sell my data',
+  'do you share my information', 'who can see this', 'who sees my scans',
+  'who can see my scans', 'is this private', 'is this confidential',
+  'do you record this', 'can you delete my data', 'how do i delete my data',
+  'what data do you have', 'what do you know about me',
+]);
+
+export function isAboutRequest(text) {
+  return ABOUT_PHRASES.has(normalizeAsk(text));
+}
+
+// Appendix A.2 — personal medical. CONTAINS matching (not whole-message):
+// these subject phrases show up inside a longer question ("can I eat this
+// while pregnant?"), unlike the whole-message matches above.
+//
+// Deliberately biased AGAINST firing (§2.1) — the opposite of
+// shouldTryProfileEdit's bias, and on purpose. There, a miss is a silent
+// safety failure. Here, a false fire means refusing a question we can
+// answer fine ("how much sugar is in this?"), which reads as the app being
+// useless. A miss just falls through to today's behavior (Claude prose plus
+// the existing USE_CASE_MEDICINE / CORE_IDENTITY guardrails) — a far
+// cheaper failure than the alternative.
+//
+// Collision found while building this (2026-08-21, not in the original
+// Appendix A.2 draft): the spec's own phrase list included bare
+// "my doctor" / "my medication" / "my prescription" / "doctor said" /
+// "my condition" / "my treatment". Those also show up in a completely
+// different, legitimate question — ingredient COMPLIANCE ("my doctor gave
+// me this tablet, is it vegetarian?"), which must reach USE_CASE_MEDICINE
+// unchanged, not this decline. Bare doctor/medication references are
+// dropped for that reason; only phrases naming a specific CONDITION or a
+// drug INTERACTION survive, since neither shows up in a compliance
+// question. Interaction phrasing ("will it interact", "safe with my
+// medicine") is kept because an interaction question is out of scope for
+// us regardless of what food is involved.
+const MEDICAL_SUBJECT_PHRASES = [
+  // pregnancy and feeding
+  'pregnant', 'while pregnant', 'during pregnancy', 'expecting',
+  'trying to conceive', 'breastfeeding', 'nursing', 'while feeding',
+  'new mother',
+  // conditions
+  'diabetic', 'diabetes', 'my sugar levels', 'my blood sugar',
+  'sugar patient', 'insulin', 'blood pressure', 'my bp', 'bp patient',
+  'hypertension', 'cholesterol', 'thyroid', 'pcos', 'kidney', 'dialysis',
+  'renal', 'liver', 'fatty liver', 'ulcer', 'gastric', 'acidity issue',
+  'acid reflux', 'ibs', 'celiac', 'crohns', "crohn's", 'heart condition',
+  'after surgery', 'post surgery', 'chemo', 'chemotherapy', 'gallstones',
+  'gout', 'anaemia', 'anemia',
+  // interaction only — not bare medication/doctor references, see note above
+  'will it interact', 'does it interact', 'interact with my',
+  'safe with my medicine', 'safe with my medication', 'along with my tablets',
+];
+
+export function isPersonalMedicalQuestion(text) {
+  const t = normalizeAsk(text);
+  if (!t) return false;
+  return MEDICAL_SUBJECT_PHRASES.some((p) => t.includes(p));
+}
+
+// Appendix A.6 — pause/resume. Whole-message match, same discipline as
+// ABOUT_PHRASES: "stop" and "start" are the highest-collision tokens in the
+// whole spec (a plausible reply to an armed picker), so handleCommand below
+// checks pending state FIRST and only tests these when nothing is armed.
+const PAUSE_PHRASES = new Set([
+  'stop', 'stop it', 'please stop', 'stop messaging', 'stop messaging me',
+  'stop sending', 'stop sending messages', 'stop texting me',
+  'no more messages', 'dont message me', "don't message me",
+  'do not message me', 'dont send', "don't send", 'pause',
+  'pause reminders', 'pause messages', 'mute', 'mute this', 'silent',
+  'take a break', 'give me a break', 'leave me alone', 'unsubscribe',
+  'turn off', 'turn it off', 'switch off', 'not now',
+]);
+
+const RESUME_PHRASES = new Set([
+  'start', 'start again', 'resume', 'unpause', 'turn on', 'turn it on',
+  'switch on', 'you can message me', 'begin again',
+]);
+
+export function isPauseRequest(text) {
+  return PAUSE_PHRASES.has(normalizeAsk(text));
+}
+
+export function isResumeRequest(text) {
+  return RESUME_PHRASES.has(normalizeAsk(text));
+}
+
+// Appendix A.3 — quantity ("how much is okay?"). Whole-message match, same
+// discipline as ABOUT_PHRASES — several entries here are short fragments
+// ("just one", "a bite") that can plausibly land while a picker is armed,
+// so handleCommand checks pending state first, same guard as pause/resume.
+const QUANTITY_PHRASES = new Set([
+  'how much can i have', 'how much can i eat', 'how much is okay',
+  'how much is ok', 'how much is too much', 'how much is safe',
+  'what quantity', 'how much qty', 'how many can i have',
+  'how many can i eat', 'how many a day', 'how many per day',
+  'how often can i have', 'how often can i eat', 'how many times a week',
+  'is a little okay', 'is a little bit okay', 'is a small amount okay',
+  'is a small quantity ok', 'small quantity', 'in small quantity',
+  'tiny amount', 'just a little', 'a little bit fine', 'one bite', 'a bite',
+  'a small bite', 'just one', 'is one okay', 'can i have some',
+  'can i have a little', 'in moderation', 'occasionally', 'once in a while',
+  'sometimes okay', 'what is the limit', 'daily limit', 'is that a lot',
+  'is that high',
+  // Nutrient-named phrasing — added while building (spec Appendix A.3):
+  // the generic phrases above never name a nutrient, but real questions
+  // usually do, and §2.1's negative test cases require these two shapes
+  // specifically to be ANSWERED, not merely excluded from the medical
+  // decline. Calories are deliberately absent — panel-facts.js computes no
+  // ENERGY section, so there is nothing sourced to answer with (v1 scope).
+  'how much sugar is in this', 'how much sugar does this have',
+  'how much salt is in this', 'how much sodium is in this',
+  'how much fat is in this', 'how much saturated fat is in this',
+  'is this high in sugar', 'is this high in salt', 'is this high in fat',
+  'is this high in sodium', 'is this low in sugar', 'is this low in salt',
+]);
+
+export function isQuantityQuestion(text) {
+  return QUANTITY_PHRASES.has(normalizeAsk(text));
+}
+
+// Which panel-facts SECTION a quantity question is asking about, if it
+// names one. Null means "no nutrient named — show the strongest fact
+// overall", which computePanelFacts' own ranking already picks for us.
+function namedQuantitySection(text) {
+  const t = normalizeAsk(text);
+  if (/\bsugar\b/.test(t)) return SECTION.BLOOD_SUGAR;
+  if (/\bsalt\b|\bsodium\b/.test(t)) return SECTION.SALT;
+  if (/\bfat\b/.test(t)) return SECTION.FAT;
+  return null;
+}
+
+// Appendix A.5 — comparison. Whole-message match like ABOUT_PHRASES, plus
+// "vs"/"versus" as the only two bare-token exceptions the spec calls out
+// (word-boundary, so it can't fire mid-word).
+const COMPARE_PHRASES = new Set([
+  'compare', 'compare these', 'compare both', 'compare them',
+  'compare the two', 'compare with the last one', 'compare to the last one',
+  'compare with previous', 'which one', 'which one is better',
+  'which is better', 'which of these', 'which should i buy',
+  'which one should i buy', 'which should i get', 'which one to take',
+  'this or that', 'a or b', 'which is healthier', 'which has less sugar',
+  'which is cleaner', 'better of the two', 'difference between these',
+  'what is the difference', 'whats the difference',
+]);
+
+export function isCompareRequest(text) {
+  const t = normalizeAsk(text);
+  if (COMPARE_PHRASES.has(t)) return true;
+  return /\b(?:vs|versus)\b/.test(t);
+}
+
+// Which raw nutriment field a comparison shows, and the word it's called by
+// in this app's own voice (saltFacts/panel-facts.js never say "sodium" to a
+// user — see that file's own comment on why). Reused from namedQuantitySection
+// for the SECTION id, but comparison reads the raw nutriments value directly
+// rather than going through computePanelFacts — see the header comment on
+// the compare handler for why that's the right layer for this feature.
+const COMPARE_NUTRIENT = {
+  [SECTION.BLOOD_SUGAR]: { key: 'sugars', label: 'sugar' },
+  [SECTION.FAT]: { key: 'satfat', label: 'saturated fat' },
+  [SECTION.SALT]: { key: 'sodium', label: 'salt' },
+};
+
+// Shared by §4 (quantity) and §5 (comparison) — both need "does this scan's
+// verdict break a rule, and what's it called" without duplicating the
+// verdict-mode-vs-disclosure-mode branch twice. Disclosure mode (no
+// confirmed profile) still carries a vegCall — the default-vegetarian lens
+// applies before any profile exists — so a gelatin scan with no rules SET
+// yet must still surface here, not read as "nothing flagged".
+function safetyAxis(evald) {
+  const isVerdictMode = evald.mode === 'verdict';
+  return {
+    verdict: isVerdictMode ? evald.verdict : evald.vegCall?.verdict,
+    name: isVerdictMode ? evald.deciding?.name : evald.vegCall?.deciding?.name,
+    rule: isVerdictMode ? evald.deciding?.violates : 'vegetarian',
+    hasProfile: isVerdictMode,
+  };
 }
 
 // -- Spontaneous diet-switch detection (2026-07-25) --------------------------
@@ -592,6 +822,194 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
     }
   }
 
+  // -- Pause / resume (SPEC_ANSWER_ENGINE_2026-08-21.md §6.1) --------------
+  // Checked against pending state FIRST, not after — "stop" and "start" are
+  // the two most collision-prone tokens in the whole spec (Appendix A.6): a
+  // plausible bare reply to an armed picker (diet_pick, product_pick, …).
+  // EARLY_NEEDS pickers are already resolved by the time handleCommand runs
+  // (worker.js), so any pending() still set here belongs to a LATER-resolved
+  // need (PROFILE_ASK_NEEDS, fast_pick, food_followup, …) — meaning a "stop"
+  // or "start" arriving with a pending record set is someone replying to
+  // that picker, not asking to pause. Only fire with nothing armed.
+  //
+  // SCOPE, decided 2026-08-21: `paused` gates reminders only
+  // (dispatchDueReminders, reminders.js). It deliberately does NOT suppress
+  // the [0,3,8] profiling ask (ask-ledger.js) that can ride on a scan reply —
+  // that ask only ever attaches to a message the user themselves sent by
+  // scanning, never something the app starts unprompted, so it isn't the
+  // kind of "messaging" this command is asking to stop.
+  if (messageType === 'text' && !readPending(user.pending_action)) {
+    if (isPauseRequest(text)) {
+      track('pause');
+      await updateUser(phone, { paused: true }, env);
+      await sendMessage(phone, `Done — I've paused everything 🙏🏾\n\nNothing will come through until you say *start*. Your rules and your scans are all still here, exactly as they were.`, env);
+      return true;
+    }
+    if (isResumeRequest(text)) {
+      track('resume');
+      await updateUser(phone, { paused: false }, env);
+      await sendMessage(phone, `Welcome back 🙏🏾 Reminders are back on.`, env);
+      return true;
+    }
+  }
+
+  // -- Personal medical question (SPEC_ANSWER_ENGINE_2026-08-21.md §2.1) ---
+  // Declines once, warmly, and offers the thing we CAN do — a label scan.
+  // Writes history (unlike About/pause below): a follow-up needs to know we
+  // already declined, or we decline the same question twice in different
+  // words (§1.0).
+  if (messageType === 'text' && isPersonalMedicalQuestion(text)) {
+    track('medical_decline');
+    const msg = `That one's really for your doctor 🙏🏾 — I don't know enough about your health to answer it safely.\n\nWhat I can do is tell you exactly what's in it. Send me the label and I'll go through it with you?`;
+    await sendMessage(phone, msg, env);
+    ctx?.waitUntil(updateUser(phone, buildHistoryUpdate(user, text, msg), env));
+    return true;
+  }
+
+  // -- Quantity: "how much is okay?" (SPEC_ANSWER_ENGINE_2026-08-21.md §4) --
+  // Checked against pending state first, same reason as pause/resume — a
+  // few entries ("just one", "a bite") are short enough to double as a
+  // picker reply.
+  //
+  // Splits on which axis the LAST scan's own verdict landed on (§4's own
+  // framing: "this question splits in two, and only one half has numbers"):
+  //   - a broken/uncertain rule → SAFETY axis, no amount exists, no
+  //     threshold invented (rule 7, INGREDIENT_ENGINE_SPEC.md)
+  //   - a clean verdict → PANEL axis, quote the strongest per-100g fact
+  //     computePanelFacts already ranked and sourced — never a NEW number
+  //     computed here, only reused, so it can't disagree with Explain more
+  // No snapshot at all → a deterministic decline, NOT a fall-through to
+  // Claude, because Claude answering with no product in view is exactly
+  // where an invented "a couple bites is fine" would come from.
+  if (messageType === 'text' && !readPending(user.pending_action) && isQuantityQuestion(text)) {
+    track('quantity');
+    const snapshot = await readLatestWhySnapshot(env, phone);
+    if (!snapshot) {
+      const msg = `Nothing recent to check portions on — scan a label and ask me again 🙏🏾`;
+      await sendMessage(phone, msg, env);
+      return true;
+    }
+    const evald = evaluateVerdict(snapshot.taggedIngredients, snapshot.profile);
+    const axis = safetyAxis(evald);
+    let msg;
+    if (axis.verdict === 'not_safe') {
+      const name = (axis.name || 'this').toLowerCase();
+      msg = `It's not really an amount thing — ${name} is ${name}, however little there is in it.\n\nThat part's yours to decide 🙏🏾`;
+    } else if (axis.verdict === 'uncertain') {
+      // No reliable ingredient name guaranteed on this branch (weakSource /
+      // coverageInsufficient carry deciding: null — see the header comment
+      // on isPersonalMedicalQuestion for why this file doesn't parse names
+      // out of prose elsewhere either). Generic wording still lands the
+      // point: an unconfirmed source doesn't become confirmed by eating
+      // less of it.
+      msg = `It's not really an amount thing here — I can't confirm this one either way, and a small amount doesn't change that.\n\nThat part's yours to decide 🙏🏾`;
+    } else {
+      // PANEL axis — verdict is 'safe' and nothing flagged. Reuse
+      // computePanelFacts' own ranked, sourced facts; never compute a
+      // number here that Explain more doesn't already show, so the two
+      // can't disagree (same discipline as the known-ingredient fast path
+      // being unable to disagree with a scan).
+      const panel = computePanelFacts({
+        ingredients: snapshot.taggedIngredients, nutriments: snapshot.nutriments, isLiquid: snapshot.isLiquid,
+        singleIngredient: !!snapshot.singleIngredient,
+      });
+      const wantSection = namedQuantitySection(text);
+      const per100g = panel.facts.filter((f) => f.basis === 'per_100g');
+      const top = (wantSection && per100g.find((f) => f.section === wantSection)) || per100g[0];
+      // "your rules" only reads right once a profile actually exists —
+      // disclosure mode has none yet, so the fallback closing line differs.
+      const noRuleBroken = evald.mode === 'verdict'
+        ? "it doesn't break any of your rules"
+        : "nothing here jumped out as a concern";
+      msg = top
+        ? `Per 100g: ${top.text}.\n\nWhat you do with that is your call — I can only tell you what the label says 🙏🏾`
+        : `I don't have nutrition numbers for this one — the label or the source didn't carry them.\n\nWhat I can say is ${noRuleBroken} 🙏🏾`;
+    }
+    await sendMessage(phone, msg, env);
+    ctx?.waitUntil(updateUser(phone, buildHistoryUpdate(user, text, msg), env));
+    return true;
+  }
+
+  // -- Comparison (SPEC_ANSWER_ENGINE_2026-08-21.md §5) --------------------
+  // NO BUTTON, typed trigger only (product decision 2026-08-21) — never
+  // offered, never a menu row (§0.2). Reads the two most recent
+  // why_snapshots rows for this phone; no rescan, no new vision call, no
+  // pending record.
+  //
+  // Two axes, both already computed, neither a score:
+  //   - SAFETY: which rules each one breaks — evaluateVerdict again, same
+  //     safetyAxis() helper §4 uses just above.
+  //   - PANEL: the SAME raw nutriment number for both sides. Deliberately
+  //     NOT computePanelFacts here (unlike §4) — that module only emits a
+  //     fact when a value crosses a notability threshold, so a genuinely
+  //     LOW value on one side would silently print nothing while the other
+  //     side shows a real number, which reads as a comparison when it's
+  //     actually a coverage gap. A side-by-side needs the number whether or
+  //     not it's "notable" — and the raw nutriments field is itself a real,
+  //     sourced figure (same normalizeOff/normalizeUsda shape
+  //     nutrition-claims.js already trusts), not a new computation.
+  //
+  // NEVER "better/worse", never a winner marker (§5.2, ship gate 2) — every
+  // string below is a bare fact line, and the closing line hands the
+  // weighing back to the user on purpose.
+  if (messageType === 'text' && !readPending(user.pending_action) && isCompareRequest(text)) {
+    track('compare');
+    const snapshots = await readRecentWhySnapshots(env, phone, 2);
+    if (snapshots.length < 2) {
+      const msg = snapshots.length === 0
+        ? `I don't have any recent scans to compare — scan two labels and ask me again 🙏🏾`
+        : `I've only got one recent scan — send me the second one and ask again 🙏🏾`;
+      await sendMessage(phone, msg, env);
+      return true;
+    }
+    const names = snapshots.map((s) => s.productName || 'This scan');
+    const axes = snapshots.map((s) => safetyAxis(evaluateVerdict(s.taggedIngredients, s.profile)));
+    const safetyLines = axes.map((axis, i) => {
+      if (axis.verdict === 'not_safe') {
+        return `${names[i]} — has ${(axis.name || 'something').toLowerCase()}, so it breaks ${axis.rule}.`;
+      }
+      if (axis.verdict === 'uncertain') {
+        return `${names[i]} — I can't confirm this one either way.`;
+      }
+      return `${names[i]} — nothing here breaks ${axis.hasProfile ? 'your rules' : 'vegetarian'}.`;
+    });
+
+    const wantSection = namedQuantitySection(text) || SECTION.BLOOD_SUGAR;
+    const nutrient = COMPARE_NUTRIENT[wantSection];
+    const values = snapshots.map((s) => s.nutriments?.[nutrient.key]);
+    const panelLines = snapshots.map((s, i) => (typeof values[i] === 'number'
+      ? `${names[i]} — ${Math.round(values[i] * 10) / 10}g`
+      : `I don't have ${nutrient.label} figures for ${names[i]}.`));
+    // Nothing to show on EITHER side — skip the section rather than print
+    // two "I don't have" lines back to back, which would read as noise.
+    const showPanel = values.some((v) => typeof v === 'number');
+
+    const msg = [
+      `*${names[0]}* and *${names[1]}* 🙏🏾`,
+      '',
+      '*Your rules*',
+      ...safetyLines,
+      ...(showPanel ? ['', `*${nutrient.label.charAt(0).toUpperCase()}${nutrient.label.slice(1)}, per 100g*`, ...panelLines] : []),
+      '',
+      `Two different things to weigh up there — that one's yours to call 🙏🏾`,
+    ].join('\n');
+
+    await sendMessage(phone, msg, env);
+    ctx?.waitUntil(updateUser(phone, buildHistoryUpdate(user, text, msg), env));
+    return true;
+  }
+
+  // -- About Samta (SPEC_ANSWER_ENGINE_2026-08-21.md §2.2) -----------------
+  // Fixed, hand-written text — see getAboutMessage(). Runs AFTER every
+  // profile-edit path above so "what do you do with my data" is never read
+  // as a dietary declaration. Does not write history (§1.0) — not a food
+  // conversation, same call as "my profile"/"my scans".
+  if (messageType === 'text' && isAboutRequest(text)) {
+    track('about');
+    await sendMessage(phone, getAboutMessage(), env);
+    return true;
+  }
+
   // -- "why" keyword — explain the last new-engine verdict (P1-25) --------
   // Reads the snapshot rebuild-food.js wrote at scan time (profile AS IT WAS
   // then, so "why" explains the verdict shown, not a fresh one against a
@@ -674,6 +1092,17 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
       coverageInsufficient: !!snapshot.coverageInsufficient,
     });
     await sendMessage(phone, msg, env);
+    // History backfill (SPEC_ANSWER_ENGINE_2026-08-21.md §1.0, decided
+    // 2026-08-21): "why" is by definition about the previous message — a
+    // follow-up ("so can I eat it?") means the product just explained, so
+    // leaving no trace would strand that follow-up with no subject. A
+    // tapped button's raw text (`why:<scanId>`) isn't a real question, so
+    // it's replaced with a readable synthetic one — same convention
+    // rebuild-food.js already uses for a photo turn (`[sent a photo of …]`).
+    const historyQuestion = whyTapMatch
+      ? `[asked why about ${snapshot.productName || 'the last scan'}]`
+      : text;
+    ctx?.waitUntil(updateUser(phone, buildHistoryUpdate(user, historyQuestion, msg), env));
     return true;
   }
 

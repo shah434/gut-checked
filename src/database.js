@@ -210,7 +210,7 @@ export async function createUser(phone, fields, env) {
 // migration 001 once the row count grows.
 export async function fetchUsersWithDueReminders(env) {
   try {
-    const url = `${env.SUPABASE_URL}/rest/v1/users?scheduled_reminders=neq.${encodeURIComponent('[]')}&select=phone_number,scheduled_reminders,last_message_at`;
+    const url = `${env.SUPABASE_URL}/rest/v1/users?scheduled_reminders=neq.${encodeURIComponent('[]')}&select=phone_number,scheduled_reminders,last_message_at,paused`;
     const res = await fetch(url, {
       headers: {
         apikey: env.SUPABASE_KEY,

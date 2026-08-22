@@ -3,7 +3,7 @@
 // renderExplainMorePanel (src/verdict.js).
 // ============================================
 import { describe, it, expect } from 'vitest';
-import { renderExplainMorePanel, pickBtwFact, pickSwapNutrient, swapButtonApplies } from '../src/verdict.js';
+import { renderExplainMorePanel, pickBtwFact, pickSwapNutrient, swapButtonApplies, buildSpine } from '../src/verdict.js';
 import { computePanelFacts, SEVERITY } from '../src/panel-facts.js';
 import { evaluateVerdict, explainIngredients } from '../src/verdict-eval.js';
 
@@ -11,41 +11,88 @@ function ing(name, tag, extra = {}) {
   return { name, tag, ...extra };
 }
 
-describe('renderExplainMorePanel — header per verdict state', () => {
+// Header format changed 2026-08-21 (SPEC_EXPLAIN_MORE_ELI5.md §5): the old
+// standalone ALL-CAPS header line ("*WHY THIS IS ❌*") was replaced by one
+// inline `Why this is {emoji}:` prefix folded onto the same line as the
+// sentence itself.
+describe('renderExplainMorePanel — the Why-this-is line per verdict state', () => {
   const panel = computePanelFacts({ ingredients: [], nutriments: {} });
 
-  it('❌ gets "WHY THIS IS ❌"', () => {
+  it('❌ gets "Why this is ❌:"', () => {
     const msg = renderExplainMorePanel({
       evald: { mode: 'verdict', verdict: 'not_safe', deciding: { name: 'Honey', tag: 'honey' } },
       panel, ingredients: [], productName: 'Cereal Bar',
     });
-    expect(msg).toContain('*WHY THIS IS ❌*');
+    expect(msg).toContain('Why this is ❌:');
   });
 
-  it('❓ gets "WHY I\'M NOT SURE"', () => {
+  it('❓ gets "Why this is ⚠️:" — the uncertain state\'s own emoji is a warning sign, not a question mark', () => {
     const msg = renderExplainMorePanel({
       evald: { mode: 'verdict', verdict: 'uncertain', uncertain: { name: 'Glycerin', tag: 'glycerin' } },
       panel, ingredients: [], productName: 'Cereal Bar',
     });
-    expect(msg).toContain("*WHY I'M NOT SURE*");
+    // Pulled from CALL (the verdict message's own "⚠️ Your call" header),
+    // not a separate SYMBOL map — the two disagreed for 'uncertain' (SYMBOL
+    // is ❓, CALL is ⚠️), which showed a different emoji here than the
+    // verdict message above it for the same scan (live bug, 2026-08-21).
+    expect(msg).toContain('Why this is ⚠️:');
   });
 
-  it('✅ gets "WHAT I CHECKED"', () => {
+  // Live bug, 2026-08-20: uncertainReason (the Why-this-is-⚠️ line) is a
+  // sibling of whySection's violations loop, and had the same un-trimmed
+  // name bug independently — "Has WHITE COATING (SUGAR, PALM KERNEL OIL,
+  // NATURAL FLAVOR, SUNFLOWER LECITHIN (AN EMULSIFIER), SALT)" instead of
+  // "Has white coating." Fixing whySection earlier didn't touch this path.
+  it('Why this is ⚠️ (uncertain) trims a compound name the same way ❌ does', () => {
+    const msg = renderExplainMorePanel({
+      evald: {
+        mode: 'verdict', verdict: 'uncertain',
+        uncertain: { name: 'WHITE COATING (SUGAR, PALM KERNEL OIL, NATURAL FLAVOR, SALT)', tag: 'glycerin' },
+      },
+      panel, ingredients: [], productName: 'Mezcla',
+    });
+    // Folded into the colon-led line now — lowerFirst only re-cases the
+    // very first character of the whole sentence, so "Has" (mid-string,
+    // after "Why this is ⚠️: ") stays capitalized correctly.
+    expect(msg).toContain('has White Coating —');
+    expect(msg).not.toContain('SUGAR, PALM KERNEL OIL');
+  });
+
+  it('✅ gets "Why this is ✅:"', () => {
     const msg = renderExplainMorePanel({
       evald: { mode: 'verdict', verdict: 'safe', profileParts: [{ label: 'Vegan', kind: 'identity' }] },
       panel, ingredients: [], productName: 'Cereal Bar',
     });
-    expect(msg).toContain('*WHAT I CHECKED*');
-    expect(msg).toContain('Nothing here breaks vegan');
+    expect(msg).toContain('Why this is ✅:');
+    expect(msg).toContain('nothing here breaks vegan');
   });
 
-  it('no profile gets "WHAT I CAN TELL YOU" plus the ask', () => {
+  it('no profile gets "What I can tell you:" plus the ask', () => {
     const msg = renderExplainMorePanel({
       evald: { mode: 'disclosure', vegCall: { verdict: 'safe' } },
       panel, ingredients: [], productName: 'Cereal Bar',
     });
-    expect(msg).toContain('*WHAT I CAN TELL YOU*');
+    expect(msg).toContain('What I can tell you:');
     expect(msg).toContain("I don't know your rules yet");
+  });
+
+  // Live bug, 2026-08-20: the WHY row named a compound ingredient with its
+  // raw, comma-bearing parenthetical still attached ("Has Goodles macaroni
+  // (wheat flour, chickpea protein, wheat protein).") instead of the
+  // trimmed name the main verdict message's own Why row already uses for
+  // the identical case (violationPhrase → shortNotableName). This builder
+  // had its own separate, un-trimmed name/gloss logic that skipped
+  // shortNotableName entirely.
+  it('WHY row trims a compound violation name the same way the verdict message does', () => {
+    const msg = renderExplainMorePanel({
+      evald: {
+        mode: 'verdict', verdict: 'not_safe',
+        violations: [{ name: 'Goodles macaroni (wheat flour, chickpea protein, wheat protein)', tag: 'wheat' }],
+      },
+      panel, ingredients: [], productName: 'Goodles Cheddy Mac',
+    });
+    expect(msg).toContain('has Goodles macaroni.');
+    expect(msg).not.toContain('wheat flour, chickpea protein');
   });
 });
 
@@ -65,51 +112,48 @@ describe('renderExplainMorePanel — weak-source disclosure special case, untouc
   });
 });
 
-describe('renderExplainMorePanel — the spine', () => {
+// buildSpine itself, called directly (2026-08-21) — renderExplainMorePanel
+// no longer renders the spine at all (ELI5 redesign; the function stays in
+// the code, uncalled, for a one-line revert — see its own call site
+// comment). These tests protect buildSpine's own correctness independent
+// of whether/where it's wired into a message.
+describe('buildSpine', () => {
   it('three distinct ingredients, no fat third: comma-and template', () => {
-    const panel = computePanelFacts({ ingredients: [], nutriments: {} });
-    const msg = renderExplainMorePanel({
-      evald: { mode: 'verdict', verdict: 'safe' },
-      panel,
-      // 'traditional_sugar' carries no plainName yet (only 'wheat' does, per
-      // step 5's scoping) — falls back to the ingredient's own label text,
-      // lowercased, per §"The spine"'s own fallback rule.
-      ingredients: [ing('Maida', 'wheat'), ing('Jaggery', 'traditional_sugar'), ing('Salt', null)],
-      productName: 'Biscuit',
-    });
-    expect(msg).toContain('*WHAT THIS IS*');
-    expect(msg).toContain('White flour, jaggery and salt.');
+    // 'traditional_sugar' carries no plainName yet (only 'wheat' does, per
+    // step 5's scoping) — falls back to the ingredient's own label text,
+    // lowercased, per §"The spine"'s own fallback rule.
+    const spine = buildSpine([ing('Maida', 'wheat'), ing('Jaggery', 'traditional_sugar'), ing('Salt', null)]);
+    expect(spine).toBe('White flour, jaggery and salt.');
   });
 
   it('third ingredient is a fat: "held together with" template', () => {
+    const spine = buildSpine([ing('Maida', 'wheat'), ing('Sugar', null), ing('Palm Oil', 'palm_oil')]);
+    expect(spine).toBe('White flour and sugar, held together with palm oil.');
+  });
+
+  it('fewer than two ingredients resolve — spine omitted, not guessed', () => {
+    expect(buildSpine([ing('Water', null)])).toBeNull();
+  });
+
+  it('an untagged ingredient falls back to its own lowercased label text', () => {
+    const spine = buildSpine([ing('Rolled Oats', null), ing('Almonds', 'tree_nut')]);
+    expect(spine).toBe('Rolled oats and almonds.');
+  });
+});
+
+// Confirms the ELI5 redesign's actual decision: the spine's CONTENT is
+// still correct (tested above), but renderExplainMorePanel never prints it.
+describe('renderExplainMorePanel — the spine is not rendered', () => {
+  it('a real ingredient list produces no *WHAT THIS IS* block anywhere in the message', () => {
     const panel = computePanelFacts({ ingredients: [], nutriments: {} });
     const msg = renderExplainMorePanel({
       evald: { mode: 'verdict', verdict: 'safe' },
       panel,
-      ingredients: [ing('Maida', 'wheat'), ing('Sugar', null), ing('Palm Oil', 'palm_oil')],
+      ingredients: [ing('Maida', 'wheat'), ing('Jaggery', 'traditional_sugar'), ing('Salt', null)],
       productName: 'Biscuit',
     });
-    expect(msg).toContain('White flour and sugar, held together with palm oil.');
-  });
-
-  it('fewer than two ingredients resolve — spine omitted, not guessed', () => {
-    const panel = computePanelFacts({ ingredients: [], nutriments: {} });
-    const msg = renderExplainMorePanel({
-      evald: { mode: 'verdict', verdict: 'safe' },
-      panel, ingredients: [ing('Water', null)],
-      productName: 'Water',
-    });
     expect(msg).not.toContain('*WHAT THIS IS*');
-  });
-
-  it('an untagged ingredient falls back to its own lowercased label text', () => {
-    const panel = computePanelFacts({ ingredients: [], nutriments: {} });
-    const msg = renderExplainMorePanel({
-      evald: { mode: 'verdict', verdict: 'safe' },
-      panel, ingredients: [ing('Rolled Oats', null), ing('Almonds', 'tree_nut')],
-      productName: 'Granola',
-    });
-    expect(msg).toContain('Rolled oats and almonds.');
+    expect(msg).not.toContain('White flour, jaggery and salt.');
   });
 });
 
@@ -135,7 +179,7 @@ describe('renderExplainMorePanel — the four sections, always present', () => {
     // At 0 ingredients the count stays a bare bullet rather than becoming
     // the "No additives." summary — see processingSummary's total===0 guard:
     // reading nothing is not a finding that there is nothing.
-    expect(msg).toContain('0 additives out of 0 ingredients');
+    expect(msg).toContain('0 of the 0 ingredients are factory-made.');
   });
 
   it('coverageInsufficient replaces "Nothing to flag" with an honest "couldn\'t check" line, on empty sections only', () => {
@@ -149,7 +193,7 @@ describe('renderExplainMorePanel — the four sections, always present', () => {
     expect((msg.match(/Couldn't read enough of the label to check/g) || []).length).toBe(3);
     // PROCESSING isn't an empty section (the count fact always fires) —
     // unaffected either way, still shows the real count.
-    expect(msg).toContain('0 additives out of 0 ingredients');
+    expect(msg).toContain('0 of the 0 ingredients are factory-made.');
   });
 
   it('coverageInsufficient defaults to false — unchanged behaviour when the caller omits it', () => {
@@ -196,19 +240,27 @@ describe('renderExplainMorePanel — the four sections, always present', () => {
   });
 });
 
+// Always-on now (2026-08-21, Parth's call) — used to skip the whole
+// divider+footer when panel.sources was empty (no per-100g fact fired).
+// Live report: an all-ingredient-basis panel (corn starch, coconut oil — no
+// nutrition-panel numbers) rendered with NO footer and NO divider at all,
+// which read as broken. panel.sources ITSELF is unchanged (still means "did
+// a per-100g fact fire" — see panel-facts.test.js) — only sourcingLine's
+// display policy changed.
 describe('renderExplainMorePanel — the sourcing footer', () => {
-  it('names only the standards actually used', () => {
+  it('shows the footer even when the panel is entirely ingredient-basis, no per-100g numbers at all', () => {
     const panel1 = computePanelFacts({ ingredients: [], nutriments: {} });
     const msg1 = renderExplainMorePanel({
       evald: { mode: 'verdict', verdict: 'safe' }, panel: panel1, ingredients: [], productName: 'X',
     });
-    expect(msg1).not.toContain('Based on official nutrition guidelines');
+    expect(msg1).toContain('Based on guidelines from FSSAI (India) and FSA (UK)');
+    expect(msg1).toContain('-----------------');
 
     const panel2 = computePanelFacts({ ingredients: [], nutriments: { sugars: 60, fiber: 1 } });
     const msg2 = renderExplainMorePanel({
       evald: { mode: 'verdict', verdict: 'safe' }, panel: panel2, ingredients: [], productName: 'X',
     });
-    expect(msg2).toContain('Based on official nutrition guidelines from FSSAI (India) and FSA (UK).');
+    expect(msg2).toContain('Based on guidelines from FSSAI (India) and FSA (UK)');
   });
 });
 
@@ -241,13 +293,16 @@ describe('renderExplainMorePanel — end to end, the shape commands.js actually 
       profileLabel: profile.profileLabel, profileParts: evald.profileParts,
     });
 
-    expect(msg).toContain('*WHY THIS IS ❌*');
-    expect(msg).toContain('Has Honey.');
+    expect(msg).toContain('Why this is ❌:');
+    expect(msg).toContain('has Honey.');
     // Sugar facts now land in the merged 🌾 BLOOD SUGAR section (2026-08-17),
     // under its italic summary line.
     expect(msg).toMatch(/🌾 \*BLOOD SUGAR\*[\s\S]*(sugar|fibre)/);
-    expect(msg).toContain('_Fast energy, and little fibre to slow it down._');
-    expect(msg).toContain('*WHAT THIS IS*');
+    expect(msg).toContain('_Quick energy, and nothing in it to slow it down._');
+    // The spine is no longer rendered (2026-08-21 ELI5 redesign) — the
+    // takeaway line is now the whole-message end-to-end check for this.
+    expect(msg).toContain('What is it: A snack,');
+    expect(msg).not.toContain('*WHAT THIS IS*');
   });
 
   it('a snapshot with no nutriments (old-format or the known-ingredient fast path) degrades cleanly, never throws', () => {
@@ -280,12 +335,12 @@ describe('renderExplainMorePanel — end to end, the shape commands.js actually 
 describe('the spine — plainName coverage (build step, 2026-08-16)', () => {
   const ing = (name, tag) => ({ name, tag, confidence: 1, source: 'dictionary', conflict: false });
 
+  // Calls buildSpine directly (2026-08-21) — renderExplainMorePanel no
+  // longer renders the spine at all (ELI5 redesign), so round-tripping
+  // through the full message would test nothing. buildSpine itself is
+  // unchanged; only where it's called from changed.
   function spine(ingredients) {
-    const panel = computePanelFacts({ ingredients, nutriments: {} });
-    const msg = renderExplainMorePanel({
-      evald: { mode: 'verdict', verdict: 'safe' }, panel, ingredients, productName: 'X',
-    });
-    return msg.split('*WHAT THIS IS*\n')[1]?.split('\n')[0];
+    return buildSpine(ingredients);
   }
 
   it('an E-number resolves to its real name, not the raw code', () => {
@@ -714,7 +769,7 @@ describe('the section summary line — BLOOD SUGAR', () => {
 
   it('fast with no brake: high sugar, low fibre', () => {
     expect(summaryOf({ sugars: 55, fiber: 0.8 }))
-      .toBe('_Fast energy, and little fibre to slow it down._');
+      .toBe('_Quick energy, and nothing in it to slow it down._');
   });
 
   it('fast WITH a brake: high sugar but real fibre alongside it', () => {
@@ -722,11 +777,11 @@ describe('the section summary line — BLOOD SUGAR', () => {
     // section to be the "fast, but braked" case rather than "leans fast".
     const ingredients = [ing('Refined Wheat Flour (Maida)', 'wheat', { position: 0, bucket: 'PRIMARY' })];
     expect(summaryOf({ sugars: 30, fiber: 8 }, ingredients))
-      .toBe("_Fast energy, though there's some fibre to slow it._");
+      .toBe('_Quick energy, but a bit of fibre to slow it._');
   });
 
   it('leans fast: a 🟡 and no 🔴', () => {
-    expect(summaryOf({ fiber: 0.5 })).toBe('_Leans fast — not much fibre here._');
+    expect(summaryOf({ fiber: 0.5 })).toBe('_Mostly quick energy — not much to slow it._');
   });
 
   it('slow and steady: whole grain, nothing speeding it up', () => {
@@ -756,21 +811,21 @@ describe('the section summary line — FAT', () => {
   // public-health position, and the judgement is ATTRIBUTED, not asserted.
   it('trans fat wins outright, and attributes the judgement', () => {
     expect(fatBlock([ing('Vanaspati', 'vanaspati'), ing('Olive Oil', 'olive_oil')]))
-      .toContain('_Contains trans fat — the one kind health bodies say to avoid._');
+      .toContain('_Has trans fat — the one kind every health body says to skip._');
   });
 
   it('a mix names both sides', () => {
     expect(fatBlock([ing('Palm Oil', 'palm_oil'), ing('Olive Oil', 'olive_oil')]))
-      .toContain('_A mix — good fats, and saturated fat too._');
+      .toContain('_A mix — some good fats, some not._');
   });
 
   it('saturated fat alone states the amount, no verdict on it', () => {
-    expect(fatBlock([ing('Palm Oil', 'palm_oil')])).toContain('_Heavy on saturated fat._');
+    expect(fatBlock([ing('Palm Oil', 'palm_oil')])).toContain('_Lots of the hard kind of fat._');
   });
 
   it('the good case', () => {
     expect(fatBlock([ing('Olive Oil', 'olive_oil')]))
-      .toContain('_The fats here are the better kinds._');
+      .toContain('_These are the better kinds of fat._');
   });
 });
 
@@ -788,9 +843,9 @@ describe('the section summary line — PROCESSING owns the count', () => {
       ing('MSG', 'msg'), ing('Sodium Benzoate', 'sodium_benzoate'),
       ing('Caramel Colour', 'caramel_color'), ing('Wheat', null),
     ]);
-    expect(block).toContain('_Heavily processed — 3 of the 4 ingredients are additives._');
+    expect(block).toContain('_Heavily processed — 3 of the 4 ingredients are factory-made._');
     // The number appears once, in the summary — never also as a 🟡 bullet.
-    expect(block).not.toMatch(/🟡 3 additives out of/);
+    expect(block).not.toMatch(/🟡 3 of the 4 ingredients are factory-made/);
   });
 
   // Live bug, Health-Ade Kombucha, 2026-08-17: a genuinely clean product
@@ -801,13 +856,13 @@ describe('the section summary line — PROCESSING owns the count', () => {
   // it's only redundant once a named additive bullet is also on screen.
   it('says nothing added when there is genuinely nothing added, AND keeps the 🟢 pip', () => {
     const block = proc([ing('Wheat', null), ing('Water', null)]);
-    expect(block).toContain('_No additives._');
-    expect(block).toContain('🟢 0 additives out of 2 ingredients');
+    expect(block).toContain('_Nothing factory-made._');
+    expect(block).toContain('🟢 0 of the 2 ingredients are factory-made.');
   });
 
   it('a light touch reads as light, with the count kept', () => {
     expect(proc([ing('MSG', 'msg'), ing('Wheat', null), ing('Water', null)]))
-      .toContain('_Lightly processed — 1 additive out of 3 ingredients._');
+      .toContain('_Lightly processed — 1 of the 3 are factory-made._');
   });
 });
 
@@ -854,22 +909,26 @@ describe('the SUGAR→BLOOD SUGAR merge removes the duplicate fibre line', () =>
 
 // The article was dropped along with the singular when pluralizing, so any
 // product with two of the same additive class rendered "a preservatives".
-describe('an additive class named more than once pluralizes cleanly', () => {
-  it('drops the article when plural', () => {
+// Labels are verb clauses now (2026-08-21 ELI5 pass — "stops it going bad",
+// not "a preservative"), which need no singular/plural article agreement
+// regardless of how many ingredients triggered the fact. Renamed from "...
+// pluralizes cleanly" — there is no pluralization branch left to test; these
+// confirm the SAME clause is used whether one ingredient or several matched.
+describe('an additive class named more than once uses the same verb clause either way', () => {
+  it('one ingredient or several — same clause, just more names', () => {
     const panel = computePanelFacts({
       ingredients: [ing('Sodium Benzoate', 'sodium_benzoate'), ing('TBHQ', 'tbhq')],
       nutriments: {},
     });
     const f = panel.facts.find((x) => x.ruleId === 'PROCESSING-PRESERVATIVE');
-    expect(f.text).toBe('Contains Sodium Benzoate, TBHQ — preservatives');
-    expect(f.text).not.toContain('a preservatives');
+    expect(f.text).toBe('Contains Sodium Benzoate, TBHQ — stops it going bad.');
   });
 
-  it('keeps the article when singular', () => {
+  it('keeps the same clause when singular', () => {
     const panel = computePanelFacts({
       ingredients: [ing('Sodium Benzoate', 'sodium_benzoate')], nutriments: {},
     });
     expect(panel.facts.find((x) => x.ruleId === 'PROCESSING-PRESERVATIVE').text)
-      .toBe('Contains Sodium Benzoate — a preservative');
+      .toBe('Contains Sodium Benzoate — stops it going bad.');
   });
 });

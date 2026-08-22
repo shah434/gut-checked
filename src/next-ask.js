@@ -46,7 +46,7 @@ import {
   scanSuggestsTradition, traditionAskEligible, buildTraditionAsk, TRADITION_ASK_KEY,
 } from './tradition-ask.js';
 import { findVariancePointToAsk, buildVarianceAsk } from './variance-ask.js';
-import { flaggableFromScan, buildAddOffer, ADD_ASK_KEY } from './rule-add.js';
+import { offerableFromScan, buildAddOffer, ADD_ASK_KEY } from './rule-add.js';
 import { canAsk, dietClock, DIET_ASK_KEY } from './ask-ledger.js';
 import { hasConfirmedDiet } from './profiles.js';
 
@@ -147,7 +147,12 @@ export function nextAsk({ user, profile, evald, flagHits, currentScanTags, tagge
   //
   // The picklist is not retired: it keeps its own ledger key and clock, so a
   // user who never answers a contextual ask still meets it on a later scan.
-  const coldStartFlaggable = isDisclosure ? flaggableFromScan(user, taggedIngredients) : [];
+  // offerableFromScan, not flaggableFromScan (2026-08-21) — BOTH call sites
+  // must use the gated list or the two disagree and a real bug appears: this
+  // one decides whether the scan "wins" over the diet picklist, so an
+  // ungated 2-tag tradition set would suppress the diet question here and
+  // then find nothing to offer below, leaving the turn with NO ask at all.
+  const coldStartFlaggable = isDisclosure ? offerableFromScan(user, taggedIngredients) : [];
   const coldStartWins = coldStartFlaggable.length >= 2
     && canAsk(ledger, ADD_ASK_KEY, ledgerScans(ledger));
 
@@ -287,7 +292,7 @@ export function nextAsk({ user, profile, evald, flagHits, currentScanTags, tagge
   // Keyed in the ledger under ONE key (ADD_ASK_KEY, pending-registry.js), not
   // per-ingredient: the question is "do you want to configure right now", and
   // answering it about peanut answers it about wheat too.
-  const flaggable = flaggableFromScan(user, taggedIngredients);
+  const flaggable = offerableFromScan(user, taggedIngredients);
   if (flaggable.length >= 2 && canAsk(ledger, ADD_ASK_KEY, ledgerScans(ledger))) {
     const pending = serializePending({ need: 'rule_add_offer', intent, choices: flaggable });
     if (pending) {
@@ -342,6 +347,31 @@ export function nextAsk({ user, profile, evald, flagHits, currentScanTags, tagge
   // same question with nothing inferred. What's left for this branch is the
   // case the loop cannot serve: a user who has ALREADY flagged the alliums
   // (so they are no longer offerable) but still has no tradition set.
+  //
+  // `appearances: 0` IS DELIBERATE — ONE-SHOT, NOT the [0,3,8] backoff.
+  // Documented here 2026-08-21 because it reads like an oversight and was
+  // very nearly "fixed" into a repeating ask. canAsk's own contract:
+  // "callers that have no meaningful appearance count ... pass 0 and get
+  // once-ever behaviour for free, since the shown>=1 branch can then never
+  // be satisfied." Passing 0 to both canAsk and `appearances` below is what
+  // buys that, and it is the intended behaviour for THIS ask specifically:
+  //
+  //   - It asks about someone's RELIGION, off a label that says nothing
+  //     about the person. The commit that built this (1b359f8) exists
+  //     precisely because the previous version "asked nearly every new user
+  //     about their religion off the back of a snack label" — a repeating
+  //     schedule walks back toward that.
+  //   - The label trigger is explicitly "a VOLUME CONTROL, not evidence"
+  //     (same commit). A backoff clock measures accumulating evidence;
+  //     there is none here to accumulate, which is exactly the case canAsk
+  //     says to pass 0 for.
+  //   - This is the BACKUP entry point. The two stronger ones (flagging an
+  //     allium through the add loop, or typing "I don't eat potato") are
+  //     follow-ups to something the user actually did, and neither is
+  //     gated by this.
+  //
+  // The other asks that DO carry [0,3,8] (add loop, diet, categories) all
+  // measure something real: scans seen, or hits on a specific tag.
   if (traditionAskEligible(user)
       && scanSuggestsTradition(taggedIngredients)
       && canAsk(ledger, TRADITION_ASK_KEY, 0)) {

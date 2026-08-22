@@ -13,6 +13,7 @@ import { updateUser } from './database.js';
 import { buildSystemPrompt, buildHistoryMessages, buildHistoryUpdate } from './utils.js';
 import { searchProductIngredients } from './search.js';
 import { validateUpcChecksum, productNamesRoughlyMatch, displayProductName, lookupByUpc, lookupIngredientsByName, resolveUncertainVeganStatus, findBrandOnlyCandidates, findVariantCandidates } from './off-lookup.js';
+import { labelClaimClears } from './label-claims.js';
 import { lookupUsdaByUpc, lookupUsdaByName } from './usda-lookup.js';
 import { serializePending } from './pending.js';
 import { DIET_PICKLIST, getCapabilitiesMenu, getWelcomeMessage } from './onboarding.js';
@@ -34,7 +35,7 @@ import { parseIngredientsJson, parseProductNameLine, retagAgainstWatchlist,
 import { splitIngredientText, LEADING_LABEL } from './ingredient-split.js';
 import { parseContainsStatement } from './contains-statement.js';
 import { findTagByExactAlias } from './watchlist.js';
-import { evaluateVerdict } from './verdict-eval.js';
+import { evaluateVerdict, currentUncertain } from './verdict-eval.js';
 import { takeFirstHit } from './profile-edit.js';
 import { renderVerdict, renderPreparedFoodVerdict, verdictButtons, renderNoIngredientsFallback, BUTTON, explainButton, swapButtonApplies, asideLine, pickBtwFact, pickSwapNutrient } from './verdict.js';
 import { lookupFatsecretFlags } from './fatsecret-lookup.js';
@@ -1689,6 +1690,44 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     const cacheHit = !!evald;
     if (!evald) {
       evald = evaluateVerdict(taggedIngredients, profile, { weakSource, coverageInsufficient });
+      // Every tag a claim or a lookup has vouched for. Accumulated rather
+      // than replaced because the two resolvers below can each clear a
+      // DIFFERENT ❓: clearing the first uncovers the second (evaluateVerdict
+      // reports one deciding uncertain at a time), and passing only the
+      // newest tag would drop the one already cleared and bounce the verdict
+      // straight back to where it started.
+      const resolvedSafe = new Set();
+      // Printed free-from claims (2026-08-22, live bug — label-claims.js has
+      // the full reasoning). Runs FIRST because it is free: no network call,
+      // and the evidence is the label already in hand rather than a
+      // crowd-sourced record. Same upgrade-only contract as the OFF lookup
+      // below — `resolvedSafe` can only ever clear a ❓, never create one.
+      //
+      // Loops because clearing one uncertain can reveal another that the
+      // same claim also covers ("Vegan" on a pack with both a mono-glyceride
+      // ❓ and a natural-flavour ❓ should clear both, not just whichever
+      // evaluateVerdict happened to report first). Bounded by
+      // taggedIngredients.length — every pass either adds a tag to the set
+      // or breaks, so it cannot spin.
+      //
+      // currentUncertain (not evald.uncertain directly) — DISCLOSURE mode
+      // (no profile set) reports its one uncertain fact as `vegCall`, not
+      // `uncertain`; reading the field directly meant this loop silently did
+      // nothing for a no-profile scan (live gap, 2026-08-22: same "Vegan"
+      // gummy, no diet set, still got a hedged veg call). currentUncertain
+      // reads whichever shape the mode produced. "If it's vegan, it's
+      // vegetarian" is exactly CLAIM_COVERS already encodes, so no separate
+      // logic was needed here — only the field it was reading from.
+      for (let pass = 0; pass < taggedIngredients.length; pass++) {
+        const u = currentUncertain(evald);
+        if (!u || resolvedSafe.has(u.tag)) break;
+        if (!labelClaimClears(u.category, productName, u.name)) break;
+        resolvedSafe.add(u.tag);
+        evald = evaluateVerdict(taggedIngredients, profile, { resolvedSafe, weakSource, coverageInsufficient });
+      }
+      if (resolvedSafe.size) {
+        console.log(`[label-claim] cleared=${[...resolvedSafe].join(',')} product="${productName}"`);
+      }
       // Item 2, uncertainty auto-lookup: try OFF corroboration BEFORE asking
       // the user, but only when it's the deciding factor (verdict already
       // fell all the way to uncertain — a hard hit elsewhere means this
@@ -1700,15 +1739,32 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       // question, OFF has nothing structured to say). Upgrade-only —
       // resolveUncertainVeganStatus can only return 'safe' or null, never a
       // new violation — see off-lookup.js.
-      const u = evald.uncertain;
+      //
+      // currentUncertain (not evald.uncertain directly) — same reason as the
+      // label-claim loop above: a no-profile (disclosure mode) scan reports
+      // this fact as `vegCall`, not `uncertain`, so this lookup silently
+      // never ran for that path (live gap, 2026-08-22 — the printed-claim
+      // fix closed the free path but not this networked one).
+      const u = currentUncertain(evald);
       if (u && u.source === 'dictionary' && (u.category === 'vegetarian' || u.category === 'vegan')) {
         const resolved = await resolveUncertainVeganStatus({
           productName, upc: upcUsed, category: u.category, env,
         });
         if (resolved === 'safe') {
-          evald = evaluateVerdict(taggedIngredients, profile, { resolvedSafe: new Set([u.tag]), weakSource, coverageInsufficient });
+          // Adds to the shared set rather than replacing it — a claim-cleared
+          // tag from the loop above must survive this recompute, or a product
+          // that needed both resolvers would lose the first one's work.
+          resolvedSafe.add(u.tag);
+          evald = evaluateVerdict(taggedIngredients, profile, { resolvedSafe, weakSource, coverageInsufficient });
         }
       }
+      // Carried on the verdict so the snapshot can persist it (see
+      // writeWhySnapshot below) — "Explain more" recomputes evaluateVerdict
+      // from the snapshot, and without this it would recompute WITHOUT the
+      // resolutions and contradict the verdict the user just read. Exactly
+      // the weakSource bug (2026-08-21), which this would otherwise have
+      // reintroduced through a new door.
+      evald.resolvedSafe = [...resolvedSafe];
       if (!weakSource && !coverageInsufficient) await setCachedVerdict(env, cacheKey, evald);
     }
 
@@ -2267,6 +2323,24 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       productName, taggedIngredients, claims: productClaims, btw: btwLine,
       nutriments: normalizedNutriments, isLiquid: productIsLiquid,
       singleIngredient: labelIngredientCount === 1,
+      // weakSource — live bug, 2026-08-21: this scan's own verdict was
+      // downgraded to ❓ by evaluateVerdict's weakSource option (a Brave
+      // web lookup, not the actual label), but nothing carried that flag
+      // into the snapshot, so a later "Explain more" tap recomputed
+      // evaluateVerdict with NO opts at all and got a fresh, undowngraded
+      // ✅ — disagreeing with the verdict message the user just read
+      // ("⚠️ Your call" up top, "✅ nothing here breaks any rule" in
+      // Explain more, same scan). Must match exactly what THIS verdict was
+      // actually computed with, same discipline as coverageInsufficient
+      // right below.
+      weakSource,
+      // resolvedSafe (2026-08-22) — the tags a printed label claim or an OFF
+      // corroboration vouched for on THIS scan. Same reasoning as weakSource
+      // directly above, and the same bug if it's missing: "Explain more"
+      // recomputes evaluateVerdict from this snapshot, so without the list it
+      // recomputes with nothing resolved and shows the ❓ the verdict message
+      // had already cleared. An array, not a Set — this is JSON.
+      resolvedSafe: evald.resolvedSafe || [],
       // coverage.insufficient, panel half — "why" must suppress the same
       // sections/Btw line THIS scan's own verdict did, not re-derive it
       // later from data that's since moved on.

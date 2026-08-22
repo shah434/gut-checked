@@ -176,6 +176,49 @@ describe('retagAgainstWatchlist — dictionary-first (P1-20, P1-82)', () => {
     expect('bucket' in out[0]).toBe(false);
   });
 
+  // Live bug, 2026-08-20: a compound ingredient's raw name (brand + bracket)
+  // is one long string, and findTagByAlias on the WHOLE string stops at the
+  // first TAG_LIST entry it finds anywhere in it — a real product's own
+  // OpenFoodFacts record has "Goodles Macaroni (wheat flour, chickpea
+  // protein, wheat protein, nutrients extracted from broccoli, spinach,
+  // kale, pumpkin, sweet potato, ...)" mistag as "other_root_veg" (matched
+  // on "sweet potato") instead of "wheat", silently missing a real
+  // gluten-free violation. Checking each subIngredient (ingredient-split.js's
+  // own breakdown, already computed, previously unused for tagging) finds
+  // wheat cleanly.
+  it('a compound ingredient checks its subIngredients, not just the whole raw string', () => {
+    const out = retagAgainstWatchlist([{
+      name: 'Goodles Macaroni (wheat flour, chickpea protein, wheat protein, nutrients extracted from broccoli, sweet potato)',
+      tag: null,
+      confidence: 1,
+      subIngredients: [
+        { name: 'wheat flour' }, { name: 'chickpea protein' }, { name: 'wheat protein' },
+        { name: 'nutrients extracted from broccoli' }, { name: 'sweet potato' },
+      ],
+    }]);
+    expect(out[0].tag).toBe('wheat');
+  });
+
+  // When several subIngredients each match a DIFFERENT tag, the higher-
+  // severity one wins (allergy beats religious/lifestyle/footnote) rather
+  // than whichever happened to be checked first — "wheat" (allergy tier)
+  // over "other_root_veg" (religious tier, real for Jain users, but less
+  // severe than a declared allergen).
+  it('picks the higher-severity tag when subIngredients match different tiers', () => {
+    const out = retagAgainstWatchlist([{
+      name: 'a blend (sweet potato, wheat flour)',
+      tag: null,
+      confidence: 1,
+      subIngredients: [{ name: 'sweet potato' }, { name: 'wheat flour' }],
+    }]);
+    expect(out[0].tag).toBe('wheat');
+  });
+
+  it('no subIngredients (a plain, non-compound item) behaves exactly as before', () => {
+    const out = retagAgainstWatchlist([{ name: 'maida', tag: null, confidence: 1 }]);
+    expect(out[0].tag).toBe('wheat');
+  });
+
   // Combined shared-equipment disclosures (2026-08-17) — live miss: a label
   // reading "MANUFACTURED ON EQUIPMENT THAT PROCESSES PEANUT, DAIRY, SOY,
   // SESAME, TREE NUTS, WHEAT AND EGG" arrived as ONE ingredient entry and,
@@ -242,14 +285,25 @@ describe('tagsFromAllergensTags', () => {
     expect(out[0].tag).toBe('tree_nut');
   });
 
-  it('gluten, celery, mustard and lupin are silently ignored — no tag to map to, never invented', () => {
-    const out = tagsFromAllergensTags(['en:gluten', 'en:celery', 'en:mustard', 'en:lupin']);
+  // gluten/gelatin/pork mapped 2026-08-20 — live bug: OFF declared
+  // `en:gluten` for a real barcode scan and this table silently dropped it,
+  // so the gluten-free cross-check never fired even though OFF told us
+  // directly. celery/mustard/lupin genuinely have no watchlist tag to map
+  // to yet (not just an unmapped OFF slug — no tag exists anywhere in the
+  // dictionary), so those stay silently ignored rather than invented.
+  it('gluten maps to wheat, gelatin and pork map to their own tags', () => {
+    const out = tagsFromAllergensTags(['en:gluten', 'en:gelatin', 'en:pork']);
+    expect(out.map((t) => t.tag).sort()).toEqual(['gelatin', 'pork', 'wheat'].sort());
+  });
+
+  it('celery, mustard and lupin are still silently ignored — no watchlist tag to map to, never invented', () => {
+    const out = tagsFromAllergensTags(['en:celery', 'en:mustard', 'en:lupin']);
     expect(out).toEqual([]);
   });
 
-  it('a real declaration alongside an unmapped one still returns the real one', () => {
-    const out = tagsFromAllergensTags(['en:milk', 'en:gluten']);
-    expect(out.map((t) => t.tag)).toEqual(['milk_solids']);
+  it('a real declaration alongside a still-unmapped one returns both the mapped ones', () => {
+    const out = tagsFromAllergensTags(['en:milk', 'en:gluten', 'en:celery']);
+    expect(out.map((t) => t.tag).sort()).toEqual(['milk_solids', 'wheat'].sort());
   });
 
   it('null/empty/malformed input never throws', () => {

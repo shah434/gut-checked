@@ -116,6 +116,17 @@ describe('collectFootnotes', () => {
     expect(vegan).toEqual(bare);
     expect(overridden).toEqual(bare);
   });
+
+  // Live bug, 2026-08-21: corn starch showed up in the verdict's "🧾 Also
+  // in here" row on every scan that had it — too common/benign to be
+  // "worth knowing" (live report: "who cares?"). Removed from footnote
+  // tier entirely (no tier at all now, see watchlist.js's own comment);
+  // collectFootnotes gates purely on tier === FOOTNOTE, so this alone is
+  // enough to drop it from the footnote row for good.
+  it('corn starch never appears in footnotes — removed from the tier, too common to be "worth knowing"', () => {
+    const out = evaluateVerdict([ing('Corn Starch', 'corn_starch')], null);
+    expect(out.footnotes).toEqual([]);
+  });
 });
 
 describe('footnoteAside — the clause, not the old 🧾 line', () => {

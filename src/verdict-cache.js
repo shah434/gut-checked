@@ -151,6 +151,21 @@ function profileFingerprint(profile) {
 // key before it, which is the same self-invalidating effect a bump exists to
 // create. CACHE_SCHEMA_VERSION stays reserved for changes to the cached evald
 // object's shape, per the changelog above.
+// v11 → v11 (2026-08-22): printed free-from claims (label-claims.js) can now
+// clear a ❓, and the cached evald gained a `resolvedSafe` field recording
+// which tags were cleared. Both would normally argue for a bump — the first
+// is a MATCHING-ALGORITHM change, whose blind spot v9→v10 and v10→v11 both
+// describe (a stale ❓ would keep serving on every product already in KV for
+// the full 90-day TTL, so the fix would be invisible to exactly the users who
+// had already hit the bug); the second is a shape change (a pre-v11 entry has
+// no resolvedSafe, so the snapshot written from it records that nothing was
+// cleared, and "Explain more" then contradicts the ✅ the user just read —
+// the weakSource bug's exact shape, 2026-08-21).
+// No bump is needed for either, because label-claims.js's CLAIM_RULES was
+// added to ruleSetVersion()'s hashed payload in the same change: every key
+// this deploy produces already differs from every key before it, which is the
+// same self-invalidating effect a bump exists to create. Same reasoning as
+// the v11 → v11 entry directly above.
 const CACHE_SCHEMA_VERSION = 'v11';
 
 export async function buildCacheKey(productName, taggedIngredients, profile) {

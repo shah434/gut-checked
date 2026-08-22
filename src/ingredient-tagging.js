@@ -11,7 +11,38 @@
 // or crashed reply (P1-20 acceptance criterion).
 // ============================================
 
-import { findTagByAlias, findAllTagsByAlias, TAGS, splitCombinedAdvisory } from './watchlist.js';
+import { findTagByAlias, findAllTagsByAlias, TAGS, TIERS, splitCombinedAdvisory } from './watchlist.js';
+
+// Tie-break once a compound ingredient's sub-ingredients match more than one
+// watchlist tag (2026-08-20 fix, see retagAgainstWatchlist below). A real
+// allergy must never lose to a religious/lifestyle/informational one just
+// because of scan order — lower number wins.
+const TIER_PRIORITY = {
+  [TIERS.ALLERGY]: 0, [TIERS.RELIGIOUS]: 1, [TIERS.LIFESTYLE]: 2, [TIERS.FOOTNOTE]: 3,
+};
+
+// Picks the single most severe tag among candidates found for ONE ingredient
+// entry (whole-string match first, then each sub-ingredient's own match).
+// Ties (equal tier, including "both untiered") keep whichever candidate came
+// first — the existing whole-string match, when it exists — so behavior is
+// unchanged for every ingredient that doesn't have this collision.
+//
+// NOT a full fix for two DIFFERENT concerns hiding in one compound line
+// (e.g. this ingredient is both wheat AND a root vegetable a Jain user
+// avoids) — only one tag survives per entry, so the lower-severity one is
+// still silently dropped in that case. Catching every simultaneous concern
+// would mean letting one ingredient carry more than one tag, a bigger schema
+// change deliberately not made here (see ingredient-split.js's own "a
+// compound item is always exactly one array entry" invariant).
+function pickBestTag(candidates) {
+  let best = null;
+  for (const t of candidates) {
+    if (!t) continue;
+    if (!best) { best = t; continue; }
+    if ((TIER_PRIORITY[t.tier] ?? 99) < (TIER_PRIORITY[best.tier] ?? 99)) best = t;
+  }
+  return best;
+}
 
 // The marker Claude appends LAST, after its prose. Matched case-insensitively.
 // Captures everything from the marker to end-of-string, so a malformed or
@@ -117,7 +148,23 @@ export function retagAgainstWatchlist(ingredients) {
     // withPosition), the only source position can honestly come from. See
     // panel-facts.js's own "PLUS optional position/bucket" contract.
     const pos = (ing.position != null) ? { position: ing.position, bucket: ing.bucket } : {};
-    const dictTag = findTagByAlias(ing.name);
+    // A compound ingredient's own sub-ingredient breakdown
+    // (ingredient-split.js's subIngredients — computed for every bracketed
+    // item, previously read by nothing) is checked too, not just the whole
+    // raw string. Live bug, 2026-08-20: findTagByAlias on "Goodles macaroni
+    // (wheat flour, chickpea protein, wheat protein, nutrients extracted
+    // from broccoli, spinach, kale, pumpkin, sweet potato, ...)" stopped at
+    // the FIRST TAG_LIST entry it found ANYWHERE in that whole blob —
+    // "other_root_veg" (matched on "sweet potato") — well before it ever
+    // reached "wheat", silently missing a real gluten-free violation.
+    // Checking each piece on its own finds "wheat" cleanly, since there's
+    // nothing else in that short phrase to collide with; picking the
+    // highest-severity match via pickBestTag when several pieces match
+    // different tags (allergy beats religious/lifestyle/footnote) means a
+    // real restriction no longer loses to an incidental word share.
+    const candidates = [findTagByAlias(ing.name)];
+    for (const sub of ing.subIngredients || []) candidates.push(findTagByAlias(sub.name));
+    const dictTag = pickBestTag(candidates);
     if (dictTag) {
       return [{
         name: ing.name,
@@ -269,6 +316,17 @@ const OFF_ALLERGEN_MAP = {
   soybeans: { tag: 'soy', label: 'Soybeans' },
   'sesame-seeds': { tag: 'sesame', label: 'Sesame' },
   'sulphur-dioxide-and-sulphites': { tag: 'sulfites', label: 'Sulphites' },
+  // Added 2026-08-20 — live bug: OFF declared `en:gluten` for a barcode scan
+  // and this table silently dropped it (no entry), so the gluten-free
+  // cross-check never fired even though OFF told us directly. gelatin/pork
+  // were missing the same way — checked against every id OFF's own allergens
+  // taxonomy actually uses (static.openfoodfacts.org/data/taxonomies/
+  // allergens.json), not guessed. celery/mustard/lupin/beef/chicken are ALSO
+  // on that taxonomy but have no matching watchlist tag yet — out of scope
+  // here, would need new tags defined first, not just a table entry.
+  gluten: { tag: 'wheat', label: 'Gluten' },
+  gelatin: { tag: 'gelatin', label: 'Gelatin' },
+  pork: { tag: 'pork', label: 'Pork' },
 };
 
 export function tagsFromAllergensTags(allergensTags) {

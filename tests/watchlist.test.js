@@ -758,6 +758,19 @@ describe('watchlist — new footnote tags (build step 7)', () => {
     }
   });
 
+  // Live bug, 2026-08-21: corn starch showing up in the verdict's "🧾 Also
+  // in here" row every scan ("who cares?") — too common to be worth
+  // footnoting, unlike a synthetic dye or an unusual preservative. Stays
+  // FOOTNOTE tier (the tag-shape invariant above requires it), opts out of
+  // the footnote ROW specifically via `suppressFootnoteRow` — the actual
+  // exclusion is tested end-to-end in footnotes.test.js's collectFootnotes
+  // suite, not here (this file only pins tag SHAPE, not render behavior).
+  it('corn_starch carries suppressFootnoteRow — footnote tier, but opted out of the row', () => {
+    expect(TAGS.corn_starch.tier).toBe(TIERS.FOOTNOTE);
+    expect(TAGS.corn_starch.suppressFootnoteRow).toBe(true);
+    expect(TAGS.corn_starch.attributes).toContain('refined_starch');
+  });
+
   it('vanaspati is a real tag now and picks up "vegetable ghee" — the step-1 fix\'s deferred work', () => {
     expect(findTagByAlias('Vanaspati')?.id).toBe('vanaspati');
     expect(findTagByAlias('Dalda')?.id).toBe('vanaspati');

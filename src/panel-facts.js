@@ -53,8 +53,17 @@
 // "preservatives" specifically) that the data model already preserves.
 // ============================================
 import { TAGS } from './watchlist.js';
+import { shortNotableName } from './utils.js';
 import { HIGH_SOLID, HIGH_LIQUID, LOW_FIBER_SOLID, evaluateClaims, BTW_BAR, teaspoons, plainMultiple } from './nutrition-claims.js';
 import { POSITION_BUCKET } from './ingredient-split.js';
+
+// shortNotableName wraps every ingredient .name embedded in a fact's text
+// below (2026-08-21 fix) — same class of bug fixed in verdict.js's WHY line
+// earlier the same day: a compound ingredient's raw name carries its own
+// comma-bearing parenthetical ("Butter (Cream, Salt)"), which was riding
+// straight into FAT/BLOOD SUGAR/SALT bullets uncut ("mostly from butter
+// (cream, salt)." instead of "mostly from butter."). `evidence.ingredient`
+// fields keep the RAW name on purpose — that's the audit trail, not display.
 
 // SUGAR was MERGED INTO BLOOD_SUGAR on 2026-08-17 and the constant removed.
 //
@@ -154,14 +163,14 @@ function transFatFacts(ingredients) {
   return [fact({
     ruleId: 'FAT-TRANS', section: SECTION.FAT, attribute: 'trans_fat',
     severity: SEVERITY.RED, reasonType: 'MODERATE_CONCERN', rank: 1,
-    text: `Contains ${hits[0].name.toLowerCase()}, a source of trans fat`,
+    text: `Contains ${shortNotableName(hits[0].name).toLowerCase()} — that means trans fat, the worst kind.`,
     evidence: { ingredient: hits[0].name, tag: hits[0].tag, source: 'dictionary' },
     confidence: 'HIGH', basis: 'ingredient',
     // Btw-eligible at ANY amount, and the one fact here with no measured
     // bar to clear — §clinical order rank 1: "no safe level; WHO wants it
     // eliminated". It had no historical Btw bar because it wasn't a Btw
     // candidate before this step; it needs none.
-    btwText: `this has ${hits[0].name.toLowerCase()} — that means trans fat.`,
+    btwText: `this has ${shortNotableName(hits[0].name).toLowerCase()} — that means trans fat.`,
   })];
 }
 
@@ -175,8 +184,8 @@ function seedOilPositionFact(ingredients) {
     ruleId: 'FAT-SEED-OIL', section: SECTION.FAT, attribute: 'seed_oil',
     severity: positioned ? SEVERITY.MAYBE : SEVERITY.GREEN, reasonType: 'MODERATE_CONCERN', rank: 5,
     text: positioned
-      ? `${named.name} in the top 3 — a refined seed oil`
-      : `Contains ${named.name.toLowerCase()}, a refined seed oil`,
+      ? `${shortNotableName(named.name)} in the top 3 — a processed seed oil.`
+      : `Contains ${shortNotableName(named.name).toLowerCase()} — a processed seed oil.`,
     evidence: hasPosition
       ? { ingredient: named.name, position: named.position, bucket: named.bucket, tag: named.tag }
       : { ingredient: named.name, tag: named.tag, source: 'dictionary' },
@@ -203,8 +212,8 @@ function palmOilFact(ingredients) {
     ruleId: 'FAT-PALM-OIL', section: SECTION.FAT, attribute: 'palm_oil',
     severity: positioned ? SEVERITY.RED : SEVERITY.MAYBE, reasonType: 'MODERATE_CONCERN', rank: 5,
     text: positioned
-      ? `${named.name} in the top 3 — high in saturated fat`
-      : `Contains ${named.name.toLowerCase()}, high in saturated fat`,
+      ? `${shortNotableName(named.name)} in the top 3 — high in the hard kind of fat.`
+      : `Contains ${shortNotableName(named.name).toLowerCase()} — high in the hard kind of fat.`,
     evidence: hasPosition
       ? { ingredient: named.name, position: named.position, bucket: named.bucket, tag: named.tag }
       : { ingredient: named.name, tag: named.tag, source: 'dictionary' },
@@ -236,13 +245,18 @@ function fatFacts(ingredients, nutriments, isLiquid) {
     // Named ONCE, in kitchen terms — the section header already says
     // "FAT" but the line itself says "saturated fat", so this states what
     // that actually means without the reader having to already know.
-    const gloss = 'the kind in ghee, coconut oil and palm oil, which is what most Indian snacks are fried in';
+    // Shortened 2026-08-21 (ELI5 pass) — dropped "which is what most Indian
+    // snacks are fried in": true, but a second clause the reader has to
+    // hold onto before reaching the actual number. The multiple now reads
+    // as its own sentence ("About three times that.") instead of a
+    // trailing comma fragment.
+    const gloss = 'the kind in ghee, coconut and palm oil';
     out.push(fact({
       ruleId: 'FAT-SATFAT', section: SECTION.FAT, attribute: 'satfat',
       severity: SEVERITY.RED, reasonType: 'MODERATE_CONCERN', rank: 5,
       text: namedFat
-        ? `High in saturated fat — mostly from ${namedFat.name.toLowerCase()}`
-        : `High in saturated fat — ${gloss}${times ? `, ${times}` : ''}`,
+        ? `High in the hard kind of fat — mostly from ${shortNotableName(namedFat.name).toLowerCase()}.`
+        : `High in the hard kind of fat — ${gloss}.${times ? ` ${times.charAt(0).toUpperCase()}${times.slice(1)}.` : ''}`,
       evidence: { field: 'satfat_100g', value: satfat, threshold: HIGH.satfat, source: 'nutriments' },
       confidence: 'HIGH', basis: 'per_100g',
       // The measured bar (33g/100g, fired on 0.8% of 599 products), NOT
@@ -264,10 +278,10 @@ function fatFacts(ingredients, nutriments, isLiquid) {
     out.push(fact({
       ruleId: 'FAT-OMEGA3', section: SECTION.FAT, attribute: 'omega3',
       severity: SEVERITY.GREEN, reasonType: 'MODERATE_CONCERN', rank: 7,
-      text: `Contains ${hit.name.toLowerCase()}, a source of omega-3`,
+      text: `Contains ${shortNotableName(hit.name).toLowerCase()} — a source of omega-3.`,
       evidence: { ingredient: hit.name, tag: hit.tag, source: 'dictionary' },
       confidence: 'MEDIUM', basis: 'ingredient',
-      btwText: `this has ${hit.name.toLowerCase()}, a real source of omega-3.`,
+      btwText: `this has ${shortNotableName(hit.name).toLowerCase()}, a real source of omega-3.`,
     }));
   }
 
@@ -275,7 +289,7 @@ function fatFacts(ingredients, nutriments, isLiquid) {
     out.push(fact({
       ruleId: 'FAT-SATFAT-OK', section: SECTION.FAT, attribute: 'satfat',
       severity: SEVERITY.GREEN, reasonType: 'MODERATE_CONCERN', rank: 7,
-      text: 'No trans fat',
+      text: 'No trans fat.',
       evidence: { field: 'satfat_100g', value: satfat, threshold: HIGH.satfat, source: 'nutriments' },
       confidence: 'MEDIUM', basis: 'per_100g',
       btwText: 'there\'s no trans fat in this one.',
@@ -289,10 +303,10 @@ function stableFatGreen(hit) {
   return fact({
     ruleId: 'FAT-STABLE', section: SECTION.FAT, attribute: 'stable_fat',
     severity: SEVERITY.GREEN, reasonType: 'MODERATE_CONCERN', rank: 7,
-    text: `${hit.name} — a stable fat, not a refined seed oil`,
+    text: `${shortNotableName(hit.name)} — a good fat, not a processed seed oil.`,
     evidence: { ingredient: hit.name, tag: hit.tag, source: 'dictionary' },
     confidence: 'MEDIUM', basis: 'ingredient',
-    btwText: `the fat here is ${hit.name.toLowerCase()}, not a refined seed oil.`,
+    btwText: `the fat here is ${shortNotableName(hit.name).toLowerCase()}, not a refined seed oil.`,
   });
 }
 
@@ -316,13 +330,17 @@ function sugarFacts(ingredients, nutriments, isLiquid) {
   // spoon drawer. Only shown when it rounds to something worth saying (2+;
   // teaspoons() itself returns null for a non-sugar nutrient, unused here).
   const sugarTsp = sugarsHigh ? teaspoons('sugars', sugars) : null;
-  const tspClause = sugarTsp >= 2 ? ` (about ${sugarTsp} teaspoons per 100g)` : '';
+  // Em-dash wrapped, not parens (2026-08-21 ELI5 pass) — "in every 100g",
+  // not "per 100g" (lab phrasing). `tspClause` degrades to '' exactly as
+  // before when there's nothing worth saying in spoons.
+  const tspFragment = sugarTsp >= 2 ? `about ${sugarTsp} teaspoons in every 100g` : null;
+  const tspClause = tspFragment ? ` — ${tspFragment} —` : '';
 
   if (sugarsHigh && fiberKnown && fiberLow) {
     out.push(fact({
       ruleId: 'SUGAR-NO-FIBRE', section: SECTION.BLOOD_SUGAR, attribute: 'added_sugar',
       severity: SEVERITY.RED, reasonType: 'MODERATE_CONCERN', rank: 2,
-      text: `High in sugar${tspClause}, and not much fibre, so it hits your body fast`,
+      text: `High in sugar${tspClause} and no fibre to slow it.`,
       evidence: { field: 'sugars_100g', value: sugars, threshold: HIGH.sugars, source: 'nutriments' },
       confidence: 'HIGH', basis: 'per_100g',
       // Gated on BTW_BAR.sugars, same as SUGAR-HIGH/SUGAR-WITH-FIBRE below
@@ -342,7 +360,7 @@ function sugarFacts(ingredients, nutriments, isLiquid) {
     out.push(fact({
       ruleId: 'SUGAR-WITH-FIBRE', section: SECTION.BLOOD_SUGAR, attribute: 'added_sugar',
       severity: SEVERITY.MAYBE, reasonType: 'MODERATE_CONCERN', rank: 3,
-      text: `High in sugar${tspClause}, but real fibre too`,
+      text: `High in sugar${tspClause} but some fibre to slow it.`,
       evidence: { field: 'sugars_100g', value: sugars, threshold: HIGH.sugars, source: 'nutriments' },
       confidence: 'HIGH', basis: 'per_100g',
       btwText: sugars >= BTW_BAR.sugars ? 'over half of this is sugar.' : null,
@@ -359,8 +377,8 @@ function sugarFacts(ingredients, nutriments, isLiquid) {
       ruleId: 'SUGAR-HIGH', section: SECTION.BLOOD_SUGAR, attribute: 'added_sugar',
       severity: SEVERITY.RED, reasonType: 'MODERATE_CONCERN', rank: 3,
       text: times
-        ? `High in sugar${tspClause} — called high at ${bar} teaspoons per 100g, this has ${times}`
-        : `High in sugar${tspClause}`,
+        ? `High in sugar${tspClause.replace(/ —$/, '.')} "High" starts at ${bar} teaspoons — this has ${times}.`
+        : `High in sugar${tspClause.replace(/ —$/, '.')}`,
       evidence: { field: 'sugars_100g', value: sugars, threshold: HIGH.sugars, source: 'nutriments' },
       confidence: 'HIGH', basis: 'per_100g',
       // 50g/100g, the measured bar (3.2% of 599 products) — not the 21g
@@ -374,7 +392,7 @@ function sugarFacts(ingredients, nutriments, isLiquid) {
     out.push(fact({
       ruleId: 'SUGAR-OK', section: SECTION.BLOOD_SUGAR, attribute: 'added_sugar',
       severity: SEVERITY.GREEN, reasonType: 'MODERATE_CONCERN', rank: 7,
-      text: `Sweetened with ${addedSugarHits[0].name.toLowerCase()} — still sugar`,
+      text: `Sweetened with ${shortNotableName(addedSugarHits[0].name).toLowerCase()} — still sugar.`,
       evidence: { field: 'sugars_100g', value: sugars, threshold: HIGH.sugars, source: 'nutriments' },
       confidence: 'HIGH', basis: 'per_100g',
     }));
@@ -386,7 +404,7 @@ function sugarFacts(ingredients, nutriments, isLiquid) {
     out.push(fact({
       ruleId: 'SUGAR-NAMED', section: SECTION.BLOOD_SUGAR, attribute: 'added_sugar',
       severity: SEVERITY.MAYBE, reasonType: 'MODERATE_CONCERN', rank: 3,
-      text: `Sweetened with ${addedSugarHits[0].name.toLowerCase()} — still sugar`,
+      text: `Sweetened with ${shortNotableName(addedSugarHits[0].name).toLowerCase()} — still sugar.`,
       evidence: { ingredient: addedSugarHits[0].name, tag: addedSugarHits[0].tag, source: 'dictionary' },
       confidence: 'HIGH', basis: 'ingredient',
     }));
@@ -409,9 +427,15 @@ function bloodSugarFacts(ingredients, nutriments, sugarOut = []) {
     out.push(fact({
       ruleId: 'BLOODSUGAR-REFINED-STARCH', section: SECTION.BLOOD_SUGAR, attribute: 'refined_starch',
       severity: positioned ? SEVERITY.RED : SEVERITY.MAYBE, reasonType: 'MODERATE_CONCERN', rank: 6,
+      // Un-positioned branch generalised, not copied verbatim from the
+      // spec's maida-specific example ("white flour with the good part
+      // taken out") — this fires for ANY refined_starch ingredient (white
+      // rice, cornstarch, ...), not just maida, so a wheat-specific gloss
+      // would be wrong most of the time it fires. Matches the sibling
+      // positioned branch's own wording instead ("fibre stripped out").
       text: positioned
-        ? `Mostly ${named.name.toLowerCase()} — fibre stripped out`
-        : `Contains ${named.name.toLowerCase()}, a refined starch`,
+        ? `Mostly ${shortNotableName(named.name).toLowerCase()} — fibre stripped out.`
+        : `Contains ${shortNotableName(named.name).toLowerCase()} — with the fibre stripped out.`,
       evidence: named.position != null
         ? { ingredient: named.name, position: named.position, bucket: named.bucket, tag: named.tag }
         : { ingredient: named.name, tag: named.tag, source: 'dictionary' },
@@ -424,12 +448,12 @@ function bloodSugarFacts(ingredients, nutriments, sugarOut = []) {
     out.push(fact({
       ruleId: 'BLOODSUGAR-WHOLE-GRAIN', section: SECTION.BLOOD_SUGAR, attribute: 'whole_grain',
       severity: SEVERITY.GREEN, reasonType: 'MODERATE_CONCERN', rank: 7,
-      text: `Contains ${wholeGrainHits[0].name.toLowerCase()}, a whole grain`,
+      text: `Contains ${shortNotableName(wholeGrainHits[0].name).toLowerCase()} — a whole grain.`,
       evidence: { ingredient: wholeGrainHits[0].name, tag: wholeGrainHits[0].tag, source: 'dictionary' },
       confidence: 'MEDIUM', basis: 'ingredient',
       // §"On ✅ the same cap applies to 🟢 lines, strongest first" names
       // "whole grains" explicitly.
-      btwText: `this has ${wholeGrainHits[0].name.toLowerCase()}, a whole grain.`,
+      btwText: `this has ${shortNotableName(wholeGrainHits[0].name).toLowerCase()}, a whole grain.`,
     }));
   }
 
@@ -438,7 +462,7 @@ function bloodSugarFacts(ingredients, nutriments, sugarOut = []) {
     out.push(fact({
       ruleId: 'BLOODSUGAR-PSEUDO-FIBRE', section: SECTION.BLOOD_SUGAR, attribute: 'pseudo_fibre',
       severity: SEVERITY.MAYBE, reasonType: 'MODERATE_CONCERN', rank: 6,
-      text: `Contains ${pseudoFibreHits[0].name.toLowerCase()} — not the same as fibre from whole food`,
+      text: `Contains ${shortNotableName(pseudoFibreHits[0].name).toLowerCase()} — a lab-made fibre, not from whole food.`,
       evidence: { ingredient: pseudoFibreHits[0].name, tag: pseudoFibreHits[0].tag, source: 'dictionary' },
       confidence: 'MEDIUM', basis: 'ingredient',
     }));
@@ -462,7 +486,7 @@ function bloodSugarFacts(ingredients, nutriments, sugarOut = []) {
     out.push(fact({
       ruleId: 'BLOODSUGAR-LOW-FIBRE', section: SECTION.BLOOD_SUGAR, attribute: 'fiber',
       severity: SEVERITY.MAYBE, reasonType: 'MODERATE_CONCERN', rank: 6,
-      text: `Only ${fiber}g fibre per 100g`,
+      text: `Almost no fibre — ${fiber}g in every 100g.`,
       evidence: { field: 'fiber_100g', value: fiber, threshold: LOW_FIBER_SOLID, source: 'nutriments' },
       confidence: 'HIGH', basis: 'per_100g',
     }));
@@ -519,7 +543,7 @@ function saltFacts(ingredients, nutriments, isLiquid) {
     return [fact({
       ruleId: 'SALT-TRIGGER', section: SECTION.SALT, attribute: 'sodium_trigger',
       severity: SEVERITY.RED, reasonType: 'MODERATE_CONCERN', rank: 4,
-      text: `Contains ${sodiumTriggerHits[0].name.toLowerCase()} — a concentrated source of salt`,
+      text: `Contains ${shortNotableName(sodiumTriggerHits[0].name).toLowerCase()} — basically pure salt, a lot in a small pinch.`,
       evidence: { ingredient: sodiumTriggerHits[0].name, tag: sodiumTriggerHits[0].tag, source: 'dictionary' },
       confidence: 'HIGH', basis: 'ingredient',
     })];
@@ -539,20 +563,31 @@ function saltFacts(ingredients, nutriments, isLiquid) {
   return [fact({
     ruleId: 'SALT-HIGH', section: SECTION.SALT, attribute: 'sodium',
     severity: SEVERITY.RED, reasonType: 'MODERATE_CONCERN', rank: 4,
-    text: `High in salt — ${dayWords}`,
+    // dayWords is "about half a day's salt in every 100g" (evaluateClaims'
+    // saltDayWords + unit suffix) — reordered to "every 100g has about
+    // half a day's salt" (2026-08-21 ELI5 pass, §6 SALT table). Strips the
+    // trailing " in every ..." rather than assuming a fixed "about " prefix,
+    // since the fraction word varies (a third/half/two-thirds/a full).
+    text: `High in salt — every 100g has ${dayWords.replace(/ in every .+$/, '')}`,
     evidence: { field: 'sodium_100g', value: claim.value, threshold: claim.threshold, source: 'nutriments' },
     confidence: 'HIGH', basis: 'per_100g',
     btwText: saltBtwText(nutriments.sodiumServingMg),
   })];
 }
 
+// Verb-clause labels (2026-08-21 ELI5 pass, §6 PROCESSING table) — what the
+// additive class DOES, not a jargon noun phrase ("an emulsifier" ->
+// "keeps oil and water mixed"). Deliberately no article/plural agreement
+// concern anymore: a verb clause reads the same whether one ingredient or
+// three triggered it, unlike the old "a preservative"/"preservatives"
+// noun form the pluralization branch below used to have to handle.
 const NAME_ONLY_ATTRIBUTES = [
-  ['preservative', 'PROCESSING-PRESERVATIVE', 'a preservative'],
-  ['emulsifier', 'PROCESSING-EMULSIFIER', 'an emulsifier'],
-  ['solvent', 'PROCESSING-SOLVENT', 'a processing solvent'],
-  ['flavour_enhancer', 'PROCESSING-FLAVOUR-ENHANCER', 'a flavour enhancer'],
-  ['dye', 'PROCESSING-DYE', 'a synthetic dye'],
-  ['antioxidant', 'PROCESSING-ANTIOXIDANT', 'an antioxidant'],
+  ['preservative', 'PROCESSING-PRESERVATIVE', 'stops it going bad'],
+  ['emulsifier', 'PROCESSING-EMULSIFIER', 'keeps oil and water mixed'],
+  ['solvent', 'PROCESSING-SOLVENT', 'used to make it'],
+  ['flavour_enhancer', 'PROCESSING-FLAVOUR-ENHANCER', 'makes it taste stronger'],
+  ['dye', 'PROCESSING-DYE', 'a man-made colour'],
+  ['antioxidant', 'PROCESSING-ANTIOXIDANT', 'keeps it fresh'],
 ];
 
 function processingFacts(ingredients) {
@@ -567,11 +602,13 @@ function processingFacts(ingredients) {
     out.push(fact({
       ruleId, section: SECTION.PROCESSING, attribute,
       severity: SEVERITY.MAYBE, reasonType: 'MODERATE_CONCERN', rank: 7,
-      // Pluralizing dropped the ARTICLE with it (fixed 2026-08-17): "a
-      // preservative" + "s" rendered as "a preservatives", live, on any
-      // product carrying two of the same additive class — common. "a"/"an"
-      // belongs to the singular form only.
-      text: `Contains ${names.join(', ')} — ${names.length > 1 ? `${label.replace(/^an? /, '')}s` : label}`,
+      // No more article/pluralization branch (2026-08-21) — the labels
+      // are verb clauses now ("keeps oil and water mixed"), which need no
+      // singular/plural agreement regardless of how many ingredients
+      // triggered this fact. The bug this branch used to guard against
+      // (fixed 2026-08-17: "a preservative" + "s" -> "a preservatives")
+      // can't recur because there's no article/plural form to get wrong.
+      text: `Contains ${names.join(', ')} — ${label}.`,
       evidence: { ingredients: names, tags: hits.map((h) => h.tag), source: 'dictionary' },
       confidence: 'HIGH', basis: 'ingredient',
     }));
@@ -616,7 +653,7 @@ function countFacts(ingredients) {
       // a Btw line — a ✅ can carry no other kind.
       severity: additiveCount === 0 && total > 0 ? SEVERITY.GREEN : SEVERITY.MAYBE,
       reasonType: 'MODERATE_CONCERN', rank: 7,
-      text: `${additiveCount} additive${additiveCount === 1 ? '' : 's'} out of ${total} ingredient${total === 1 ? '' : 's'}`,
+      text: `${additiveCount} of the ${total} ingredient${total === 1 ? '' : 's'} ${additiveCount === 1 ? 'is' : 'are'} factory-made.`,
       evidence: { additiveCount, total },
       confidence: 'HIGH', basis: 'count',
       btwText: additiveCount === 0 && total > 0 ? 'no additives or preservatives in this one.' : null,

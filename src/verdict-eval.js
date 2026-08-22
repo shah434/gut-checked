@@ -28,6 +28,7 @@
 import { TAGS, TIERS, VEG_STATUS } from './watchlist.js';
 import { ALLERGY_PRIORITY } from './ask-queue.js';
 import { CATEGORY_RULE_PREFIX } from './profile-edit.js';
+import { shortNotableName } from './utils.js';
 
 // Shared with rebuild-food.js's second-photo build (2026-08-16) — the exact
 // substring the coverage.insufficient reason text below is built from, and
@@ -176,7 +177,12 @@ function collectFootnotes(taggedIngredients) {
   const out = [];
   for (const ing of taggedIngredients) {
     const t = TAGS[ing.tag];
-    if (!t || t.tier !== TIERS.FOOTNOTE || seen.has(ing.tag)) continue;
+    // suppressFootnoteRow (2026-08-21) — a footnote-tier tag can opt out of
+    // the "🧾 Also in here" row specifically (too common/benign to be
+    // "worth knowing" — corn starch, the first case) while staying
+    // FOOTNOTE tier for the tag-shape invariant (watchlist.test.js) that
+    // requires every tag to carry a real tier.
+    if (!t || t.tier !== TIERS.FOOTNOTE || t.suppressFootnoteRow || seen.has(ing.tag)) continue;
     if (ing.source === 'model') {
       const conf = typeof ing.confidence === 'number' ? ing.confidence : 0;
       if (conf < MODEL_VERDICT_CONFIDENCE) continue;
@@ -227,9 +233,16 @@ function evaluateDisclosure(taggedIngredients, opts = {}) {
   // Precedence deliberately mirrors evaluateWithProfile: a hard violator
   // outranks an uncertain one, so a product containing both gelatin and E471
   // still reads ❌, not ❓.
+  // opts.resolvedSafe (2026-08-22) — same contract as evaluateWithProfile's:
+  // a tag an external source (OFF, or now a printed label claim — see
+  // rebuild-food.js) has cleared for THIS verdict is skipped entirely, same
+  // as a user override. Only checked here, in the UNCERTAIN candidate — never
+  // in vegViolator above. Upgrade-only: this can turn a ❓ into a ✅, and must
+  // never be able to turn a ❌ into anything else.
+  const resolvedSafe = opts.resolvedSafe || new Set();
   const vegUncertain = vegViolator ? null : taggedIngredients.find((i) => {
     const t = TAGS[i.tag];
-    return t && t.category.includes('vegetarian') && isUncertainOnly(i);
+    return t && t.category.includes('vegetarian') && isUncertainOnly(i) && !resolvedSafe.has(i.tag);
   });
 
   let vegCall;
@@ -240,7 +253,13 @@ function evaluateDisclosure(taggedIngredients, opts = {}) {
     // "(animal-derived)", which only restates what the ❌ already implied.
     vegCall = { verdict: 'not_safe', deciding: { name: vegViolator.name, tag: vegViolator.tag, detail: tagDetail(vegViolator.tag) } };
   } else if (vegUncertain) {
-    vegCall = { verdict: 'uncertain', deciding: { name: vegUncertain.name, tag: vegUncertain.tag, detail: tagDetail(vegUncertain.tag) } };
+    // `source` carried (2026-08-22) so currentUncertain can hand this fact to
+    // rebuild-food.js's OFF-corroboration lookup the same way verdict mode's
+    // `uncertain.source` already does — that lookup only trusts a
+    // DICTIONARY-tagged ambiguity, never a model guess (see its own comment
+    // in rebuild-food.js). Not on vegViolator above: nothing downstream reads
+    // a violator's source, and adding it there would be an unused field.
+    vegCall = { verdict: 'uncertain', deciding: { name: vegUncertain.name, tag: vegUncertain.tag, detail: tagDetail(vegUncertain.tag), source: vegUncertain.source } };
   } else if (opts.weakSource) {
     // Same asymmetry as verdict mode: web copy can prove presence, never
     // absence, so a clean read off a non-label source cannot claim
@@ -430,7 +449,16 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
     return {
       mode: 'verdict', verdict: 'uncertain', profileLabel: profile.profileLabel, profileParts: profile.profileParts,
       uncertain: {
-        reason: `${uncertainHit.ing.name} — source isn't specified for ${uncertainHit.restriction.label}`,
+        // shortNotableName (2026-08-21 fix) — this reason string is the
+        // fallback uncertainReason (verdict.js) renders VERBATIM whenever
+        // the tag has no gloss (109 of 126 tags don't), so a compound
+        // ingredient's raw, comma-bearing parenthetical was riding
+        // straight into "Why I'm not sure" uncut. Same bug already fixed
+        // in uncertainReason's OTHER branch (the gloss one) and in
+        // whySection — this is the third, gloss-less sibling that neither
+        // fix touched, found by sweeping for every remaining raw `.name`
+        // interpolation in the codebase.
+        reason: `${shortNotableName(uncertainHit.ing.name)} — source isn't specified for ${uncertainHit.restriction.label}`,
         nextAction: 'Want me to check the manufacturer, or is the label clearer up close?',
         // Exposed for the auto-lookup caller (item 2) to decide whether an
         // OFF corroboration attempt is even applicable — tag/category so it
@@ -517,6 +545,31 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
     mode: 'verdict', verdict: 'safe', profileLabel: profile.profileLabel, profileParts: profile.profileParts,
     deciding: null, cautions, hasAllergyTag, allergens, footnotes,
   };
+}
+
+// The ONE uncertain fact this evald is currently reporting, in whichever of
+// the two shapes produced it — { tag, category, name } or null.
+//
+// Verdict mode's `evald.uncertain` and disclosure mode's `evald.vegCall`
+// (when its own verdict is 'uncertain') carry the same underlying fact
+// through two different field layouts, because disclosure mode has no
+// `profile.restrictions` to name a category from — it only ever asks one
+// question, "is this vegetarian?", so `category` is hardcoded to that.
+//
+// Built for rebuild-food.js's label-claim resolution loop, which needs to
+// find and clear this SAME fact regardless of which mode the scan is
+// running under (2026-08-22 — disclosure mode was the one path a printed
+// claim didn't reach yet). Returns null for the weakSource/coverageInsufficient
+// varieties of 'uncertain' (deciding is null in both) — there is no specific
+// ingredient there for a claim to vouch for.
+export function currentUncertain(evald) {
+  if (!evald) return null;
+  if (evald.mode === 'disclosure') {
+    const d = evald.vegCall?.verdict === 'uncertain' ? evald.vegCall.deciding : null;
+    return d ? { tag: d.tag, category: 'vegetarian', name: d.name, source: d.source } : null;
+  }
+  const u = evald.verdict === 'uncertain' ? evald.uncertain : null;
+  return u && u.tag ? { tag: u.tag, category: u.category, name: u.name, source: u.source } : null;
 }
 
 // Entry point: dispatch on whether the user has a confirmed profile.

@@ -22,6 +22,7 @@
 // ============================================
 import { TAG_LIST } from './watchlist.js';
 import { HIGH_SOLID, HIGH_LIQUID, LOW_FIBER_SOLID } from './nutrition-claims.js';
+import { CLAIM_RULES } from './label-claims.js';
 
 async function sha256Hex(str) {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
@@ -52,6 +53,13 @@ export async function ruleSetVersion() {
   const payload = stableStringify({
     tags: TAG_LIST,
     thresholds: { HIGH_SOLID, HIGH_LIQUID, LOW_FIBER_SOLID },
+    // Printed free-from claims (2026-08-22). Same rule as the two above:
+    // this is DATA that decides verdicts, so changing it must age out every
+    // entry computed under the old version by itself. Adding a language to
+    // the gluten-free patterns is the same kind of edit as adding a
+    // watchlist alias, and would be just as invisible on already-cached
+    // products without this.
+    claims: CLAIM_RULES,
   });
   cached = (await sha256Hex(payload)).slice(0, 12);
   return cached;

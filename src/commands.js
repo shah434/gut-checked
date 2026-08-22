@@ -889,7 +889,18 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
       await sendMessage(phone, msg, env);
       return true;
     }
-    const evald = evaluateVerdict(snapshot.taggedIngredients, snapshot.profile);
+    // weakSource/coverageInsufficient re-supplied (2026-08-21 fix) — without
+    // them this recomputes a FRESH verdict that can disagree with the one
+    // the scan actually showed (a Brave-sourced ❓ silently becoming a ✅
+    // here, the same live bug fixed on the "why" handler below).
+    const evald = evaluateVerdict(snapshot.taggedIngredients, snapshot.profile, {
+      weakSource: !!snapshot.weakSource, coverageInsufficient: !!snapshot.coverageInsufficient,
+      // resolvedSafe (2026-08-22) — same rule as the two flags beside it: the
+      // tags a printed label claim / OFF corroboration already cleared on the
+      // original scan. Absent on any snapshot written before that change, and
+      // an empty Set is exactly the old behaviour, so old rows degrade cleanly.
+      resolvedSafe: new Set(snapshot.resolvedSafe || []),
+    });
     const axis = safetyAxis(evald);
     let msg;
     if (axis.verdict === 'not_safe') {
@@ -963,7 +974,16 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
       return true;
     }
     const names = snapshots.map((s) => s.productName || 'This scan');
-    const axes = snapshots.map((s) => safetyAxis(evaluateVerdict(s.taggedIngredients, s.profile)));
+    // weakSource/coverageInsufficient re-supplied (2026-08-21 fix) — same
+    // bug as the "why"/quantity-question handlers: without them, a scan
+    // that was originally downgraded to ❓ (a web lookup, or a partial
+    // label read) recomputes here as a fresh, undowngraded verdict and the
+    // comparison line can claim "nothing here breaks your rules" for a
+    // scan the user was actually told "your call" about.
+    const axes = snapshots.map((s) => safetyAxis(evaluateVerdict(s.taggedIngredients, s.profile, {
+      weakSource: !!s.weakSource, coverageInsufficient: !!s.coverageInsufficient,
+      resolvedSafe: new Set(s.resolvedSafe || []),
+    })));
     const safetyLines = axes.map((axis, i) => {
       if (axis.verdict === 'not_safe') {
         return `${names[i]} — has ${(axis.name || 'something').toLowerCase()}, so it breaks ${axis.rule}.`;
@@ -1047,8 +1067,24 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
     // never renders — found live, 2026-08-14: "why" only ever answered the
     // safety question, never the nutrition one, because this snapshot never
     // carried them until now (rebuild-food.js's writeWhySnapshot call).
+    // weakSource/coverageInsufficient re-supplied (2026-08-21 fix — live
+    // bug: a Wally & Whiz web-lookup scan showed "⚠️ Your call" up top,
+    // then "Why this is ✅: nothing here breaks any rule you have set" in
+    // Explain more for the SAME scan). Without these, evaluateVerdict
+    // recomputes from scratch with no idea the original read wasn't from
+    // an actual label, so a downgraded ❓ silently becomes a fresh ✅ —
+    // exactly the "why can never disagree with the scan it's explaining"
+    // rule claims/btw below already exist to uphold, just for a case
+    // nothing had covered yet.
     const evald = {
-      ...evaluateVerdict(snapshot.taggedIngredients, snapshot.profile),
+      ...evaluateVerdict(snapshot.taggedIngredients, snapshot.profile, {
+        weakSource: !!snapshot.weakSource, coverageInsufficient: !!snapshot.coverageInsufficient,
+      // resolvedSafe (2026-08-22) — same rule as the two flags beside it: the
+      // tags a printed label claim / OFF corroboration already cleared on the
+      // original scan. Absent on any snapshot written before that change, and
+      // an empty Set is exactly the old behaviour, so old rows degrade cleanly.
+      resolvedSafe: new Set(snapshot.resolvedSafe || []),
+      }),
       claims: snapshot.claims, btw: snapshot.btw,
     };
     const explained = explainIngredients(snapshot.taggedIngredients, snapshot.profile);
@@ -1090,6 +1126,11 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
       // contract as singleIngredient above: computePanelFacts treats it as
       // false/no-suppression.
       coverageInsufficient: !!snapshot.coverageInsufficient,
+      // §4's takeaway needs "snack" vs "drink" — same graceful-degrade
+      // contract as isLiquid elsewhere in this call: absent on any
+      // snapshot written before this change, computePanelFacts (and now
+      // this) treat it as false.
+      isLiquid: !!snapshot.isLiquid,
     });
     await sendMessage(phone, msg, env);
     // History backfill (SPEC_ANSWER_ENGINE_2026-08-21.md §1.0, decided

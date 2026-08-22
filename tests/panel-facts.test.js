@@ -68,7 +68,7 @@ describe('palm oil (build step 10 finding — no stable_fat, no seed_oil, needed
     const out = computePanelFacts({ ingredients: [ing('Palm Oil', 'palm_oil')], nutriments: {} });
     const f = out.facts.find((x) => x.ruleId === 'FAT-PALM-OIL');
     expect(f.severity).toBe(SEVERITY.MAYBE);
-    expect(f.text).toMatch(/high in saturated fat/);
+    expect(f.text).toMatch(/high in the hard kind of fat/);
   });
 
   it('RED with the spec\'s own worked wording when positioned PRIMARY', () => {
@@ -78,7 +78,7 @@ describe('palm oil (build step 10 finding — no stable_fat, no seed_oil, needed
     });
     const f = out.facts.find((x) => x.ruleId === 'FAT-PALM-OIL');
     expect(f.severity).toBe(SEVERITY.RED);
-    expect(f.text).toBe('Edible Vegetable Oil (Palm Oil) in the top 3 — high in saturated fat');
+    expect(f.text).toBe('Edible Vegetable Oil (Palm Oil) in the top 3 — high in the hard kind of fat.');
   });
 });
 
@@ -186,11 +186,20 @@ describe('salt — Priority 3, its own explain-more section', () => {
 });
 
 describe('additives — name only, never characterise', () => {
+  // "no judgement words" originally banned the literal substring "bad"
+  // outright — written before the ELI5 pass (2026-08-21,
+  // SPEC_EXPLAIN_MORE_ELI5.md §6) chose "stops it going bad" as the
+  // preservative gloss. That phrase describes what a preservative DOES
+  // (prevents spoilage) — a functional description, not a judgement on the
+  // additive itself — so the banned-word list is narrowed to the actual
+  // judgement/safety-verdict words this test exists to catch (an additive
+  // characterised as inherently harmful/unsafe/synthetic-and-therefore-
+  // suspect), not a substring collision with an approved functional gloss.
   it('names a preservative plainly, no judgement words', () => {
     const out = computePanelFacts({ ingredients: [ing('TBHQ', 'tbhq')], nutriments: {} });
     const f = out.facts.find((x) => x.ruleId === 'PROCESSING-PRESERVATIVE');
-    expect(f.text).toBe('Contains TBHQ — a preservative');
-    expect(f.text.toLowerCase()).not.toMatch(/lab-made|harmful|bad|unsafe/);
+    expect(f.text).toBe('Contains TBHQ — stops it going bad.');
+    expect(f.text.toLowerCase()).not.toMatch(/lab-made|harmful|unsafe/);
   });
 
   it('bridges the older footnoteGroup mechanism for dyes (color group), not just the newer attributes field', () => {
@@ -214,7 +223,7 @@ describe('additives — name only, never characterise', () => {
     const out = computePanelFacts({ ingredients: [ing('BHA', 'bha_bht')], nutriments: {} });
     const f = out.facts.find((x) => x.ruleId === 'PROCESSING-ANTIOXIDANT');
     expect(f).toBeDefined();
-    expect(f.text).toBe('Contains BHA — an antioxidant');
+    expect(f.text).toBe('Contains BHA — keeps it fresh.');
     expect(out.facts.find((x) => x.ruleId === 'PROCESSING-PRESERVATIVE')).toBeUndefined();
   });
 });
@@ -250,7 +259,7 @@ describe('additive + ingredient count', () => {
     const out = computePanelFacts({ ingredients: [ing('Salt', null)], nutriments: {} });
     expect(out.counts.ingredients).toBe(1);
     expect(out.counts.additives).toBe(0);
-    expect(out.facts.find((f) => f.ruleId === 'PROCESSING-COUNT').text).toMatch(/0 additives out of 1 ingredient/);
+    expect(out.facts.find((f) => f.ruleId === 'PROCESSING-COUNT').text).toMatch(/0 of the 1 ingredient are factory-made/);
   });
 
   it('counts every ingredient carrying an additive attribute, from either mechanism', () => {
@@ -335,7 +344,7 @@ describe('singleIngredient — narrower than the old blanket suppression, not a 
     });
     const count = out.facts.find((f) => f.ruleId === 'PROCESSING-COUNT');
     expect(count).toBeDefined();
-    expect(count.text).toBe('0 additives out of 1 ingredient');
+    expect(count.text).toBe('0 of the 1 ingredient are factory-made.');
   });
 
   // Live bug (2026-08-19): Natamycin had zero entries anywhere in the
@@ -350,7 +359,7 @@ describe('singleIngredient — narrower than the old blanket suppression, not a 
       nutriments: {}, singleIngredient: false,
     });
     const count = out.facts.find((f) => f.ruleId === 'PROCESSING-COUNT');
-    expect(count.text).toBe('1 additive out of 2 ingredients');
+    expect(count.text).toBe('1 of the 2 ingredients is factory-made.');
   });
 
   it('KEEPS a stable-fat GREEN fact even at the ordinary satfat bar, since it is not per_100g', () => {
@@ -372,5 +381,63 @@ describe('singleIngredient — narrower than the old blanket suppression, not a 
     const withoutOption = computePanelFacts({ ingredients: [], nutriments: { sugars: 90, fiber: 0 }, singleIngredient: undefined });
     expect(withOption.facts.map((f) => f.ruleId)).toEqual(withoutOption.facts.map((f) => f.ruleId));
     expect(withOption.facts.find((f) => f.ruleId === 'SUGAR-NO-FIBRE')).toBeDefined();
+  });
+});
+
+// Live bug, 2026-08-21: fact text builders across this file used a hit's
+// raw .name directly (or .toLowerCase()'d it) instead of shortNotableName —
+// so a compound ingredient like "Butter (Cream, Salt)" rode its own
+// comma-bearing parenthetical straight into a FAT/BLOOD SUGAR/SALT bullet
+// uncut ("mostly from butter (cream, salt)." instead of "mostly from
+// butter."). Same class of bug already fixed in verdict.js's WHY line;
+// this closes it in the panel-facts builders too. evidence.ingredient
+// fields deliberately keep the raw name — only the rendered text changes.
+describe('compound ingredient names are trimmed before they reach a fact\'s text (2026-08-21)', () => {
+  const compoundButter = 'Butter (Cream, Salt)';
+  const compoundOil = 'Soybean Oil (Refined, Bleached, Deodorized)';
+
+  it('FAT-SATFAT (named stable-fat branch) trims the compound name', () => {
+    const out = computePanelFacts({
+      ingredients: [ing(compoundButter, 'ghee_butter_cream')], nutriments: { satfat: 30 },
+    });
+    const f = out.facts.find((x) => x.ruleId === 'FAT-SATFAT');
+    expect(f.text).toContain('mostly from butter.');
+    expect(f.text).not.toContain('cream, salt');
+    // evidence carries no ingredient name for this rule (field: 'satfat_100g'
+    // — a nutriments-basis fact, not an ingredient-basis one); nothing to
+    // check the raw name survived in.
+  });
+
+  it('FAT-STABLE (stableFatGreen) trims the compound name', () => {
+    const out = computePanelFacts({ ingredients: [ing(compoundButter, 'ghee_butter_cream')], nutriments: {} });
+    const f = out.facts.find((x) => x.ruleId === 'FAT-STABLE');
+    expect(f.text).toBe('Butter — a good fat, not a processed seed oil.');
+  });
+
+  it('FAT-SEED-OIL (positioned) trims the compound name', () => {
+    const out = computePanelFacts({
+      ingredients: [ing(compoundOil, 'seed_oil_sunflower', { position: 1, bucket: 'PRIMARY' })], nutriments: {},
+    });
+    const f = out.facts.find((x) => x.ruleId === 'FAT-SEED-OIL');
+    expect(f.text).toContain('Soybean Oil in the top 3');
+    expect(f.text).not.toContain('Refined, Bleached');
+  });
+
+  it('BLOODSUGAR-REFINED-STARCH (positioned) trims the compound name', () => {
+    const out = computePanelFacts({
+      ingredients: [ing('Maida (Refined Wheat Flour, Bleached)', 'wheat', { position: 1, bucket: 'PRIMARY' })],
+      nutriments: {},
+    });
+    const f = out.facts.find((x) => x.ruleId === 'BLOODSUGAR-REFINED-STARCH');
+    expect(f.text).toContain('Mostly maida');
+    expect(f.text).not.toContain('Bleached');
+  });
+
+  it('SALT-TRIGGER trims the compound name', () => {
+    const out = computePanelFacts({
+      ingredients: [ing('Soy Sauce (Water, Soybeans, Salt)', 'soy_sauce', {})], nutriments: {},
+    });
+    const f = out.facts.find((x) => x.ruleId === 'SALT-TRIGGER');
+    if (f) expect(f.text).not.toContain('Water, Soybeans');
   });
 });

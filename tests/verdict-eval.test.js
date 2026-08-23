@@ -43,25 +43,35 @@ describe('evaluateVerdict — disclosure mode (no diet)', () => {
   // notable-collection loop just had no gate at all, unlike its two
   // neighbours (vegViolator/vegUncertain right above it, and
   // collectFootnotes) which both already check it.
+  // Each test below includes a confident onion+garlic pair alongside the
+  // ingredient under test, so the scan satisfies scanSuggestsTradition and
+  // the ONLY thing being isolated is the isUncertainOnly confidence gate —
+  // see the "scanSuggestsTradition gate" describe block further down for
+  // the SEPARATE gate this scan-level signal enforces.
+  const alliums = [ing('onion powder', 'onion'), ing('garlic powder', 'garlic')];
+
   it('a low-confidence MODEL tag does not appear in the notable/Worth-knowing list', () => {
     const guess = ing('Powdered sugar', 'potato', 'model', 0.5);
-    const out = evaluateVerdict([guess, ing('sugar', null)], null);
+    const out = evaluateVerdict([...alliums, guess, ing('sugar', null)], null);
     expect(out.notable).not.toContainEqual(expect.objectContaining({ name: 'Powdered sugar' }));
   });
 
   it('a CONFIDENT model tag still surfaces in notable — the gate is about certainty, not source', () => {
-    // onion (RELIGIOUS tier, not allergy-tier) — a non-allergen tag, so
-    // isUncertainOnly's confidence bar applies rather than its allergy-tier
-    // always-uncertain rule, matching the "CONFIDENT non-allergen model tag"
-    // cases already proven for the veg call earlier in this file.
-    const confident = ing('onion powder', 'onion', 'model', 0.9);
-    const out = evaluateVerdict([confident, ing('sugar', null)], null);
-    expect(out.notable).toContainEqual({ category: 'onion_garlic_potato', name: 'onion powder' });
+    // potato tagged by the MODEL at high confidence — isUncertainOnly's
+    // confidence bar applies (potato is RELIGIOUS tier, not allergy-tier),
+    // matching the "CONFIDENT non-allergen model tag" cases already proven
+    // for the veg call earlier in this file.
+    // Potato listed FIRST so it wins the first-hit dedup slot (verdict-eval.js
+    // keeps only the first ingredient per notable category, in scan order) —
+    // that is what proves THIS ingredient, not onion/garlic, was accepted.
+    const confident = ing('aloo', 'potato', 'model', 0.9);
+    const out = evaluateVerdict([confident, ...alliums, ing('sugar', null)], null);
+    expect(out.notable).toContainEqual({ category: 'onion_garlic_potato', name: 'aloo' });
   });
 
   it('a genuine dictionary hit is untouched by the gate', () => {
-    const out = evaluateVerdict([ing('aloo', 'potato'), ing('sugar', null)], null);
-    expect(out.notable).toContainEqual({ category: 'onion_garlic_potato', name: 'aloo' });
+    const out = evaluateVerdict([...alliums, ing('aloo', 'potato'), ing('sugar', null)], null);
+    expect(out.notable).toContainEqual(expect.objectContaining({ category: 'onion_garlic_potato' }));
   });
 
   // 2026-08-22 — disclosure mode (no diet set) is what every user sees BEFORE
@@ -103,18 +113,36 @@ describe('evaluateVerdict — disclosure mode (no diet)', () => {
   // "Onion/Garlic/Potato" disclosure bullet for a no-diet-set user, without
   // making onion/garlic/potato a real selectable CATEGORIES entry the way
   // 'nong' used to be (2026-07-23, NONG retirement).
-  it('onion surfaces under the shared Onion/Garlic/Potato disclosure bullet', () => {
+  //
+  // Gated on scanSuggestsTradition (2026-08-22, live bug — the SAME scan as
+  // the isUncertainOnly finding above, a second real bug on one report). A
+  // lone onion, garlic, or potato used to print "🍽 Tradition: has X — some
+  // traditions avoid this" on its own — but tradition-ask.js's own rule
+  // (2026-07-28, Parth) is explicit that a single one of these "tells you
+  // nothing about the person," which is exactly why the ASK requires
+  // onion+garlic+a rootish marker before it fires. This bullet is the same
+  // claim in statement form, and had no such gate: any one of the three,
+  // alone, was always enough. These three tests now prove the FULL trigger
+  // is required — a bare hit does nothing, and the combination does.
+  it('a LONE onion does NOT surface the Tradition bullet', () => {
     const out = evaluateVerdict([ing('onion powder', 'onion')], null);
-    expect(out.notable).toContainEqual({ category: 'onion_garlic_potato', name: 'onion powder' });
+    expect(out.notable).not.toContainEqual(expect.objectContaining({ category: 'onion_garlic_potato' }));
   });
 
-  it('potato surfaces under the same shared bullet as onion/garlic', () => {
+  it('a LONE potato does NOT surface the Tradition bullet — the exact live bug', () => {
     const out = evaluateVerdict([ing('aloo', 'potato')], null);
-    expect(out.notable).toContainEqual({ category: 'onion_garlic_potato', name: 'aloo' });
+    expect(out.notable).not.toContainEqual(expect.objectContaining({ category: 'onion_garlic_potato' }));
   });
 
-  it('onion and potato in the same scan only produce ONE bullet (deduped by group, first hit wins)', () => {
-    const out = evaluateVerdict([ing('onion powder', 'onion'), ing('aloo', 'potato')], null);
+  it('onion + garlic ALONE, with no rootish marker, still does not surface it', () => {
+    const out = evaluateVerdict([ing('onion powder', 'onion'), ing('garlic powder', 'garlic')], null);
+    expect(out.notable).not.toContainEqual(expect.objectContaining({ category: 'onion_garlic_potato' }));
+  });
+
+  it('onion + garlic + potato TOGETHER surfaces the shared bullet, naming the first hit', () => {
+    const out = evaluateVerdict(
+      [ing('onion powder', 'onion'), ing('garlic powder', 'garlic'), ing('aloo', 'potato')], null
+    );
     const hits = out.notable.filter((n) => n.category === 'onion_garlic_potato');
     expect(hits).toHaveLength(1);
     expect(hits[0].name).toBe('onion powder');

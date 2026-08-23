@@ -29,6 +29,7 @@ import { TAGS, TIERS, VEG_STATUS } from './watchlist.js';
 import { ALLERGY_PRIORITY } from './ask-queue.js';
 import { CATEGORY_RULE_PREFIX } from './profile-edit.js';
 import { shortNotableName } from './utils.js';
+import { scanSuggestsTradition } from './tradition-ask.js';
 
 // Shared with rebuild-food.js's second-photo build (2026-08-16) — the exact
 // substring the coverage.insufficient reason text below is built from, and
@@ -284,6 +285,23 @@ function evaluateDisclosure(taggedIngredients, opts = {}) {
   const decided = vegViolator || vegUncertain;
   const seen = new Set();
   const notable = [];
+  // scanSuggestsTradition gate (2026-08-22, live bug — 2nd finding on the
+  // same scan). onion_garlic_potato is the one notable category that names a
+  // TRADITION concern, not an allergen, and tradition-ask.js's own rule
+  // (2026-07-28, Parth) is explicit that a single onion/garlic/potato "tells
+  // you nothing about the person" — it is a volume control, never evidence,
+  // which is exactly why the ASK requires onion+garlic+a rootish marker
+  // before it fires (scanSuggestsTradition). This loop was never given that
+  // same gate: a bare potato (or a bare onion, or a bare garlic) with
+  // NOTHING else has been enough to print "🍽 Tradition: has X — some
+  // traditions avoid this" ever since notableGroup shipped, because
+  // `notable` fires on the FIRST hit per category with no signal check.
+  // That is the identical over-disclosure problem the ask was built to fix,
+  // just in the STATEMENT instead of the QUESTION — a fact stated about a
+  // religion off one ingredient is no more honest than a question asked
+  // about one. Computed once, outside the loop: it is a property of the
+  // whole scan, not of any single ingredient.
+  const traditionSignal = scanSuggestsTradition(taggedIngredients);
   for (const ing of taggedIngredients) {
     const t = TAGS[ing.tag];
     if (!t) continue;
@@ -307,6 +325,7 @@ function evaluateDisclosure(taggedIngredients, opts = {}) {
     const cats = t.notableGroup ? [...t.category, t.notableGroup] : t.category;
     for (const cat of cats) {
       if (!NOTABLE_LABEL[cat] || seen.has(cat)) continue;
+      if (cat === 'onion_garlic_potato' && !traditionSignal) continue;
       if (ing === decided) continue;
       seen.add(cat);
       notable.push({ category: cat, name: ing.name });

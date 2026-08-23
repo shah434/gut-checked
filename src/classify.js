@@ -296,7 +296,13 @@ export function classify(message, hasImage = false) {
     // nothing at all and dead-ended to Claude's canned "say my profile or
     // change my diet" line, which is the exact failure this branch exists to
     // prevent.
-    const RE_STRICTNESS_MENU = /\b(?:change|update|set|reset|switch|edit)\s+(?:my\s+)?(?:strictness|diet(?:ary)?(?:\s+(?:level|restriction)s?)?|level)\b|\b(?:change|update|edit)\s+what\s+i\s+eat\b/i;
+    // "clear" added 2026-08-22 (live bug) — "Clear my diet" hit the same
+    // dead end. Parth's call on scope: this opens the diet picker (same as
+    // "change my diet"), it does NOT clear anything on its own — a real wipe
+    // stays behind RE_PROFILE_RESET's confirmation gate. "Clear" reads as a
+    // completed action to a user, but nothing here mutates state, same
+    // "reset" already sitting in this list unarmed.
+    const RE_STRICTNESS_MENU = /\b(?:change|update|set|reset|clear|switch|edit)\s+(?:my\s+)?(?:strictness|diet(?:ary)?(?:\s+(?:level|restriction)s?)?|level)\b|\b(?:change|update|edit)\s+what\s+i\s+eat\b/i;
     if (RE_STRICTNESS_MENU.test(lower)) {
       intent.journey = 'profile_update';
       intent.params.ask_level = true;

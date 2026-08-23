@@ -17,7 +17,7 @@ import {
 } from '../src/commands.js';
 
 // Mirrors classify.js's own constant. Kept in sync by the last case below.
-const RE_DIET_MENU = /\b(?:change|update|set|reset|switch|edit)\s+(?:my\s+)?(?:strictness|diet(?:ary)?(?:\s+(?:level|restriction)s?)?|level)\b|\b(?:change|update|edit)\s+what\s+i\s+eat\b/i;
+const RE_DIET_MENU = /\b(?:change|update|set|reset|clear|switch|edit)\s+(?:my\s+)?(?:strictness|diet(?:ary)?(?:\s+(?:level|restriction)s?)?|level)\b|\b(?:change|update|edit)\s+what\s+i\s+eat\b/i;
 
 const MATCHERS = {
   profile_view: RE_PROFILE_VIEW,
@@ -46,6 +46,11 @@ describe('every phrasing reaches SOMETHING', () => {
     diet_menu: [
       'change my diet', 'change diet', 'update my diet', 'switch my diet',
       'set my diet', 'i want to change my diet', 'change what i eat',
+      // "clear my diet" (2026-08-22, live bug) — dead-ended to the food
+      // journey and asked for a label photo. Opens the SAME diet picker as
+      // "change my diet" — this verb does not mutate anything on its own,
+      // a real wipe is still gated behind RE_PROFILE_RESET's confirmation.
+      'clear my diet', 'clear diet',
     ],
     rules_picker: [
       'change my allergies', 'remove an allergy', 'remove a rule',

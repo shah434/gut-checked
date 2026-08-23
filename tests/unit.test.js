@@ -62,6 +62,17 @@ describe('profile_update journey', () => {
     }
   });
 
+  // Live bug, 2026-08-22: "Clear my diet" had no route at all and fell
+  // through to the food journey, which asked for a label photo. "clear"
+  // opens the SAME diet picker "change my diet" already does — it does not
+  // clear anything by itself, matching how "reset" already sits unarmed in
+  // this same word list.
+  it('"clear my diet" opens the diet picker, same as "change my diet"', () => {
+    const c = classify('clear my diet');
+    expect(c.journey).toBe('profile_update');
+    expect(c.params.ask_level).toBe(true);
+  });
+
 
 
 

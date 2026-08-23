@@ -174,14 +174,14 @@ const FOOTNOTE_GROUP_LABEL = {
   flavor_enhancer: { one: 'flavor enhancer', many: 'flavor enhancers' },
 };
 
-// One plain fact appended after the group/name, for the two footnotes people
+// One plain fact appended after the group/name, for the footnotes people
 // actually ask "so what is that" about (2026-08-14, live request). Everything
 // else in this tier stays name-only on purpose — see FOOTNOTE_ASIDE_ORDER's
 // comment: the tier forbids a health judgement, and most of these entries
 // (colors, preservatives, sweeteners) have no single fact that's true of the
-// whole group without becoming one. These two are different: BOTH clauses are
-// fixed facts about what the thing IS, true every time, never a verdict on
-// whether that's good or bad — the reader still decides that part.
+// whole group without becoming one. Every entry here is different: each
+// clause is a fixed fact about what the thing IS, true every time, never a
+// verdict on whether that's good or bad — the reader still decides that part.
 //
 // seed_oil: what the group name doesn't explain by itself to someone who has
 // never seen the term — it's a category of oils, not one thing.
@@ -192,9 +192,32 @@ const FOOTNOTE_GROUP_LABEL = {
 // OFF/USDA record and is only as reliable as that one entry. "High in
 // saturated fat" here is always true; that per-product number sometimes
 // isn't, which is exactly why the two lines are built differently.
+//
+// coconut_oil/olive_oil/avocado_oil (2026-08-22, live bug — "Also in here:
+// Coconut oil" named the ingredient and said nothing else) and
+// flaxseed/chia/vanaspati/interesterified_fat/traditional_sugar (same sweep,
+// added together): every wording below already exists verbatim as an
+// Explain-More panel fact in panel-facts.js (stableFatGreen's "a good fat,
+// not a refined seed oil", FAT-OMEGA3's "a source of omega-3", FAT-TRANS's
+// "that means trans fat, the worst kind", SUGAR-OK's "still sugar") — copied
+// here, not reworded, so the quick verdict and the deep panel never say two
+// different things about the same fact. The other ~25 solo footnote tags
+// (dyes, preservatives, sodium triggers, ...) are deliberately NOT given one
+// yet — several would need real judgment calls this file's own header warns
+// against making casually (verdict-eval.js's isUncertainOnly/collectFootnotes
+// discipline is about WHETHER to report a tag; this is the same "don't imply
+// a verdict the tier forbids" discipline applied to HOW to word it).
 const FOOTNOTE_FACT = {
   seed_oil: 'pressed from seeds like sunflower, canola or corn',
   palm_oil: 'high in saturated fat',
+  coconut_oil: 'a good fat, not a refined seed oil',
+  olive_oil: 'a good fat, not a refined seed oil',
+  avocado_oil: 'a good fat, not a refined seed oil',
+  flaxseed: 'a source of omega-3',
+  chia: 'a source of omega-3',
+  vanaspati: 'trans fat, the worst kind',
+  interesterified_fat: 'trans fat, the worst kind',
+  traditional_sugar: 'still sugar',
 };
 
 // One aside, so one group — "assuming that's the most important one" is the

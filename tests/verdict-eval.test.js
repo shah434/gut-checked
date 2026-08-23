@@ -34,6 +34,36 @@ describe('evaluateVerdict — disclosure mode (no diet)', () => {
     expect(out.notable).toContainEqual({ category: 'dairy_free', name: 'milk' });
   });
 
+  // Live bug, 2026-08-22: a Brave-web-sourced scan of "Wally and Whiz Pink
+  // Grapefruit" (label unreadable, weakSource) reported "🍽 Tradition: has
+  // Powdered sugar — some traditions avoid this." Claude's own extraction
+  // had paired the display name "Powdered sugar" with a guessed `potato` tag
+  // while parsing messy web-search text — a low-confidence, model-sourced
+  // mismatch, the same shape isUncertainOnly already exists to catch. The
+  // notable-collection loop just had no gate at all, unlike its two
+  // neighbours (vegViolator/vegUncertain right above it, and
+  // collectFootnotes) which both already check it.
+  it('a low-confidence MODEL tag does not appear in the notable/Worth-knowing list', () => {
+    const guess = ing('Powdered sugar', 'potato', 'model', 0.5);
+    const out = evaluateVerdict([guess, ing('sugar', null)], null);
+    expect(out.notable).not.toContainEqual(expect.objectContaining({ name: 'Powdered sugar' }));
+  });
+
+  it('a CONFIDENT model tag still surfaces in notable — the gate is about certainty, not source', () => {
+    // onion (RELIGIOUS tier, not allergy-tier) — a non-allergen tag, so
+    // isUncertainOnly's confidence bar applies rather than its allergy-tier
+    // always-uncertain rule, matching the "CONFIDENT non-allergen model tag"
+    // cases already proven for the veg call earlier in this file.
+    const confident = ing('onion powder', 'onion', 'model', 0.9);
+    const out = evaluateVerdict([confident, ing('sugar', null)], null);
+    expect(out.notable).toContainEqual({ category: 'onion_garlic_potato', name: 'onion powder' });
+  });
+
+  it('a genuine dictionary hit is untouched by the gate', () => {
+    const out = evaluateVerdict([ing('aloo', 'potato'), ing('sugar', null)], null);
+    expect(out.notable).toContainEqual({ category: 'onion_garlic_potato', name: 'aloo' });
+  });
+
   // 2026-08-22 — disclosure mode (no diet set) is what every user sees BEFORE
   // telling us anything, and it had NO way to honor a printed label claim: a
   // "Vegan" pack with an ambiguous mono-/diglyceride still got a hedged veg
@@ -387,6 +417,20 @@ describe('evaluateVerdict — verdict mode', () => {
       { name: 'sesame seeds', detail: null, tag: 'sesame' },
       { name: 'may contain tree nuts', detail: 'shared facility', tag: 'tree_nut' },
     ]);
+  });
+
+  // Sibling of the disclosure-mode notable-list bug (2026-08-22) — the
+  // verdict-mode "Note" line (allergens) makes the same kind of flat factual
+  // claim off the same collection pattern, and had the identical missing
+  // gate. A model-sourced allergy-tier tag is ALWAYS isUncertainOnly
+  // (zero-false-negative rule, regardless of confidence), so this stops any
+  // unconfirmed allergy guess from being stated here as a fact.
+  it('a MODEL-sourced allergy-tier tag does not appear in the "Note" allergens list', () => {
+    const out = evaluateVerdict(
+      [ing('vegetable protein', 'peanut', 'model', 0.95)],
+      profile('Vegan', [restriction('vegan', 'Vegan', veganTags)])
+    );
+    expect(out.allergens).toEqual([]);
   });
 
   it('allergens is empty when nothing allergy-tier is present', () => {

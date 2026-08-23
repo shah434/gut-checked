@@ -287,6 +287,20 @@ function evaluateDisclosure(taggedIngredients, opts = {}) {
   for (const ing of taggedIngredients) {
     const t = TAGS[ing.tag];
     if (!t) continue;
+    // isUncertainOnly gate (2026-08-22, live bug): a Brave-web-sourced scan
+    // of "Wally and Whiz Pink Grapefruit" reported "🍽 Tradition: has
+    // Powdered sugar — some traditions avoid this" — Claude's own extraction
+    // had paired the name "Powdered sugar" with a guessed `potato` tag while
+    // parsing messy web-search text (see rebuild-food.js's own comment on
+    // why Brave snippets are "arbitrary web text"), and this loop had NO
+    // confidence check at all, unlike its two neighbours: vegViolator/
+    // vegUncertain just above both gate on isUncertainOnly, and
+    // collectFootnotes gates model tags on the same MODEL_VERDICT_CONFIDENCE
+    // bar. This is the third copy of that same fact-from-a-guess shape,
+    // just missing the check the other two already had. A confident
+    // DICTIONARY match is untouched — this only holds back a low-confidence
+    // or possibly-animal MODEL guess from being stated as a fact.
+    if (isUncertainOnly(ing)) continue;
     // notableGroup is a disclosure-only grouping (e.g. onion/garlic/potato
     // sharing one bullet) on top of the regular category list — see
     // NOTABLE_LABEL comment above.
@@ -353,7 +367,15 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
   const allergenMap = new Map();
   for (const ing of taggedIngredients) {
     const subject = subjectTag(ing.tag);
-    if (ing.tag && isAllergyTag(ing.tag) && !restrictedTags.has(ing.tag) && !allergenMap.has(subject)) {
+    // isUncertainOnly gate (2026-08-22) — the same sibling gap as the
+    // disclosure-mode notable loop just above evaluateWithProfile (see its
+    // comment for the live bug: a Brave-web-sourced scan stating "has
+    // Powdered sugar" off a guessed tag). This "Note" line makes the same
+    // kind of flat factual claim ("also found: X"), and had the same missing
+    // check — a model-tagged allergy guess is ALWAYS isUncertainOnly
+    // (zero-false-negative rule), so this also stops an unconfirmed guess
+    // from being stated here as a fact.
+    if (ing.tag && isAllergyTag(ing.tag) && !isUncertainOnly(ing) && !restrictedTags.has(ing.tag) && !allergenMap.has(subject)) {
       allergenMap.set(subject, { name: ing.name, detail: tagDetail(ing.tag), tag: subject });
     }
   }

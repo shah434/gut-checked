@@ -265,11 +265,18 @@ async function sendVerdictWithAsk({
 
   // selectCta.body carries the content-specific sentence (§10, §10.1) — the
   // 🚩 Allergy / 🍽 Tradition row(s) for a flag action (buildFormOfferBody,
-  // rule-add.js), or the tradition/diet ask's own body unchanged — which
-  // belongs in the CONTENT message. The generic follow-up below
-  // (sendActionFollowUp) never repeats it.
-  const askBody = selectCta?.body || ask.body;
-  const merged = foldAskIntoHeadsUp ? verdictMsg : `${verdictMsg}\n\n${askBody}`;
+  // rule-add.js), or the tradition ask's own body unchanged — which belongs
+  // in the CONTENT message. The generic follow-up below (sendActionFollowUp)
+  // never repeats it.
+  //
+  // `??`, not `||` (2026-08-22) — selectCta.body is deliberately '' for
+  // diet_pick now (see its construction above), and `||` would have treated
+  // that falsy empty string as "nothing set" and silently fallen back to
+  // ask.body, undoing the fix. `??` only falls through on null/undefined.
+  const askBody = selectCta?.body ?? ask.body;
+  // Empty askBody means "the template says it all" — no trailing blank line
+  // glued onto the verdict for nothing.
+  const merged = (foldAskIntoHeadsUp || !askBody) ? verdictMsg : `${verdictMsg}\n\n${askBody}`;
 
   if (selectCta) {
     // Two-message shape (2026-08-15 rework — see scan-action-templates.js's
@@ -280,7 +287,9 @@ async function sendVerdictWithAsk({
       await sendMessage(phone, merged, env);
     } else {
       await sendMessage(phone, verdictMsg, env);
-      await sendMessage(phone, askBody, env);
+      // askBody can be '' now (diet_pick, above) — never send an empty
+      // WhatsApp message just because the over-length branch fired.
+      if (askBody) await sendMessage(phone, askBody, env);
     }
     await sendActionFollowUp(phone, selectCta, ask, env);
     return true;
@@ -2052,10 +2061,23 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             // rules / Want me to flag these from now on?" with wheat/milk
             // never mentioned despite triggering the ask.
             body = buildFormOfferBody(ask.coversTags, { includeTradition });
+          } else if (ask.kind === 'diet_pick') {
+            // Empty on purpose (2026-08-22, Parth — live bug: the content
+            // message ended with DIET_PICKLIST.body, "pick your diet below,
+            // or just type it," immediately followed by the diet template's
+            // own fixed body, "Your scan needs a diet preference from you."
+            // — same thing, twice). The template already carries the ask;
+            // the content message only needs the verdict now. Scoped to
+            // diet_pick specifically, NOT the `else` below — tradition_pick
+            // also reaches this branch today and still needs its own body
+            // kept (it currently borrows the diet template's wording too,
+            // a separate, not-yet-fixed mismatch — removing its body as
+            // well would leave a tradition question with no explanation at
+            // all under a button that already says the wrong thing).
+            body = '';
           } else {
-            // tradition_pick / diet_pick already carry the right content
-            // sentence (buildTraditionAsk / DIET_PICKLIST's own body) — no
-            // separate builder needed, unlike the flag case above.
+            // tradition_pick — unchanged. buildTraditionAsk's own body
+            // ("This has onion, garlic...") still rides the content message.
             body = ask.body;
           }
           // hasSwap/hasExplain (2026-08-15 template rework) — both fully

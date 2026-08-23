@@ -318,7 +318,14 @@ export function buildFormOfferBody(tags, { alreadyNamed = [], includeTradition =
     }
   }
 
-  return `${rows.join('\n')} Want me to flag these from now on?`;
+  // Trailing "Want me to flag these from now on?" dropped (2026-08-22,
+  // Parth) — this body's ONLY consumer (rebuild-food.js's selectCta
+  // construction) always sends the "Flag and customize" template right
+  // after it, whose fixed body ("Your scan found a few things to flag.")
+  // already asks the same thing. The facts (which allergy/tradition tags)
+  // stay — they're the one place this offer names them at all — only the
+  // redundant closing question is gone.
+  return rows.join('\n');
 }
 
 // -- The picker, re-sent after every pick ---------------------------------

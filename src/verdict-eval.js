@@ -104,7 +104,10 @@ function isAllergyRestriction(restriction) {
 // conservative and pushed the alias dictionary to chase completeness. We trust
 // the model for the low-stakes majority and keep the dictionary as the
 // high-stakes backstop.
-const MODEL_VERDICT_CONFIDENCE = 0.8;
+// Exported (2026-08-22) — panel-facts.js's withAttribute needed the same
+// bar for the same reason (see that file's own comment): a model-tagged
+// ingredient below this line shouldn't drive a stated fact there either.
+export const MODEL_VERDICT_CONFIDENCE = 0.8;
 
 // May this tagged ingredient ONLY ever produce ❓ (never a hard ✅/❌)?
 //  - possibly-animal status (E471, "natural flavors") → always ❓ (genuinely
@@ -145,11 +148,27 @@ function tagDetail(tagId) {
 // and an ask is about the subject — a category ask for peanut covers both the
 // direct hit and the "may contain peanuts" line, since confirming it turns
 // both into a hard ❌. Renders are unaffected: nothing prints `tag`.
+// isUncertainOnly gate (2026-08-22) — same sweep as the notable/allergenMap
+// fixes above. This one is the most consequential of the three: `cautions`
+// bypasses BOTH of those gates entirely, via the unconditional merge into
+// allergenMap right after this function's call site ("for (const c of
+// cautions) ..." a few lines down) — a model-hallucinated
+// `cross_contamination:*` pairing (Claude naming a REAL watchlist tag for
+// the wrong ingredient, the exact "Powdered sugar"/potato shape) would have
+// stated "may contain traces of X" as fact regardless of confidence, on a
+// tag tier where isUncertainOnly ALWAYS treats a model source as uncertain
+// — the same zero-false-negative rule every other allergy-tier path in this
+// file already honours. Does not weaken P1-13's "never suppressed by
+// PROFILE" rule above — that rule is about a user's own settings never
+// hiding a real caution; this is about not stating an unconfirmed guess as
+// one in the first place. A dictionary match (the literal "may contain X"
+// phrase) always carries confidence 1, so this is a no-op for every real
+// caution this function has ever reported.
 function collectCautions(taggedIngredients) {
   const cautions = [];
   for (const ing of taggedIngredients) {
     const t = TAGS[ing.tag];
-    if (t && t.alwaysWarn) {
+    if (t && t.alwaysWarn && !isUncertainOnly(ing)) {
       cautions.push({ name: ing.name, detail: 'shared facility', tag: subjectTag(ing.tag) });
     }
   }

@@ -109,6 +109,20 @@ describe('evaluateVerdict — disclosure mode (no diet)', () => {
     expect(out.hasAllergyTag).toBe(true);
   });
 
+  // 2026-08-22 — the third and most consequential sibling found in the sweep
+  // after the "Powdered sugar"/potato mismatch. `cautions` bypasses BOTH the
+  // notable-loop and allergenMap gates fixed above via an unconditional
+  // merge in evaluateWithProfile, so a MODEL-hallucinated pairing of some
+  // ordinary ingredient's name with a real `cross_contamination:*` tag id
+  // would have stated "may contain traces of peanut" as fact with zero
+  // confidence check — the same shape as the live bug, but landing as a
+  // cross-contamination warning instead of a tradition trivia line.
+  it('a MODEL-tagged cross-contamination guess is held back — cross_contamination is allergy-tier, always uncertain from a model source', () => {
+    const guess = ing('Sea salt', 'cross_contamination:peanut', 'model', 0.95);
+    const out = evaluateVerdict([guess], null);
+    expect(out.cautions).toEqual([]);
+  });
+
   // notableGroup (tag.notableGroup, not tag.category) restores a shared
   // "Onion/Garlic/Potato" disclosure bullet for a no-diet-set user, without
   // making onion/garlic/potato a real selectable CATEGORIES entry the way
@@ -458,6 +472,15 @@ describe('evaluateVerdict — verdict mode', () => {
       [ing('vegetable protein', 'peanut', 'model', 0.95)],
       profile('Vegan', [restriction('vegan', 'Vegan', veganTags)])
     );
+    expect(out.allergens).toEqual([]);
+  });
+
+  it('a MODEL-tagged cross-contamination guess does not reach "Note" either — the caution-merge bypass', () => {
+    // Verdict-mode sibling of the disclosure-mode cautions fix: `cautions`
+    // merges into `allergens` unconditionally after the gated first pass, so
+    // this proves the merge itself is now clean, not just collectCautions.
+    const guess = ing('Sea salt', 'cross_contamination:peanut', 'model', 0.95);
+    const out = evaluateVerdict([guess], profile('Vegan', [restriction('vegan', 'Vegan', veganTags)]));
     expect(out.allergens).toEqual([]);
   });
 

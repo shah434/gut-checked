@@ -54,6 +54,7 @@
 // ============================================
 import { TAGS } from './watchlist.js';
 import { shortNotableName } from './utils.js';
+import { MODEL_VERDICT_CONFIDENCE } from './verdict-eval.js';
 import { HIGH_SOLID, HIGH_LIQUID, LOW_FIBER_SOLID, evaluateClaims, BTW_BAR, teaspoons, plainMultiple } from './nutrition-claims.js';
 import { POSITION_BUCKET } from './ingredient-split.js';
 
@@ -133,8 +134,23 @@ function attributesOf(tagId, name) {
 
 // Ingredients carrying a given attribute, in list order. Each entry keeps
 // the ingredient's own name (for evidence / naming) and tag id.
+//
+// Confidence-gated (2026-08-22, live-bug sweep — see verdict-eval.js's own
+// gates on the notable/allergenMap/cautions collectors for the finding this
+// mirrors: a Brave-web-sourced scan paired the display name "Powdered
+// sugar" with a guessed `potato` tag). This function had the identical gap
+// for the panel — an unconfirmed model guess could drive a stated fact like
+// "this is a whole food" or "has added sugar" purely because SOME tag
+// happened to attach to the name, with no confidence check at all. A
+// low-confidence model tag is excluded the same way MODEL_VERDICT_CONFIDENCE
+// already excludes one everywhere else; a confident dictionary or model tag
+// is untouched.
 function withAttribute(ingredients, attribute) {
-  return (ingredients || []).filter((i) => i.tag && attributesOf(i.tag, i.name).has(attribute));
+  return (ingredients || []).filter((i) => {
+    if (!i.tag) return false;
+    if (i.source === 'model' && (typeof i.confidence !== 'number' || i.confidence < MODEL_VERDICT_CONFIDENCE)) return false;
+    return attributesOf(i.tag, i.name).has(attribute);
+  });
 }
 
 function fact({ ruleId, section, attribute, severity, reasonType, text, evidence, confidence, basis, rank, btwText }) {
@@ -637,8 +653,14 @@ function processingFacts(ingredients) {
 // does). Always fires — "no threshold, print the number" per Priority 3.
 const ADDITIVE_ATTRIBUTES = ['preservative', 'emulsifier', 'solvent', 'flavour_enhancer', 'dye', 'antioxidant'];
 function countFacts(ingredients) {
+  // Confidence-gated (2026-08-22) — the same hand-rolled tag+attribute check
+  // withAttribute above now gates, duplicated here rather than shared
+  // because this one also needs the raw count, not the ingredient list.
+  // Without this, an unconfirmed model guess could inflate "N additives" —
+  // a number stated as fact — off a mismatched tag.
+  const isConfident = (i) => i.source !== 'model' || (typeof i.confidence === 'number' && i.confidence >= MODEL_VERDICT_CONFIDENCE);
   const additiveCount = (ingredients || [])
-    .filter((i) => i.tag && [...attributesOf(i.tag, i.name)].some((a) => ADDITIVE_ATTRIBUTES.includes(a) && a !== 'nutrient_fortification'))
+    .filter((i) => i.tag && isConfident(i) && [...attributesOf(i.tag, i.name)].some((a) => ADDITIVE_ATTRIBUTES.includes(a) && a !== 'nutrient_fortification'))
     .length;
   const total = (ingredients || []).length;
   return {

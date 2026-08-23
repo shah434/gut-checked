@@ -18,6 +18,36 @@ describe('computePanelFacts — never touches safety', () => {
     }
   });
 
+  // 2026-08-22 sweep — the same live bug found in verdict-eval.js
+  // (a Brave-web-sourced scan pairing the name "Powdered sugar" with a
+  // guessed `potato` tag) had a sibling here: withAttribute() drove panel
+  // bullets ("this is a whole food", "N additives") off `i.tag` alone, with
+  // no check on `i.source`/`i.confidence` — so an unconfirmed model guess
+  // could state a panel fact just as easily as it stated a false Tradition
+  // line.
+  it('a low-confidence MODEL-tagged ingredient does not drive a panel fact', () => {
+    const guess = ing('Powdered sugar', 'maltodextrin', { source: 'model', confidence: 0.5 });
+    const out = computePanelFacts({ ingredients: [guess], nutriments: {} });
+    expect(out.facts.find((f) => f.ruleId === 'BLOODSUGAR-REFINED-STARCH')).toBeUndefined();
+  });
+
+  it('a CONFIDENT model tag still drives the fact — the gate is about certainty, not source', () => {
+    const confident = ing('maltodextrin', 'maltodextrin', { source: 'model', confidence: 0.9 });
+    const out = computePanelFacts({ ingredients: [confident], nutriments: {} });
+    expect(out.facts.find((f) => f.ruleId === 'BLOODSUGAR-REFINED-STARCH')).toBeTruthy();
+  });
+
+  it('a genuine dictionary hit is untouched by the gate', () => {
+    const out = computePanelFacts({ ingredients: [ing('maltodextrin', 'maltodextrin')], nutriments: {} });
+    expect(out.facts.find((f) => f.ruleId === 'BLOODSUGAR-REFINED-STARCH')).toBeTruthy();
+  });
+
+  it('the additive count excludes a low-confidence model guess too', () => {
+    const guess = ing('Powdered sugar', 'dye_red_40', { source: 'model', confidence: 0.4 });
+    const out = computePanelFacts({ ingredients: [guess], nutriments: {} });
+    expect(out.counts.additives).toBe(0);
+  });
+
   it('empty input never throws', () => {
     expect(() => computePanelFacts({})).not.toThrow();
     expect(() => computePanelFacts()).not.toThrow();

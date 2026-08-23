@@ -24,8 +24,9 @@ import { getWelcomeMessage, getCapabilitiesMenu } from './src/onboarding.js';
 import { getTodayAndUpcomingEvents } from './src/calendar.js';
 import { hashPhone, extractInteractiveText } from './src/utils.js';
 import { logEvent } from './src/events.js';
-import { handleCommand, isBareGreeting, isHelpRequest } from './src/commands.js';
-import { resolvePending, armDeleteConfirmation, EARLY_NEEDS, PROFILE_ASK_NEEDS } from './src/pending-registry.js';
+import { handleCommand, isBareGreeting, isHelpRequest, presentProfileView, presentAddAllergyPrompt } from './src/commands.js';
+import { resolvePending, armDeleteConfirmation, armResetConfirmation, armClearAllergiesConfirmation, presentRemovableRulesPicker, EARLY_NEEDS, PROFILE_ASK_NEEDS } from './src/pending-registry.js';
+import { routeProfileFallback } from './src/route-profile-fallback.js';
 import { deriveAcquiredVia } from './src/acquisition.js';
 import { handleSelectPage, handleSelectApi } from './src/select-route.js';
 import { purgeExpiredSessions } from './src/select-session.js';
@@ -682,6 +683,34 @@ export default {
               ? await handleRebuildSunset(phone, text, user, routed, env)
               : await handleRebuildRestaurant(phone, text, user, routed, env);
             if (handled) return new Response('OK', { status: 200 });
+          }
+
+          // Second-pass fallback: not sunset/restaurant either, but still
+          // ambiguous — try the PROFILE-command router (route-profile-
+          // fallback.js). Only reached when the first call found nothing,
+          // so a message never costs two Haiku calls when one answers it.
+          //
+          // Dispatch table, not a bigger if/else chain: each action maps to
+          // the EXACT function its matching regex (commands.js) would have
+          // called — Claude only ever returns the label on the left; it
+          // never executes anything, per that file's own header comment.
+          // Keep this table's keys in sync with PROFILE_FALLBACK_ACTIONS.
+          const pr = await routeProfileFallback(text, env);
+          if (pr && pr.action !== 'none') {
+            const dispatch = {
+              profile_view: () => presentProfileView(phone, user, env),
+              reset: () => armResetConfirmation(phone, env),
+              clear_allergies: () => armClearAllergiesConfirmation(phone, user, env),
+              rules_picker: () => presentRemovableRulesPicker(phone, user, env, ctx),
+              diet_menu: () => handleProfileUpdate(phone, text, user, { journey: 'profile_update', params: { ask_level: true } }, env),
+              add_allergy: () => presentAddAllergyPrompt(phone, env),
+            };
+            const fn = dispatch[pr.action];
+            if (fn) {
+              track(`profile_fallback_${pr.action}`);
+              await fn();
+              return new Response('OK', { status: 200 });
+            }
           }
         }
 

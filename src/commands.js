@@ -474,6 +474,49 @@ export const RE_ALLERGY_ADD_BARE = new RegExp(
   `^${LEAD_IN}add\\s+(?:my\\s+|an?\\s+|some\\s+)?(?:allerg(?:y|ies|ens?)|rules?|restrictions?|ingredients?)[?.!]*$`, 'i'
 );
 
+// Sends the profile view + its edit entry point. Extracted (2026-08-22) from
+// the RE_PROFILE_VIEW branch below so route-profile-fallback.js's Haiku
+// router — which can only ever pick a LABEL, never execute anything itself —
+// has one real function to call for that label, identical to what a matched
+// regex would have run. No behaviour change; same body, same order.
+export async function presentProfileView(phone, user, env) {
+  await sendMessage(phone, getProfileViewText(user), env);
+
+  // The select form (PRD-select-form.md §10, entry point 2) — one link
+  // that edits everything (allergies, diet, tradition), replacing the old
+  // two-button split. The old picker stays wired below as the FALLBACK
+  // only: no env.SELECT_FORM_ORIGIN configured, or session creation
+  // failed — never a second way to do the same job on a good day.
+  const legacyButtons = () => {
+    const buttons = buildRemovableRulesPicker(user).tags.length
+      ? PROFILE_EDIT_BUTTONS
+      : PROFILE_EDIT_BUTTONS.filter((b) => b.id !== 'profile_remove_rule');
+    return sendButtons(phone, 'Want to change something?', buttons, env);
+  };
+
+  if (env.SELECT_FORM_ORIGIN) {
+    let token = null;
+    try {
+      const model = buildSelectModel(user, { mode: 'profile_edit' });
+      token = await createSession(phone, 'profile_edit', model, env);
+    } catch (err) {
+      console.log(`[select-form] profile_edit_cta_error err=${err.message}`);
+    }
+    if (token) {
+      const url = `https://${env.SELECT_FORM_ORIGIN}/select?token=${token}`;
+      await sendCtaUrl(phone, 'Want to change something?', 'Edit my settings', url, env, legacyButtons);
+      return;
+    }
+  }
+  await legacyButtons();
+}
+
+// Sends the "tell me what you're allergic to" prompt. Extracted (2026-08-22),
+// same reasoning as presentProfileView above.
+export async function presentAddAllergyPrompt(phone, env) {
+  await sendMessage(phone, `Tell me what you're allergic to — e.g. "I'm allergic to peanut" or "flag shellfish for me" and I'll add it right away 🙏🏾`, env);
+}
+
 export async function handleCommand(phone, text, messageType, user, env, track, ctx) {
   // -- "my scans" keyword (item 4, UX review #6) — a mid-session view,
   // reachable any time. Same anchored-phrase discipline as RE_PROFILE_VIEW
@@ -562,35 +605,7 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
   // food comment) — so its leading phrase is optional, not just "profile".
   if (messageType === 'text' && RE_PROFILE_VIEW.test(text.trim())) {
     track('profile_view');
-    await sendMessage(phone, getProfileViewText(user), env);
-
-    // The select form (PRD-select-form.md §10, entry point 2) — one link
-    // that edits everything (allergies, diet, tradition), replacing the old
-    // two-button split. The old picker stays wired below as the FALLBACK
-    // only: no env.SELECT_FORM_ORIGIN configured, or session creation
-    // failed — never a second way to do the same job on a good day.
-    const legacyButtons = () => {
-      const buttons = buildRemovableRulesPicker(user).tags.length
-        ? PROFILE_EDIT_BUTTONS
-        : PROFILE_EDIT_BUTTONS.filter((b) => b.id !== 'profile_remove_rule');
-      return sendButtons(phone, 'Want to change something?', buttons, env);
-    };
-
-    if (env.SELECT_FORM_ORIGIN) {
-      let token = null;
-      try {
-        const model = buildSelectModel(user, { mode: 'profile_edit' });
-        token = await createSession(phone, 'profile_edit', model, env);
-      } catch (err) {
-        console.log(`[select-form] profile_edit_cta_error err=${err.message}`);
-      }
-      if (token) {
-        const url = `https://${env.SELECT_FORM_ORIGIN}/select?token=${token}`;
-        await sendCtaUrl(phone, 'Want to change something?', 'Edit my settings', url, env, legacyButtons);
-        return true;
-      }
-    }
-    await legacyButtons();
+    await presentProfileView(phone, user, env);
     return true;
   }
 
@@ -689,7 +704,7 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
   // -- Bare "add my allergies" keyword (asks for the new allergen) --------
   if (messageType === 'text' && RE_ALLERGY_ADD_BARE.test(text.trim())) {
     track('allergy_edit_bare');
-    await sendMessage(phone, `Tell me what you're allergic to — e.g. "I'm allergic to peanut" or "flag shellfish for me" and I'll add it right away 🙏🏾`, env);
+    await presentAddAllergyPrompt(phone, env);
     return true;
   }
 

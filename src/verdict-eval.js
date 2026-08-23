@@ -271,7 +271,12 @@ function evaluateDisclosure(taggedIngredients, opts = {}) {
     // Disclosure mode is a user with NO profile — the audience most likely to
     // be reading "gelatin" for the first time and least served by the bare
     // "(animal-derived)", which only restates what the ❌ already implied.
-    vegCall = { verdict: 'not_safe', deciding: { name: vegViolator.name, tag: vegViolator.tag, detail: tagDetail(vegViolator.tag) } };
+    // weakSource (2026-08-23, SPEC_WEAK_SOURCE) marks a real hit found in
+    // web copy rather than a label — hardHits/uncertainHit-equivalent for
+    // disclosure mode. Unlike the deleted "clean read" branch below, a HIT
+    // off a weak source is still trusted (presence, not absence) and renders
+    // normally, just with the source disclosure attached.
+    vegCall = { verdict: 'not_safe', deciding: { name: vegViolator.name, tag: vegViolator.tag, detail: tagDetail(vegViolator.tag) }, weakSource: !!opts.weakSource };
   } else if (vegUncertain) {
     // `source` carried (2026-08-22) so currentUncertain can hand this fact to
     // rebuild-food.js's OFF-corroboration lookup the same way verdict mode's
@@ -279,13 +284,17 @@ function evaluateDisclosure(taggedIngredients, opts = {}) {
     // DICTIONARY-tagged ambiguity, never a model guess (see its own comment
     // in rebuild-food.js). Not on vegViolator above: nothing downstream reads
     // a violator's source, and adding it there would be an unused field.
-    vegCall = { verdict: 'uncertain', deciding: { name: vegUncertain.name, tag: vegUncertain.tag, detail: tagDetail(vegUncertain.tag), source: vegUncertain.source } };
+    vegCall = { verdict: 'uncertain', deciding: { name: vegUncertain.name, tag: vegUncertain.tag, detail: tagDetail(vegUncertain.tag), source: vegUncertain.source }, weakSource: !!opts.weakSource };
   } else if (opts.weakSource) {
-    // Same asymmetry as verdict mode: web copy can prove presence, never
-    // absence, so a clean read off a non-label source cannot claim
-    // "_Vegetarian_". No deciding ingredient — the doubt is about the SOURCE,
-    // not about any one thing on the list, and the renderer says so.
-    vegCall = { verdict: 'uncertain', deciding: null, weakSource: true };
+    // SPEC_WEAK_SOURCE_2026-08-23 §1: a weak source may raise a concern, never
+    // clear one. Nothing was found above (no violator, no uncertain hit), so
+    // there is nothing to report — nothing here may claim "Vegetarian" off
+    // web copy that named no violation, and there is no ingredient-level
+    // fact to hand back as a ❓ either. This is a WEAK_SOURCE_UNRESOLVED
+    // signal, handled by the caller (rebuild-food.js) as "ask for the label",
+    // never rendered as a verdict of any kind. Replaces the old
+    // `{ verdict: 'uncertain', deciding: null, weakSource: true }` downgrade.
+    return { mode: 'weak_source_unresolved' };
   } else if (opts.coverageInsufficient) {
     // INGREDIENT_ENGINE_SPEC.md's coverage.insufficient (2026-08-16) — same
     // asymmetry as weakSource, different cause: this time a real label WAS
@@ -501,6 +510,11 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
       // additive full list the verdict renderer uses for "Why?".
       deciding: violations[0],
       violations,
+      // weakSource (2026-08-23, SPEC_WEAK_SOURCE) — a real hit found in web
+      // copy rather than a label is still trusted (presence, not absence),
+      // but the renderer must attach the source disclosure so a weak-sourced
+      // ❌ never looks identical to a label-sourced one.
+      weakSource: !!opts.weakSource,
       cautions, hasAllergyTag, allergens, footnotes,
     };
   }
@@ -508,6 +522,7 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
   if (uncertainHit) {
     return {
       mode: 'verdict', verdict: 'uncertain', profileLabel: profile.profileLabel, profileParts: profile.profileParts,
+      weakSource: !!opts.weakSource,
       uncertain: {
         // shortNotableName (2026-08-21 fix) — this reason string is the
         // fallback uncertainReason (verdict.js) renders VERBATIM whenever
@@ -537,34 +552,30 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
     };
   }
 
-  // WEAK SOURCE (2026-08-10): the ingredients did not come from a label. A
-  // Brave web result is marketing copy, so it can still prove PRESENCE — if it
-  // names gelatin, gelatin is really there — but it can never prove ABSENCE.
-  // "Nothing concerning found" in marketing text is not evidence that nothing
-  // concerning is in the product.
+  // WEAK SOURCE (2026-08-10, revised 2026-08-23 per SPEC_WEAK_SOURCE): the
+  // ingredients did not come from a label. A Brave web result is marketing
+  // copy, so it can still prove PRESENCE — if it names gelatin, gelatin is
+  // really there — but it can never prove ABSENCE. "Nothing concerning
+  // found" in marketing text is not evidence that nothing concerning is in
+  // the product.
   //
-  // That asymmetry is the whole rule, and it is why only the ✅ degrades:
-  // hardHits and uncertainHit above return before this point untouched, so a
-  // weak-sourced ❌ stays ❌ (fail closed), while a weak-sourced ✅ becomes ❓.
+  // That asymmetry is the whole rule: hardHits and uncertainHit above return
+  // before this point untouched (still carrying weakSource:true, added
+  // above), so a weak-sourced ❌ stays ❌ (fail closed). By the time
+  // execution reaches HERE, both have already come back empty — there is no
+  // hit of any kind to report, and a weak source is never enough on its own
+  // to assert a clean read (the ✅ this used to render as, then the ❓ it was
+  // downgraded to). Nothing left to say except "go read the real label" —
+  // the caller (rebuild-food.js) turns this into that ask, never a verdict.
   //
   // Live case: Mountain Dew rendered "✅ Vegetarian" with no ingredients
   // surfaced at all — the name gate rejected every structured source, Brave
   // answered with web copy, and the missing Yellow 5 was invisible. A confident
-  // ✅ off no label data is the failure this prevents.
-  //
-  // No `tag`/`category`/`source` on the uncertain object: the OFF auto-lookup
-  // caller keys off source === 'dictionary', so it correctly declines to try
-  // corroborating a verdict that has no specific ingredient in question.
+  // ✅ off no label data is the failure this prevents; asking for the real
+  // label is what replaces it, once "⚠️ Your call" turned out to hand back a
+  // decision the reader had no way to make either.
   if (opts.weakSource) {
-    return {
-      mode: 'verdict', verdict: 'uncertain', profileLabel: profile.profileLabel, profileParts: profile.profileParts,
-      uncertain: {
-        reason: "I read this from the web, not the ingredients label",
-        nextAction: "Snap the barcode and I'll check the real one 🙏🏾",
-        weakSource: true,
-      },
-      cautions, hasAllergyTag, allergens, footnotes,
-    };
+    return { mode: 'weak_source_unresolved' };
   }
 
   // COVERAGE INSUFFICIENT (2026-08-16, INGREDIENT_ENGINE_SPEC.md) — a real

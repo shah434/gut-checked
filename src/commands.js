@@ -287,7 +287,17 @@ const COMPARE_NUTRIENT = {
 // confirmed profile) still carries a vegCall — the default-vegetarian lens
 // applies before any profile exists — so a gelatin scan with no rules SET
 // yet must still surface here, not read as "nothing flagged".
+//
+// SPEC_WEAK_SOURCE_2026-08-23.md §3.4: `evaluateVerdict` can now return
+// `{ mode: 'weak_source_unresolved' }` instead of a verdict — a snapshot
+// whose original scan found no hit off a weak source. This is NOT a future
+// edge case: under the OLD code, `weakSource: true` was only ever reached
+// AFTER the hardHits/uncertainHit checks had already returned, so every
+// why_snapshot row saved before this shipped is, by construction, exactly
+// this shape. Centralized here (not duplicated across the two callers below)
+// so quantity and compare can't independently forget it.
 function safetyAxis(evald) {
+  if (evald.mode === 'weak_source_unresolved') return { verdict: 'unconfirmed' };
   const isVerdictMode = evald.mode === 'verdict';
   return {
     verdict: isVerdictMode ? evald.verdict : evald.vegCall?.verdict,
@@ -927,7 +937,12 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
     });
     const axis = safetyAxis(evald);
     let msg;
-    if (axis.verdict === 'not_safe') {
+    if (axis.verdict === 'unconfirmed') {
+      // SPEC_WEAK_SOURCE_2026-08-23.md §3.4 — the original scan found no hit
+      // off a weak source, so there is no verdict here to reason an amount
+      // against, and no panel data trustworthy enough to quote either.
+      msg = `That one couldn't be confirmed off the label — scan it again and I'll check it properly 🙏🏾`;
+    } else if (axis.verdict === 'not_safe') {
       const name = (axis.name || 'this').toLowerCase();
       msg = `It's not really an amount thing — ${name} is ${name}, however little there is in it.\n\nThat part's yours to decide 🙏🏾`;
     } else if (axis.verdict === 'uncertain') {
@@ -1009,6 +1024,12 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
       resolvedSafe: new Set(s.resolvedSafe || []),
     })));
     const safetyLines = axes.map((axis, i) => {
+      // SPEC_WEAK_SOURCE_2026-08-23.md §3.4 — same sentinel safetyAxis()
+      // surfaces for the quantity handler; this scan has no verdict to
+      // compare against at all.
+      if (axis.verdict === 'unconfirmed') {
+        return `${names[i]} — couldn't be confirmed off the label.`;
+      }
       if (axis.verdict === 'not_safe') {
         return `${names[i]} — has ${(axis.name || 'something').toLowerCase()}, so it breaks ${axis.rule}.`;
       }
@@ -1100,17 +1121,26 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
     // exactly the "why can never disagree with the scan it's explaining"
     // rule claims/btw below already exist to uphold, just for a case
     // nothing had covered yet.
-    const evald = {
-      ...evaluateVerdict(snapshot.taggedIngredients, snapshot.profile, {
-        weakSource: !!snapshot.weakSource, coverageInsufficient: !!snapshot.coverageInsufficient,
+    const rawEvald = evaluateVerdict(snapshot.taggedIngredients, snapshot.profile, {
+      weakSource: !!snapshot.weakSource, coverageInsufficient: !!snapshot.coverageInsufficient,
       // resolvedSafe (2026-08-22) — same rule as the two flags beside it: the
       // tags a printed label claim / OFF corroboration already cleared on the
       // original scan. Absent on any snapshot written before that change, and
       // an empty Set is exactly the old behaviour, so old rows degrade cleanly.
       resolvedSafe: new Set(snapshot.resolvedSafe || []),
-      }),
-      claims: snapshot.claims, btw: snapshot.btw,
-    };
+    });
+    // SPEC_WEAK_SOURCE_2026-08-23.md §3.4 — the original scan found no hit
+    // off a weak source, so there is nothing here to explain. Every
+    // why_snapshot with `weakSource: true` saved before this shipped is
+    // exactly this shape (see safetyAxis's own comment on why that isn't a
+    // rare case) — must be checked before spreading rawEvald below, since
+    // the sentinel carries none of the fields (.verdict, .vegCall, ...) that
+    // spread and renderExplainMorePanel both assume are present.
+    if (rawEvald.mode === 'weak_source_unresolved') {
+      await sendMessage(phone, `That one couldn't be confirmed off the label — scan it again and I'll check it properly 🙏🏾`, env);
+      return true;
+    }
+    const evald = { ...rawEvald, claims: snapshot.claims, btw: snapshot.btw };
     const explained = explainIngredients(snapshot.taggedIngredients, snapshot.profile);
     // `why` and `details` are aliases again — there is one answer now. The
     // full ingredient list was briefly its own ask and is cut: nobody needs

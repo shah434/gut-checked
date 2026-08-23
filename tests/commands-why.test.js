@@ -109,3 +109,25 @@ describe('a tapped "Explain more" button — scan-scoped, id `why:<scanId>`', ()
     expect(msgs.join('\n')).toMatch(/Nothing recent to explain/i);
   });
 });
+
+describe('weakSource snapshot with no hit (SPEC_WEAK_SOURCE_2026-08-23.md §3.4)', () => {
+  // Every why_snapshot with weakSource:true saved before that spec shipped
+  // is exactly this shape: a clean web-sourced read, no violation.
+  // evaluateVerdict now returns the weak_source_unresolved sentinel for it —
+  // this must degrade to an honest decline, not spread `undefined.mode` /
+  // crash trying to build the explain-more panel from it.
+  const weakSourcePayload = {
+    productName: 'Wally and Whiz Pink Grapefruit with Apricot',
+    taggedIngredients: [{ name: 'Sugar', tag: null, confidence: 1, source: 'dictionary' }],
+    profile: { hasProfile: true, profileLabel: 'vegetarian', restrictions: [], overrides: {} },
+    weakSource: true,
+  };
+
+  it('"why" on a pre-existing weakSource snapshot declines instead of throwing', async () => {
+    const calls = mockAll(liveRow(weakSourcePayload));
+    expect(await handleCommand(phone, 'why', 'text', user, env, track, null)).toBe(true);
+    const msgs = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(msgs.join('\n')).toMatch(/couldn't be confirmed/i);
+    expect(msgs.join('\n')).not.toMatch(/Wally and Whiz/);
+  });
+});

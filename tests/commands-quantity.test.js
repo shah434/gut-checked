@@ -125,6 +125,28 @@ describe('quantity — panel axis (a clean verdict, real numbers)', () => {
   });
 });
 
+describe('quantity — weakSource snapshot with no hit (SPEC_WEAK_SOURCE_2026-08-23.md §3.4)', () => {
+  // Every why_snapshot with weakSource:true saved before that spec shipped
+  // is exactly this shape: a clean web-sourced read, no violation. Replaying
+  // evaluateVerdict against it now returns the weak_source_unresolved
+  // sentinel — safetyAxis must not crash trying to read .verdict off it.
+  const profile = { hasProfile: true, profileLabel: 'vegetarian', restrictions: [], overrides: {} };
+  const payload = {
+    productName: 'Wally and Whiz Pink Grapefruit with Apricot',
+    taggedIngredients: [{ name: 'Sugar', tag: null, confidence: 1, source: 'dictionary' }],
+    profile,
+    weakSource: true,
+  };
+
+  it('declines with an honest message instead of crashing or inventing a panel answer', async () => {
+    const calls = mockAll(liveRow(payload));
+    expect(await handleCommand(phone, 'how much is okay', 'text', user, env, track, null)).toBe(true);
+    const msg = sentMessages(calls).join('\n');
+    expect(msg).toMatch(/couldn't be confirmed/i);
+    expect(msg).not.toMatch(/per 100g/i);
+  });
+});
+
 describe('quantity — pending state wins, same guard as pause/resume', () => {
   it('does not fire while a picker is armed', async () => {
     const armedUser = { ...user, pending_action: JSON.stringify({ need: 'diet_pick', intent: { journey: 'food', params: {} } }) };

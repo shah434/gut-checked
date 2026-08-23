@@ -776,6 +776,14 @@ export const CALL = {
   unread: "📷 I couldn't read the label",
 };
 
+// The one source-disclosure string, reused verbatim everywhere a weak-sourced
+// hit renders a real verdict (SPEC_WEAK_SOURCE_2026-08-23.md §2). One string,
+// so the copy can't drift between the not_safe/uncertain/disclosure call
+// sites that each attach it.
+export const WEAK_SOURCE_DISCLOSURE =
+  "📷 _Heads up_: I read this off the web, not the label. They don't always match.\n" +
+  "Send a photo of the *ingredients list* or *barcode* and I'll confirm.";
+
 // "Contains" vs "Might have" (PRD-verdict-message.md §3.2.2, step 8).
 //
 // A dictionary match is a fact: the alias was on the label. A MODEL tag is
@@ -1160,14 +1168,18 @@ export function renderVerdict(v) {
 
     // The veg call is the one thing we CAN say without a profile, so it leads
     // — as a plain statement about the food, not a verdict about the user.
+    //
+    // weakSource (2026-08-23, SPEC_WEAK_SOURCE_2026-08-23.md): the OLD
+    // "clean read off a weak source" branch that used to live here is GONE —
+    // that case no longer reaches this function at all. evaluateVerdict
+    // returns `{ mode: 'weak_source_unresolved' }` for it, and the caller
+    // (rebuild-food.js) sends the ask (§2.3) directly, never renderVerdict.
+    // What CAN still reach here with `v.vegCall.weakSource` true is a real
+    // HIT found in web copy — not_safe or uncertain below — which renders
+    // exactly as it would off a label, plus the disclosure block appended
+    // after it.
     if (v.vegCall) {
-      if (v.vegCall.weakSource) {
-        // Doubt about the SOURCE, not the ingredients. "Might not be
-        // vegetarian" would point at the wrong thing — it implies we saw
-        // something suspicious. We saw no label at all.
-        body.push('', "📷 I couldn't read the label.",
-          "I found this online, but that's not the same as the packet. Send a photo of the ingredients and I'll check properly.");
-      } else if (v.vegCall.verdict === 'not_safe' && v.vegCall.deciding) {
+      if (v.vegCall.verdict === 'not_safe' && v.vegCall.deciding) {
         // Two sentences, not one clause. violationPhrase may already carry an
         // em-dash for its gloss, and "Not vegetarian — has gelatin — made from
         // animal bones and skin" reads as a list of asides.
@@ -1176,6 +1188,11 @@ export function renderVerdict(v) {
         body.push('', `Might not be vegetarian. ${softenCaps(v.vegCall.deciding.name)} could come from plants or animals, and the label doesn't say.`);
       } else {
         body.push('', 'Vegetarian.');
+      }
+      if (v.vegCall.weakSource) {
+        body.push('', WEAK_SOURCE_DISCLOSURE);
+        // Nothing else on a weak-sourced disclosure message — §2.5.
+        return finishVerdict(v, body);
       }
     }
 
@@ -1321,6 +1338,18 @@ export function renderVerdict(v) {
     // unconditionally, so a ✅ keeps the same breathing room a Why row would
     // have used.
     body.push(`*${nameLine}*`, `*${CALL.safe}*`);
+  }
+
+  // weakSource (2026-08-23, SPEC_WEAK_SOURCE_2026-08-23.md §2.1/§2.2): a real
+  // hit found in web copy rather than a label. `v.verdict` is always
+  // not_safe or uncertain here — evaluateVerdict never sets weakSource on a
+  // 'safe' result (a clean weak-sourced read returns the
+  // `weak_source_unresolved` sentinel instead, handled entirely by the
+  // caller before renderVerdict is ever invoked). Nothing else may print
+  // alongside it — §2.5 — so this returns immediately, before Worth knowing.
+  if (v.weakSource) {
+    body.push('', WEAK_SOURCE_DISCLOSURE);
+    return finishVerdict(v, body);
   }
 
   // renderCheckedAs is deliberately NOT called here any more — §3.2.1 moved
@@ -1606,7 +1635,13 @@ function whySection(evald) {
   }
 
   if (evald?.mode === 'disclosure') {
-    if (evald.vegCall?.weakSource) return null;
+    // weakSource (2026-08-23): a real hit found in web copy still gets its
+    // normal Why sentence below — the disclosure is a separate line the
+    // renderer appends, not a reason to withhold the Why itself. The old
+    // "clean read, weakSource true, deciding null" shape this guarded
+    // against no longer reaches whySection at all — evaluateVerdict returns
+    // the weak_source_unresolved sentinel for it, and the caller never builds
+    // a snapshot or an Explain-more panel from that outcome.
     if (evald.vegCall?.verdict === 'not_safe' && evald.vegCall.deciding) {
       return `Not vegetarian. Has ${violationPhrase(evald.vegCall.deciding)}.`;
     }
@@ -1993,16 +2028,23 @@ export function renderExplainMorePanel({ evald, panel, ingredients, explained, p
   const recap = recapLine(productName);
   if (recap) out.push(recap);
 
-  // Weak-source disclosure — copied verbatim from renderWhyExplanation, not
-  // reimplemented, so the two paths cannot silently diverge on this case. A
-  // partly-sourced, unread-panel scan gets none of the takeaway/panel-
-  // sections treatment below — there is nothing reliable to build them from.
-  if (v.mode === 'disclosure' && v.vegCall?.weakSource) {
-    out.push('', '*What I could check*',
-      'I have an ingredient list from an online database — not from your packet, and recipes change.');
-    const names = (explained || []).map((i) => i.name).filter(Boolean);
-    if (names.length) out.push('', '*What that list says*', names.join(', ') + '.');
-    out.push('', "Send a photo of the ingredients and I'll check properly.");
+  // weakSource (2026-08-23, SPEC_WEAK_SOURCE_2026-08-23.md §2.5): a real hit
+  // found in web copy rather than a label. Explains the hit itself — same
+  // Why sentence the verdict message showed — then stops: no panel sections
+  // (sugar/salt/additives), no sourcing footer, no "Checked as". Those
+  // describe a product we did not actually read; a weak source may raise a
+  // concern, never anything else (§1). Works identically in both modes —
+  // `v.weakSource` (verdict mode) and `v.vegCall?.weakSource` (disclosure)
+  // both only ever mean "a real hit, weakly sourced" now; the OLD "clean
+  // read, weak source" shape this block used to special-case cannot reach
+  // here at all — evaluateVerdict returns the weak_source_unresolved
+  // sentinel for it, and no snapshot is ever written from that outcome.
+  const isWeakSourceHit = v.mode === 'disclosure' ? !!v.vegCall?.weakSource : !!v.weakSource;
+  if (isWeakSourceHit) {
+    const whyPrefix = whyLinePrefix(v);
+    const why = whySection(v);
+    if (whyPrefix) out.push('', why ? `${whyPrefix} ${lowerFirst(why)}` : whyPrefix);
+    out.push('', WEAK_SOURCE_DISCLOSURE);
     return assemble([out.join('\n')]);
   }
 

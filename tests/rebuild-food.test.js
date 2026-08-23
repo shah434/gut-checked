@@ -95,6 +95,7 @@ const { lookupByUpc, lookupIngredientsByName, findBrandOnlyCandidates } = await 
 const { lookupUsdaByName } = await import('../src/usda-lookup.js');
 const { writeWhySnapshot } = await import('../src/why-snapshot.js');
 const { readPendingPhoto, writePendingPhoto, deletePendingPhoto } = await import('../src/pending-photo.js');
+const { searchProductIngredients } = await import('../src/search.js');
 
 // ── Fixtures ────────────────────────────────────────────────────────────
 function makeEnv() {
@@ -1291,63 +1292,88 @@ describe('handleRebuildFood — image branch B (illegible label, resolved via lo
     expect(snapshot.coverageInsufficient).toBe(true);
   });
 
-  // ── Early product-name acknowledgment (2026-08-19, cost/UX plan §6) ──────
-  it('branch B with a readable name sends "checking ingredients…" early, then the real answer', async () => {
+
+  // ── weakSource (SPEC_WEAK_SOURCE_2026-08-23.md) ─────────────────────────
+  // Branch B, every structured lookup (OFF/USDA by barcode and by name)
+  // already returns null by default in this file's mocks — these tests only
+  // need to arm searchProductIngredients (Brave) to reach lookupSource ===
+  // 'brave'.
+  it('weakSource, nothing hits any rule: no verdict, an ask, and the photo just received is armed for combine', async () => {
     const env = makeEnv();
     const context = makeImageContext();
     const intent = makeIntent();
     const user = makeUser({ confirmed_profiles: ['vegetarian'] });
-    // Name read off the front; nothing resolves in the lookup chain — the
-    // early acknowledgment must fire regardless of what the lookups do.
-    identifyImage.mockResolvedValue(illegibleScan({ productName: 'Mystery Snack' }));
+    identifyImage.mockResolvedValue(illegibleScan({ productName: 'Wally and Whiz Pink Grapefruit with Apricot' }));
     lookupByUpc.mockResolvedValue(null);
     lookupIngredientsByName.mockResolvedValue(null);
     lookupUsdaByName.mockResolvedValue(null);
+    searchProductIngredients.mockResolvedValue('Sugar, Water, Pectin, Citric Acid');
+    extractIngredientsFromLookup.mockResolvedValue({
+      productName: null,
+      ingredients: [
+        { name: 'Sugar', tag: null, confidence: null },
+        { name: 'Water', tag: null, confidence: null },
+        { name: 'Pectin', tag: null, confidence: null },
+        { name: 'Citric Acid', tag: null, confidence: null },
+      ],
+    });
 
     const result = await handleRebuildFood('919999999999', '', user, intent, env, context);
-    await context.ctx.flush();
 
     expect(result).toBe(true);
-    const msgs = sendMessage.mock.calls.map((c) => c[1]);
-    expect(msgs.some((m) => m === '*Mystery Snack* — let me check the ingredients… 🙏🏾')).toBe(true);
-    // The final answer still comes (guided retry here — nothing resolved).
-    const last = sendMessage.mock.calls.at(-1)[1];
-    expect(last).not.toBe('*Mystery Snack* — let me check the ingredients… 🙏🏾');
+    const [, msg] = sendMessage.mock.calls.at(-1);
+    // No verdict symbol at all — §2.3 is a plain ask, not a ❓.
+    expect(msg).not.toMatch(/❌|❓|✅|Your call/);
+    expect(msg).toContain('Wally and Whiz Pink Grapefruit with Apricot');
+    expect(msg).toMatch(/no label with the ingredient list/i);
+    expect(msg).toMatch(/ingredients list.*barcode/is);
+    // §5 — the photo just received is armed so a follow-up combines with it.
+    expect(writePendingPhoto).toHaveBeenCalledWith(env, '919999999999', { base64: 'AAAA', mimeType: 'image/jpeg' });
+    // §3.3 — never a verdict, never a snapshot to "why"/quantity/compare later.
+    expect(writeWhySnapshot).not.toHaveBeenCalled();
+    const loggedRow = logScanHistory.mock.calls.at(-1)[3];
+    expect(loggedRow.verdict).toBe('unresolved');
+    expect(loggedRow.lookup_source).toBe('brave');
   });
 
-  it('branch B with NO readable name sends no early message — nothing honest to show', async () => {
-    const env = makeEnv();
-    const context = makeImageContext();
-    const intent = makeIntent();
-    const user = makeUser({ confirmed_profiles: ['vegan'] });
-    identifyImage.mockResolvedValue(illegibleScan({ kind: 'unclear' })); // productName null
-    lookupByUpc.mockResolvedValue(null);
-
-    await handleRebuildFood('919999999999', '', user, intent, env, context);
-    await context.ctx.flush();
-
-    const msgs = sendMessage.mock.calls.map((c) => c[1]);
-    expect(msgs.some((m) => m.includes('checking ingredients'))).toBe(false);
-  });
-
-  it('branch A (legible label) never sends the early message — it is already fast', async () => {
+  it('weakSource, a real hit: renders the ❌ normally plus the disclosure, no Worth knowing, no riding ask, still arms the combine', async () => {
     const env = makeEnv();
     const context = makeImageContext();
     const intent = makeIntent();
     const user = makeUser({ confirmed_profiles: ['vegetarian'] });
-    identifyImage.mockResolvedValue({
-      kind: 'ingredient_panel', ingredientsLegible: true,
-      ingredients: [{ name: 'Sugar', tag: null, confidence: null }],
-      productName: 'Test Snack', variant: null, brand: null, barcode: null,
-      containsStatementText: null, panelIncomplete: false,
-      dishName: null, typicalConcerns: [], notes: null, empty: false,
+    identifyImage.mockResolvedValue(illegibleScan({ productName: 'Haribo Goldbears' }));
+    lookupByUpc.mockResolvedValue(null);
+    lookupIngredientsByName.mockResolvedValue(null);
+    lookupUsdaByName.mockResolvedValue(null);
+    searchProductIngredients.mockResolvedValue('Sugar, Glucose Syrup, Gelatin, Citric Acid');
+    extractIngredientsFromLookup.mockResolvedValue({
+      productName: null,
+      ingredients: [
+        { name: 'Sugar', tag: null, confidence: null },
+        { name: 'Glucose Syrup', tag: null, confidence: null },
+        { name: 'Gelatin', tag: 'gelatin', confidence: 0.95 },
+        { name: 'Citric Acid', tag: null, confidence: null },
+      ],
     });
 
-    await handleRebuildFood('919999999999', '', user, intent, env, context);
-    await context.ctx.flush();
+    const result = await handleRebuildFood('919999999999', '', user, intent, env, context);
 
-    const msgs = sendMessage.mock.calls.map((c) => c[1]);
-    expect(msgs.some((m) => m.includes('checking ingredients'))).toBe(false);
+    expect(result).toBe(true);
+    const verdictCall = sendButtons.mock.calls.at(-1) || sendMessage.mock.calls.at(-1);
+    const msg = verdictCall[1];
+    expect(msg).toMatch(/❌/);
+    expect(msg).toMatch(/Has Gelatin/);
+    expect(msg).toMatch(/I read this off the web, not the label/i);
+    // §2.5 — nothing else prints alongside a weak-sourced hit.
+    expect(msg).not.toContain('*Worth knowing*');
+    expect(msg).not.toMatch(/Want me to flag/i);
+    // A snapshot IS written for a real hit (§2.1/§2.2 stay explainable).
+    const snapshot = writeWhySnapshot.mock.calls.at(-1)[3];
+    expect(snapshot.weakSource).toBe(true);
+    expect(snapshot.taggedIngredients.some((i) => i.tag === 'gelatin')).toBe(true);
+    // §5 — armed here too, since the disclosure asks for the real label.
+    expect(writePendingPhoto).toHaveBeenCalledWith(env, '919999999999', { base64: 'AAAA', mimeType: 'image/jpeg' });
   });
+
 });
 

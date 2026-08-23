@@ -476,6 +476,16 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // logScanHistory, which computes the blur score inside its own deferred task
   // — never on the reply path. Set only in the image branch; stays null for text.
   let scanHistoryBase64 = null;
+  // The RAW bytes of the photo just received this turn — not identifyBase64,
+  // which on a combine turn is the FIRST (held) photo instead. Held at
+  // function scope for the same reason scanHistoryBase64 is: the shared
+  // useNewEngine block (SPEC_WEAK_SOURCE_2026-08-23.md §5) needs to re-arm
+  // the pending-photo slot with THIS turn's photo on a weak-source exit,
+  // same as branch A's own re-arm does, and that block runs after the
+  // image-only `try` this photo's bytes were originally destructured inside
+  // has already closed. Stays null for a text message.
+  let currentPhotoBase64 = null;
+  let currentPhotoMimeType = null;
   // Shared by every scan_history write below — 'barcode' when the UPC
   // fast-path resolved this scan, else the existing branch-based kind.
   // 'text_question' (build step 14, 2026-08-16) was already the documented
@@ -666,6 +676,8 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
 
     try {
       const { base64, mimeType } = await imagePromise;
+      currentPhotoBase64 = base64;
+      currentPhotoMimeType = mimeType;
       console.log(`[perf] image_ready=${Date.now() - t0}ms`);
 
       // -- STAGE 1: extract everything visible, one structured call ----------
@@ -923,21 +935,6 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         // fuzzy, a web snippet is marketing copy.
         scanBranch = 'B';
         console.log(`[image] branch=B product="${productName || ''}" barcode=${scan.barcode || 'none'} latency=${Date.now() - t0}ms`);
-
-        // -- Early product-name acknowledgment (2026-08-19, cost/UX plan §6) --
-        // Branch B's lookups + verdict take ~2s more from here, so surface the
-        // name the moment we have it instead of leaving the user staring at a
-        // typing indicator. The PERF_LATENCY_PLAN's "two-message pattern" also
-        // wants a misread visible immediately, not only in the final verdict.
-        // Non-blocking on purpose — ctx.waitUntil keeps the Worker alive, so
-        // this never adds to time-to-verdict. Only when a name was actually
-        // read: a barcode-only frame has nothing honest to show yet. The verb
-        // is deliberately soft ("let me check", not "checking") so a later
-        // "couldn't get a reliable list" or a name the lookup corrects doesn't
-        // read as a broken promise.
-        if (productName) {
-          ctx.waitUntil(sendMessage(phone, `*${productName}* — let me check the ingredients… 🙏🏾`, env));
-        }
 
         let snippets = null;
 
@@ -1777,6 +1774,57 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       if (!weakSource && !coverageInsufficient) await setCachedVerdict(env, cacheKey, evald);
     }
 
+    // SPEC_WEAK_SOURCE_2026-08-23 §2.3 / §3.3 — a weak source found nothing
+    // that hits any rule the user set. evaluateVerdict returns this sentinel
+    // instead of a ✅/❓ (both resolution loops above already ran and could
+    // not clear a hit into one, since there was never a hit to begin with —
+    // this fires on the ORIGINAL clean read too, not only the resolved-away
+    // case). Nothing downstream — claims, panel facts, swap discovery, the
+    // ask machinery, the why-snapshot — is meaningful for an outcome that
+    // isn't a verdict, so this exits directly: arm the two-photo combine
+    // (§5) with whatever photo just produced this scan, ask for the real
+    // label, log it distinctly from both a real verdict and the earlier
+    // "nothing resolved at all" dead end (§8), and return.
+    if (evald.mode === 'weak_source_unresolved') {
+      await writePendingPhoto(env, phone, { base64: currentPhotoBase64, mimeType: currentPhotoMimeType });
+      // productName here is the plain string identifyImage/lookup already
+      // resolved, NOT an OFF/USDA result object — displayProductName expects
+      // the latter (result.productName/result.brands) and would silently
+      // return null for a bare string, same as every other plain-string
+      // product-name interpolation in this file (e.g. the branch B
+      // "I found *${productName}*..." ask above).
+      const askMsg = `*${productName || 'This product'}*\n\n`
+        + `I found the product online but no label with the ingredient list for me to read. Send a photo of the *ingredients list* or *barcode* and I'll confirm.`;
+      logScanHistory(env, ctx, phone, {
+        input_kind: inputKind(),
+        barcode_present: barcodePresent,
+        lookup_source: lookupSource,
+        split_gate: splitGate,
+        upc: upcUsed || scannedUpc,
+        product_name: productName,
+        flagged_tags: [...new Set(taggedIngredients.map((t) => t.tag).filter(Boolean))],
+        verdict: 'unresolved',
+        profile_snapshot: profile.restrictions.length
+          ? profile.restrictions.map((r) => r.label)
+          : (profile.profileLabel ? [profile.profileLabel] : []),
+      }, scanHistoryBase64);
+      await sendMessage(phone, askMsg, env);
+      console.log(`[weak-source] unresolved_ask product="${productName || ''}" latency=${Date.now() - t0}ms`);
+      return true;
+    }
+
+    // weakSource-HIT render (§2.1/§2.2): a real violation or ambiguous
+    // ingredient was found in web copy. renderVerdict/renderExplainMorePanel
+    // already truncate the printed message to just the Why row + the source
+    // disclosure (verdict.js), but the ASK machinery below (nextAsk, the
+    // diet nudge, the swap offer) runs independently of what gets printed —
+    // without this flag it would still arm buttons/CTAs for things the
+    // truncated text never mentioned. §2.5: nothing else rides this message.
+    const isWeakSourceHit = evald.mode === 'disclosure' ? !!evald.vegCall?.weakSource : !!evald.weakSource;
+    // Same combine-arming as the unresolved exit above (§5) — the disclosure
+    // asks for the real label either way, so the follow-up must combine.
+    if (isWeakSourceHit) await writePendingPhoto(env, phone, { base64: currentPhotoBase64, mimeType: currentPhotoMimeType });
+
     // Normalized once, reused by claims, the Btw line, and (build step 10
     // wiring) the panel-facts snapshot below — was three separate
     // normalizeOff/normalizeUsda calls on the SAME productNutriments,
@@ -1917,7 +1965,11 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // tags — see its own comment in profiles.js). Disclosure-mode (no diet
     // yet) users are out of scope here; they're still served by
     // sendVerdictWithOptionalDietAsk above.
-    const allergyHintActive = profile.hasProfile && !user.allergy_hint_shown_at && !hasConfirmedAllergy(user);
+    // isWeakSourceHit excluded here too: the allergy nudge is a one-time
+    // onboarding moment, and it shouldn't spend itself (nor mark itself
+    // shown, below) on a message that already has its own single ask — the
+    // source disclosure — riding it. SPEC_WEAK_SOURCE_2026-08-23 §2.5.
+    const allergyHintActive = profile.hasProfile && !user.allergy_hint_shown_at && !hasConfirmedAllergy(user) && !isWeakSourceHit;
     const allergyHint = allergyHintActive
       ? 'Got allergies? Just tell me — like "peanut and sesame" — and I\'ll watch for them'
       : null;
@@ -1925,27 +1977,15 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       ctx.waitUntil(updateUser(phone, { allergy_hint_shown_at: new Date().toISOString() }, env));
     }
 
-    // Brave-sourced scans say so, and ask for the barcode (2026-08-10).
-    //
-    // The recovery branch above only fires when NOTHING resolved — but Brave
-    // almost always returns something, so a mono-brand product (the name gate
-    // rejects every structured candidate) doesn't dead-end. It quietly
-    // succeeds on marketing copy instead, and the user gets a confident-looking
-    // verdict built from web text rather than a label: a live Mountain Dew scan
-    // rendered ✅ with no ingredients surfaced at all, missing the Yellow 5 it
-    // actually contains. Brave rescuing the scan is what HIDES the failure.
-    //
-    // So the nudge belongs on the verdict, not on a dead end that never
-    // happens. The copy names the source, because "where did this answer come
-    // from" is exactly what the user cannot otherwise tell — and on a safety
-    // product a weaker source should look weaker.
-    //
-    // NOT a fix for the underlying problem, which is that a Brave-sourced
-    // verdict can render a confident ✅ off no real ingredient data at all.
-    // That wants verdict confidence tiering, and it is its own decision.
-    const braveHint = (lookupSource === 'brave' && productName)
-      ? 'Heads up: I read this from the web, not the label. Snap the barcode and I\'ll check the real one'
-      : null;
+    // braveHint — DELETED (2026-08-23, SPEC_WEAK_SOURCE_2026-08-23.md §3.3).
+    // Used to live in this optional footer-hint slot, which loses to any
+    // riding `ask` (`hint: ask ? null : ...` below) and to allergyHint — so a
+    // weak-sourced ❌ with a question attached rendered with NO source
+    // disclosure at all (live bug, 2026-08-22, Wally & Whiz). The disclosure
+    // now lives inside the verdict body itself (verdict.js's
+    // WEAK_SOURCE_DISCLOSURE, attached whenever evald.weakSource /
+    // evald.vegCall.weakSource is set) — see isWeakSourceHit above — where
+    // nothing can displace it.
 
     // -- Footer hint -------------------------------------------------------
     // Only the one-time allergy hint remains. The rotating pool
@@ -2006,7 +2046,11 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // The one ask for this turn — precedence, eligibility, rendering and the
     // pending record, all decided in one pure, tested function (next-ask.js)
     // instead of the if-else chain that used to sit between the sends here.
-    const ask = nextAsk({
+    // isWeakSourceHit forces null (SPEC_WEAK_SOURCE_2026-08-23.md §2.5): the
+    // message's one ask is already the source disclosure, and nextAsk has no
+    // notion of that — without this it would still arm a flag/diet/tradition
+    // question the truncated verdict text never mentioned.
+    const ask = isWeakSourceHit ? null : nextAsk({
       user, profile, evald, flagHits: updatedFlagHits,
       currentScanTags, taggedIngredients, ledger, intent,
     });
@@ -2136,7 +2180,10 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // stops seeing it, and falls back to the typed footer line.
     const dietStillOpen = !hasConfirmedDiet(user)
       && canAsk(ledger, DIET_ASK_KEY, dietClock(ledger), { opening: false });
-    const offerDietButton = !ask && dietStillOpen;
+    // !isWeakSourceHit (§2.5): `ask` is already forced null on this path, and
+    // without the extra guard `!ask` alone would let the diet button fill
+    // the slot the source disclosure is supposed to occupy alone.
+    const offerDietButton = !isWeakSourceHit && !ask && dietStillOpen;
 
     // The reason to tap it (diet-counterfactual.js). Only computed when the
     // button is actually going out — it is the button's justification, not a
@@ -2153,7 +2200,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // line to something that itself asks for a reply ("Reply *swap*"), so it
     // has to stand down exactly when they do, for the same reason
     // askingAboutTags already does.
-    const swapOfferActive = !!swapSuggestion && !ask && !offerDietButton;
+    const swapOfferActive = !isWeakSourceHit && !!swapSuggestion && !ask && !offerDietButton;
 
     // btwLine (§6, the one-line aside) is now computed earlier, alongside
     // productClaims — see the comment there for why (the swap pipeline needs
@@ -2265,11 +2312,11 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       // (2026-07-27, live): the hint landed BETWEEN the verdict body and
       // the question, so the message read as three unrelated endings
       // stacked up. One message, one call to action — and the ask is
-      // always the more useful of the two.
-      // allergyHint first when both apply: it is a one-time onboarding moment,
-      // where the barcode nudge recurs on every Brave scan and loses nothing
-      // by waiting a turn.
-      hint: ask ? null : (allergyHint || braveHint),
+      // always the more useful of the two. braveHint (the OLD, easily-
+      // dropped version of this exact rule) is gone — allergyHint is
+      // already forced null above whenever isWeakSourceHit, so this stays
+      // correct with one fewer thing to keep in sync.
+      hint: ask ? null : allergyHint,
       // Derived from the ask itself now, rather than a parallel re-statement
       // of the same gate: the footer's "change my diet" CTA stands down
       // exactly when the real picklist is riding this message, and there is

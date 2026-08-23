@@ -714,13 +714,16 @@ Nothing here ships until all four pass:
 3. ~~**§5 discoverability**~~ — SETTLED 2026-08-21, see §0.2. These are
    questions people already ask; we answer them and advertise nothing.
    Discoverability is a non-goal.
-4. **Trigger coverage** — Appendix A is written from judgement, not from
-   logs. Note that the `events` table stores **no message text** by design
-   (`events.js`: raw phone numbers and message text never leave the
-   request), so there is no historical corpus to mine. Real phrasing exists
-   only in `users.history_1_q`–`history_3_q` (a privacy decision, not a
-   query) or from collecting it going forward. Treat Appendix A as v1 and
-   widen it from live misses.
+4. ~~**Trigger coverage**~~ — NOT BLOCKED, just not yet due. Appendix A is
+   written from judgement, which is correct for a pre-launch app: prod has
+   no real traffic yet (confirmed 2026-08-21), so there is nothing to pull
+   regardless of where text lives. `events` carries no message text by
+   design (`events.js`); real phrasing exists in `users.history_1_q`–
+   `history_3_q`, a rolling 3-turn window per user, not a log — that part
+   was findable and should have been checked before, not after, the first
+   answer on this. `scripts/trigger-phrase-audit.sql` is written and ready.
+   **Action: re-run it a few weeks after launch, once real conversations
+   exist, and widen Appendix A from what it turns up.** Not a task for now.
 
 ---
 

@@ -106,6 +106,24 @@ describe('compare — missing data on one side is stated, not filled', () => {
   });
 });
 
+describe('compare — one side is a weakSource snapshot with no hit (SPEC_WEAK_SOURCE_2026-08-23.md §3.4)', () => {
+  const profile = { hasProfile: true, profileLabel: 'vegetarian', restrictions: [], overrides: {} };
+  const clean = liveRow({ productName: 'Has Data', taggedIngredients: [], profile, nutriments: { sugars: 12 } });
+  const weak = liveRow({
+    productName: 'Wally and Whiz Pink Grapefruit with Apricot',
+    taggedIngredients: [{ name: 'Sugar', tag: null, confidence: 1, source: 'dictionary' }],
+    profile, weakSource: true,
+  });
+
+  it('states the unconfirmed side by name instead of crashing or claiming it breaks nothing', async () => {
+    const calls = mockAll([clean, weak]);
+    expect(await handleCommand(phone, 'compare these', 'text', user, env, track, null)).toBe(true);
+    const msg = sentMessages(calls).join('\n');
+    expect(msg).toMatch(/Wally and Whiz Pink Grapefruit with Apricot — couldn't be confirmed off the label\./);
+    expect(msg).not.toMatch(/Wally and Whiz Pink Grapefruit with Apricot — nothing here breaks/);
+  });
+});
+
 describe('compare — pending state wins, same guard as pause/quantity', () => {
   it('does not fire while a picker is armed', async () => {
     const armedUser = { ...user, pending_action: JSON.stringify({ need: 'diet_pick', intent: { journey: 'food', params: {} } }) };

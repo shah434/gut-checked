@@ -23,7 +23,7 @@ describe('evaluateVerdict — disclosure mode (no diet)', () => {
     expect(out.mode).toBe('disclosure');
     // `tag` carried so the renderer can reach the gloss — disclosure mode is
     // the audience least served by a bare "(animal-derived)".
-    expect(out.vegCall).toEqual({ verdict: 'not_safe', deciding: { name: 'gelatin', tag: 'gelatin', detail: 'animal-derived' } });
+    expect(out.vegCall).toEqual({ verdict: 'not_safe', deciding: { name: 'gelatin', tag: 'gelatin', detail: 'animal-derived' }, weakSource: false });
     expect(out.notable).toContainEqual({ category: 'gluten_free', name: 'maida' });
     expect(out.profileLabel).toBeNull();
   });

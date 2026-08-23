@@ -96,19 +96,45 @@ describe('renderExplainMorePanel — the Why-this-is line per verdict state', ()
   });
 });
 
-describe('renderExplainMorePanel — weak-source disclosure special case, untouched', () => {
-  it('bypasses spine and panel sections entirely, matching renderWhyExplanation verbatim', () => {
+// SPEC_WEAK_SOURCE_2026-08-23.md §2.5/§3.2 — the OLD "clean read off a weak
+// source" shape this describe block used to exercise (mode: 'disclosure',
+// vegCall: { weakSource: true, verdict: undefined }) can no longer occur:
+// evaluateVerdict returns the `weak_source_unresolved` sentinel for a clean
+// weak-sourced read, handled by rebuild-food.js before any snapshot is
+// written or renderExplainMorePanel is ever called. What CAN reach here with
+// `weakSource: true` is a real HIT (not_safe/uncertain with a deciding
+// ingredient) — see below.
+describe('renderExplainMorePanel — weak-source HIT, both modes', () => {
+  it('disclosure mode: explains the violator, then the disclosure, nothing else', () => {
     const panel = computePanelFacts({ ingredients: [], nutriments: { sugars: 60, fiber: 1 } });
     const msg = renderExplainMorePanel({
-      evald: { mode: 'disclosure', vegCall: { weakSource: true } },
-      panel, ingredients: [ing('Sugar', null)],
-      explained: [{ name: 'Sugar' }, { name: 'Palm Oil' }],
-      productName: 'Web Result Snack',
+      evald: {
+        mode: 'disclosure',
+        vegCall: { verdict: 'not_safe', weakSource: true, deciding: { name: 'gelatin', tag: 'gelatin', detail: 'animal-derived' } },
+      },
+      panel, ingredients: [ing('Gelatin', 'gelatin')],
+      productName: 'Haribo Goldbears',
     });
-    expect(msg).toContain('*What I could check*');
-    expect(msg).toContain('online database');
-    expect(msg).not.toContain('BLOOD SUGAR');
+    expect(msg).toContain('not vegetarian. Has gelatin');
+    expect(msg).toContain("I read this off the web, not the label");
     expect(msg).not.toContain('*WHAT THIS IS*');
+    expect(msg).not.toContain('Based on guidelines');
+  });
+
+  it('verdict mode: explains the violation, then the disclosure, no panel sections', () => {
+    const panel = computePanelFacts({ ingredients: [], nutriments: { sugars: 60, fiber: 1 } });
+    const msg = renderExplainMorePanel({
+      evald: {
+        mode: 'verdict', verdict: 'not_safe', weakSource: true,
+        violations: [{ name: 'gelatin', tag: 'gelatin', detail: 'animal-derived', violates: 'Vegetarian' }],
+        profileLabel: 'Vegetarian', profileParts: [{ kind: 'identity', label: 'Vegetarian' }],
+      },
+      panel, ingredients: [ing('Gelatin', 'gelatin')],
+      productName: 'Haribo Goldbears',
+    });
+    expect(msg).toContain('has gelatin');
+    expect(msg).toContain("I read this off the web, not the label");
+    expect(msg).not.toContain('Based on guidelines');
   });
 });
 

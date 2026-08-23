@@ -411,12 +411,21 @@ const LEAD_IN = "(?:(?:i(?:'d| would)? (?:want|need|like|wanna)(?: to)?|can i|co
 // dead-ended to Claude's canned line. Safe to be loose here — every noun in
 // this set opens the same read-then-pick picker, so a wrong guess costs a
 // list the user can ignore, not a mutation.
-const RULE_NOUN = '(?:allerg(?:y|ies)|rules?|restrictions?|ingredients?|flags?|preferences?|things?|stuff)';
+// allerg(?:y|ies|ens?) — 2026-08-22 live bug: "Clear my allergens" dead-ended
+// to the food journey because every allergy-matching group in this file only
+// covered "allergy"/"allergies", never the "allergen"/"allergens" word form
+// (a different word entirely, not a typo — "allerg" + "y" vs "allerg" + "en"
+// — so no amount of trailing \w* absorption catches it either). Same gap
+// existed in RE_ALLERGY_CLEAR_ALL, RE_ADD_RULE and edit-parser.js's
+// RE_EDIT_SIGNAL below; fixed in all four together since they're the same
+// missing word form, not four separate bugs. See RE_ALLERGY_CLEAR_ALL,
+// RE_ALLERGY_ADD_BARE below, and edit-parser.js's RE_EDIT_SIGNAL.
+const RULE_NOUN = '(?:allerg(?:y|ies|ens?)|rules?|restrictions?|ingredients?|flags?|preferences?|things?|stuff)';
 
 // "my profile" / "what do you know about me" — the read-only view.
 export const RE_PROFILE_VIEW = new RegExp(
   `^${LEAD_IN}(?:(?:what(?:'s| is| are) my |my |show me my |show my |view my |see my |check my |see |show |view )?profile`
-  + `|(?:what(?:'s| is| are) my |my |show me my |show my |view my |see my |check my )(?:restrictions|diet|settings|allergies|rules|ingredients|preferences)`
+  + `|(?:what(?:'s| is| are) my |my |show me my |show my |view my |see my |check my )(?:restrictions|diet|settings|allerg(?:y|ies|ens?)|rules|ingredients|preferences)`
   + `|what (?:do|am) i (?:avoid|avoiding)|what (?:am i|are my settings) set as`
   + `|what do you (?:know about me|flag for me)|show me what you flag)[?.!]*$`,
   'i'
@@ -448,7 +457,7 @@ export const RE_PROFILE_RESET = new RegExp(
 // Distinct from reset, which also clears diet, tradition and scan history.
 export const RE_ALLERGY_CLEAR_ALL = new RegExp(
   `^${LEAD_IN}(?:clear|remove|delete|turn off|get rid of)\\s+(?:all\\s+)?(?:my\\s+|of\\s+my\\s+)?`
-  + `(?:allerg(?:y|ies)|allergy rules?|rules?|restrictions?|ingredients?)(?:\\s+rules?)?[?.!]*$`, 'i'
+  + `(?:allerg(?:y|ies|ens?)|allergy rules?|rules?|restrictions?|ingredients?)(?:\\s+rules?)?[?.!]*$`, 'i'
 );
 
 // "change my allergies" / "remove an ingredient" / "edit my rules" — opens the
@@ -462,7 +471,7 @@ export const RE_RULES_PICKER = new RegExp(
 // "add an allergy" — a request for a NEW allergen, so it asks for the name
 // rather than listing what already exists.
 export const RE_ALLERGY_ADD_BARE = new RegExp(
-  `^${LEAD_IN}add\\s+(?:my\\s+|an?\\s+|some\\s+)?(?:allerg(?:y|ies)|rules?|restrictions?|ingredients?)[?.!]*$`, 'i'
+  `^${LEAD_IN}add\\s+(?:my\\s+|an?\\s+|some\\s+)?(?:allerg(?:y|ies|ens?)|rules?|restrictions?|ingredients?)[?.!]*$`, 'i'
 );
 
 export async function handleCommand(phone, text, messageType, user, env, track, ctx) {

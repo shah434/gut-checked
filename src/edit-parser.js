@@ -332,7 +332,12 @@ export async function parseProfileEdit(text, env, user) {
 // 2026-07-27: "I'm sensitive to dairy", "we avoid gelatin", "my son cannot
 // have nuts", "peanuts are a problem for me", "no peanuts for me please",
 // "keep peanut away", "I have a peanut issue", "dairy makes me sick".
-export const RE_EDIT_SIGNAL = /\b(?:remove|unflag|stop flagging|don'?t flag|no longer flag)\b|\bflag\b[^.?!]*\bfor me\b|\balso flag\b|\badd\b[^.?!]*\b(?:restrictions?|profile|diet)\b|\bi (?:eat|can eat|do eat)\b|\bi don'?t eat\b|\b(?:is|are) (?:fine|ok|okay) (?:for|with) me\b|\bi(?:'m| am) (?:ok|okay|fine) with\b|\ballergic\b|\ballerg(?:y|ies)\b|\bi can'?t (?:eat|have)\b|\bintolerant\b|\bintolerance\b/i;
+// allerg(?:y|ies|ens?) (2026-08-22) — "allergen"/"allergens" is a different
+// word from "allergy"/"allergies" (allerg-EN vs allerg-Y), not a typo of it,
+// so it never matched here. Same fix applied together with the identical gap
+// in commands.js's RULE_NOUN/RE_ALLERGY_CLEAR_ALL/RE_ALLERGY_ADD_BARE and
+// diet-allergy-parser.js's ALLERGY_TRAILING_RE.
+export const RE_EDIT_SIGNAL = /\b(?:remove|unflag|stop flagging|don'?t flag|no longer flag)\b|\bflag\b[^.?!]*\bfor me\b|\balso flag\b|\badd\b[^.?!]*\b(?:restrictions?|profile|diet)\b|\bi (?:eat|can eat|do eat)\b|\bi don'?t eat\b|\b(?:is|are) (?:fine|ok|okay) (?:for|with) me\b|\bi(?:'m| am) (?:ok|okay|fine) with\b|\ballergic\b|\ballerg(?:y|ies|ens?)\b|\bi can'?t (?:eat|have)\b|\bintolerant\b|\bintolerance\b/i;
 
 // Indirect avoidance phrasing. Fires even when the food named is one we don't
 // track: "I can't track celery yet" is a far better answer than silence, and

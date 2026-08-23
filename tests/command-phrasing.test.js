@@ -36,6 +36,12 @@ describe('every phrasing reaches SOMETHING', () => {
       'my profile', 'show my profile', 'what do you know about me',
       'my preferences', 'my settings', 'my allergies', 'my rules', 'my diet',
       'what do i avoid', 'what am i set as', 'show me what you flag',
+      // "allergen(s)" (2026-08-22, live bug) — a different word from
+      // "allergy"/"allergies" (allerg-EN vs allerg-Y), not a typo of it, so
+      // it never matched any of these until now. See RE_ALLERGY_CLEAR_ALL
+      // and rules_picker's own cases below for the other two live misses on
+      // the same word.
+      'my allergens', 'what are my allergens',
     ],
     diet_menu: [
       'change my diet', 'change diet', 'update my diet', 'switch my diet',
@@ -45,12 +51,22 @@ describe('every phrasing reaches SOMETHING', () => {
       'change my allergies', 'remove an allergy', 'remove a rule',
       'change my restrictions', 'edit my allergies', 'manage my allergies',
       'remove ingredient', 'stop flagging things', 'change my preferences',
+      // The exact live bug report (2026-08-22): "Clear my allergens" dead-
+      // ended to the food journey and asked for a label photo. No "all", so
+      // this lands in the safe picker rather than RE_ALLERGY_CLEAR_ALL's
+      // bulk wipe — same routing "clear my allergies" (above) already gets,
+      // consistent with the destructive-verb-needs-"all" rule
+      // RE_ALLERGY_CLEAR_ALL documents.
+      'clear my allergens', 'clear my allergy',
     ],
     reset: [
       'reset my profile', 'reset', 'start over', 'start again', 'start fresh',
       'clear everything',
     ],
-    clear_all: ['clear all my allergies', 'remove all my rules'],
+    clear_all: [
+      'clear all my allergies', 'remove all my rules',
+      'clear all my allergens', 'remove all my allergens',
+    ],
     add_bare: ['add an allergy', 'i want to add an allergy'],
   };
 

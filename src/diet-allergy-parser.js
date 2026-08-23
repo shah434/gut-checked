@@ -141,9 +141,14 @@ export function extractAllergyClauseTerms(text) {
 // "peanut" and dropped the second term with zero explanation — same bug
 // class the leading form and "flag X, Y for me" were already fixed for,
 // just a different sentence shape neither of those regexes covers.
-// `\w*` after allerg(?:y|ies) absorbs a trailing "s" typo etc; deliberately
-// does NOT match "allergic" (that's the leading form's signal word).
-const ALLERGY_TRAILING_RE = /^(?:i'?m\s+|i\s*am\s+)?(?:also\s+)?(?:add|flag|include)?\s*(.+?)\s*allerg(?:y|ies)\w*\b/i;
+// `\w*` after allerg(?:y|ies|ens?) absorbs a trailing "s" typo etc;
+// deliberately does NOT match "allergic" (that's the leading form's signal
+// word). The `ens?` alternative (2026-08-22) covers "allergen"/"allergens" —
+// a different word from "allergy" (allerg-EN vs allerg-Y), which `\w*`
+// alone can never bridge since it only extends a match, never changes the
+// letters immediately after "allerg". Same fix as RE_EDIT_SIGNAL
+// (edit-parser.js) and commands.js's RULE_NOUN family.
+const ALLERGY_TRAILING_RE = /^(?:i'?m\s+|i\s*am\s+)?(?:also\s+)?(?:add|flag|include)?\s*(.+?)\s*allerg(?:y|ies|ens?)\w*\b/i;
 
 export function extractTrailingAllergyClauseTerms(text) {
   const match = (text || '').match(ALLERGY_TRAILING_RE);

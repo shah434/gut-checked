@@ -321,7 +321,7 @@ export function buildCategoryReask(catId) {
     ? cat.label.replace(' allergy', '').toLowerCase()
     : cat.label;
   const ask = buildCategoryAsk(catId);
-  const body = `Are you sure? I can flag ${label} for you 🙏🏾`;
+  const body = `Are you sure? I can flag ${label} for you`;
   // fallbackText must be rebuilt from THIS body, not inherited from ask —
   // otherwise a failed interactive send degrades to the ORIGINAL ask's
   // text, not the nudge that was actually intended (caught by hand-

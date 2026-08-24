@@ -46,7 +46,7 @@ import { pickSwapCategory, readCachedCandidates, warmCategoryCache, chooseSaferC
 import { logScanHistory } from './scan-history.js';
 import { readPendingPhoto, writePendingPhoto, deletePendingPhoto } from './pending-photo.js';
 import { logAsk } from './ask-events.js';
-import { buildCacheKey, getCachedVerdict, setCachedVerdict } from './verdict-cache.js';
+import { buildCacheKey, getCachedVerdict, setCachedVerdict, newHardTags, mergeIngredients } from './verdict-cache.js';
 import { writeWhySnapshot, generateWhySnapshotId } from './why-snapshot.js';
 
 
@@ -62,7 +62,7 @@ const TITHI_CLAIM_PATTERNS = [
 // apology — typing the product name reaches the same verdict engine via
 // OpenFoodFacts/search grounding, with no vision call at all.
 const SCAN_FAILED_RETRY =
-  `Couldn't read that one clearly 🙏🏾\n\nTry a clearer photo — hold steady, get more light, and fill the frame with the *ingredients list*. Or just type the product name and I'll look it up instead.`;
+  `Couldn't read that one clearly\n\nTry a clearer photo — hold steady, get more light, and fill the frame with the *ingredients list*. Or just type the product name and I'll look it up instead.`;
 
 // Tagging-empty TEXT question fallback (step 14, 2026-08-19): a typed message
 // with no label, no resolvable product, and no tagged ingredients gets an
@@ -70,7 +70,7 @@ const SCAN_FAILED_RETRY =
 // SCAN_FAILED_RETRY's "cheaper next action" rule — the same verdict engine is
 // reachable via photo or pasted list.
 const ASK_FOR_LABEL =
-  `I can only check ingredients from a real label 🙏🏾\n\n`
+  `I can only check ingredients from a real label\n\n`
   + `Send a photo of the *ingredients list* — or paste it here, like: Ingredients: sugar, salt, wheat flour.`;
 
 // Scan acknowledgement (PRD-verdict-message.md §3.8.1).
@@ -391,7 +391,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     : '';
 
   const m = calendarData.match(/TODAY_IS_TITHI:\s*true[\s\S]*?TODAY_TITHI_NAME:\s*(.+)/i);
-  const tithiFact = m ? `Today is ${m[1].trim()} 🙏🏾\n\n` : '';
+  const tithiFact = m ? `Today is ${m[1].trim()}\n\n` : '';
 
   const profile = effectiveRestrictions(user);
 
@@ -432,7 +432,15 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     if (found) {
       const taggedIngredients = [{ name: intent.params.food_text.trim(), tag: found.id, confidence: 1, source: 'dictionary' }];
       const evald = evaluateVerdict(taggedIngredients, profile);
-      const verdictMsg = renderVerdict({ ...evald, productName: null });
+      // Same intro, same reasoning as the main pipeline's newUserIntro below
+      // (W3, 2026-08-24) — this fast path bypasses that code entirely (no
+      // Claude call, no tagging pipeline), so it needs its own copy of the
+      // same gate or a new user whose first question hits this shortcut
+      // ("is gelatin vegan?") gets neither the menu nor any introduction.
+      const fastPathIntro = (isNewUser && messageType === 'text')
+        ? `Hi, I'm Samta 😄 I check every ingredient against your own rules.\n\n`
+        : '';
+      const verdictMsg = fastPathIntro + renderVerdict({ ...evald, productName: null });
 
       // AWAITED, not ctx.waitUntil — and BEFORE the send. This snapshot is
       // what "why"/"Explain more" reads back, and a fire-and-forget write
@@ -1228,15 +1236,15 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             // product that IS its brand ("Mountain Dew", "Parle-G") is answered
             // directly rather than by re-identifying it. Relaxing the gate
             // itself remains the wrong fix — two Lay's flavours differ by MILK.
-            ask = `I found *${productName}* but couldn't get its ingredient list 🙏🏾\n\nSend a photo of the *ingredients list* and I'll read it directly — or snap the *barcode* if that's easier.`;
+            ask = `I found *${productName}* but couldn't get its ingredient list\n\nSend a photo of the *ingredients list* and I'll read it directly — or snap the *barcode* if that's easier.`;
           } else if (productName) {
             // A barcode WAS on the photo and still didn't resolve, so asking
             // for it again would send the user in a circle. The label is the
             // only remaining route — and "ingredients list" names the thing to
             // point at, where "back label" left them to work that out.
-            ask = `I found *${productName}* but couldn't get its ingredient list 🙏🏾\n\nSend a photo of the *ingredients list* on the back and I'll read it directly.`;
+            ask = `I found *${productName}* but couldn't get its ingredient list\n\nSend a photo of the *ingredients list* on the back and I'll read it directly.`;
           } else if (scan.kind === 'ingredient_panel') {
-            ask = `That's the ingredient panel, but it's too blurry for me to read 🙏🏾\n\nTry again — hold steady, tap to focus, get more light, and fill the frame with the ingredients. Or type the product name and I'll look it up.`;
+            ask = `That's the ingredient panel, but it's too blurry for me to read\n\nTry again — hold steady, tap to focus, get more light, and fill the frame with the ingredients. Or type the product name and I'll look it up.`;
           } else if (scan.kind === 'barcode' && !scan.barcode) {
             // A1 (SPEC_SCAN_IMPROVEMENTS 2026-08-20): a barcode was SEEN but not
             // decoded — the common cause is a symbol too small in frame
@@ -1245,11 +1253,11 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             // change. Deliberately distinct from the branch below, where the
             // barcode decoded fine and the DATABASE failed to match it —
             // opposite causes, opposite asks.
-            ask = `I can see a barcode but couldn't read it 🙏🏾\n\nMove closer so the barcode fills most of the frame and hold steady — or type the product name and I'll look it up.`;
+            ask = `I can see a barcode but couldn't read it\n\nMove closer so the barcode fills most of the frame and hold steady — or type the product name and I'll look it up.`;
           } else if (scan.barcode) {
-            ask = `I can see a barcode but couldn't match it to a product 🙏🏾\n\nSend a photo of the ingredients list — or type the product name instead.`;
+            ask = `I can see a barcode but couldn't match it to a product\n\nSend a photo of the ingredients list — or type the product name instead.`;
           } else {
-            ask = `I couldn't make out the product 🙏🏾\n\nTry a closer, steadier photo of the ingredients list — or just type the product name and I'll look it up.`;
+            ask = `I couldn't make out the product\n\nTry a closer, steadier photo of the ingredients list — or just type the product name and I'll look it up.`;
           }
           console.log(`[image] unresolved kind=${scan.kind} name="${productName || ''}" barcode=${scan.barcode || 'none'} latency=${Date.now() - t0}ms`);
           // A dead-ended scan is still a scan, and until now it wrote no row —
@@ -1680,7 +1688,12 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // a noisy re-extraction of the SAME product can never flip the verdict
     // the user already saw. Cache hit → reuse the stored decision verbatim;
     // miss → compute fresh and store it for the next re-scan.
-    const cacheKey = await buildCacheKey(productName, taggedIngredients, profile);
+    // Keyed on the PRODUCT (upc, else normalized name) — never on what this
+    // particular read extracted. Measured 2026-08-24: six of nine
+    // repeat-scanned products produced different tag sets across scans, so a
+    // key derived from one read misses on the majority of re-scans, which is
+    // the live inconsistency bug (W1). See verdict-cache.js.
+    const cacheKey = await buildCacheKey(productName, upcUsed, profile);
     // Brave is the only source that is not a label. Its verdicts are capped at
     // ❓ (see evaluateVerdict's weakSource) and are NOT cached: caching one
     // would pin a weak answer onto a product that a later barcode scan could
@@ -1692,10 +1705,30 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // weakSource: a downgraded ❓ from a partial read shouldn't stick to a
     // product a later, fully-read scan could answer with confidence.
     const coverageInsufficient = panelIncomplete || splitGate === 'truncated_tail' || splitGate === 'fragment_hyphen';
-    let evald = await getCachedVerdict(env, cacheKey);
+    // A hit serves the stored verdict verbatim — that IS the consistency
+    // guarantee, and it holds even though this read may have seen a different
+    // set of ingredients than the stored one did.
+    //
+    // The single exception: this read found a DICTIONARY-sourced tag the
+    // stored verdict never accounted for. Serving a stale ✅ over a
+    // freshly-seen allergen is the one outcome worth breaking consistency
+    // for, so that re-evaluates — on the union, so an earlier scan's
+    // violation is never lost to this scan's omissions. A model-guessed tag
+    // never escalates; it would let one bad read pin a wrong ❌ on the product
+    // for the full TTL. See newHardTags in verdict-cache.js.
+    const cached = await getCachedVerdict(env, cacheKey);
+    const escalate = cached ? newHardTags(taggedIngredients, cached.ingredients).length > 0 : false;
+    let evald = cached && !escalate ? cached.evald : null;
     const cacheHit = !!evald;
+    // What this scan is evaluated against, and what gets stored. On an
+    // escalation the stored ingredients are folded in, so a violation seen on
+    // an earlier scan survives this scan's omissions. Otherwise it is just
+    // this scan's list.
+    const verdictIngredients = escalate
+      ? mergeIngredients(taggedIngredients, cached.ingredients)
+      : taggedIngredients;
     if (!evald) {
-      evald = evaluateVerdict(taggedIngredients, profile, { weakSource, coverageInsufficient });
+      evald = evaluateVerdict(verdictIngredients, profile, { weakSource, coverageInsufficient });
       // Every tag a claim or a lookup has vouched for. Accumulated rather
       // than replaced because the two resolvers below can each clear a
       // DIFFERENT ❓: clearing the first uncovers the second (evaluateVerdict
@@ -1729,7 +1762,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         if (!u || resolvedSafe.has(u.tag)) break;
         if (!labelClaimClears(u.category, productName, u.name)) break;
         resolvedSafe.add(u.tag);
-        evald = evaluateVerdict(taggedIngredients, profile, { resolvedSafe, weakSource, coverageInsufficient });
+        evald = evaluateVerdict(verdictIngredients, profile, { resolvedSafe, weakSource, coverageInsufficient });
       }
       if (resolvedSafe.size) {
         console.log(`[label-claim] cleared=${[...resolvedSafe].join(',')} product="${productName}"`);
@@ -1761,7 +1794,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           // tag from the loop above must survive this recompute, or a product
           // that needed both resolvers would lose the first one's work.
           resolvedSafe.add(u.tag);
-          evald = evaluateVerdict(taggedIngredients, profile, { resolvedSafe, weakSource, coverageInsufficient });
+          evald = evaluateVerdict(verdictIngredients, profile, { resolvedSafe, weakSource, coverageInsufficient });
         }
       }
       // Carried on the verdict so the snapshot can persist it (see
@@ -1771,7 +1804,9 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       // the weakSource bug (2026-08-21), which this would otherwise have
       // reintroduced through a new door.
       evald.resolvedSafe = [...resolvedSafe];
-      if (!weakSource && !coverageInsufficient) await setCachedVerdict(env, cacheKey, evald);
+      // Store the list the verdict was actually computed from, so the next
+      // scan's escalation check compares against the full picture.
+      if (!weakSource && !coverageInsufficient) await setCachedVerdict(env, cacheKey, evald, verdictIngredients);
     }
 
     // SPEC_WEAK_SOURCE_2026-08-23 §2.3 / §3.3 — a weak source found nothing
@@ -1993,12 +2028,18 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // 2026-08-09: the rotation existed to surface "menu"/"my profile", which
     // had already been removed from it, and pantry-check had been flag-off
     // since 2026-07-26. P1-21 still holds — at most one hint per verdict.
-    // A fresh number whose very first message is a photo skips the full
-    // capabilities menu (worker.js) — their scan IS the intro. A one-line
-    // identity prefix on this first verdict replaces it, so "who is Samta"
-    // still gets answered without a second, separate message ahead of the
-    // result they're actually waiting for.
-    const imageIntro = (isNewUser && messageType === 'image')
+    // A fresh number whose very first message is a photo, OR a real text
+    // question, skips the full capabilities menu (worker.js) — their scan or
+    // question IS the intro. A one-line identity prefix on this first answer
+    // replaces it, so "who is Samta" still gets answered without a second,
+    // separate message ahead of the result they're actually waiting for.
+    //
+    // Widened from image-only to also cover text 2026-08-24 (W3,
+    // docs/SPEC_UX_REMEDIATION_2026-08-24.md): worker.js started skipping the
+    // menu for a text-first new user too, and without this widening that user
+    // would land here with NEITHER the menu NOR any introduction at all —
+    // worse than the two-message collision it replaced, not better.
+    const newUserIntro = (isNewUser && (messageType === 'image' || messageType === 'text'))
       ? `Hi, I'm Samta 😄 I check every ingredient against your own rules.\n\n`
       : '';
     // -- The ONE ask for this turn (2026-07-27) ----------------------------
@@ -2304,7 +2345,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       ask.buttons = [...ask.buttons, explainButton(whyScanId)];
     }
 
-    const verdictMsg = imageIntro + renderVerdict({
+    const verdictMsg = newUserIntro + renderVerdict({
       ...evald, productName, claims: productClaims, btw: btwLine, btwPositive, swapNutrient,
       swap: swapOfferActive ? swapSuggestion : null,
       askRiding: !!ask, firstHitRuleId: firstHit.ruleId,

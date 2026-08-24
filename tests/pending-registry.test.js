@@ -1410,3 +1410,92 @@ describe('chained diet ask — after a POSITIVE allergy answer only', () => {
     expect(sends[0]).not.toContain("One more and you're set");
   });
 });
+
+// ============================================
+// The shared escape (W11, docs/SPEC_UX_REMEDIATION_2026-08-24.md). Before
+// this, only the 4 destructive confirmations (delete/reset/rule_clear/
+// diet_switch) had a visible way out; the other ~11 real everyday asks had
+// none but a user typing something unrelated. This is the typed word
+// "cancel" (and its synonyms), handled ONCE at resolvePending's dispatch
+// layer rather than copy-pasted into every handler.
+// ============================================
+describe('the shared escape — "cancel" on a waiting question', () => {
+  const waSends = (calls) =>
+    calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => String(c.opts?.body || ''));
+
+  it('clears the pending and sends the standard cancelled reply', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'diet_pick', intent: intent() };
+    const params = baseParams({ pending, text: 'cancel', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.pending_action).toBeNull();
+    const sends = waSends(calls);
+    expect(sends).toHaveLength(1);
+    expect(sends[0]).toContain("I'll drop that");
+  });
+
+  it('accepts the synonyms, not only the literal word "cancel"', async () => {
+    for (const word of ['nevermind', 'never mind', 'stop']) {
+      const calls = mockFetch();
+      const pending = { need: 'category_pick', intent: intent(), choices: ['Peanut allergy', 'None'] };
+      const params = baseParams({ pending, text: word, user: { pending_action: pending } });
+      expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+      expect(params.user.pending_action).toBeNull();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('is case- and whitespace-insensitive', async () => {
+    mockFetch();
+    const pending = { need: 'tradition_pick', intent: intent() };
+    const params = baseParams({ pending, text: '  Cancel  ', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.pending_action).toBeNull();
+  });
+
+  it('records a history note distinguishing this from a real answer', async () => {
+    mockFetch();
+    const pending = { need: 'diet_pick', intent: intent() };
+    const params = baseParams({ pending, text: 'cancel', user: { pending_action: pending } });
+    await resolvePending(params, PROFILE_ASK_NEEDS);
+    // buildHistoryUpdate wrote history_1_a — the synthetic note, not the
+    // literal word "cancel", so a later Claude call sees a dropped question
+    // rather than believing "cancel" was substantively answered.
+    expect(params.user.history_1_a).toContain('[declined to answer:');
+    expect(params.user.history_1_q).toBe('cancel');
+  });
+
+  it('does NOT fire inside a destructive confirmation — those already resolve any non-YES as their own cancel', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'delete_confirm', intent: intent() };
+    const params = baseParams({ pending, text: 'cancel', user: { pending_action: pending } });
+    expect(await resolvePending(params, EARLY_NEEDS)).toBe(true);
+    const sends = waSends(calls);
+    // resolveDeleteConfirm's own wording, not the shared escape's — proves
+    // dispatch fell through to the handler rather than being intercepted.
+    expect(sends[0]).toContain("still family");
+    expect(sends[0]).not.toContain("I'll drop that");
+  });
+
+  it('does not swallow a real reply to the same pending', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'category_pick', intent: intent(), choices: ['Peanut allergy', 'None'] };
+    const params = baseParams({ pending, text: 'Peanut allergy', user: { pending_action: pending, confirmed_profiles: [] } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    const sends = waSends(calls);
+    expect(sends.join('')).not.toContain("I'll drop that");
+  });
+
+  it('is text-only — a picker TAP with a coincidentally cancel-like id still resolves as a real answer', async () => {
+    // messageType 'text' is how a tap arrives too (worker.js normalizes it),
+    // so this specifically checks a non-text messageType is never treated as
+    // a cancel, guarding the tryCancel(messageType !== 'text') branch.
+    mockFetch();
+    const pending = { need: 'diet_pick', intent: intent() };
+    const params = baseParams({ pending, text: 'cancel', messageType: 'image', user: { pending_action: pending } });
+    // Falls through to the handler, which itself rejects non-text — proves
+    // the escape did not short-circuit it into a false "handled".
+    const result = await resolvePending(params, PROFILE_ASK_NEEDS);
+    expect(result).toBe(false);
+  });
+});

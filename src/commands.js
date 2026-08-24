@@ -13,7 +13,7 @@ import { sendMessage, sendButtons, sendList, sendCtaUrl } from './whatsapp.js';
 import { buildSelectModel } from './select-form.js';
 import { createSession } from './select-session.js';
 import { clearReminders, activeReminders, cancelSummary, listRemindersText } from './reminders.js';
-import { getCapabilitiesMenu, getWelcomeMessage, getAboutMessage, DIET_PICKLIST, DIET_REPICK_BODY, DIET_PICK_MAP, dietRowsFor, dietFallbackSuffix } from './onboarding.js';
+import { getCapabilitiesMenu, getWelcomeMessage, getAboutMessage, getReturningGreeting, DIET_PICKLIST, DIET_REPICK_BODY, DIET_PICK_MAP, dietRowsFor, dietFallbackSuffix } from './onboarding.js';
 import { buildHistoryUpdate } from './utils.js';
 import { getProfileViewText, buildRemovableRulesPicker, PROFILE_EDIT_BUTTONS } from './profile-view.js';
 import { buildRecentScansText } from './scan-list.js';
@@ -524,7 +524,7 @@ export async function presentProfileView(phone, user, env) {
 // Sends the "tell me what you're allergic to" prompt. Extracted (2026-08-22),
 // same reasoning as presentProfileView above.
 export async function presentAddAllergyPrompt(phone, env) {
-  await sendMessage(phone, `Tell me what you're allergic to — e.g. "I'm allergic to peanut" or "flag shellfish for me" and I'll add it right away 🙏🏾`, env);
+  await sendMessage(phone, `Tell me what you're allergic to — e.g. "I'm allergic to peanut" or "flag shellfish for me" and I'll add it right away`, env);
 }
 
 export async function handleCommand(phone, text, messageType, user, env, track, ctx) {
@@ -541,7 +541,7 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
   // -- bare "delete" — disambiguate reminders vs account deletion ----------
   if (messageType === 'text' && text.trim().toLowerCase() === 'delete') {
     track('delete_disambig');
-    await sendMessage(phone, `Did you mean to cancel your reminders, or delete your account?\n\n• Reply *cancel* to remove your reminders\n• Reply *delete me* to delete your account 🙏🏾`, env);
+    await sendMessage(phone, `Did you mean to cancel your reminders, or delete your account?\n\n• Reply *cancel* to remove your reminders\n• Reply *delete me* to delete your account`, env);
     return true;
   }
 
@@ -577,7 +577,7 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
     }
     await sendMessage(phone, active.length
       ? `✅ Done — I've cancelled your ${cancelSummary(active)}.`
-      : `You don't have any reminders set right now 🙏🏾`, env);
+      : `You don't have any reminders set right now`, env);
     return true;
   }
 
@@ -834,14 +834,14 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
         // class the vocabulary-integrity tests exist to stop. So the reply
         // hands over the working incantation ("I'm non veg" resolves via
         // hasSelfDeclaredDiet today) plus the general invitation.
-        await sendMessage(phone, `Got it — ${declared} 🙏🏾 We don't offer meat-based diets as a pick, but reply *"I'm non veg"* and I'll set your profile to Non-vegetarian. Tell me any other diet in your own words and I'll set that instead.`, env);
+        await sendMessage(phone, `Got it — ${declared}. We don't offer meat-based diets as a pick, but reply *"I'm non veg"* and I'll set your profile to Non-vegetarian. Tell me any other diet in your own words and I'll set that instead.`, env);
       } else {
         // Genuinely-unsupported diet ("im pescatarian", "im omnivore"): the
         // reply must end with a real next step, not silence (2026-08-19
         // dead-end fix). Arms the SAME diet_pick picker the first-scan flow
         // uses — a tap or typed diet resolves through the normal path, and a
         // photo is never treated as an answer to it (pending-registry.js).
-        await sendMessage(phone, `That diet isn't one I support right now — I'm built for Vegetarian, Eggetarian, and Vegan eating 🙏🏾`, env);
+        await sendMessage(phone, `That diet isn't one I support right now — I'm built for Vegetarian, Eggetarian, and Vegan eating`, env);
         const rec = serializePending({ need: 'diet_pick', intent: { journey: 'food', params: {} } });
         if (rec) {
           const rows = dietRowsFor(user);
@@ -876,13 +876,13 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
     if (isPauseRequest(text)) {
       track('pause');
       await updateUser(phone, { paused: true }, env);
-      await sendMessage(phone, `Done — I've paused everything 🙏🏾\n\nNothing will come through until you say *start*. Your rules and your scans are all still here, exactly as they were.`, env);
+      await sendMessage(phone, `Done — I've paused everything\n\nNothing will come through until you say *start*. Your rules and your scans are all still here, exactly as they were.`, env);
       return true;
     }
     if (isResumeRequest(text)) {
       track('resume');
       await updateUser(phone, { paused: false }, env);
-      await sendMessage(phone, `Welcome back 🙏🏾 Reminders are back on.`, env);
+      await sendMessage(phone, `Welcome back. Reminders are back on.`, env);
       return true;
     }
   }
@@ -894,7 +894,7 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
   // words (§1.0).
   if (messageType === 'text' && isPersonalMedicalQuestion(text)) {
     track('medical_decline');
-    const msg = `That one's really for your doctor 🙏🏾 — I don't know enough about your health to answer it safely.\n\nWhat I can do is tell you exactly what's in it. Send me the label and I'll go through it with you?`;
+    const msg = `That one's really for your doctor — I don't know enough about your health to answer it safely.\n\nWhat I can do is tell you exactly what's in it. Send me the label and I'll go through it with you?`;
     await sendMessage(phone, msg, env);
     ctx?.waitUntil(updateUser(phone, buildHistoryUpdate(user, text, msg), env));
     return true;
@@ -919,7 +919,7 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
     track('quantity');
     const snapshot = await readLatestWhySnapshot(env, phone);
     if (!snapshot) {
-      const msg = `Nothing recent to check portions on — scan a label and ask me again 🙏🏾`;
+      const msg = `Nothing recent to check portions on — scan a label and ask me again`;
       await sendMessage(phone, msg, env);
       return true;
     }
@@ -941,10 +941,10 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
       // SPEC_WEAK_SOURCE_2026-08-23.md §3.4 — the original scan found no hit
       // off a weak source, so there is no verdict here to reason an amount
       // against, and no panel data trustworthy enough to quote either.
-      msg = `That one couldn't be confirmed off the label — scan it again and I'll check it properly 🙏🏾`;
+      msg = `That one couldn't be confirmed off the label — scan it again and I'll check it properly`;
     } else if (axis.verdict === 'not_safe') {
       const name = (axis.name || 'this').toLowerCase();
-      msg = `It's not really an amount thing — ${name} is ${name}, however little there is in it.\n\nThat part's yours to decide 🙏🏾`;
+      msg = `It's not really an amount thing — ${name} is ${name}, however little there is in it.\n\nThat part's yours to decide`;
     } else if (axis.verdict === 'uncertain') {
       // No reliable ingredient name guaranteed on this branch (weakSource /
       // coverageInsufficient carry deciding: null — see the header comment
@@ -952,7 +952,7 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
       // out of prose elsewhere either). Generic wording still lands the
       // point: an unconfirmed source doesn't become confirmed by eating
       // less of it.
-      msg = `It's not really an amount thing here — I can't confirm this one either way, and a small amount doesn't change that.\n\nThat part's yours to decide 🙏🏾`;
+      msg = `It's not really an amount thing here — I can't confirm this one either way, and a small amount doesn't change that.\n\nThat part's yours to decide`;
     } else {
       // PANEL axis — verdict is 'safe' and nothing flagged. Reuse
       // computePanelFacts' own ranked, sourced facts; never compute a
@@ -972,8 +972,8 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
         ? "it doesn't break any of your rules"
         : "nothing here jumped out as a concern";
       msg = top
-        ? `Per 100g: ${top.text}.\n\nWhat you do with that is your call — I can only tell you what the label says 🙏🏾`
-        : `I don't have nutrition numbers for this one — the label or the source didn't carry them.\n\nWhat I can say is ${noRuleBroken} 🙏🏾`;
+        ? `Per 100g: ${top.text}.\n\nWhat you do with that is your call — I can only tell you what the label says`
+        : `I don't have nutrition numbers for this one — the label or the source didn't carry them.\n\nWhat I can say is ${noRuleBroken}`;
     }
     await sendMessage(phone, msg, env);
     ctx?.waitUntil(updateUser(phone, buildHistoryUpdate(user, text, msg), env));
@@ -1007,8 +1007,8 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
     const snapshots = await readRecentWhySnapshots(env, phone, 2);
     if (snapshots.length < 2) {
       const msg = snapshots.length === 0
-        ? `I don't have any recent scans to compare — scan two labels and ask me again 🙏🏾`
-        : `I've only got one recent scan — send me the second one and ask again 🙏🏾`;
+        ? `I don't have any recent scans to compare — scan two labels and ask me again`
+        : `I've only got one recent scan — send me the second one and ask again`;
       await sendMessage(phone, msg, env);
       return true;
     }
@@ -1050,13 +1050,13 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
     const showPanel = values.some((v) => typeof v === 'number');
 
     const msg = [
-      `*${names[0]}* and *${names[1]}* 🙏🏾`,
+      `*${names[0]}* and *${names[1]}*`,
       '',
       '*Your rules*',
       ...safetyLines,
       ...(showPanel ? ['', `*${nutrient.label.charAt(0).toUpperCase()}${nutrient.label.slice(1)}, per 100g*`, ...panelLines] : []),
       '',
-      `Two different things to weigh up there — that one's yours to call 🙏🏾`,
+      `Two different things to weigh up there — that one's yours to call`,
     ].join('\n');
 
     await sendMessage(phone, msg, env);
@@ -1102,7 +1102,7 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
       ? await readWhySnapshot(env, phone, whyTapMatch[1])
       : await readLatestWhySnapshot(env, phone);
     if (!snapshot) {
-      await sendMessage(phone, `Nothing recent to explain — scan a label and ask "why" right after 🙏🏾`, env);
+      await sendMessage(phone, `Nothing recent to explain — scan a label and ask "why" right after`, env);
       return true;
     }
     // claims/btw come from the SNAPSHOT, not recomputed — evaluateVerdict
@@ -1137,7 +1137,7 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
     // the sentinel carries none of the fields (.verdict, .vegCall, ...) that
     // spread and renderExplainMorePanel both assume are present.
     if (rawEvald.mode === 'weak_source_unresolved') {
-      await sendMessage(phone, `That one couldn't be confirmed off the label — scan it again and I'll check it properly 🙏🏾`, env);
+      await sendMessage(phone, `That one couldn't be confirmed off the label — scan it again and I'll check it properly`, env);
       return true;
     }
     const evald = { ...rawEvald, claims: snapshot.claims, btw: snapshot.btw };
@@ -1201,11 +1201,24 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
     return true;
   }
 
-  // -- Bare greeting → show welcome --------------------------------------
+  // -- Bare greeting → show welcome, or a short returning line ------------
+  // W3 (2026-08-24) — by the time a bare greeting reaches HERE, worker.js's
+  // new-user block has already run and returned for a truly first-ever
+  // message (its own isJustGreeting check), so `user` is guaranteed
+  // pre-existing. `last_message_at` is stamped on every prior message
+  // unconditionally (worker.js) and read here BEFORE this request's own
+  // stamp lands (that write is deferred via ctx.waitUntil, not synchronous),
+  // so its presence means "we've heard from this phone number before" —
+  // deliberately NOT `message_count`, which undercounts anyone who has
+  // engaged mainly through picker taps rather than typed messages (those
+  // paths mostly skip buildHistoryUpdate, the only place message_count
+  // increments — see W11's history note for the same root cause).
   if (messageType === 'text' && isBareGreeting(text)) {
     track('greeting');
-    const menu = getCapabilitiesMenu();
-    await sendList(phone, menu.body, menu.buttonLabel, menu.rows, env, getWelcomeMessage());
+    const isReturning = !!user?.last_message_at;
+    const menu = isReturning ? getReturningGreeting() : getCapabilitiesMenu();
+    const fallback = isReturning ? menu.body : getWelcomeMessage();
+    await sendList(phone, menu.body, menu.buttonLabel, menu.rows, env, fallback);
     return true;
   }
 

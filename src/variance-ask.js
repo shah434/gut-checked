@@ -153,7 +153,7 @@ export function buildVarianceAsk(tag) {
 export function buildVarianceReask(tag) {
   const label = VARIANCE_LABELS[tag] || tag;
   return {
-    body: `Are you sure? I can flag ${label} for you 🙏🏾`,
+    body: `Are you sure? I can flag ${label} for you`,
     buttons: [
       { id: 'avoid', title: 'Avoid it always' },
       { id: 'fine', title: "It's fine for me" },

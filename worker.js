@@ -270,7 +270,7 @@ export default {
         const existing = await getUser(phone, env);
         if (!existing) {
           track('throttled');
-          await sendMessage(phone, `We're experiencing high demand right now 🙏🏾 Please try again tomorrow.`, env);
+          await sendMessage(phone, `We're experiencing high demand right now. Please try again tomorrow.`, env);
           return new Response('OK', { status: 200 });
         }
       }
@@ -279,7 +279,7 @@ export default {
       const count = parseInt(rlRaw || '0', 10);
       if (count >= 200) {
         track('rate_limited');
-        await sendMessage(phone, `You've hit today's limit 🙏🏾 Back tomorrow.`, env);
+        await sendMessage(phone, `You've hit today's limit. Back tomorrow.`, env);
         return new Response('OK', { status: 200 });
       }
       // Deferred, NOT awaited (perf review 2026-08-11): a KV write is ~10-30ms
@@ -298,12 +298,12 @@ export default {
       if (spend >= 8) {
         if (messageType === 'image') {
           track('spend_capped');
-          await sendMessage(phone, `We're at capacity for image scans today 🙏🏾 Text questions still work.`, env);
+          await sendMessage(phone, `We're at capacity for image scans today. Text questions still work.`, env);
           return new Response('OK', { status: 200 });
         }
         if (spend >= 10) {
           track('spend_capped');
-          await sendMessage(phone, `We're at capacity today 🙏🏾 Please try again tomorrow.`, env);
+          await sendMessage(phone, `We're at capacity today. Please try again tomorrow.`, env);
           return new Response('OK', { status: 200 });
         }
       }
@@ -420,7 +420,7 @@ export default {
       // Treating that as a new user would send a welcome message to an active user.
       if (user === undefined) {
         console.log(`[db] getUser returned undefined (fetch error) — aborting`);
-        await sendMessage(phone, 'Something went wrong on my end — please try again in a moment 🙏🏾', env);
+        await sendMessage(phone, 'Something went wrong on my end — please try again in a moment', env);
         return new Response('OK', { status: 200 });
       }
 
@@ -460,7 +460,20 @@ export default {
         // (title text this is fixing, 2026-07-23). Skip the menu here; a
         // short identity line gets folded into the verdict itself
         // (handleRebuildFood, via context.isNewUser) instead.
-        if (messageType !== 'image') {
+        //
+        // W3 (2026-08-24, docs/SPEC_UX_REMEDIATION_2026-08-24.md): the same
+        // was true of a TEXT question and was never fixed — a new user whose
+        // first message was a real question ("is paneer vegetarian?") got
+        // the full menu AND their answer, as two separate sends, their
+        // actual question buried under a menu they didn't ask for. A bare
+        // greeting or "help" still gets the menu; anything else that carries
+        // real text does not — same distinction the isJustGreeting check
+        // just below already draws, reused here rather than re-derived.
+        const isRealQuestion = messageType === 'text'
+          && text.trim().length > 0
+          && !isBareGreeting(text)
+          && !isHelpRequest(text);
+        if (messageType !== 'image' && !isRealQuestion) {
           const menu = getCapabilitiesMenu();
           await sendList(phone, menu.body, menu.buttonLabel, menu.rows, env, getWelcomeMessage());
         }
@@ -804,7 +817,7 @@ export default {
               // saves a confused follow-up message.
               const openEndedFood = /\b(what (can|should|am i allowed to) (i )?(eat|have|drink)|what'?s allowed|what foods?|which foods?|what to eat)\b/i;
               const prefix = openEndedFood.test(text)
-                ? `Here are the ${ft} rules. To check a specific food, just ask — e.g. *"can I have dal during ${ft}?"* 🙏🏾\n\n`
+                ? `Here are the ${ft} rules. To check a specific food, just ask — e.g. *"can I have dal during ${ft}?"*\n\n`
                 : '';
               await sendMessage(phone, prefix + rules, env);
               return new Response('OK', { status: 200 });
@@ -822,8 +835,8 @@ export default {
           if (stalePending.need === 'city_pick' || stalePending.need === 'city') {
             const max = stalePending.choices?.length || 0;
             const msg = max > 0
-              ? `Please reply with a number (1–${max}) or type the city name 🙏🏾`
-              : `Please type the city name 🙏🏾`;
+              ? `Please reply with a number (1–${max}) or type the city name`
+              : `Please type the city name`;
             await sendMessage(phone, msg, env);
             return new Response('OK', { status: 200 });
           }
@@ -840,7 +853,7 @@ export default {
         const isShortNegative = (maxLen) =>
           /^(no|nope|nah|never|not now|not yet)[.!?]*$/i.test(trimmed) && trimmed.length < maxLen;
         if ((isShortAffirmative(20) || isShortNegative(20)) && !hadFoodFollowup && messageType === 'text') {
-          await sendMessage(phone, `What can I help you with? 🙏🏾`, env);
+          await sendMessage(phone, `What can I help you with?`, env);
           return new Response('OK', { status: 200 });
         }
 
@@ -850,7 +863,7 @@ export default {
         // Exception: skip if food_followup was just cleared — the number is a
         // valid reply to a numbered menu Claude generated last turn.
         if (/^[1-9]$/.test(text.trim()) && messageType === 'text' && !hadFoodFollowup) {
-          await sendMessage(phone, `What would you like help with? 🙏🏾`, env);
+          await sendMessage(phone, `What would you like help with?`, env);
           return new Response('OK', { status: 200 });
         }
       }
@@ -866,7 +879,7 @@ export default {
       if (debugPhone) {
         const msg = env.DEBUG === 'true'
           ? `⚠️ Error: ${err.message}\n${(err.stack || '').slice(0, 500)}`
-          : 'Something went wrong on my end — please try again in a moment 🙏🏾';
+          : 'Something went wrong on my end — please try again in a moment';
         try { await sendMessage(debugPhone, msg, env); } catch {}
       }
       return new Response('OK', { status: 200 });

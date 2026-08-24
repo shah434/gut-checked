@@ -127,7 +127,7 @@ export async function handleCityJourney(phone, text, user, intent, env, journey)
     const { lat, lng } = intent.params.locationPin;
     const place = await reverseGeocode(lat, lng);
     if (!place) {
-      await sendMessage(phone, `I had trouble reading your location — please type your city name 🙏🏾`, env);
+      await sendMessage(phone, `I had trouble reading your location — please type your city name`, env);
       return true; // keep pending so user can retry with text
     }
     const isCityResume = pending
@@ -151,7 +151,7 @@ export async function handleCityJourney(phone, text, user, intent, env, journey)
       user.latitude = place.latitude;
       user.longitude = place.longitude;
       await invalidateUserKV(phone, env);
-      await sendMessage(phone, `Got it — updated your location to ${display} 🙏🏾`, env);
+      await sendMessage(phone, `Got it — updated your location to ${display}`, env);
     }
     return true;
   }
@@ -246,8 +246,8 @@ export async function handleCityJourney(phone, text, user, intent, env, journey)
       // its options, so telling the user to send a number would point at
       // something that isn't on their screen.
       const msg = n
-        ? `That wasn't one of the options 🙏🏾 Type the city name with its state or country — e.g. *Columbus, Ohio*`
-        : `I couldn't find that city. Type the full city name with state or country 🙏🏾`;
+        ? `That wasn't one of the options. Type the city name with its state or country — e.g. *Columbus, Ohio*`
+        : `I couldn't find that city. Type the full city name with state or country`;
       await sendMessage(phone, msg, env);
       return true; // keep pending so they can retry
     }
@@ -267,11 +267,11 @@ export async function handleCityJourney(phone, text, user, intent, env, journey)
       return true;
     }
     if (res.status === 'error') {
-      await sendMessage(phone, `Sorry — I couldn't look that up right now. Please try again in a moment 🙏🏾`, env);
+      await sendMessage(phone, `Sorry — I couldn't look that up right now. Please try again in a moment`, env);
       return true; // keep pending; retry
     }
     // missing
-    await sendMessage(phone, `I couldn't find that city. Please type the full city name with state or country 🙏🏾`, env);
+    await sendMessage(phone, `I couldn't find that city. Please type the full city name with state or country`, env);
     return true;
   }
 

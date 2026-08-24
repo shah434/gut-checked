@@ -30,11 +30,11 @@ export function profileUpdateClaims(user, intent, text) {
 // deliberately no second way to do this now.
 async function sendCustomizeLink(phone, user, env) {
   await sendProfileEditLink(phone, user, env, {
-    body: "Here's everything you can turn on or off 🙏🏾",
+    body: "Here's everything you can turn on or off",
     displayText: 'Customize my diet',
     fallback: () => sendMessage(
       phone,
-      `Tell me what to change and I'll do it — like "onion is fine for me" or "flag mushrooms" 🙏🏾`,
+      `Tell me what to change and I'll do it — like "onion is fine for me" or "flag mushrooms"`,
       env,
     ),
   });
@@ -91,7 +91,7 @@ export async function handleProfileUpdate(phone, text, user, intent, env) {
     const religious_overlay = community === 'baps' ? 'swaminarayan' : 'jain';
     await updateUser(phone, { religious_overlay, pending_action: null }, env);
     const label = community === 'baps' ? 'BAPS' : 'Jain';
-    await sendMessage(phone, `Got it 🙏🏾 set your community to ${label}. Ask me anything!`, env);
+    await sendMessage(phone, `Got it — set your community to ${label}. Ask me anything!`, env);
     return true;
   }
 

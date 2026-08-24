@@ -365,7 +365,7 @@ export function buildAddPicker(tags, { justFlagged = null } = {}) {
   rows.push({ id: ADD_DONE_ROW_ID, title: 'Done ✅', description: "That's everything" });
 
   let body = justFlagged
-    ? `Flagged ${tagPhrase(justFlagged)} 🙏🏾 Anything else from this label?`
+    ? `Flagged ${tagPhrase(justFlagged)}. Anything else from this label?`
     : 'Tap anything you want me to always flag:';
   // Say so when the list is truncated. Silence there is what made the cap a
   // bug rather than a limit in the removal picker.

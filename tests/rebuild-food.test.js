@@ -246,6 +246,38 @@ describe('handleRebuildFood — known-ingredient fast path (text, exact tag matc
 
     expect(callClaude).toHaveBeenCalled();
   });
+
+  // W3 (2026-08-24, docs/SPEC_UX_REMEDIATION_2026-08-24.md) — worker.js now
+  // skips the capabilities menu when a brand-new user's first message is a
+  // real question, not a bare greeting. This fast path has its own
+  // sendMessage call and bypasses the main pipeline's newUserIntro entirely,
+  // so it needed its own copy of the same gate — without it, a new user
+  // whose first-ever message happened to hit this exact shortcut ("is honey
+  // vegan?") would get neither the menu nor any introduction at all.
+  it('a NEW user hitting this fast path still gets introduced — the menu they skipped is not simply gone', async () => {
+    const env = makeEnv();
+    const context = makeContext({ isNewUser: true });
+    const intent = makeIntent({ params: { food_text: 'honey' } });
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+
+    await handleRebuildFood('919999999999', 'is honey vegan?', user, intent, env, context);
+
+    const [, msg] = sendMessage.mock.calls[0];
+    expect(msg).toMatch(/^Hi, I'm Samta/);
+    expect(msg).toContain('❌'); // the intro rides the real verdict, not a separate message
+  });
+
+  it('a RETURNING user (isNewUser false, the default) gets no intro on this fast path', async () => {
+    const env = makeEnv();
+    const context = makeContext(); // isNewUser: false
+    const intent = makeIntent({ params: { food_text: 'honey' } });
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+
+    await handleRebuildFood('919999999999', 'is honey vegan?', user, intent, env, context);
+
+    const [, msg] = sendMessage.mock.calls[0];
+    expect(msg).not.toMatch(/I'm Samta/);
+  });
 });
 
 describe('handleRebuildFood — text path, Claude prose + INGREDIENTS_JSON tagging', () => {

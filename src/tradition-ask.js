@@ -189,4 +189,4 @@ export function traditionExtras(overlay) {
 // instruction is worse than none — all of these are verified to resolve
 // through the diet parser (see tests).
 export const TRADITION_DECLINED_TEXT =
-  `No problem 🙏🏾 If you ever want the full set of rules, just say "I'm Jain" or "I'm Swaminarayan" and I'll set it up.`;
+  `No problem. If you ever want the full set of rules, just say "I'm Jain" or "I'm Swaminarayan" and I'll set it up.`;

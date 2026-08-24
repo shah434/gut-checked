@@ -425,7 +425,7 @@ function buildDietLine(plan) {
 export function buildConfirmationMessage(plan) {
   const lines = [buildWatchLine(plan), buildStoppedLine(plan), buildDietLine(plan)].filter(Boolean);
   if (!lines.length) {
-    return { headline: 'Nothing to change — you’re all good 🙏🏾', lines: [] };
+    return { headline: 'Nothing to change — you’re all good', lines: [] };
   }
-  return { headline: 'All set 🙏🏾', lines };
+  return { headline: 'All set', lines };
 }

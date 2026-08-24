@@ -293,7 +293,17 @@ export async function sendLocationRequest(to, bodyText, env) {
 // indicator (sendTypingIndicator) already sent for images — while the longer
 // Claude call runs. No second reaction after processing; one acknowledgment
 // is enough.
-export async function sendReaction(to, messageId, env, emoji = '🙏🏾') {
+// Default reaction on a TEXT message — the "I've got this, I'm working on it"
+// signal while the Claude call runs. 👀 replaced 🙏🏾 on 2026-08-24 (W12): the
+// emoji removal is everywhere, and this one is user-visible (it lands on their
+// message bubble), but it could not simply be deleted — an empty reaction
+// removes the acknowledgement rather than neutralising it.
+//
+// 👀 rather than a checkmark on purpose: this fires BEFORE the answer exists,
+// so anything that reads as "done" would be a lie for the ~11s the scan takes.
+// It also matches the two acks already in use — 🔍 for an image (worker.js's
+// call site) and SCAN_ACK's "reading the label… 👀".
+export async function sendReaction(to, messageId, env, emoji = '👀') {
   const res = await fetch(
     `${WA_BASE}/${env.PHONE_NUMBER_ID}/messages`,
     {

@@ -495,7 +495,7 @@ describe('sendReaction — emoji parameter (P1-27)', () => {
     vi.stubGlobal('fetch', fetchMock);
     await sendReaction('15551234567', 'wamid.1', env);
     const body = JSON.parse(fetchMock.mock.calls[0][1].body);
-    expect(body.reaction.emoji).toBe('🙏🏾');
+    expect(body.reaction.emoji).toBe('👀');
     vi.unstubAllGlobals();
   });
 
@@ -513,7 +513,7 @@ describe('sendReaction — emoji parameter (P1-27)', () => {
     vi.stubGlobal('fetch', fetchMock);
     await sendReaction('15551234567', 'wamid.1', env, undefined);
     const body = JSON.parse(fetchMock.mock.calls[0][1].body);
-    expect(body.reaction.emoji).toBe('🙏🏾');
+    expect(body.reaction.emoji).toBe('👀');
     vi.unstubAllGlobals();
   });
 });

@@ -22,7 +22,7 @@ export const PRICES = {
 // The apology callers send when callClaude returns null. Kept here so every
 // journey uses identical wording and it can never be mistaken for a verdict.
 export const CLAUDE_UNAVAILABLE =
-  'Sorry — I could not process that right now. Please try again in a moment 🙏🏾';
+  'Sorry — I could not process that right now. Please try again in a moment';
 
 // maxTokens defaults to 250 (tight, for 3-line verdicts). Journeys that
 // genuinely need a longer answer — e.g. restaurant lists — pass a higher

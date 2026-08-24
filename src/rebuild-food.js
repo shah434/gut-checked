@@ -717,7 +717,9 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       // coverage.insufficient follow-up — a photo arriving after the "send a
       // clearer picture" ask is treated as the REST of the same label, not a
       // new scan: the first photo's bytes sit in a pending_photos Supabase
-      // row (one per phone, 10-min TTL, migration 027) and are combined with
+      // row (one per phone, 2-min TTL, migration 027; shrunk from 10 min
+      // 2026-08-24, docs/SPEC_PHOTO_COMBINE_IDENTITY_CHECK_2026-08-24.md
+      // phase 1 — see pending-photo.js) and are combined with
       // the follow-up into ONE vision call.
       //
       // 2026-08-18, moved off KV + the history_1_a marker gate. The old

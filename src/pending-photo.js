@@ -1,7 +1,7 @@
 // ============================================
 // pending-photo.js — the cached first photo behind the "send a clearer
 // picture" combine (migrations/027_pending_photos.sql). One row PER PHONE,
-// holding the bytes of the most recent incomplete-label photo, 10-min TTL.
+// holding the bytes of the most recent incomplete-label photo, 2-min TTL.
 //
 // Supabase-backed, not KV (2026-08-18, same bug class as why_snapshots /
 // rule_undos — see PLAN_KV_STALE_READ_FIXES_2026-08-17.md §3): Cloudflare
@@ -16,11 +16,22 @@
 // right question. Writes are UPSERTS (Prefer: resolution=merge-duplicates),
 // so re-arming with the newest photo REPLACES — a third photo never
 // accumulates (the combine is bounded to two photos).
+//
+// TTL 10min -> 2min (2026-08-24, docs/SPEC_PHOTO_COMBINE_IDENTITY_CHECK_2026-08-24.md
+// phase 1) — live bug: a phone-keyed, product-blind 10-minute window let an
+// unrelated LATER product get silently merged with a stale held photo from
+// an earlier, different scan ("Jules Destrooper" leaking into a completely
+// different product's identification). This window's only real job is to
+// span the gap between "send a clearer picture" and someone standing in an
+// aisle taking that second photo — a few seconds to at most a couple of
+// minutes, not a whole shopping trip. Shrinking it is phase 1 of that spec:
+// zero model risk, fully testable, and shrinks the bug's exposure on its
+// own before any smarter same-product check (phase 2/3) is even built.
 // ============================================
 import { hashPhone } from './utils.js';
 import { sbTableUrl, sbHeaders, sbSelectFirst, sbDelete, sbPurgeExpired } from './supabase.js';
 
-const PENDING_PHOTO_TTL_MS = 10 * 60 * 1000; // 10 min, matching the old KV TTL
+const PENDING_PHOTO_TTL_MS = 2 * 60 * 1000; // 2 min — see TTL comment above
 
 // Upserts the most recent incomplete photo for this phone (one row per
 // phone, replaced on re-arm). Returns true on success, false on any failure —

@@ -32,15 +32,20 @@ describe('writePendingPhoto', () => {
     expect(body.expires_at).toBeTruthy();
   });
 
-  it('expires_at is 10 min out, matching the old KV TTL', async () => {
+  // 10min -> 2min (2026-08-24, docs/SPEC_PHOTO_COMBINE_IDENTITY_CHECK_2026-08-24.md
+  // phase 1) — live bug: a 10-minute, product-blind window let an unrelated
+  // LATER product silently combine with a stale held photo from an earlier,
+  // different scan. This window only needs to span "send a clearer picture"
+  // -> someone actually taking that second photo, not a whole shopping trip.
+  it('expires_at is 2 min out', async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true });
     vi.stubGlobal('fetch', fetchMock);
     const before = Date.now();
     await writePendingPhoto(env, '15551234567', { base64: 'AAAA', mimeType: 'image/jpeg' });
     const body = JSON.parse(fetchMock.mock.calls[0][1].body);
     const msOut = new Date(body.expires_at).getTime() - before;
-    expect(msOut).toBeGreaterThanOrEqual(10 * 60 * 1000 - 1000);
-    expect(msOut).toBeLessThanOrEqual(10 * 60 * 1000 + 1000);
+    expect(msOut).toBeGreaterThanOrEqual(2 * 60 * 1000 - 1000);
+    expect(msOut).toBeLessThanOrEqual(2 * 60 * 1000 + 1000);
   });
 
   it('returns false, never throws, on an HTTP error', async () => {

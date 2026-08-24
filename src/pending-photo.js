@@ -33,10 +33,18 @@ import { sbTableUrl, sbHeaders, sbSelectFirst, sbDelete, sbPurgeExpired } from '
 
 const PENDING_PHOTO_TTL_MS = 2 * 60 * 1000; // 2 min — see TTL comment above
 
+// productName/barcode (2026-08-24, phase 2 of the identity-check spec) —
+// whatever this scan already resolved, so a LATER combine attempt can check
+// identity before trusting the merge (readPendingPhoto below). Both
+// optional: a scan that never resolved either passes null/undefined here,
+// same as it always implicitly did, and the combine falls back to today's
+// unconditional-merge behaviour for that row (spec §3.5) — this can only
+// ever ADD a way to catch a proven mismatch, never remove today's default.
+//
 // Upserts the most recent incomplete photo for this phone (one row per
 // phone, replaced on re-arm). Returns true on success, false on any failure —
 // a failed write means the next photo is simply scanned fresh, never a crash.
-export async function writePendingPhoto(env, phone, { base64, mimeType }) {
+export async function writePendingPhoto(env, phone, { base64, mimeType, productName = null, barcode = null }) {
   const now = Date.now();
   try {
     const res = await fetch(sbTableUrl(env, 'pending_photos'), {
@@ -49,6 +57,8 @@ export async function writePendingPhoto(env, phone, { base64, mimeType }) {
         phone_number: phone,
         base64,
         mime_type: mimeType,
+        product_name: productName,
+        barcode,
         expires_at: new Date(now + PENDING_PHOTO_TTL_MS).toISOString(),
       }),
     });
@@ -67,11 +77,18 @@ export async function writePendingPhoto(env, phone, { base64, mimeType }) {
 // construction (this is the one single-slot-per-phone case in the ephemeral
 // state tables), expiry-checked. Returns null on any failure — the caller
 // degrades to an ordinary fresh scan, never a crash.
+//
+// productName/barcode come back as whatever was stored (null for a
+// pre-migration row, or a scan that resolved neither) — the caller decides
+// what "no identity on file" means, this function only reports what's there.
 export async function readPendingPhoto(env, phone) {
   const row = await sbSelectFirst(env, 'pending_photos', `phone_number=eq.${encodeURIComponent(phone)}&limit=1`, 'coverage');
   if (!row) return null;
   if (new Date(row.expires_at).getTime() <= Date.now()) return null;
-  return { base64: row.base64, mimeType: row.mime_type };
+  return {
+    base64: row.base64, mimeType: row.mime_type,
+    productName: row.product_name ?? null, barcode: row.barcode ?? null,
+  };
 }
 
 // Consume a combined row (pending-registry-style "clears the stash"): the

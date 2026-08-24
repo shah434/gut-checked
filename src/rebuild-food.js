@@ -29,6 +29,7 @@ import { dietGapLine } from './diet-counterfactual.js';
 // JSON block appended to prose. Left exported in prompts.js for now; the
 // parse path (parseIngredientsJson) still runs as a defensive no-op.
 import { identifyImage, extractIngredientsFromLookup } from './identify.js';
+import { decodeBarcodeWithVariants } from './barcode-decode.js';
 import { parseIngredientsJson, parseProductNameLine, retagAgainstWatchlist,
          verifySplitPreservesTags, rawLabelReason, buildExtractionInput, tagsFromOffAdditives,
          tagsFromClassLabeledAdditives, tagsFromAllergensTags } from './ingredient-tagging.js';
@@ -745,11 +746,44 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       scanHistoryBase64 = identifyBase64;
       const first = await readPendingPhoto(env, phone);
       if (first?.base64 && first?.mimeType) {
-        identifyBase64 = first.base64;
-        identifyMimeType = first.mimeType;
-        secondImage = { base64, mimeType }; // this NEW photo is the follow-up
-        combinedWithPending = true;
-        console.log(`[coverage] combining_with_pending_photo`);
+        // Phase 2 of the identity-check spec (2026-08-24,
+        // docs/SPEC_PHOTO_COMBINE_IDENTITY_CHECK_2026-08-24.md §3) — the
+        // deterministic gate. Only decode the NEW photo's barcode when the
+        // held row actually has one to compare against; nothing to gain
+        // otherwise, and this is a real ~200ms local decode, not free.
+        // Two DIFFERENT valid barcodes is proof of two different products —
+        // no model judgment needed. Everything else (either barcode absent,
+        // or both present and matching) falls through to today's default:
+        // combine, same as before this spec. §3.5 is deliberate — phase 2
+        // only ever REMOVES a merge a barcode can prove wrong; it never
+        // refuses one it can't judge.
+        let provenMismatch = false;
+        if (first.barcode) {
+          const newPhotoBarcode = await decodeBarcodeWithVariants(base64);
+          if (newPhotoBarcode && validateUpcChecksum(newPhotoBarcode) && newPhotoBarcode !== first.barcode) {
+            provenMismatch = true;
+          }
+        }
+        if (provenMismatch) {
+          // §3.6 — the held row is stale BY DEFINITION once proven to be a
+          // different product. Deleted, not left to be re-checked against
+          // the NEXT photo too — this is also what keeps the "two rounds
+          // then stop" retry counter (SPEC_WEAK_SOURCE_2026-08-23.md §6)
+          // meaningful per-product: a dropped mismatch starts a clean round
+          // 1 for the new product, rather than an unbounded loop of
+          // never-counted mismatches (spec §5.3).
+          console.log(`[coverage] combine_barcode_mismatch`);
+          await deletePendingPhoto(env, phone);
+          // identifyBase64/mimeType/secondImage/combinedWithPending all stay
+          // at their defaults above — this scan reads ONLY the new photo,
+          // exactly like an ordinary fresh scan with nothing pending.
+        } else {
+          identifyBase64 = first.base64;
+          identifyMimeType = first.mimeType;
+          secondImage = { base64, mimeType }; // this NEW photo is the follow-up
+          combinedWithPending = true;
+          console.log(`[coverage] combining_with_pending_photo`);
+        }
       }
 
       let speculativeUpc = null;
@@ -858,7 +892,14 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         // near-term read by the very next photo, so it must land before the
         // reply goes out.
         if (panelIncomplete) {
-          await writePendingPhoto(env, phone, { base64, mimeType });
+          // productName/barcode stored alongside the bytes (2026-08-24,
+          // phase 2 of the identity-check spec) so a LATER combine can check
+          // identity before trusting the merge — see readPendingPhoto's own
+          // use, above. scan.barcode is validated the same way scannedUpc
+          // gets validated just below; scannedUpc itself isn't set yet at
+          // this point in the function.
+          const validatedBarcode = (scan.barcode && validateUpcChecksum(scan.barcode)) ? scan.barcode : null;
+          await writePendingPhoto(env, phone, { base64, mimeType, productName, barcode: validatedBarcode });
         }
         response = '';
         // A barcode read off the same photo is NOT used for the verdict — the
@@ -1823,15 +1864,28 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // label, log it distinctly from both a real verdict and the earlier
     // "nothing resolved at all" dead end (§8), and return.
     if (evald.mode === 'weak_source_unresolved') {
-      await writePendingPhoto(env, phone, { base64: currentPhotoBase64, mimeType: currentPhotoMimeType });
+      // productName/barcode (2026-08-24, phase 2 of the identity-check spec)
+      // — upcUsed||scannedUpc is the same "whichever barcode this scan
+      // settled on" expression already used elsewhere in this function
+      // (e.g. the resolveUncertainVeganStatus call above).
+      await writePendingPhoto(env, phone, {
+        base64: currentPhotoBase64, mimeType: currentPhotoMimeType,
+        productName, barcode: upcUsed || scannedUpc || null,
+      });
       // productName here is the plain string identifyImage/lookup already
       // resolved, NOT an OFF/USDA result object — displayProductName expects
       // the latter (result.productName/result.brands) and would silently
       // return null for a bare string, same as every other plain-string
       // product-name interpolation in this file (e.g. the branch B
       // "I found *${productName}*..." ask above).
+      // Blank line before "Send a photo..." (2026-08-24, live report) — every
+      // sibling "couldn't get it, here's what to do" ask in this file
+      // (branch B's own asks a few hundred lines up) already separates the
+      // explanation from the instruction with a blank line; this one ran
+      // them together as one paragraph.
       const askMsg = `*${productName || 'This product'}*\n\n`
-        + `I found the product online but no label with the ingredient list for me to read. Send a photo of the *ingredients list* or *barcode* and I'll confirm.`;
+        + `I found the product online but no label with the ingredient list for me to read.\n\n`
+        + `Send a photo of the *ingredients list* or *barcode* and I'll confirm.`;
       logScanHistory(env, ctx, phone, {
         input_kind: inputKind(),
         barcode_present: barcodePresent,
@@ -1860,7 +1914,15 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     const isWeakSourceHit = evald.mode === 'disclosure' ? !!evald.vegCall?.weakSource : !!evald.weakSource;
     // Same combine-arming as the unresolved exit above (§5) — the disclosure
     // asks for the real label either way, so the follow-up must combine.
-    if (isWeakSourceHit) await writePendingPhoto(env, phone, { base64: currentPhotoBase64, mimeType: currentPhotoMimeType });
+    // productName/barcode (2026-08-24, phase 2 of the identity-check spec) —
+    // same "whichever barcode this scan settled on" expression as the
+    // weak_source_unresolved arming above.
+    if (isWeakSourceHit) {
+      await writePendingPhoto(env, phone, {
+        base64: currentPhotoBase64, mimeType: currentPhotoMimeType,
+        productName, barcode: upcUsed || scannedUpc || null,
+      });
+    }
 
     // Normalized once, reused by claims, the Btw line, and (build step 10
     // wiring) the panel-facts snapshot below — was three separate

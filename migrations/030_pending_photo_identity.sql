@@ -1,0 +1,22 @@
+-- 030_pending_photo_identity.sql — docs/SPEC_PHOTO_COMBINE_IDENTITY_CHECK_2026-08-24.md
+-- phase 2. Staging and prod use SEPARATE Supabase projects — run this in
+-- BOTH SQL editors, and run it BEFORE the code that reads/writes it ships
+-- to either (same ordering rule as migration 028/029: a worker writing a
+-- column that doesn't exist yet gets the WHOLE row rejected by PostgREST).
+--
+-- What this is for: the held photo behind the "send a clearer picture"
+-- combine (pending_photos, migration 027) carried only bytes -- nothing
+-- said WHICH product they were of. A phone-keyed, product-blind combine let
+-- an unrelated later scan silently merge with a stale held photo from an
+-- earlier, different product (live bug, 2026-08-24 -- see the spec's §0).
+-- The arming scan already computed a product name and/or barcode; this
+-- just stops throwing it away, so the combine can check identity before
+-- trusting the merge.
+--
+-- Both nullable on purpose: a row written before this migration, or by a
+-- scan that resolved no name/barcode at all, simply carries null and is
+-- treated as "no identity to compare" (spec §3.5) -- combine proceeds as it
+-- does today, unchanged. This migration only ever ADDS a way to catch a
+-- proven mismatch; it never removes today's default.
+alter table pending_photos add column if not exists product_name text;
+alter table pending_photos add column if not exists barcode      text;

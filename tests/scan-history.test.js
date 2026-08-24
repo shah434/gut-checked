@@ -45,6 +45,41 @@ describe('logScanHistory', () => {
     expect(ctx.waitUntil).toHaveBeenCalledWith(task);
     await task;
   });
+
+  it('includes blur_score when a decodable JPEG base64 is passed (C1 telemetry)', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', fetchMock);
+    // Build a real tiny flat-white JPEG so the pure-JS decode path runs for real.
+    const { encode } = await import('jpeg-js');
+    const size = 64;
+    const rgba = new Uint8ClampedArray(size * size * 4).fill(255);
+    const { data: jpegBytes } = encode({ data: rgba, width: size, height: size }, 90);
+    let binary = '';
+    for (let i = 0; i < jpegBytes.length; i += 8192) {
+      binary += String.fromCharCode(...jpegBytes.subarray(i, i + 8192));
+    }
+
+    await logScanHistory(env, null, '15551234567', { input_kind: 'label_photo', verdict: 'safe' }, btoa(binary));
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(typeof body.blur_score).toBe('number');
+    expect(body.blur_score).toBeLessThan(1); // a flat field has ~zero sharpness
+  });
+
+  it('omits blur_score when no base64 is passed (text questions)', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', fetchMock);
+    await logScanHistory(env, null, '15551234567', { input_kind: 'text_question', verdict: 'safe' });
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.blur_score).toBeUndefined();
+  });
+
+  it('omits blur_score (never throws) when the base64 is undecodable', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', fetchMock);
+    await logScanHistory(env, null, '15551234567', { input_kind: 'label_photo', verdict: 'safe' }, 'AAAA');
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.blur_score).toBeUndefined();
+  });
 });
 
 describe('deleteScanHistory', () => {

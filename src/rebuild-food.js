@@ -7,12 +7,13 @@ import { sendMessage, sendList, sendButtons, sendCtaUrl, sendTemplate } from './
 import { buildSelectModel } from './select-form.js';
 import { createSession } from './select-session.js';
 import {
-  pickActionTemplate, ACTION_TEMPLATE_BODY, ACTION_BUTTON_LABEL, TEMPLATE_LANGUAGE,
+  pickActionTemplate, explainButtonIndex, ACTION_TEMPLATE_BODY, ACTION_BUTTON_LABEL, TEMPLATE_LANGUAGE,
 } from './scan-action-templates.js';
 import { updateUser } from './database.js';
 import { buildSystemPrompt, buildHistoryMessages, buildHistoryUpdate } from './utils.js';
 import { searchProductIngredients } from './search.js';
 import { validateUpcChecksum, productNamesRoughlyMatch, displayProductName, lookupByUpc, lookupIngredientsByName, resolveUncertainVeganStatus, findBrandOnlyCandidates, findVariantCandidates } from './off-lookup.js';
+import { labelClaimClears } from './label-claims.js';
 import { lookupUsdaByUpc, lookupUsdaByName } from './usda-lookup.js';
 import { serializePending } from './pending.js';
 import { DIET_PICKLIST, getCapabilitiesMenu, getWelcomeMessage } from './onboarding.js';
@@ -34,7 +35,7 @@ import { parseIngredientsJson, parseProductNameLine, retagAgainstWatchlist,
 import { splitIngredientText, LEADING_LABEL } from './ingredient-split.js';
 import { parseContainsStatement } from './contains-statement.js';
 import { findTagByExactAlias } from './watchlist.js';
-import { evaluateVerdict } from './verdict-eval.js';
+import { evaluateVerdict, currentUncertain } from './verdict-eval.js';
 import { takeFirstHit } from './profile-edit.js';
 import { renderVerdict, renderPreparedFoodVerdict, verdictButtons, renderNoIngredientsFallback, BUTTON, explainButton, swapButtonApplies, asideLine, pickBtwFact, pickSwapNutrient } from './verdict.js';
 import { lookupFatsecretFlags } from './fatsecret-lookup.js';
@@ -45,7 +46,7 @@ import { pickSwapCategory, readCachedCandidates, warmCategoryCache, chooseSaferC
 import { logScanHistory } from './scan-history.js';
 import { readPendingPhoto, writePendingPhoto, deletePendingPhoto } from './pending-photo.js';
 import { logAsk } from './ask-events.js';
-import { buildCacheKey, getCachedVerdict, setCachedVerdict } from './verdict-cache.js';
+import { buildCacheKey, getCachedVerdict, setCachedVerdict, newHardTags, mergeIngredients } from './verdict-cache.js';
 import { writeWhySnapshot, generateWhySnapshotId } from './why-snapshot.js';
 
 
@@ -61,7 +62,7 @@ const TITHI_CLAIM_PATTERNS = [
 // apology — typing the product name reaches the same verdict engine via
 // OpenFoodFacts/search grounding, with no vision call at all.
 const SCAN_FAILED_RETRY =
-  `Couldn't read that one clearly 🙏🏾\n\nTry a sharper photo of the *ingredients list* — or just type the product name and I'll look it up instead.`;
+  `Couldn't read that one clearly\n\nTry a clearer photo — hold steady, get more light, and fill the frame with the *ingredients list*. Or just type the product name and I'll look it up instead.`;
 
 // Tagging-empty TEXT question fallback (step 14, 2026-08-19): a typed message
 // with no label, no resolvable product, and no tagged ingredients gets an
@@ -69,7 +70,7 @@ const SCAN_FAILED_RETRY =
 // SCAN_FAILED_RETRY's "cheaper next action" rule — the same verdict engine is
 // reachable via photo or pasted list.
 const ASK_FOR_LABEL =
-  `I can only check ingredients from a real label 🙏🏾\n\n`
+  `I can only check ingredients from a real label\n\n`
   + `Send a photo of the *ingredients list* — or paste it here, like: Ingredients: sugar, salt, wheat flour.`;
 
 // Scan acknowledgement (PRD-verdict-message.md §3.8.1).
@@ -226,7 +227,7 @@ const SET_DIET_BUTTON = [{ id: 'Set my diet', title: 'Set my diet' }];
 
 async function sendVerdictWithAsk({
   phone, verdictMsg, ask, env, offerDietButton = false, buttons = [], foldAskIntoHeadsUp = false,
-  selectCta = null,
+  selectCta = null, isCleanPass = false,
 }) {
   if (!ask) {
     if (offerDietButton) {
@@ -240,11 +241,21 @@ async function sendVerdictWithAsk({
       await sendButtons(phone, verdictMsg, SET_DIET_BUTTON, env);
       return false;
     }
-    // §3.7's row. Only when it carries something beyond `Explain more`:
-    // a lone button on every clean ✅ is a permanent affordance in theory and
-    // furniture in practice, and it would turn every scan into an interactive
-    // message for no gain. The typed `why` still works, and always has.
-    if (buttons.length > 1) {
+    // §3.7's row. INGREDIENT_ENGINE_SPEC.md states the invariant directly:
+    // "Explain more is already the one button present on every state." A lone
+    // button is furniture ONLY on a genuinely clean ✅ pass (isCleanPass) —
+    // there, showing just Explain more on every scan turns each one into an
+    // interactive message for no gain, and the typed `why` still works.
+    //
+    // On any other state (❌, ❓, or a no-profile disclosure), a solo Explain
+    // more is not furniture — it is the one way to see why, and it must not
+    // depend on `Find a swap` also happening to qualify. Live bug (2026-08-19):
+    // a flaky OFF nutrient lookup (branch A's piggy-backed nutriments call,
+    // rebuild-food.js's scannedUpc block) made the swap button miss on a ❌
+    // verdict, and because Explain more only rode along when buttons.length
+    // was already >1, the whole button row silently disappeared with it — a
+    // rejected product with no way to ask why short of typing "why" blind.
+    if (buttons.length > 1 || !isCleanPass) {
       await sendButtons(phone, verdictMsg, buttons, env);
       return false;
     }
@@ -254,11 +265,18 @@ async function sendVerdictWithAsk({
 
   // selectCta.body carries the content-specific sentence (§10, §10.1) — the
   // 🚩 Allergy / 🍽 Tradition row(s) for a flag action (buildFormOfferBody,
-  // rule-add.js), or the tradition/diet ask's own body unchanged — which
-  // belongs in the CONTENT message. The generic follow-up below
-  // (sendActionFollowUp) never repeats it.
-  const askBody = selectCta?.body || ask.body;
-  const merged = foldAskIntoHeadsUp ? verdictMsg : `${verdictMsg}\n\n${askBody}`;
+  // rule-add.js), or the tradition ask's own body unchanged — which belongs
+  // in the CONTENT message. The generic follow-up below (sendActionFollowUp)
+  // never repeats it.
+  //
+  // `??`, not `||` (2026-08-22) — selectCta.body is deliberately '' for
+  // diet_pick now (see its construction above), and `||` would have treated
+  // that falsy empty string as "nothing set" and silently fallen back to
+  // ask.body, undoing the fix. `??` only falls through on null/undefined.
+  const askBody = selectCta?.body ?? ask.body;
+  // Empty askBody means "the template says it all" — no trailing blank line
+  // glued onto the verdict for nothing.
+  const merged = (foldAskIntoHeadsUp || !askBody) ? verdictMsg : `${verdictMsg}\n\n${askBody}`;
 
   if (selectCta) {
     // Two-message shape (2026-08-15 rework — see scan-action-templates.js's
@@ -269,7 +287,9 @@ async function sendVerdictWithAsk({
       await sendMessage(phone, merged, env);
     } else {
       await sendMessage(phone, verdictMsg, env);
-      await sendMessage(phone, askBody, env);
+      // askBody can be '' now (diet_pick, above) — never send an empty
+      // WhatsApp message just because the over-length branch fired.
+      if (askBody) await sendMessage(phone, askBody, env);
     }
     await sendActionFollowUp(phone, selectCta, ask, env);
     return true;
@@ -300,7 +320,7 @@ async function sendVerdictWithAsk({
 // every WhatsApp send fails, so the question is never left unanswerable
 // (§10.1: "the user must never be left with a question they cannot answer").
 async function sendActionFollowUp(phone, selectCta, ask, env) {
-  const { actionKind, hasSwap, hasExplain, url, token } = selectCta;
+  const { actionKind, hasSwap, hasExplain, url, token, whyScanId } = selectCta;
   const buttonLabel = ACTION_BUTTON_LABEL[actionKind];
   const templateName = pickActionTemplate(actionKind, hasSwap, hasExplain);
   const nativeFallback = () => sendAskBody(phone, ask.body, ask, env);
@@ -310,7 +330,18 @@ async function sendActionFollowUp(phone, selectCta, ask, env) {
     return;
   }
 
-  const sent = await sendTemplate(phone, templateName, TEMPLATE_LANGUAGE, [], token, env);
+  // "Explain more"'s payload must carry THIS scan's id, or a tap resolves
+  // nothing — see sendTemplate's own header for why nothing did this before.
+  // whyScanId can be null (the snapshot write failed, or hasExplain was
+  // true off asideLine alone with no scan behind it) — explainButton's own
+  // bare-fallback convention applies here too: fall back to the phone-scoped
+  // 'why' keyword rather than a scan id that points at nothing.
+  const explainIndex = explainButtonIndex(hasSwap, hasExplain);
+  const quickReplyOverrides = explainIndex != null
+    ? [{ index: explainIndex, payload: whyScanId ? `why:${whyScanId}` : 'why' }]
+    : [];
+
+  const sent = await sendTemplate(phone, templateName, TEMPLATE_LANGUAGE, [], token, env, quickReplyOverrides);
   if (!sent) {
     // A template can fail for reasons a plain message never does — paused
     // for quality, rejected wording, a typo in the name — so this is a
@@ -360,7 +391,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     : '';
 
   const m = calendarData.match(/TODAY_IS_TITHI:\s*true[\s\S]*?TODAY_TITHI_NAME:\s*(.+)/i);
-  const tithiFact = m ? `Today is ${m[1].trim()} 🙏🏾\n\n` : '';
+  const tithiFact = m ? `Today is ${m[1].trim()}\n\n` : '';
 
   const profile = effectiveRestrictions(user);
 
@@ -401,7 +432,15 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     if (found) {
       const taggedIngredients = [{ name: intent.params.food_text.trim(), tag: found.id, confidence: 1, source: 'dictionary' }];
       const evald = evaluateVerdict(taggedIngredients, profile);
-      const verdictMsg = renderVerdict({ ...evald, productName: null });
+      // Same intro, same reasoning as the main pipeline's newUserIntro below
+      // (W3, 2026-08-24) — this fast path bypasses that code entirely (no
+      // Claude call, no tagging pipeline), so it needs its own copy of the
+      // same gate or a new user whose first question hits this shortcut
+      // ("is gelatin vegan?") gets neither the menu nor any introduction.
+      const fastPathIntro = (isNewUser && messageType === 'text')
+        ? `Hi, I'm Samta 😄 I check every ingredient against your own rules.\n\n`
+        : '';
+      const verdictMsg = fastPathIntro + renderVerdict({ ...evald, productName: null });
 
       // AWAITED, not ctx.waitUntil — and BEFORE the send. This snapshot is
       // what "why"/"Explain more" reads back, and a fire-and-forget write
@@ -439,6 +478,22 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // branch A reads the label directly, which outranks any lookup. Recorded for
   // scan_history so scans still carry a durable product key.
   let scannedUpc = null;
+  // C1 (SPEC_SCAN_IMPROVEMENTS 2026-08-20): the PRIMARY photo's bytes, held at
+  // function scope so the shared scan_history write further down (which also
+  // serves TEXT questions that never had an image) can pass them to
+  // logScanHistory, which computes the blur score inside its own deferred task
+  // — never on the reply path. Set only in the image branch; stays null for text.
+  let scanHistoryBase64 = null;
+  // The RAW bytes of the photo just received this turn — not identifyBase64,
+  // which on a combine turn is the FIRST (held) photo instead. Held at
+  // function scope for the same reason scanHistoryBase64 is: the shared
+  // useNewEngine block (SPEC_WEAK_SOURCE_2026-08-23.md §5) needs to re-arm
+  // the pending-photo slot with THIS turn's photo on a weak-source exit,
+  // same as branch A's own re-arm does, and that block runs after the
+  // image-only `try` this photo's bytes were originally destructured inside
+  // has already closed. Stays null for a text message.
+  let currentPhotoBase64 = null;
+  let currentPhotoMimeType = null;
   // Shared by every scan_history write below — 'barcode' when the UPC
   // fast-path resolved this scan, else the existing branch-based kind.
   // 'text_question' (build step 14, 2026-08-16) was already the documented
@@ -629,6 +684,8 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
 
     try {
       const { base64, mimeType } = await imagePromise;
+      currentPhotoBase64 = base64;
+      currentPhotoMimeType = mimeType;
       console.log(`[perf] image_ready=${Date.now() - t0}ms`);
 
       // -- STAGE 1: extract everything visible, one structured call ----------
@@ -682,6 +739,8 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       let identifyMimeType = mimeType;
       let secondImage = null;
       let combinedWithPending = false;
+      // C1: hold the primary photo for the deferred blur telemetry write.
+      scanHistoryBase64 = identifyBase64;
       const first = await readPendingPhoto(env, phone);
       if (first?.base64 && first?.mimeType) {
         identifyBase64 = first.base64;
@@ -745,7 +804,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
           flagged_tags: [],
           verdict: 'uncertain',
           profile_snapshot: profile.profileLabel ? [profile.profileLabel] : [],
-        });
+        }, scanHistoryBase64);
 
         const historyQuestion = `[sent a photo of ${dishName}]`;
         ctx.waitUntil(updateUser(phone, buildHistoryUpdate(user, historyQuestion, msg), env));
@@ -884,21 +943,6 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         // fuzzy, a web snippet is marketing copy.
         scanBranch = 'B';
         console.log(`[image] branch=B product="${productName || ''}" barcode=${scan.barcode || 'none'} latency=${Date.now() - t0}ms`);
-
-        // -- Early product-name acknowledgment (2026-08-19, cost/UX plan §6) --
-        // Branch B's lookups + verdict take ~2s more from here, so surface the
-        // name the moment we have it instead of leaving the user staring at a
-        // typing indicator. The PERF_LATENCY_PLAN's "two-message pattern" also
-        // wants a misread visible immediately, not only in the final verdict.
-        // Non-blocking on purpose — ctx.waitUntil keeps the Worker alive, so
-        // this never adds to time-to-verdict. Only when a name was actually
-        // read: a barcode-only frame has nothing honest to show yet. The verb
-        // is deliberately soft ("let me check", not "checking") so a later
-        // "couldn't get a reliable list" or a name the lookup corrects doesn't
-        // read as a broken promise.
-        if (productName) {
-          ctx.waitUntil(sendMessage(phone, `*${productName}* — let me check the ingredients… 🙏🏾`, env));
-        }
 
         let snippets = null;
 
@@ -1192,19 +1236,28 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             // product that IS its brand ("Mountain Dew", "Parle-G") is answered
             // directly rather than by re-identifying it. Relaxing the gate
             // itself remains the wrong fix — two Lay's flavours differ by MILK.
-            ask = `I found *${productName}* but couldn't get its ingredient list 🙏🏾\n\nSend a photo of the *ingredients list* and I'll read it directly — or snap the *barcode* if that's easier.`;
+            ask = `I found *${productName}* but couldn't get its ingredient list\n\nSend a photo of the *ingredients list* and I'll read it directly — or snap the *barcode* if that's easier.`;
           } else if (productName) {
             // A barcode WAS on the photo and still didn't resolve, so asking
             // for it again would send the user in a circle. The label is the
             // only remaining route — and "ingredients list" names the thing to
             // point at, where "back label" left them to work that out.
-            ask = `I found *${productName}* but couldn't get its ingredient list 🙏🏾\n\nSend a photo of the *ingredients list* on the back and I'll read it directly.`;
+            ask = `I found *${productName}* but couldn't get its ingredient list\n\nSend a photo of the *ingredients list* on the back and I'll read it directly.`;
           } else if (scan.kind === 'ingredient_panel') {
-            ask = `That's the ingredient panel, but it's too blurry for me to read 🙏🏾\n\nTry a closer shot of just the ingredients — or type the product name and I'll look it up.`;
-          } else if (scan.barcode || scan.kind === 'barcode') {
-            ask = `I can see a barcode but couldn't match it to a product 🙏🏾\n\nSend a photo of the ingredients list — or type the product name instead.`;
+            ask = `That's the ingredient panel, but it's too blurry for me to read\n\nTry again — hold steady, tap to focus, get more light, and fill the frame with the ingredients. Or type the product name and I'll look it up.`;
+          } else if (scan.kind === 'barcode' && !scan.barcode) {
+            // A1 (SPEC_SCAN_IMPROVEMENTS 2026-08-20): a barcode was SEEN but not
+            // decoded — the common cause is a symbol too small in frame
+            // (measured ~200px absolute-width limit, barcode-decode.js). The fix
+            // is capture, not a different lookup, so the ask names the capture
+            // change. Deliberately distinct from the branch below, where the
+            // barcode decoded fine and the DATABASE failed to match it —
+            // opposite causes, opposite asks.
+            ask = `I can see a barcode but couldn't read it\n\nMove closer so the barcode fills most of the frame and hold steady — or type the product name and I'll look it up.`;
+          } else if (scan.barcode) {
+            ask = `I can see a barcode but couldn't match it to a product\n\nSend a photo of the ingredients list — or type the product name instead.`;
           } else {
-            ask = `I couldn't make out the product 🙏🏾\n\nTry a closer, steadier photo of the ingredients list — or just type the product name and I'll look it up.`;
+            ask = `I couldn't make out the product\n\nTry a closer, steadier photo of the ingredients list — or just type the product name and I'll look it up.`;
           }
           console.log(`[image] unresolved kind=${scan.kind} name="${productName || ''}" barcode=${scan.barcode || 'none'} latency=${Date.now() - t0}ms`);
           // A dead-ended scan is still a scan, and until now it wrote no row —
@@ -1221,7 +1274,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             flagged_tags: [],
             verdict: 'unresolved',
             profile_snapshot: profile.profileLabel ? [profile.profileLabel] : [],
-          });
+          }, scanHistoryBase64);
           await sendMessage(phone, ask, env);
           return true;
         }
@@ -1635,7 +1688,12 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // a noisy re-extraction of the SAME product can never flip the verdict
     // the user already saw. Cache hit → reuse the stored decision verbatim;
     // miss → compute fresh and store it for the next re-scan.
-    const cacheKey = await buildCacheKey(productName, taggedIngredients, profile);
+    // Keyed on the PRODUCT (upc, else normalized name) — never on what this
+    // particular read extracted. Measured 2026-08-24: six of nine
+    // repeat-scanned products produced different tag sets across scans, so a
+    // key derived from one read misses on the majority of re-scans, which is
+    // the live inconsistency bug (W1). See verdict-cache.js.
+    const cacheKey = await buildCacheKey(productName, upcUsed, profile);
     // Brave is the only source that is not a label. Its verdicts are capped at
     // ❓ (see evaluateVerdict's weakSource) and are NOT cached: caching one
     // would pin a weak answer onto a product that a later barcode scan could
@@ -1647,10 +1705,68 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // weakSource: a downgraded ❓ from a partial read shouldn't stick to a
     // product a later, fully-read scan could answer with confidence.
     const coverageInsufficient = panelIncomplete || splitGate === 'truncated_tail' || splitGate === 'fragment_hyphen';
-    let evald = await getCachedVerdict(env, cacheKey);
+    // A hit serves the stored verdict verbatim — that IS the consistency
+    // guarantee, and it holds even though this read may have seen a different
+    // set of ingredients than the stored one did.
+    //
+    // The single exception: this read found a DICTIONARY-sourced tag the
+    // stored verdict never accounted for. Serving a stale ✅ over a
+    // freshly-seen allergen is the one outcome worth breaking consistency
+    // for, so that re-evaluates — on the union, so an earlier scan's
+    // violation is never lost to this scan's omissions. A model-guessed tag
+    // never escalates; it would let one bad read pin a wrong ❌ on the product
+    // for the full TTL. See newHardTags in verdict-cache.js.
+    const cached = await getCachedVerdict(env, cacheKey);
+    const escalate = cached ? newHardTags(taggedIngredients, cached.ingredients).length > 0 : false;
+    let evald = cached && !escalate ? cached.evald : null;
     const cacheHit = !!evald;
+    // What this scan is evaluated against, and what gets stored. On an
+    // escalation the stored ingredients are folded in, so a violation seen on
+    // an earlier scan survives this scan's omissions. Otherwise it is just
+    // this scan's list.
+    const verdictIngredients = escalate
+      ? mergeIngredients(taggedIngredients, cached.ingredients)
+      : taggedIngredients;
     if (!evald) {
-      evald = evaluateVerdict(taggedIngredients, profile, { weakSource, coverageInsufficient });
+      evald = evaluateVerdict(verdictIngredients, profile, { weakSource, coverageInsufficient });
+      // Every tag a claim or a lookup has vouched for. Accumulated rather
+      // than replaced because the two resolvers below can each clear a
+      // DIFFERENT ❓: clearing the first uncovers the second (evaluateVerdict
+      // reports one deciding uncertain at a time), and passing only the
+      // newest tag would drop the one already cleared and bounce the verdict
+      // straight back to where it started.
+      const resolvedSafe = new Set();
+      // Printed free-from claims (2026-08-22, live bug — label-claims.js has
+      // the full reasoning). Runs FIRST because it is free: no network call,
+      // and the evidence is the label already in hand rather than a
+      // crowd-sourced record. Same upgrade-only contract as the OFF lookup
+      // below — `resolvedSafe` can only ever clear a ❓, never create one.
+      //
+      // Loops because clearing one uncertain can reveal another that the
+      // same claim also covers ("Vegan" on a pack with both a mono-glyceride
+      // ❓ and a natural-flavour ❓ should clear both, not just whichever
+      // evaluateVerdict happened to report first). Bounded by
+      // taggedIngredients.length — every pass either adds a tag to the set
+      // or breaks, so it cannot spin.
+      //
+      // currentUncertain (not evald.uncertain directly) — DISCLOSURE mode
+      // (no profile set) reports its one uncertain fact as `vegCall`, not
+      // `uncertain`; reading the field directly meant this loop silently did
+      // nothing for a no-profile scan (live gap, 2026-08-22: same "Vegan"
+      // gummy, no diet set, still got a hedged veg call). currentUncertain
+      // reads whichever shape the mode produced. "If it's vegan, it's
+      // vegetarian" is exactly CLAIM_COVERS already encodes, so no separate
+      // logic was needed here — only the field it was reading from.
+      for (let pass = 0; pass < taggedIngredients.length; pass++) {
+        const u = currentUncertain(evald);
+        if (!u || resolvedSafe.has(u.tag)) break;
+        if (!labelClaimClears(u.category, productName, u.name)) break;
+        resolvedSafe.add(u.tag);
+        evald = evaluateVerdict(verdictIngredients, profile, { resolvedSafe, weakSource, coverageInsufficient });
+      }
+      if (resolvedSafe.size) {
+        console.log(`[label-claim] cleared=${[...resolvedSafe].join(',')} product="${productName}"`);
+      }
       // Item 2, uncertainty auto-lookup: try OFF corroboration BEFORE asking
       // the user, but only when it's the deciding factor (verdict already
       // fell all the way to uncertain — a hard hit elsewhere means this
@@ -1662,17 +1778,87 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       // question, OFF has nothing structured to say). Upgrade-only —
       // resolveUncertainVeganStatus can only return 'safe' or null, never a
       // new violation — see off-lookup.js.
-      const u = evald.uncertain;
+      //
+      // currentUncertain (not evald.uncertain directly) — same reason as the
+      // label-claim loop above: a no-profile (disclosure mode) scan reports
+      // this fact as `vegCall`, not `uncertain`, so this lookup silently
+      // never ran for that path (live gap, 2026-08-22 — the printed-claim
+      // fix closed the free path but not this networked one).
+      const u = currentUncertain(evald);
       if (u && u.source === 'dictionary' && (u.category === 'vegetarian' || u.category === 'vegan')) {
         const resolved = await resolveUncertainVeganStatus({
           productName, upc: upcUsed, category: u.category, env,
         });
         if (resolved === 'safe') {
-          evald = evaluateVerdict(taggedIngredients, profile, { resolvedSafe: new Set([u.tag]), weakSource, coverageInsufficient });
+          // Adds to the shared set rather than replacing it — a claim-cleared
+          // tag from the loop above must survive this recompute, or a product
+          // that needed both resolvers would lose the first one's work.
+          resolvedSafe.add(u.tag);
+          evald = evaluateVerdict(verdictIngredients, profile, { resolvedSafe, weakSource, coverageInsufficient });
         }
       }
-      if (!weakSource && !coverageInsufficient) await setCachedVerdict(env, cacheKey, evald);
+      // Carried on the verdict so the snapshot can persist it (see
+      // writeWhySnapshot below) — "Explain more" recomputes evaluateVerdict
+      // from the snapshot, and without this it would recompute WITHOUT the
+      // resolutions and contradict the verdict the user just read. Exactly
+      // the weakSource bug (2026-08-21), which this would otherwise have
+      // reintroduced through a new door.
+      evald.resolvedSafe = [...resolvedSafe];
+      // Store the list the verdict was actually computed from, so the next
+      // scan's escalation check compares against the full picture.
+      if (!weakSource && !coverageInsufficient) await setCachedVerdict(env, cacheKey, evald, verdictIngredients);
     }
+
+    // SPEC_WEAK_SOURCE_2026-08-23 §2.3 / §3.3 — a weak source found nothing
+    // that hits any rule the user set. evaluateVerdict returns this sentinel
+    // instead of a ✅/❓ (both resolution loops above already ran and could
+    // not clear a hit into one, since there was never a hit to begin with —
+    // this fires on the ORIGINAL clean read too, not only the resolved-away
+    // case). Nothing downstream — claims, panel facts, swap discovery, the
+    // ask machinery, the why-snapshot — is meaningful for an outcome that
+    // isn't a verdict, so this exits directly: arm the two-photo combine
+    // (§5) with whatever photo just produced this scan, ask for the real
+    // label, log it distinctly from both a real verdict and the earlier
+    // "nothing resolved at all" dead end (§8), and return.
+    if (evald.mode === 'weak_source_unresolved') {
+      await writePendingPhoto(env, phone, { base64: currentPhotoBase64, mimeType: currentPhotoMimeType });
+      // productName here is the plain string identifyImage/lookup already
+      // resolved, NOT an OFF/USDA result object — displayProductName expects
+      // the latter (result.productName/result.brands) and would silently
+      // return null for a bare string, same as every other plain-string
+      // product-name interpolation in this file (e.g. the branch B
+      // "I found *${productName}*..." ask above).
+      const askMsg = `*${productName || 'This product'}*\n\n`
+        + `I found the product online but no label with the ingredient list for me to read. Send a photo of the *ingredients list* or *barcode* and I'll confirm.`;
+      logScanHistory(env, ctx, phone, {
+        input_kind: inputKind(),
+        barcode_present: barcodePresent,
+        lookup_source: lookupSource,
+        split_gate: splitGate,
+        upc: upcUsed || scannedUpc,
+        product_name: productName,
+        flagged_tags: [...new Set(taggedIngredients.map((t) => t.tag).filter(Boolean))],
+        verdict: 'unresolved',
+        profile_snapshot: profile.restrictions.length
+          ? profile.restrictions.map((r) => r.label)
+          : (profile.profileLabel ? [profile.profileLabel] : []),
+      }, scanHistoryBase64);
+      await sendMessage(phone, askMsg, env);
+      console.log(`[weak-source] unresolved_ask product="${productName || ''}" latency=${Date.now() - t0}ms`);
+      return true;
+    }
+
+    // weakSource-HIT render (§2.1/§2.2): a real violation or ambiguous
+    // ingredient was found in web copy. renderVerdict/renderExplainMorePanel
+    // already truncate the printed message to just the Why row + the source
+    // disclosure (verdict.js), but the ASK machinery below (nextAsk, the
+    // diet nudge, the swap offer) runs independently of what gets printed —
+    // without this flag it would still arm buttons/CTAs for things the
+    // truncated text never mentioned. §2.5: nothing else rides this message.
+    const isWeakSourceHit = evald.mode === 'disclosure' ? !!evald.vegCall?.weakSource : !!evald.weakSource;
+    // Same combine-arming as the unresolved exit above (§5) — the disclosure
+    // asks for the real label either way, so the follow-up must combine.
+    if (isWeakSourceHit) await writePendingPhoto(env, phone, { base64: currentPhotoBase64, mimeType: currentPhotoMimeType });
 
     // Normalized once, reused by claims, the Btw line, and (build step 10
     // wiring) the panel-facts snapshot below — was three separate
@@ -1814,7 +2000,11 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // tags — see its own comment in profiles.js). Disclosure-mode (no diet
     // yet) users are out of scope here; they're still served by
     // sendVerdictWithOptionalDietAsk above.
-    const allergyHintActive = profile.hasProfile && !user.allergy_hint_shown_at && !hasConfirmedAllergy(user);
+    // isWeakSourceHit excluded here too: the allergy nudge is a one-time
+    // onboarding moment, and it shouldn't spend itself (nor mark itself
+    // shown, below) on a message that already has its own single ask — the
+    // source disclosure — riding it. SPEC_WEAK_SOURCE_2026-08-23 §2.5.
+    const allergyHintActive = profile.hasProfile && !user.allergy_hint_shown_at && !hasConfirmedAllergy(user) && !isWeakSourceHit;
     const allergyHint = allergyHintActive
       ? 'Got allergies? Just tell me — like "peanut and sesame" — and I\'ll watch for them'
       : null;
@@ -1822,27 +2012,15 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       ctx.waitUntil(updateUser(phone, { allergy_hint_shown_at: new Date().toISOString() }, env));
     }
 
-    // Brave-sourced scans say so, and ask for the barcode (2026-08-10).
-    //
-    // The recovery branch above only fires when NOTHING resolved — but Brave
-    // almost always returns something, so a mono-brand product (the name gate
-    // rejects every structured candidate) doesn't dead-end. It quietly
-    // succeeds on marketing copy instead, and the user gets a confident-looking
-    // verdict built from web text rather than a label: a live Mountain Dew scan
-    // rendered ✅ with no ingredients surfaced at all, missing the Yellow 5 it
-    // actually contains. Brave rescuing the scan is what HIDES the failure.
-    //
-    // So the nudge belongs on the verdict, not on a dead end that never
-    // happens. The copy names the source, because "where did this answer come
-    // from" is exactly what the user cannot otherwise tell — and on a safety
-    // product a weaker source should look weaker.
-    //
-    // NOT a fix for the underlying problem, which is that a Brave-sourced
-    // verdict can render a confident ✅ off no real ingredient data at all.
-    // That wants verdict confidence tiering, and it is its own decision.
-    const braveHint = (lookupSource === 'brave' && productName)
-      ? 'Heads up: I read this from the web, not the label. Snap the barcode and I\'ll check the real one'
-      : null;
+    // braveHint — DELETED (2026-08-23, SPEC_WEAK_SOURCE_2026-08-23.md §3.3).
+    // Used to live in this optional footer-hint slot, which loses to any
+    // riding `ask` (`hint: ask ? null : ...` below) and to allergyHint — so a
+    // weak-sourced ❌ with a question attached rendered with NO source
+    // disclosure at all (live bug, 2026-08-22, Wally & Whiz). The disclosure
+    // now lives inside the verdict body itself (verdict.js's
+    // WEAK_SOURCE_DISCLOSURE, attached whenever evald.weakSource /
+    // evald.vegCall.weakSource is set) — see isWeakSourceHit above — where
+    // nothing can displace it.
 
     // -- Footer hint -------------------------------------------------------
     // Only the one-time allergy hint remains. The rotating pool
@@ -1850,12 +2028,18 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // 2026-08-09: the rotation existed to surface "menu"/"my profile", which
     // had already been removed from it, and pantry-check had been flag-off
     // since 2026-07-26. P1-21 still holds — at most one hint per verdict.
-    // A fresh number whose very first message is a photo skips the full
-    // capabilities menu (worker.js) — their scan IS the intro. A one-line
-    // identity prefix on this first verdict replaces it, so "who is Samta"
-    // still gets answered without a second, separate message ahead of the
-    // result they're actually waiting for.
-    const imageIntro = (isNewUser && messageType === 'image')
+    // A fresh number whose very first message is a photo, OR a real text
+    // question, skips the full capabilities menu (worker.js) — their scan or
+    // question IS the intro. A one-line identity prefix on this first answer
+    // replaces it, so "who is Samta" still gets answered without a second,
+    // separate message ahead of the result they're actually waiting for.
+    //
+    // Widened from image-only to also cover text 2026-08-24 (W3,
+    // docs/SPEC_UX_REMEDIATION_2026-08-24.md): worker.js started skipping the
+    // menu for a text-first new user too, and without this widening that user
+    // would land here with NEITHER the menu NOR any introduction at all —
+    // worse than the two-message collision it replaced, not better.
+    const newUserIntro = (isNewUser && (messageType === 'image' || messageType === 'text'))
       ? `Hi, I'm Samta 😄 I check every ingredient against your own rules.\n\n`
       : '';
     // -- The ONE ask for this turn (2026-07-27) ----------------------------
@@ -1903,7 +2087,11 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // The one ask for this turn — precedence, eligibility, rendering and the
     // pending record, all decided in one pure, tested function (next-ask.js)
     // instead of the if-else chain that used to sit between the sends here.
-    const ask = nextAsk({
+    // isWeakSourceHit forces null (SPEC_WEAK_SOURCE_2026-08-23.md §2.5): the
+    // message's one ask is already the source disclosure, and nextAsk has no
+    // notion of that — without this it would still arm a flag/diet/tradition
+    // question the truncated verdict text never mentioned.
+    const ask = isWeakSourceHit ? null : nextAsk({
       user, profile, evald, flagHits: updatedFlagHits,
       currentScanTags, taggedIngredients, ledger, intent,
     });
@@ -1922,6 +2110,16 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // which the send path treats identically to "not built" — the existing
     // native buttons/list go out instead, same as before this feature
     // existed. Never blocks the verdict on this.
+    //
+    // Hoisted up from further below (was generated right before the
+    // variance_pick button-slot code) so selectCta can carry it too — the
+    // template follow-up's own "Explain more" quick-reply button needs the
+    // SAME id the later writeWhySnapshot call uses, or its tap resolves
+    // nothing (live bug, 2026-08-20: sendTemplate never overrode the
+    // quick-reply payload at all, so it always used the template's static
+    // default — see whatsapp.js's sendTemplate and the fix below).
+    const whyScanId = generateWhySnapshotId();
+
     const CTA_ASK_KINDS = new Set(['rule_add_offer', 'tradition_pick', 'diet_pick']);
     let selectCta = null;
     if (ask && CTA_ASK_KINDS.has(ask.kind) && env.SELECT_FORM_ORIGIN) {
@@ -1939,18 +2137,32 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             // that question can never disagree about whether a tradition is
             // "open".
             const includeTradition = traditionAskEligible(user) && scanSuggestsTradition(taggedIngredients);
-            // Same alreadyNamed input next-ask.js passed to buildAddOffer
-            // for this same ask (evald.allergens) — the verdict's own
-            // allergen line has already stood down for rule_add_offer, so
-            // in practice this rarely fires, but the collapsing rule must
-            // match exactly or the two wordings could disagree about
-            // whether something was "already said".
-            const alreadyNamed = (evald?.allergens || []).map((a) => a.tag).filter(Boolean);
-            body = buildFormOfferBody(ask.coversTags, { alreadyNamed, includeTradition });
+            // No alreadyNamed here — the verdict's own allergen line has
+            // ALWAYS stood down for rule_add_offer (verdict.js's
+            // askEnumerates), so this offer is the only place these tags
+            // get named. Passing evald.allergens as alreadyNamed used to
+            // match next-ask.js's buildAddOffer call, but both were dropping
+            // the names on every turn: live bug, 2026-08-20, "✅ Fits your
+            // rules / Want me to flag these from now on?" with wheat/milk
+            // never mentioned despite triggering the ask.
+            body = buildFormOfferBody(ask.coversTags, { includeTradition });
+          } else if (ask.kind === 'diet_pick') {
+            // Empty on purpose (2026-08-22, Parth — live bug: the content
+            // message ended with DIET_PICKLIST.body, "pick your diet below,
+            // or just type it," immediately followed by the diet template's
+            // own fixed body, "Your scan needs a diet preference from you."
+            // — same thing, twice). The template already carries the ask;
+            // the content message only needs the verdict now. Scoped to
+            // diet_pick specifically, NOT the `else` below — tradition_pick
+            // also reaches this branch today and still needs its own body
+            // kept (it currently borrows the diet template's wording too,
+            // a separate, not-yet-fixed mismatch — removing its body as
+            // well would leave a tradition question with no explanation at
+            // all under a button that already says the wrong thing).
+            body = '';
           } else {
-            // tradition_pick / diet_pick already carry the right content
-            // sentence (buildTraditionAsk / DIET_PICKLIST's own body) — no
-            // separate builder needed, unlike the flag case above.
+            // tradition_pick — unchanged. buildTraditionAsk's own body
+            // ("This has onion, garlic...") still rides the content message.
             body = ask.body;
           }
           // hasSwap/hasExplain (2026-08-15 template rework) — both fully
@@ -1966,7 +2178,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             || evald?.verdict !== 'safe';
           selectCta = {
             url: `https://${env.SELECT_FORM_ORIGIN}/select?token=${token}`,
-            token, body, actionKind, hasSwap, hasExplain,
+            token, body, actionKind, hasSwap, hasExplain, whyScanId,
           };
         }
       } catch (err) {
@@ -1987,7 +2199,11 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // disagree. When true, the category ask's own sentence ("I've noticed a
     // few things...") would just repeat a question the Heads-up line already
     // asked, so it's dropped from the merged send below (2026-08-12).
-    const foldAskIntoHeadsUp = ask?.kind === 'category_pick' && !!ask.folded;
+    // category_which_pick (2026-08-19) included too — it's the SAME
+    // underlying category question, just riding the "Yes, let's pick?"
+    // opener instead of the direct list; folding decides whether the
+    // Heads-up line absorbed IT, not which pending shape answers it.
+    const foldAskIntoHeadsUp = (ask?.kind === 'category_pick' || ask?.kind === 'category_which_pick') && !!ask.folded;
 
     // The "Set my diet" button (2026-07-28) — only when nothing else is
     // claiming this message's one interactive slot, and only for someone who
@@ -2005,7 +2221,10 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // stops seeing it, and falls back to the typed footer line.
     const dietStillOpen = !hasConfirmedDiet(user)
       && canAsk(ledger, DIET_ASK_KEY, dietClock(ledger), { opening: false });
-    const offerDietButton = !ask && dietStillOpen;
+    // !isWeakSourceHit (§2.5): `ask` is already forced null on this path, and
+    // without the extra guard `!ask` alone would let the diet button fill
+    // the slot the source disclosure is supposed to occupy alone.
+    const offerDietButton = !isWeakSourceHit && !ask && dietStillOpen;
 
     // The reason to tap it (diet-counterfactual.js). Only computed when the
     // button is actually going out — it is the button's justification, not a
@@ -2022,7 +2241,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // line to something that itself asks for a reply ("Reply *swap*"), so it
     // has to stand down exactly when they do, for the same reason
     // askingAboutTags already does.
-    const swapOfferActive = !!swapSuggestion && !ask && !offerDietButton;
+    const swapOfferActive = !isWeakSourceHit && !!swapSuggestion && !ask && !offerDietButton;
 
     // btwLine (§6, the one-line aside) is now computed earlier, alongside
     // productClaims — see the comment there for why (the swap pipeline needs
@@ -2033,8 +2252,9 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // both must reference the SAME id as the writeWhySnapshot call at the
     // bottom of this function, so the button always points at the row it's
     // actually attached to. See why-snapshot.js's header for why this is
-    // per-scan now, not a single shared `why:<phone>` key.
-    const whyScanId = generateWhySnapshotId();
+    // per-scan now, not a single shared `why:<phone>` key. (Generated
+    // further up now — see the comment there — but the id itself, and every
+    // use of it below, is unchanged.)
 
     // Explain more + Find a swap can both ride the variance ask's spare
     // button slots (2026-08-14) — but only when each is actually
@@ -2072,7 +2292,60 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       ask.buttons = [...ask.buttons, explainButton(whyScanId)];
     }
 
-    const verdictMsg = imageIntro + renderVerdict({
+    // Same fix, extended to the other two-button asks (2026-08-19 — live
+    // report: a folded category ask ["Peanut allergy" / "None"] sent with
+    // no Explain more at all, on a ❌-adjacent disclosure scan). Both
+    // `rule_add_offer` (buildAddOffer's "Pick them"/"Not right now") and
+    // the 2-row `category_pick` shape (buildCategoryAsk's main option/
+    // "None") always carry exactly 2 buttons, so there is always a free
+    // 3rd slot — same room `variance_pick` already uses above. Explain
+    // needs no gate here either, same reasoning as the comment above: it
+    // is a global keyword, resolved before any pending is consulted.
+    //
+    // `tradition_pick` joined this list 2026-08-19: it used to always fill
+    // all 3 WhatsApp button slots with Jain/Swaminarayan/Neither, leaving no
+    // room — reworked to a 2-step flow instead (tradition-ask.js's
+    // TRADITION_YES), so the opening question is down to 2 real buttons
+    // (Yes, one of these / Neither) with the same free 3rd slot as the
+    // others. The "Which one?" follow-up (buildTraditionWhichAsk) does NOT
+    // get Explain — it's sent from pending-registry.js as a reply to a tap,
+    // never riding a verdict, so there's nothing for it to explain.
+    //
+    // `category_which_pick` joined this list 2026-08-19, same reasoning as
+    // tradition_pick: a multi-row `category_pick` (buildCategoryAsk returns
+    // `buttons: null` for 3+ rows) used to go straight out as a WhatsApp
+    // LIST message with no button row at all, so there was no slot for
+    // Explain more — a list and buttons can't share one message (WhatsApp
+    // constraint, not a design choice; confirmed against the actual
+    // `sendList` request shape). Reworked to the SAME "Yes, let's pick?"
+    // opener shape as tradition_pick — next-ask.js's categoryDescriptor now
+    // returns kind 'category_which_pick' with a real `buttons` array for
+    // this case, so it needs no different handling here beyond being
+    // included in this check; `ask.buttons` stays the right truthy test.
+    //
+    // `diet_pick` deliberately still NOT here — it already gets Explain
+    // more through a different, EXISTING mechanism: the select-form
+    // template system (scan-action-templates.js's `scan_action_diet_explain`
+    // etc.), which — unlike a plain interactive message — can mix a URL
+    // button with quick-reply buttons in one approved template. Adding
+    // diet_pick to this block would build a second, redundant path for a
+    // gap that's already closed elsewhere.
+    //
+    // Safe even when `selectCta` (the template two-message flow) ends up
+    // used instead: `ask.buttons` still backs `sendActionFollowUp`'s
+    // `nativeFallback` if the template send itself fails, so this also
+    // closes that same gap on the fallback path, not just the plain one.
+    if ((ask?.kind === 'rule_add_offer' || ask?.kind === 'category_pick' || ask?.kind === 'tradition_pick'
+      || ask?.kind === 'category_which_pick') && ask.buttons) {
+      // whyScanId, not writtenWhyScanId — same pre-generated id variance_pick
+      // uses above; writeWhySnapshot hasn't run yet at this point in the
+      // function. The later reconciliation (after that write resolves)
+      // already does a generic id-match replace across `ask.buttons`, so it
+      // corrects THIS button too on a failed write, not just variance_pick's.
+      ask.buttons = [...ask.buttons, explainButton(whyScanId)];
+    }
+
+    const verdictMsg = newUserIntro + renderVerdict({
       ...evald, productName, claims: productClaims, btw: btwLine, btwPositive, swapNutrient,
       swap: swapOfferActive ? swapSuggestion : null,
       askRiding: !!ask, firstHitRuleId: firstHit.ruleId,
@@ -2080,11 +2353,11 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       // (2026-07-27, live): the hint landed BETWEEN the verdict body and
       // the question, so the message read as three unrelated endings
       // stacked up. One message, one call to action — and the ask is
-      // always the more useful of the two.
-      // allergyHint first when both apply: it is a one-time onboarding moment,
-      // where the barcode nudge recurs on every Brave scan and loses nothing
-      // by waiting a turn.
-      hint: ask ? null : (allergyHint || braveHint),
+      // always the more useful of the two. braveHint (the OLD, easily-
+      // dropped version of this exact rule) is gone — allergyHint is
+      // already forced null above whenever isWeakSourceHit, so this stays
+      // correct with one fewer thing to keep in sync.
+      hint: ask ? null : allergyHint,
       // Derived from the ask itself now, rather than a parallel re-statement
       // of the same gate: the footer's "change my diet" CTA stands down
       // exactly when the real picklist is riding this message, and there is
@@ -2156,10 +2429,28 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // time, which by then already includes any OFF-additive/CONTAINS-
     // declaration entries merged in above and would undercount as "not
     // single-ingredient" on a product that genuinely is.
-    await writeWhySnapshot(env, phone, t0, {
+    const writtenWhyScanId = await writeWhySnapshot(env, phone, t0, {
       productName, taggedIngredients, claims: productClaims, btw: btwLine,
       nutriments: normalizedNutriments, isLiquid: productIsLiquid,
       singleIngredient: labelIngredientCount === 1,
+      // weakSource — live bug, 2026-08-21: this scan's own verdict was
+      // downgraded to ❓ by evaluateVerdict's weakSource option (a Brave
+      // web lookup, not the actual label), but nothing carried that flag
+      // into the snapshot, so a later "Explain more" tap recomputed
+      // evaluateVerdict with NO opts at all and got a fresh, undowngraded
+      // ✅ — disagreeing with the verdict message the user just read
+      // ("⚠️ Your call" up top, "✅ nothing here breaks any rule" in
+      // Explain more, same scan). Must match exactly what THIS verdict was
+      // actually computed with, same discipline as coverageInsufficient
+      // right below.
+      weakSource,
+      // resolvedSafe (2026-08-22) — the tags a printed label claim or an OFF
+      // corroboration vouched for on THIS scan. Same reasoning as weakSource
+      // directly above, and the same bug if it's missing: "Explain more"
+      // recomputes evaluateVerdict from this snapshot, so without the list it
+      // recomputes with nothing resolved and shows the ❓ the verdict message
+      // had already cleared. An array, not a Set — this is JSON.
+      resolvedSafe: evald.resolvedSafe || [],
       // coverage.insufficient, panel half — "why" must suppress the same
       // sections/Btw line THIS scan's own verdict did, not re-derive it
       // later from data that's since moved on.
@@ -2169,6 +2460,25 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // variance-ask button slot that also needed it) — must match the id on
     // whichever "Explain more" button this turn actually sent.
     }, whyScanId);
+
+    // Live bug (2026-08-19): writeWhySnapshot's own return value used to be
+    // discarded here, so a failed write (null) still left whyScanId — the
+    // pre-generated id, baked into ask.buttons at the variance-ask block
+    // above, well before this write ran — wired into the button that went
+    // out. why-snapshot.js's own header documents the intended contract:
+    // "callers must treat null the same as 'no button available this turn'
+    // ... falls back to the bare, phone-scoped 'why' id" — but nothing
+    // actually exercised that fallback, since the button was already built.
+    // verdictRow below is built AFTER this write (no reorder needed there —
+    // it already reads whyScanId fresh), but ask.buttons was built earlier
+    // and needs the same correction applied after the fact.
+    if (!writtenWhyScanId && ask?.buttons) {
+      ask.buttons = ask.buttons.map((b) => (b.id === `why:${whyScanId}` ? BUTTON.explain : b));
+    }
+    // Same correction for the template follow-up's Explain more button —
+    // selectCta was built earlier with the pre-generated id; a failed write
+    // means that id points at a row that was never saved.
+    if (selectCta) selectCta.whyScanId = writtenWhyScanId || null;
 
     // Merges whichever ask won onto this same send (2026-07-27) — one
     // notification, not two. Still the first send of the turn (P1-28: the
@@ -2197,11 +2507,22 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // verdictButtons enforces that coupling rather than trusting it.
     const verdictRow = verdictButtons({
       ...evald, btw: btwLine, btwPositive, swapNutrient, swap: swapOfferActive ? swapSuggestion : null, askRiding: !!ask,
-      whyScanId,
+      // The CONFIRMED id (null on a failed write), not the pre-generated
+      // whyScanId — this call already runs after writeWhySnapshot resolves,
+      // so no reorder was needed here; explainButton(null) falls back to
+      // the bare 'why' id on its own.
+      whyScanId: writtenWhyScanId,
     });
     const askFiredThisTurn = await sendVerdictWithAsk({
       phone, verdictMsg: bodyToSend, ask, env, offerDietButton, buttons: verdictRow,
       foldAskIntoHeadsUp, selectCta,
+      // A clean ✅ pass, with a profile actually checked against — the one
+      // case §3.7's furniture rule is for. Disclosure mode (no profile) is
+      // deliberately NOT included (spec: "a good reason to tap Explain more
+      // before you've told the app anything, which is exactly when you most
+      // want one"), and a bare `mode==='verdict'` check without the `safe`
+      // half would wrongly cover ❌/❓ too.
+      isCleanPass: evald.mode === 'verdict' && evald.verdict === 'safe',
     });
     if (askFiredThisTurn) {
       ledger = recordShown(ledger, ask.key, ask.appearances);
@@ -2223,7 +2544,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       profile_snapshot: profile.restrictions.length
         ? profile.restrictions.map((r) => r.label)
         : (profile.profileLabel ? [profile.profileLabel] : []),
-    });
+    }, scanHistoryBase64);
 
     // History write (deferred) so "what did I just scan?" resolves. verdictMsg
     // is footer-free here on purpose — history never sees the forward line.
@@ -2253,7 +2574,23 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // fail the flag_hits update too — and flag_hits is what every ask
     // threshold counts. Both are deferred; neither blocks the reply.
     if (incremented) ctx.waitUntil(updateUser(phone, { flag_hits: updatedFlagHits }, env));
-    ctx.waitUntil(saveLedger(updateUser, phone, ledger, env));
+    // The ledger save is deferred on most turns — but NOT on a turn where an
+    // ask was just shown. The "shown" record is what arms the 0/3/8 backoff,
+    // and it matters THIS turn (ask-ledger.js's own contract: "the caller
+    // decides whether to await (an ask being SHOWN, where the record matters
+    // this turn)"). A deferred write dies with the invocation when a scan
+    // exceeds the CPU ceiling (outcome=exceededCpu aborts waitUntil tasks),
+    // and a lost shown-record means the NEXT scan believes it has never asked
+    // — the user is asked the same question every scan, forever. The message
+    // is already sent by now (sendVerdictWithAsk above), so awaiting this one
+    // PATCH adds no perceived latency; it guarantees the backoff survives a
+    // later CPU death. Recorded live 2026-08-20: 3 identical flag-offers on 3
+    // consecutive scans of the same product.
+    if (askFiredThisTurn) {
+      await saveLedger(updateUser, phone, ledger, env);
+    } else {
+      ctx.waitUntil(saveLedger(updateUser, phone, ledger, env));
+    }
     // Consume the first-hit baseline this same scan just spent (§3.2) — a
     // separate write, same reasoning as flag_hits above: bundling it with a
     // PATCH naming a column absent on this environment would fail the whole

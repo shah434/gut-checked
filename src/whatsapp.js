@@ -194,7 +194,17 @@ export async function sendCtaUrl(to, bodyText, displayText, url, env, fallback) 
 // Returns true/false like sendMessage — the caller decides what "the template
 // send failed" means for their flow (typically: fall back to the plain
 // interactive message this template exists to replace).
-export async function sendTemplate(to, name, languageCode, bodyParams, urlButtonParam, env) {
+// quickReplyOverrides: [{ index, payload }] — one entry per quick-reply
+// button whose payload must carry per-message data (e.g. the scan-specific
+// `why:<scanId>` on an "Explain more" button). Without this, every
+// quick-reply button in a template goes out with whatever static payload
+// was set when the template was approved — fine for a button like "Find a
+// swap" whose tap resolves through server-side pending state rather than
+// the payload itself, but silently wrong for anything the payload itself is
+// supposed to carry. Bug found live 2026-08-20: "Explain more" always
+// resolved to nothing, because nothing here ever built a `quick_reply`
+// component at all.
+export async function sendTemplate(to, name, languageCode, bodyParams, urlButtonParam, env, quickReplyOverrides) {
   const components = [];
   if (bodyParams?.length) {
     components.push({
@@ -208,6 +218,14 @@ export async function sendTemplate(to, name, languageCode, bodyParams, urlButton
       sub_type: 'url',
       index: '0',
       parameters: [{ type: 'text', text: String(urlButtonParam) }],
+    });
+  }
+  for (const { index, payload } of quickReplyOverrides || []) {
+    components.push({
+      type: 'button',
+      sub_type: 'quick_reply',
+      index: String(index),
+      parameters: [{ type: 'payload', payload: String(payload) }],
     });
   }
   const res = await fetch(
@@ -275,7 +293,17 @@ export async function sendLocationRequest(to, bodyText, env) {
 // indicator (sendTypingIndicator) already sent for images — while the longer
 // Claude call runs. No second reaction after processing; one acknowledgment
 // is enough.
-export async function sendReaction(to, messageId, env, emoji = '🙏🏾') {
+// Default reaction on a TEXT message — the "I've got this, I'm working on it"
+// signal while the Claude call runs. 👀 replaced 🙏🏾 on 2026-08-24 (W12): the
+// emoji removal is everywhere, and this one is user-visible (it lands on their
+// message bubble), but it could not simply be deleted — an empty reaction
+// removes the acknowledgement rather than neutralising it.
+//
+// 👀 rather than a checkmark on purpose: this fires BEFORE the answer exists,
+// so anything that reads as "done" would be a lie for the ~11s the scan takes.
+// It also matches the two acks already in use — 🔍 for an image (worker.js's
+// call site) and SCAN_ACK's "reading the label… 👀".
+export async function sendReaction(to, messageId, env, emoji = '👀') {
   const res = await fetch(
     `${WA_BASE}/${env.PHONE_NUMBER_ID}/messages`,
     {

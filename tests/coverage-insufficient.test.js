@@ -86,9 +86,14 @@ describe('coverage insufficient — verdict mode (diet set)', () => {
     expect(evaluateVerdict([ing('carbonated water')], VEG).verdict).toBe('safe');
   });
 
-  it('weakSource and coverageInsufficient both true does not crash — weakSource (checked first) wins', () => {
+  it('weakSource and coverageInsufficient both true, clean read: weakSource (checked first) wins — the sentinel, not a coverageInsufficient ❓', () => {
     const out = evaluateVerdict([ing('carbonated water')], VEG, { weakSource: true, coverageInsufficient: true });
-    expect(out.verdict).toBe('uncertain');
-    expect(out.uncertain.weakSource).toBe(true);
+    expect(out).toEqual({ mode: 'weak_source_unresolved' });
+  });
+
+  it('weakSource and coverageInsufficient both true, real hit: weakSource still wins, marker attaches to the hit', () => {
+    const out = evaluateVerdict([ing('gelatin', 'gelatin')], VEG, { weakSource: true, coverageInsufficient: true });
+    expect(out.verdict).toBe('not_safe');
+    expect(out.weakSource).toBe(true);
   });
 });

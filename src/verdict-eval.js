@@ -28,6 +28,8 @@
 import { TAGS, TIERS, VEG_STATUS } from './watchlist.js';
 import { ALLERGY_PRIORITY } from './ask-queue.js';
 import { CATEGORY_RULE_PREFIX } from './profile-edit.js';
+import { shortNotableName } from './utils.js';
+import { scanSuggestsTradition } from './tradition-ask.js';
 
 // Shared with rebuild-food.js's second-photo build (2026-08-16) — the exact
 // substring the coverage.insufficient reason text below is built from, and
@@ -102,7 +104,10 @@ function isAllergyRestriction(restriction) {
 // conservative and pushed the alias dictionary to chase completeness. We trust
 // the model for the low-stakes majority and keep the dictionary as the
 // high-stakes backstop.
-const MODEL_VERDICT_CONFIDENCE = 0.8;
+// Exported (2026-08-22) — panel-facts.js's withAttribute needed the same
+// bar for the same reason (see that file's own comment): a model-tagged
+// ingredient below this line shouldn't drive a stated fact there either.
+export const MODEL_VERDICT_CONFIDENCE = 0.8;
 
 // May this tagged ingredient ONLY ever produce ❓ (never a hard ✅/❌)?
 //  - possibly-animal status (E471, "natural flavors") → always ❓ (genuinely
@@ -143,11 +148,27 @@ function tagDetail(tagId) {
 // and an ask is about the subject — a category ask for peanut covers both the
 // direct hit and the "may contain peanuts" line, since confirming it turns
 // both into a hard ❌. Renders are unaffected: nothing prints `tag`.
+// isUncertainOnly gate (2026-08-22) — same sweep as the notable/allergenMap
+// fixes above. This one is the most consequential of the three: `cautions`
+// bypasses BOTH of those gates entirely, via the unconditional merge into
+// allergenMap right after this function's call site ("for (const c of
+// cautions) ..." a few lines down) — a model-hallucinated
+// `cross_contamination:*` pairing (Claude naming a REAL watchlist tag for
+// the wrong ingredient, the exact "Powdered sugar"/potato shape) would have
+// stated "may contain traces of X" as fact regardless of confidence, on a
+// tag tier where isUncertainOnly ALWAYS treats a model source as uncertain
+// — the same zero-false-negative rule every other allergy-tier path in this
+// file already honours. Does not weaken P1-13's "never suppressed by
+// PROFILE" rule above — that rule is about a user's own settings never
+// hiding a real caution; this is about not stating an unconfirmed guess as
+// one in the first place. A dictionary match (the literal "may contain X"
+// phrase) always carries confidence 1, so this is a no-op for every real
+// caution this function has ever reported.
 function collectCautions(taggedIngredients) {
   const cautions = [];
   for (const ing of taggedIngredients) {
     const t = TAGS[ing.tag];
-    if (t && t.alwaysWarn) {
+    if (t && t.alwaysWarn && !isUncertainOnly(ing)) {
       cautions.push({ name: ing.name, detail: 'shared facility', tag: subjectTag(ing.tag) });
     }
   }
@@ -176,7 +197,12 @@ function collectFootnotes(taggedIngredients) {
   const out = [];
   for (const ing of taggedIngredients) {
     const t = TAGS[ing.tag];
-    if (!t || t.tier !== TIERS.FOOTNOTE || seen.has(ing.tag)) continue;
+    // suppressFootnoteRow (2026-08-21) — a footnote-tier tag can opt out of
+    // the "🧾 Also in here" row specifically (too common/benign to be
+    // "worth knowing" — corn starch, the first case) while staying
+    // FOOTNOTE tier for the tag-shape invariant (watchlist.test.js) that
+    // requires every tag to carry a real tier.
+    if (!t || t.tier !== TIERS.FOOTNOTE || t.suppressFootnoteRow || seen.has(ing.tag)) continue;
     if (ing.source === 'model') {
       const conf = typeof ing.confidence === 'number' ? ing.confidence : 0;
       if (conf < MODEL_VERDICT_CONFIDENCE) continue;
@@ -227,9 +253,16 @@ function evaluateDisclosure(taggedIngredients, opts = {}) {
   // Precedence deliberately mirrors evaluateWithProfile: a hard violator
   // outranks an uncertain one, so a product containing both gelatin and E471
   // still reads ❌, not ❓.
+  // opts.resolvedSafe (2026-08-22) — same contract as evaluateWithProfile's:
+  // a tag an external source (OFF, or now a printed label claim — see
+  // rebuild-food.js) has cleared for THIS verdict is skipped entirely, same
+  // as a user override. Only checked here, in the UNCERTAIN candidate — never
+  // in vegViolator above. Upgrade-only: this can turn a ❓ into a ✅, and must
+  // never be able to turn a ❌ into anything else.
+  const resolvedSafe = opts.resolvedSafe || new Set();
   const vegUncertain = vegViolator ? null : taggedIngredients.find((i) => {
     const t = TAGS[i.tag];
-    return t && t.category.includes('vegetarian') && isUncertainOnly(i);
+    return t && t.category.includes('vegetarian') && isUncertainOnly(i) && !resolvedSafe.has(i.tag);
   });
 
   let vegCall;
@@ -238,15 +271,30 @@ function evaluateDisclosure(taggedIngredients, opts = {}) {
     // Disclosure mode is a user with NO profile — the audience most likely to
     // be reading "gelatin" for the first time and least served by the bare
     // "(animal-derived)", which only restates what the ❌ already implied.
-    vegCall = { verdict: 'not_safe', deciding: { name: vegViolator.name, tag: vegViolator.tag, detail: tagDetail(vegViolator.tag) } };
+    // weakSource (2026-08-23, SPEC_WEAK_SOURCE) marks a real hit found in
+    // web copy rather than a label — hardHits/uncertainHit-equivalent for
+    // disclosure mode. Unlike the deleted "clean read" branch below, a HIT
+    // off a weak source is still trusted (presence, not absence) and renders
+    // normally, just with the source disclosure attached.
+    vegCall = { verdict: 'not_safe', deciding: { name: vegViolator.name, tag: vegViolator.tag, detail: tagDetail(vegViolator.tag) }, weakSource: !!opts.weakSource };
   } else if (vegUncertain) {
-    vegCall = { verdict: 'uncertain', deciding: { name: vegUncertain.name, tag: vegUncertain.tag, detail: tagDetail(vegUncertain.tag) } };
+    // `source` carried (2026-08-22) so currentUncertain can hand this fact to
+    // rebuild-food.js's OFF-corroboration lookup the same way verdict mode's
+    // `uncertain.source` already does — that lookup only trusts a
+    // DICTIONARY-tagged ambiguity, never a model guess (see its own comment
+    // in rebuild-food.js). Not on vegViolator above: nothing downstream reads
+    // a violator's source, and adding it there would be an unused field.
+    vegCall = { verdict: 'uncertain', deciding: { name: vegUncertain.name, tag: vegUncertain.tag, detail: tagDetail(vegUncertain.tag), source: vegUncertain.source }, weakSource: !!opts.weakSource };
   } else if (opts.weakSource) {
-    // Same asymmetry as verdict mode: web copy can prove presence, never
-    // absence, so a clean read off a non-label source cannot claim
-    // "_Vegetarian_". No deciding ingredient — the doubt is about the SOURCE,
-    // not about any one thing on the list, and the renderer says so.
-    vegCall = { verdict: 'uncertain', deciding: null, weakSource: true };
+    // SPEC_WEAK_SOURCE_2026-08-23 §1: a weak source may raise a concern, never
+    // clear one. Nothing was found above (no violator, no uncertain hit), so
+    // there is nothing to report — nothing here may claim "Vegetarian" off
+    // web copy that named no violation, and there is no ingredient-level
+    // fact to hand back as a ❓ either. This is a WEAK_SOURCE_UNRESOLVED
+    // signal, handled by the caller (rebuild-food.js) as "ask for the label",
+    // never rendered as a verdict of any kind. Replaces the old
+    // `{ verdict: 'uncertain', deciding: null, weakSource: true }` downgrade.
+    return { mode: 'weak_source_unresolved' };
   } else if (opts.coverageInsufficient) {
     // INGREDIENT_ENGINE_SPEC.md's coverage.insufficient (2026-08-16) — same
     // asymmetry as weakSource, different cause: this time a real label WAS
@@ -265,15 +313,47 @@ function evaluateDisclosure(taggedIngredients, opts = {}) {
   const decided = vegViolator || vegUncertain;
   const seen = new Set();
   const notable = [];
+  // scanSuggestsTradition gate (2026-08-22, live bug — 2nd finding on the
+  // same scan). onion_garlic_potato is the one notable category that names a
+  // TRADITION concern, not an allergen, and tradition-ask.js's own rule
+  // (2026-07-28, Parth) is explicit that a single onion/garlic/potato "tells
+  // you nothing about the person" — it is a volume control, never evidence,
+  // which is exactly why the ASK requires onion+garlic+a rootish marker
+  // before it fires (scanSuggestsTradition). This loop was never given that
+  // same gate: a bare potato (or a bare onion, or a bare garlic) with
+  // NOTHING else has been enough to print "🍽 Tradition: has X — some
+  // traditions avoid this" ever since notableGroup shipped, because
+  // `notable` fires on the FIRST hit per category with no signal check.
+  // That is the identical over-disclosure problem the ask was built to fix,
+  // just in the STATEMENT instead of the QUESTION — a fact stated about a
+  // religion off one ingredient is no more honest than a question asked
+  // about one. Computed once, outside the loop: it is a property of the
+  // whole scan, not of any single ingredient.
+  const traditionSignal = scanSuggestsTradition(taggedIngredients);
   for (const ing of taggedIngredients) {
     const t = TAGS[ing.tag];
     if (!t) continue;
+    // isUncertainOnly gate (2026-08-22, live bug): a Brave-web-sourced scan
+    // of "Wally and Whiz Pink Grapefruit" reported "🍽 Tradition: has
+    // Powdered sugar — some traditions avoid this" — Claude's own extraction
+    // had paired the name "Powdered sugar" with a guessed `potato` tag while
+    // parsing messy web-search text (see rebuild-food.js's own comment on
+    // why Brave snippets are "arbitrary web text"), and this loop had NO
+    // confidence check at all, unlike its two neighbours: vegViolator/
+    // vegUncertain just above both gate on isUncertainOnly, and
+    // collectFootnotes gates model tags on the same MODEL_VERDICT_CONFIDENCE
+    // bar. This is the third copy of that same fact-from-a-guess shape,
+    // just missing the check the other two already had. A confident
+    // DICTIONARY match is untouched — this only holds back a low-confidence
+    // or possibly-animal MODEL guess from being stated as a fact.
+    if (isUncertainOnly(ing)) continue;
     // notableGroup is a disclosure-only grouping (e.g. onion/garlic/potato
     // sharing one bullet) on top of the regular category list — see
     // NOTABLE_LABEL comment above.
     const cats = t.notableGroup ? [...t.category, t.notableGroup] : t.category;
     for (const cat of cats) {
       if (!NOTABLE_LABEL[cat] || seen.has(cat)) continue;
+      if (cat === 'onion_garlic_potato' && !traditionSignal) continue;
       if (ing === decided) continue;
       seen.add(cat);
       notable.push({ category: cat, name: ing.name });
@@ -334,7 +414,15 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
   const allergenMap = new Map();
   for (const ing of taggedIngredients) {
     const subject = subjectTag(ing.tag);
-    if (ing.tag && isAllergyTag(ing.tag) && !restrictedTags.has(ing.tag) && !allergenMap.has(subject)) {
+    // isUncertainOnly gate (2026-08-22) — the same sibling gap as the
+    // disclosure-mode notable loop just above evaluateWithProfile (see its
+    // comment for the live bug: a Brave-web-sourced scan stating "has
+    // Powdered sugar" off a guessed tag). This "Note" line makes the same
+    // kind of flat factual claim ("also found: X"), and had the same missing
+    // check — a model-tagged allergy guess is ALWAYS isUncertainOnly
+    // (zero-false-negative rule), so this also stops an unconfirmed guess
+    // from being stated here as a fact.
+    if (ing.tag && isAllergyTag(ing.tag) && !isUncertainOnly(ing) && !restrictedTags.has(ing.tag) && !allergenMap.has(subject)) {
       allergenMap.set(subject, { name: ing.name, detail: tagDetail(ing.tag), tag: subject });
     }
   }
@@ -422,6 +510,11 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
       // additive full list the verdict renderer uses for "Why?".
       deciding: violations[0],
       violations,
+      // weakSource (2026-08-23, SPEC_WEAK_SOURCE) — a real hit found in web
+      // copy rather than a label is still trusted (presence, not absence),
+      // but the renderer must attach the source disclosure so a weak-sourced
+      // ❌ never looks identical to a label-sourced one.
+      weakSource: !!opts.weakSource,
       cautions, hasAllergyTag, allergens, footnotes,
     };
   }
@@ -429,8 +522,18 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
   if (uncertainHit) {
     return {
       mode: 'verdict', verdict: 'uncertain', profileLabel: profile.profileLabel, profileParts: profile.profileParts,
+      weakSource: !!opts.weakSource,
       uncertain: {
-        reason: `${uncertainHit.ing.name} — source isn't specified for ${uncertainHit.restriction.label}`,
+        // shortNotableName (2026-08-21 fix) — this reason string is the
+        // fallback uncertainReason (verdict.js) renders VERBATIM whenever
+        // the tag has no gloss (109 of 126 tags don't), so a compound
+        // ingredient's raw, comma-bearing parenthetical was riding
+        // straight into "Why I'm not sure" uncut. Same bug already fixed
+        // in uncertainReason's OTHER branch (the gloss one) and in
+        // whySection — this is the third, gloss-less sibling that neither
+        // fix touched, found by sweeping for every remaining raw `.name`
+        // interpolation in the codebase.
+        reason: `${shortNotableName(uncertainHit.ing.name)} — source isn't specified for ${uncertainHit.restriction.label}`,
         nextAction: 'Want me to check the manufacturer, or is the label clearer up close?',
         // Exposed for the auto-lookup caller (item 2) to decide whether an
         // OFF corroboration attempt is even applicable — tag/category so it
@@ -449,34 +552,30 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
     };
   }
 
-  // WEAK SOURCE (2026-08-10): the ingredients did not come from a label. A
-  // Brave web result is marketing copy, so it can still prove PRESENCE — if it
-  // names gelatin, gelatin is really there — but it can never prove ABSENCE.
-  // "Nothing concerning found" in marketing text is not evidence that nothing
-  // concerning is in the product.
+  // WEAK SOURCE (2026-08-10, revised 2026-08-23 per SPEC_WEAK_SOURCE): the
+  // ingredients did not come from a label. A Brave web result is marketing
+  // copy, so it can still prove PRESENCE — if it names gelatin, gelatin is
+  // really there — but it can never prove ABSENCE. "Nothing concerning
+  // found" in marketing text is not evidence that nothing concerning is in
+  // the product.
   //
-  // That asymmetry is the whole rule, and it is why only the ✅ degrades:
-  // hardHits and uncertainHit above return before this point untouched, so a
-  // weak-sourced ❌ stays ❌ (fail closed), while a weak-sourced ✅ becomes ❓.
+  // That asymmetry is the whole rule: hardHits and uncertainHit above return
+  // before this point untouched (still carrying weakSource:true, added
+  // above), so a weak-sourced ❌ stays ❌ (fail closed). By the time
+  // execution reaches HERE, both have already come back empty — there is no
+  // hit of any kind to report, and a weak source is never enough on its own
+  // to assert a clean read (the ✅ this used to render as, then the ❓ it was
+  // downgraded to). Nothing left to say except "go read the real label" —
+  // the caller (rebuild-food.js) turns this into that ask, never a verdict.
   //
   // Live case: Mountain Dew rendered "✅ Vegetarian" with no ingredients
   // surfaced at all — the name gate rejected every structured source, Brave
   // answered with web copy, and the missing Yellow 5 was invisible. A confident
-  // ✅ off no label data is the failure this prevents.
-  //
-  // No `tag`/`category`/`source` on the uncertain object: the OFF auto-lookup
-  // caller keys off source === 'dictionary', so it correctly declines to try
-  // corroborating a verdict that has no specific ingredient in question.
+  // ✅ off no label data is the failure this prevents; asking for the real
+  // label is what replaces it, once "⚠️ Your call" turned out to hand back a
+  // decision the reader had no way to make either.
   if (opts.weakSource) {
-    return {
-      mode: 'verdict', verdict: 'uncertain', profileLabel: profile.profileLabel, profileParts: profile.profileParts,
-      uncertain: {
-        reason: "I read this from the web, not the ingredients label",
-        nextAction: "Snap the barcode and I'll check the real one 🙏🏾",
-        weakSource: true,
-      },
-      cautions, hasAllergyTag, allergens, footnotes,
-    };
+    return { mode: 'weak_source_unresolved' };
   }
 
   // COVERAGE INSUFFICIENT (2026-08-16, INGREDIENT_ENGINE_SPEC.md) — a real
@@ -517,6 +616,31 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
     mode: 'verdict', verdict: 'safe', profileLabel: profile.profileLabel, profileParts: profile.profileParts,
     deciding: null, cautions, hasAllergyTag, allergens, footnotes,
   };
+}
+
+// The ONE uncertain fact this evald is currently reporting, in whichever of
+// the two shapes produced it — { tag, category, name } or null.
+//
+// Verdict mode's `evald.uncertain` and disclosure mode's `evald.vegCall`
+// (when its own verdict is 'uncertain') carry the same underlying fact
+// through two different field layouts, because disclosure mode has no
+// `profile.restrictions` to name a category from — it only ever asks one
+// question, "is this vegetarian?", so `category` is hardcoded to that.
+//
+// Built for rebuild-food.js's label-claim resolution loop, which needs to
+// find and clear this SAME fact regardless of which mode the scan is
+// running under (2026-08-22 — disclosure mode was the one path a printed
+// claim didn't reach yet). Returns null for the weakSource/coverageInsufficient
+// varieties of 'uncertain' (deciding is null in both) — there is no specific
+// ingredient there for a claim to vouch for.
+export function currentUncertain(evald) {
+  if (!evald) return null;
+  if (evald.mode === 'disclosure') {
+    const d = evald.vegCall?.verdict === 'uncertain' ? evald.vegCall.deciding : null;
+    return d ? { tag: d.tag, category: 'vegetarian', name: d.name, source: d.source } : null;
+  }
+  const u = evald.verdict === 'uncertain' ? evald.uncertain : null;
+  return u && u.tag ? { tag: u.tag, category: u.category, name: u.name, source: u.source } : null;
 }
 
 // Entry point: dispatch on whether the user has a confirmed profile.

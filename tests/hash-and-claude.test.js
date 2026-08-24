@@ -2,7 +2,7 @@
 // (fetch is stubbed — no network).
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { hashPhone } from '../src/utils.js';
-import { callClaude, CLAUDE_UNAVAILABLE, MODEL_ID, PRICES } from '../src/claude.js';
+import { callClaude, callClaudeStructured, CLAUDE_UNAVAILABLE, MODEL_ID, PRICES } from '../src/claude.js';
 
 describe('hashPhone', () => {
   it('is deterministic and 8 hex chars', async () => {
@@ -67,5 +67,38 @@ describe('callClaude null sentinel', () => {
     expect(CLAUDE_UNAVAILABLE).not.toMatch(/SAFE/i); // must never look like a verdict
     expect(MODEL_ID).toMatch(/^claude-/);
     for (const v of Object.values(PRICES)) expect(v).toBeGreaterThan(0);
+  });
+});
+
+// Live bug (2026-08-19): callClaudeStructured never set a temperature at
+// all, so the API default (1.0, full sampling randomness) applied to a
+// vision extraction task that is supposed to be objective transcription —
+// the same label photo, resent, produced a different ingredient list
+// (a preservative transcribed as "Potassium Sorbate" once, "Natamycin" the
+// next). Defaults to 0 now; still overridable per-call.
+describe('callClaudeStructured temperature default', () => {
+  const env = { ANTHROPIC_KEY: 'test' };
+  const tool = { name: 'report', input_schema: { type: 'object', properties: {} } };
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('sends temperature: 0 by default', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      status: 200, json: async () => ({ content: [{ type: 'tool_use', input: {} }] }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await callClaudeStructured([{ role: 'user', content: 'x' }], 'sys', env, tool);
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.temperature).toBe(0);
+  });
+
+  it('still lets a caller override the temperature explicitly', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      status: 200, json: async () => ({ content: [{ type: 'tool_use', input: {} }] }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await callClaudeStructured([{ role: 'user', content: 'x' }], 'sys', env, tool, 1200, null, 0.7);
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.temperature).toBe(0.7);
   });
 });

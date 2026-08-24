@@ -10,6 +10,7 @@ import { describe, it, expect } from 'vitest';
 import { nextAsk } from '../src/next-ask.js';
 import { readLedger, loadLedger, recordShown, recordOutcome, recordScan, stopAsking, DIET_ASK_KEY } from '../src/ask-ledger.js';
 import { effectiveRestrictions } from '../src/profiles.js';
+import { CATEGORY_YES } from '../src/category-ask.js';
 
 const intent = { journey: 'food', params: {} };
 
@@ -241,6 +242,25 @@ describe('the ADD loop vs the category ask', () => {
     expect(ask.body).toContain('wheat and sesame');
   });
 
+  // Live bug, 2026-08-20: evald.allergens is populated (evaluateWithProfile
+  // always fills it with not-yet-restricted allergy-tier hits, regardless of
+  // verdict outcome) with the SAME tags this offer covers. The verdict's own
+  // "⚠️ I also found:" line stands down for rule_add_offer (verdict.js's
+  // askEnumerates), so the offer here is the ONLY place these tags can be
+  // named — it must not also stand down against evald.allergens, or nothing
+  // in the whole turn ever names them ("✅ Fits your rules / Want me to flag
+  // these from now on?" with wheat/milk never mentioned).
+  it('names the tags even when evald.allergens already lists them — the verdict line stood down for this exact ask', () => {
+    const ask = callWithScan(
+      vegUser(),
+      { mode: 'verdict', verdict: 'safe', allergens: [{ name: 'Wheat', tag: 'wheat' }, { name: 'Milk', tag: 'sesame' }] },
+      [ing('wheat flour', 'wheat'), ing('sesame seeds', 'sesame')],
+      { flagHits: { wheat: 1, sesame: 1 } },
+    );
+    expect(ask.kind).toBe('rule_add_offer');
+    expect(ask.body).toContain('wheat and sesame');
+  });
+
   it('ONE flaggable ingredient stays with the category ask', () => {
     const ask = callWithScan(vegUser(), verdictOn('wheat', 'Vegetarian'), [
       ing('wheat flour', 'wheat'),
@@ -353,6 +373,36 @@ const alliumScan = (extra = []) => [
   ing('potato starch', 'potato'), ...extra,
 ];
 
+// 2026-08-19 rework — a 3+-row category ask (eggless/vegan/dairy_free) used
+// to go straight out as a WhatsApp list message with no button row at all,
+// so there was no free slot for Explain more. Same fix as tradition_pick: a
+// "Yes, let's pick?" opener fires first; the real list only sends once
+// "yes" is answered (pending-registry.js's resolveCategoryWhichPickReply).
+describe('the multi-row category ask (3+ rows — eggless/vegan/dairy_free)', () => {
+  it('fires the "Yes, let\'s pick?" opener, not the list, for a 3+-row category', () => {
+    // dairy_free (3 rows: Dairy-free / Lactose-free / None), not eggless —
+    // a plain "vegetarian" user's own restrictions already imply eggless in
+    // this app's ontology (pure-veg = no egg too), so eggless can never be
+    // the one that fires for vegUser(). Dairy is untouched by that.
+    const ask = callWithScan(vegUser(), verdictOn('milk_solids', 'Vegetarian'), [
+      ing('milk powder', 'milk_solids'),
+    ], { flagHits: { milk_solids: 1 } });
+    expect(ask.kind).toBe('category_which_pick');
+    expect(ask.key).toBe('dairy_free');
+    expect(ask.buttons).toEqual([{ id: CATEGORY_YES, title: "Yes, let's pick" }]);
+    // No list yet — that's the whole point of the opener.
+    expect(ask.rows).toBeNull();
+  });
+
+  it('a 2-row category (gluten_free/peanut/etc) is UNCHANGED — still the direct list-or-buttons ask', () => {
+    const ask = call(vegUser(), verdictOn('wheat', 'Vegetarian'), {
+      flagHits: { wheat: 1 }, scanTags: ['wheat'],
+    });
+    expect(ask.kind).toBe('category_pick');
+    expect(ask.buttons).not.toBeNull();
+  });
+});
+
 describe('the tradition ask', () => {
   it('fires on a qualifying scan when the loop cannot serve it', () => {
     // Alliums already flagged, so nothing is offerable → no add loop. This is
@@ -361,7 +411,9 @@ describe('the tradition ask', () => {
     const ask = callWithScan(user, verdictOn('onion', 'Vegetarian'), alliumScan(),
       { flagHits: { onion: 1, garlic: 1, potato: 1 } });
     expect(ask?.kind).toBe('tradition_pick');
-    expect(ask.buttons.map((b) => b.title)).toEqual(['Jain', 'Swaminarayan', 'Neither']);
+    // 2026-08-19: down to 2 buttons (was 3) — Jain/Swaminarayan moved to
+    // the buildTraditionWhichAsk follow-up, freeing a slot for Explain more.
+    expect(ask.buttons.map((b) => b.title)).toEqual(['Yes, one of these', 'Neither']);
   });
 
   it('never fires for someone who already has a tradition', () => {
@@ -556,5 +608,85 @@ describe('diet ask — still reachable after the user has left disclosure mode',
     const ledger = recordOutcome(readLedger({}), DIET_ASK_KEY, 'accepted');
     expect(call(flaggedOnly, verdictOn(null, 'Peanut allergy'), { ledger })?.kind)
       .not.toBe('diet_pick');
+  });
+});
+
+// ============================================
+// offerableFromScan — the tradition gate on the add loop (2026-08-21).
+//
+// Live report: a Wally & Whiz scan with NO alliums anywhere asked "🚩
+// Allergy: has potato and root vegetables. Want me to flag these from now
+// on?" Two problems in one line — the label (fixed separately, rule-add.js)
+// and the fact it fired at all.
+//
+// flaggableFromScan answers "what COULD be flagged" and has no notion of
+// whether we've earned the right to raise it. For an allergen the reason is
+// self-evident. For a tradition ingredient it isn't: potato is in a huge
+// share of packaged food, and someone who has never signalled a tradition
+// has been given no reason to be asked.
+//
+// This is the SAME call already made on 2026-07-28, when jain/baps were
+// pulled from ask-queue.js's PRIORITY because "onion is in a huge share of
+// Indian packaged food, so it fired on nearly everyone's first scan". That
+// change never reached the add loop; this is the rest of it.
+// ============================================
+const traditionOnlyScan = () => [ing('potato starch', 'potato'), ing('carrot', 'other_root_veg')];
+
+describe('the add loop stays quiet on tradition ingredients with no tradition signal', () => {
+  it('a purely-tradition scan with no alliums does NOT fire the add offer', () => {
+    const ask = callWithScan(vegUser(), verdictOn('potato', 'Vegetarian'), traditionOnlyScan(),
+      { flagHits: { potato: 1, other_root_veg: 1 } });
+    expect(ask?.kind).not.toBe('rule_add_offer');
+  });
+
+  it('the SAME tags DO fire once the scan carries the full signal (onion + garlic + root)', () => {
+    // alliumScan is onion + garlic + potato — scanSuggestsTradition's exact
+    // trigger. Nothing is stripped, and the offer names the tradition tags.
+    const ask = callWithScan(vegUser(), verdictOn('onion', 'Vegetarian'), alliumScan(),
+      { flagHits: { onion: 1, garlic: 1, potato: 1 } });
+    expect(ask?.kind).toBe('rule_add_offer');
+    expect(ask.coversTags).toEqual(expect.arrayContaining(['onion', 'garlic', 'potato']));
+  });
+
+  // Parth's call, 2026-08-21: strip the tradition tags rather than only
+  // staying quiet when the set is PURELY tradition. So one allergen + one
+  // tradition tag drops to ONE offerable thing, which is below the loop's
+  // 2+ threshold — the single-item case the category ask handles better
+  // anyway (see the threshold comment on rung 3).
+  it('an allergen alongside a tradition tag offers ONLY the allergen — and so falls below the 2+ threshold', () => {
+    const ask = callWithScan(vegUser(), verdictOn('wheat', 'Vegetarian'),
+      [ing('wheat flour', 'wheat'), ing('potato starch', 'potato')],
+      { flagHits: { wheat: 1, potato: 1 } });
+    expect(ask?.kind).not.toBe('rule_add_offer');
+  });
+
+  it('TWO allergens plus a tradition tag still fires, with the tradition tag stripped out', () => {
+    const ask = callWithScan(vegUser(), verdictOn('wheat', 'Vegetarian'),
+      [ing('wheat flour', 'wheat'), ing('sesame seeds', 'sesame'), ing('potato starch', 'potato')],
+      { flagHits: { wheat: 1, sesame: 1, potato: 1 } });
+    expect(ask?.kind).toBe('rule_add_offer');
+    expect(ask.coversTags).toEqual(['wheat', 'sesame']);
+    expect(ask.coversTags).not.toContain('potato');
+  });
+
+  // The edge case that rules out the simpler "everything non-allergy"
+  // definition: gelatin and rennet are RELIGIOUS tier, same as potato, but
+  // they are animal-derived and are exactly what a cold-start scan SHOULD
+  // surface. Only TRADITION_TRIGGER_TAGS are gated.
+  it('religious-tier tags that are NOT tradition triggers (gelatin, rennet) are still offered', () => {
+    const ask = callWithScan({}, disclosure(),
+      [ing('gelatine', 'gelatin'), ing('rennet', 'rennet_animal')]);
+    expect(ask?.kind).toBe('rule_add_offer');
+    expect(ask.coversTags).toEqual(expect.arrayContaining(['gelatin', 'rennet_animal']));
+  });
+
+  // The bug this would have introduced if only ONE call site were gated:
+  // cold start uses the same list to decide whether the scan outranks the
+  // diet picklist. Ungated, a 2-tag tradition scan would suppress the diet
+  // question here and then find nothing to offer below — leaving the turn
+  // with NO ask at all.
+  it('cold start still asks the diet question rather than falling silent', () => {
+    const ask = callWithScan({}, disclosure(), traditionOnlyScan());
+    expect(ask?.kind).toBe('diet_pick');
   });
 });

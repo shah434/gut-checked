@@ -116,6 +116,17 @@ describe('collectFootnotes', () => {
     expect(vegan).toEqual(bare);
     expect(overridden).toEqual(bare);
   });
+
+  // Live bug, 2026-08-21: corn starch showed up in the verdict's "🧾 Also
+  // in here" row on every scan that had it — too common/benign to be
+  // "worth knowing" (live report: "who cares?"). Removed from footnote
+  // tier entirely (no tier at all now, see watchlist.js's own comment);
+  // collectFootnotes gates purely on tier === FOOTNOTE, so this alone is
+  // enough to drop it from the footnote row for good.
+  it('corn starch never appears in footnotes — removed from the tier, too common to be "worth knowing"', () => {
+    const out = evaluateVerdict([ing('Corn Starch', 'corn_starch')], null);
+    expect(out.footnotes).toEqual([]);
+  });
 });
 
 describe('footnoteAside — the clause, not the old 🧾 line', () => {
@@ -157,6 +168,41 @@ describe('footnoteAside — the clause, not the old 🧾 line', () => {
   it('renders an ungrouped tag as its bare name — no invented label', () => {
     expect(footnoteAside([{ name: 'Palm Oil', tag: 'palm_oil', group: null }]))
       .toBe('this has Palm Oil — high in saturated fat.');
+  });
+
+  // Live bug, 2026-08-22: "Also in here: Coconut oil" named the ingredient
+  // and said nothing about why it's worth knowing — unlike palm_oil/seed_oil
+  // just above, this tag had no FOOTNOTE_FACT at all. Fixed alongside its
+  // two stable-fat siblings and the other easy, already-stated-elsewhere
+  // facts found in the same sweep (omega-3, trans fat, jaggery). Every
+  // wording is copied verbatim from panel-facts.js's own fact for the same
+  // tag, so the quick verdict and the Explain More panel never disagree.
+  it('coconut/olive/avocado oil get the same "good fat" fact as their Explain More panel entry', () => {
+    expect(footnoteAside([{ name: 'Coconut Oil', tag: 'coconut_oil', group: null }]))
+      .toBe('this has Coconut Oil — a good fat, not a refined seed oil.');
+    expect(footnoteAside([{ name: 'Olive Oil', tag: 'olive_oil', group: null }]))
+      .toBe('this has Olive Oil — a good fat, not a refined seed oil.');
+    expect(footnoteAside([{ name: 'Avocado Oil', tag: 'avocado_oil', group: null }]))
+      .toBe('this has Avocado Oil — a good fat, not a refined seed oil.');
+  });
+
+  it('flaxseed/chia get the same omega-3 fact as FAT-OMEGA3', () => {
+    expect(footnoteAside([{ name: 'Flaxseed', tag: 'flaxseed', group: null }]))
+      .toBe('this has Flaxseed — a source of omega-3.');
+    expect(footnoteAside([{ name: 'Chia Seeds', tag: 'chia', group: null }]))
+      .toBe('this has Chia Seeds — a source of omega-3.');
+  });
+
+  it('vanaspati/interesterified fat get the same trans-fat fact as FAT-TRANS', () => {
+    expect(footnoteAside([{ name: 'Vanaspati', tag: 'vanaspati', group: null }]))
+      .toBe('this has Vanaspati — trans fat, the worst kind.');
+    expect(footnoteAside([{ name: 'Interesterified Fat', tag: 'interesterified_fat', group: null }]))
+      .toBe('this has Interesterified Fat — trans fat, the worst kind.');
+  });
+
+  it('jaggery gets the same "still sugar" fact as SUGAR-OK', () => {
+    expect(footnoteAside([{ name: 'Jaggery', tag: 'traditional_sugar', group: null }]))
+      .toBe('this has Jaggery — still sugar.');
   });
 
   it('drops a sub-ingredient gloss, keeps a short alias', () => {
@@ -243,8 +289,10 @@ describe('footnoteAside — the clause, not the old 🧾 line', () => {
       .toBe('this has a fibre supplement, listed as "Chicory Root Fiber".');
     expect(footnoteAside([{ name: 'Kala Namak', tag: 'kala_namak', group: null }]))
       .toBe('this has black salt, listed as "Kala Namak".');
+    // vanaspati now also carries a FOOTNOTE_FACT (2026-08-22 sweep) — the
+    // "listed as" clause and the fact clause compose, they don't compete.
     expect(footnoteAside([{ name: 'Vegetable Ghee', tag: 'vanaspati', group: null }]))
-      .toBe('this has vanaspati, listed as "Vegetable Ghee".');
+      .toBe('this has vanaspati — trans fat, the worst kind, listed as "Vegetable Ghee".');
     expect(footnoteAside([{ name: 'Guar Gum', tag: 'natural_gums', group: null }]))
       .toBe('this has a thickening gum, listed as "Guar Gum".');
   });

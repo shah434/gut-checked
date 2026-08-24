@@ -1,23 +1,39 @@
 // ============================================
 // verdict-cache.js — verdict consistency cache (F2, PRD P1-29e).
-// "Same product identity + same effective profile → same verdict." A trust
+// "Same product + same effective profile → same verdict." A trust
 // requirement, not a latency optimization: re-scanning a product must never
 // silently produce a different answer.
 //
-// Scope note: with no barcode/perceptual-image-hash today, a scan's identity
-// is only knowable AFTER Claude reads the label (productName from branch B,
-// or the extracted ingredient list for branch A) — so this cannot skip the
-// Claude call. What it guarantees is narrower but is the literal ask: once
-// identity is known, a noisy re-extraction of the SAME product can never
-// flip the verdict the user already saw and trusted.
+// buildCacheKey / tagsOf / newHardTags are PURE (easy to test); get/set are
+// the only KV I/O.
 //
-// buildCacheKey is pure (easy to test); get/set are the only KV I/O.
+// ── 2026-08-24 rewrite (W1, docs/SPEC_UX_REMEDIATION_2026-08-24.md) ────────
 //
-// The key carries TWO independent versions (INGREDIENT_ENGINE_SPEC.md §4):
-// CACHE_SCHEMA_VERSION below (manual — bumped on a code review decision
-// about the cached object's SHAPE) and ruleSetVersion() from
-// rule-set-version.js (automatic — a hash of watchlist.js + the nutrition
-// thresholds, so a DATA change invalidates on its own with no human step).
+// The 2026-08-19 version put the full ingredient fingerprint in the KEY, so a
+// re-scan only hit when the extraction came back byte-identical. Its own
+// comment called the resulting miss "never wrong, just not cached". That was
+// the bug: a miss means re-evaluating from a NOISY read, and a noisy read
+// produces a different verdict. Consistency was traded away to gain
+// reformulation detection.
+//
+// How much noise is there? Measured on production `scan_history` (2026-08-24),
+// grouping repeat scans by product and counting distinct `flagged_tags`:
+//
+//   Made Good Chocolate Chip .................. 6 scans, 3 distinct tag sets
+//   Health-Ade Ginger Spice Kombucha .......... 6 scans, 3 distinct tag sets
+//   Kettle Air Fried Sea Salt & Vinegar ....... 6 scans, 2 distinct tag sets
+//   Tillamook Mexican Blend Shreds ............ 5 scans, 2 distinct tag sets
+//   Solely Fruit Gummies Mango & Guava ........ 3 scans, 2 distinct tag sets
+//   Santitas White Corn Chips ................. 2 scans, 2 distinct tag sets
+//   Mezcla / Culture Pop / Goodles ............ stable
+//
+// SIX OF NINE products with a repeat scan read differently at least once, and
+// Santitas managed two readings in two scans. Extraction instability is the
+// normal case here, not an edge case — so anything derived from a single read
+// (raw ingredient names, or the tag set alone) is the wrong cache key.
+//
+// The key is therefore the PRODUCT, and the stored tag set is used only to
+// escalate. See `newHardTags` below for the one exception that re-evaluates.
 // ============================================
 
 import { ruleSetVersion } from './rule-set-version.js';
@@ -27,29 +43,25 @@ async function sha256Hex(str) {
   return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-// Product identity: the product NAME alone (branch B) or the ingredient
-// fingerprint alone (branch A, when no name was read) — PLUS the ingredient
-// fingerprint always (2026-08-19).
+// Product identity. A UPC is checksum-validated upstream, so it is preferred
+// whenever we actually got one; otherwise the product NAME, normalized.
 //
-// The fingerprint is the "what was actually read" half, and it is what makes
-// a re-scan of a CHANGED label produce a fresh verdict instead of a stale
-// cache hit. Before this change, identity was name-only whenever a name
-// existed, so a reformulated product that was re-photographed (or whose OFF
-// record updated) served the OLD verdict for up to 90 days even though the
-// pipeline had just re-read the new label. Now a re-read of the same label
-// yields the same fingerprint and still hits (consistency preserved), while
-// a genuinely different read yields a different key and a fresh evaluation.
-// The deliberate cost: OCR/extraction noise on a re-scan of the SAME
-// unchanged label can also miss the cache — that re-scan re-evaluates,
-// which is never wrong, just not cached. Names sorted + lowercased so
-// trivial casing/whitespace noise doesn't fragment the cache.
-function productIdentity(productName, taggedIngredients) {
-  const names = (taggedIngredients || []).map((i) => (i.name || '').trim().toLowerCase()).filter(Boolean).sort();
-  const ingredientFingerprint = names.join('|');
-  if (productName && productName.trim()) {
-    return `name:${productName.trim().toLowerCase()}|ingredients:${ingredientFingerprint}`;
-  }
-  return `ingredients:${ingredientFingerprint}`;
+// Normalization is deliberately blunt — lowercase, strip everything that is
+// not a letter or digit, collapse the rest. Live reads of one cookie packet
+// came back as "Glucoe Cook Cookies", "Glucose cook (cookies)" and
+// "G Gluco Cook" (MEMORY.md §7), so casing and punctuation noise must not
+// fragment the cache.
+//
+// KNOWN LIMIT, stated rather than hidden: normalization does NOT rescue
+// "Glucoe" vs "Glucose" — a misread letter still produces a different key and
+// therefore a miss. That miss is a lost consistency guarantee, not a wrong
+// answer, and fuzzy name matching is its own rabbit hole with its own false
+// merges. Revisit only if repeat-scan misses show up in traffic.
+export function productIdentity(productName, upc) {
+  const code = (upc || '').trim();
+  if (code) return `upc:${code}`;
+  const name = (productName || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  return name ? `name:${name}` : '';
 }
 
 // Profile fingerprint: the exact rule set the verdict was computed against.
@@ -63,123 +75,139 @@ function profileFingerprint(profile) {
   return `${profile.profileLabel || 'none'}|${restrictions}|${overrides}`;
 }
 
-// Bump whenever the SHAPE of a cached evald object changes (new/renamed
-// fields renderVerdict or evaluateVerdict depend on) — a stored object from
-// an old shape is silently wrong under the new code (e.g. notable's
-// {category, text} → {category, name} rename, 2026-07-25, produced literal
-// "undefined" bullets on a cache hit), never an error you'd notice without
-// this. Bumping changes every key, so old entries just age out unread
-// instead of being misread.
-//
-// v2 → v3 (2026-07-25, verdict-mode minimal redesign): added `violations`
-// (every violating ingredient, not just `deciding`) and `allergens` (every
-// allergy-tier ingredient present) to evaluateWithProfile's output.
-// renderVerdict degrades gracefully without them (falls back to `deciding`
-// alone, omits the "Note" section) rather than crashing — but silently
-// omitting "Note" would mean a stale-cached verdict drops the P1-29b
-// non-negotiable allergy self-check entirely, not just show it differently.
-// That's a correctness gap, not just a cosmetic one, so bump anyway.
-//
-// v3 → v4 (same day, live-testing follow-up): `allergens`' CONTENT changed,
-// not just its presence — it now excludes tags already covered by a
-// confirmed restriction (previously included them, duplicating the Why?
-// line). A v3-cached entry from the few minutes between those two deploys
-// would still show the over-inclusive list, so bump again rather than let a
-// handful of scans serve the pre-fix behavior until they age out.
-// v4 → v5 (2026-07-28) — TWO content changes, either of which alone would
-// justify the bump:
-//
-//  - 'sunth' (dried ginger powder) was removed from other_root_veg's aliases,
-//    because dried ginger is PERMITTED. A v4 entry cached before that still
-//    says ❌ for a Jain user on a product containing it, and would keep
-//    saying so for the full 90-day TTL — flagging permitted food, which is
-//    exactly the bug the alias removal fixed.
-//  - `profileParts` was added to the evald object. Without it renderVerdict
-//    falls back to the old phrasing, so a v4 entry would still render
-//    "_Not suitable for your garlic diet_" (a personal rule described as a
-//    diet) and the flat "Checked as: Vegetarian · Peanut allergy" instead of
-//    "· no peanut".
-//
-// Same reasoning as v3 → v4: don't let a stale entry serve pre-fix behaviour
-// until it ages out.
-//
-// v5 → v6 (2026-08-10): weak-source capping. Before this, a Brave-sourced scan
-// could be cached as a confident ✅ (the live Mountain Dew case — "Vegetarian"
-// with no ingredients actually read). That cached entry is wrong under the new
-// rule and would otherwise keep answering the SAME wrong way for up to 90 days,
-// defeating the entire fix on exactly the products it exists to protect. Every
-// entry gets recomputed once; cheap, and correct beats fast here.
-// v6 → v7 (2026-08-12): an ambiguity landing on a declared allergy now returns
-// a hard ❌ instead of ❓ (verdict-eval.js, isAllergyRestriction). Every cached
-// ❓ for a peanut/tree_nut/sesame/soy/shellfish user is wrong under the new rule
-// and would otherwise keep serving "your call" for up to 90 days — on exactly
-// the scans this change exists to protect. Same reasoning as v5 → v6.
-// v7 → v8 (2026-08-12): `violations[].source` added, and the renderer now
-// depends on it to choose "Contains" vs "Might have". A v7 entry has no
-// `source`, so every cached ❌ would render as the confident "Contains" —
-// including the model-guessed allergens v7 itself introduced. Same reasoning
-// as every bump above: don't let a stale entry serve pre-fix behaviour.
-// v8 → v9 (2026-08-12): a Vegetarian base diet now forbids egg. Every cached
-// ✅ for a vegetarian user on an egg-containing product is wrong under the new
-// rule, and would keep saying ✅ for up to 90 days on exactly the products
-// this fixes.
-// v9 → v9 (2026-08-15): no bump needed for the ruleSetVersion addition
-// below — it inserts a NEW segment into the key string, so every key this
-// deploy produces already differs from every key before it, which is the
-// same self-invalidating effect a bump exists to create. CACHE_SCHEMA_VERSION
-// stays reserved for changes to the cached evald object's shape, per the
-// full changelog above.
-// v9 → v10 (2026-08-16): rebuild-food.js now merges a "Contains:" label
-// declaration (parseContainsStatement, INGREDIENT_ENGINE_SPEC.md build step
-// 8a) into taggedIngredients before evaluateVerdict runs. This is new CODE
-// in the merge sequence, not new watchlist.js data — ruleSetVersion's hash
-// (TAG_LIST + thresholds only) does not move for it, so without this bump a
-// product cached the day before this ships would keep serving its
-// pre-declaration verdict for up to the 90-day TTL, same failure every
-// bump above exists to prevent.
-// v10 → v11 (2026-08-17): aliasPresent()'s plural regex (watchlist.js) fixed
-// to match -o -> -oes plurals ("potatoes", "tomatoes"), not just a bare
-// trailing "s". Same blind spot as v9 → v10: this is a change to the
-// MATCHING ALGORITHM, not to TAG_LIST's data, so ruleSetVersion's hash never
-// moves for it either — caught live when a Jain profile's potato rule still
-// missed Kettle chips (verdict=safe, cache=hit) on the FIRST scan after this
-// exact fix was deployed, because the pre-fix ✅ was already sitting in KV
-// under a key this fix does not change.
-// v11 → v11 (2026-08-19): productIdentity now appends the ingredient
-// fingerprint to the name segment (see its comment) — a NEW SEGMENT in the
-// key string, so every key this deploy produces already differs from every
-// key before it, which is the same self-invalidating effect a bump exists to
-// create. CACHE_SCHEMA_VERSION stays reserved for changes to the cached evald
-// object's shape, per the changelog above.
-const CACHE_SCHEMA_VERSION = 'v11';
+// The tag set of a read, for storage alongside the verdict. Sorted + deduped
+// so two reads that found the same things compare equal regardless of the
+// order the ingredients happened to be listed in.
+export function tagsOf(taggedIngredients) {
+  const tags = (taggedIngredients || []).map((i) => i && i.tag).filter(Boolean);
+  return [...new Set(tags)].sort();
+}
 
-export async function buildCacheKey(productName, taggedIngredients, profile) {
-  const identity = await sha256Hex(productIdentity(productName, taggedIngredients));
+// THE ONE ESCALATION. A cache hit normally serves the stored verdict verbatim
+// — that is the whole point, and it is what makes a re-scan consistent even
+// though the underlying read wobbles (see the measurement above).
+//
+// The exception: this read found a tag the stored verdict never accounted
+// for. Serving a stale ✅ over a freshly-seen allergen is the one outcome
+// worth breaking consistency for, so that case re-evaluates.
+//
+// The asymmetry is deliberate and runs one way only:
+//
+//   fewer tags than stored  → treat as a missed read. Serve stored. This is
+//                             the common case per the measurement, and
+//                             re-evaluating here is exactly the live bug.
+//   new tag appears         → escalate. Re-evaluate on the UNION, so a
+//                             violation seen on an earlier scan is never lost
+//                             to this scan's omissions.
+//
+// MODEL-SOURCED TAGS DO NOT ESCALATE. A dictionary hit means the alias was
+// literally on the label; a model tag is Claude's reading of a blurry panel
+// (the same distinction verdict.js already draws for "Contains" vs "Might
+// have"). Letting a model guess escalate would let one bad read pin a wrong
+// ❌ onto a product for the full 90-day TTL — poisoning, with no way for the
+// user to clear it. Dictionary hits carry no such risk: the text was there.
+export function newHardTags(taggedIngredients, storedIngredients) {
+  const known = new Set(tagsOf(storedIngredients));
+  const fresh = (taggedIngredients || [])
+    .filter((i) => i && i.tag && i.source !== 'model' && !known.has(i.tag))
+    .map((i) => i.tag);
+  return [...new Set(fresh)].sort();
+}
+
+// The union used when an escalation re-evaluates: this scan's ingredients,
+// plus any stored ingredient whose tag this scan did not find. Keeping the
+// INGREDIENTS (not just their tags) is what makes the re-evaluation real —
+// evaluateVerdict reads each ingredient's tag, source and confidence, so a
+// bare tag list could not be fed back into it.
+//
+// Current-scan entries win on a tag collision: when both reads saw the same
+// thing, the fresher read's source/confidence is the better record of it.
+export function mergeIngredients(taggedIngredients, storedIngredients) {
+  const current = (taggedIngredients || []).filter(Boolean);
+  const seen = new Set(current.map((i) => i.tag).filter(Boolean));
+  const carried = (storedIngredients || []).filter((i) => i && i.tag && !seen.has(i.tag));
+  return [...current, ...carried];
+}
+
+// Bump whenever the SHAPE of a cached entry changes — a stored object from an
+// old shape is silently wrong under the new code, never an error you'd
+// notice without this. Bumping changes every key, so old entries age out
+// unread instead of being misread.
+//
+// (Changelog for v2..v11 removed 2026-08-24 — every one of those entries
+// described a change to the OLD ingredient-fingerprint key, which no longer
+// exists. The reasoning that outlived them is captured in the two rules
+// below.)
+//
+// Two blind spots that history proved, and that still apply:
+//
+//   1. A change to MATCHING LOGIC (not to watchlist data) does not move
+//      `ruleSetVersion()`, which hashes TAG_LIST + thresholds + CLAIM_RULES
+//      only. v9→v10 and v10→v11 were both this. Bump manually for those.
+//   2. `newHardTags` is now load-bearing for caching, not just for verdicts.
+//      Changing what counts as a "hard" tag changes cache behaviour too, and
+//      `ruleSetVersion()` will not notice. Bump manually.
+//
+// v11 → v12 (2026-08-24, W1): the key no longer contains the ingredient
+// fingerprint, and the stored value gained `ingredients`. Both halves are
+// shape changes; a v11 entry has no `ingredients` and would escalate on every
+// hit.
+const CACHE_SCHEMA_VERSION = 'v12';
+
+// `opts` (weakSource / coverageInsufficient) is deliberately NOT in the key.
+// rebuild-food.js relies on that: a weak Brave-sourced scan is allowed to HIT
+// a strong label-sourced entry (real label data already read beats web copy
+// read now), while never being allowed to WRITE one. Putting the flags in the
+// key would give the weak scan its own slot, breaking that asymmetry in both
+// directions at once.
+export async function buildCacheKey(productName, upc, profile) {
+  const identity = productIdentity(productName, upc);
+  if (!identity) return null; // unidentifiable scan — not cacheable either way
+  const id = await sha256Hex(identity);
   const fingerprint = await sha256Hex(profileFingerprint(profile));
   const ruleSet = await ruleSetVersion();
-  return `verdictcache:${CACHE_SCHEMA_VERSION}:${ruleSet}:${identity.slice(0, 16)}:${fingerprint.slice(0, 16)}`;
+  return `verdictcache:${CACHE_SCHEMA_VERSION}:${ruleSet}:${id.slice(0, 16)}:${fingerprint.slice(0, 16)}`;
 }
 
 // 90 days — long enough that "the same product" stays consistent across
-// normal re-purchases, short enough that a genuine recipe reformulation
-// eventually falls out of the cache rather than serving a stale verdict
-// forever. No code currently invalidates it early; that's a deliberate
-// simplicity trade-off for Phase 1 (content-team process, not automated).
+// normal re-purchases, short enough that a genuine reformulation eventually
+// falls out rather than serving a stale verdict forever.
+//
+// The TTL now carries more weight than it did: a reformulation that REMOVES
+// an ingredient no longer produces a fresh evaluation on its own (only added
+// dictionary tags escalate — see newHardTags), so the TTL is the only thing
+// that eventually clears it. That is the safe direction to be wrong in: the
+// stale answer is the more cautious one.
 const CACHE_TTL = 60 * 60 * 24 * 90;
 
-// Best-effort — a cache read/write failure must never block or alter the
-// reply; it only means this scan skips the consistency guarantee this once.
+// Returns { evald, ingredients } or null. Best-effort — a cache read/write
+// failure must never block or alter the reply; it only means this scan skips
+// the consistency guarantee this once.
 export async function getCachedVerdict(env, key) {
+  if (!key) return null;
   try {
     const raw = await env.KV.get(key);
-    return raw ? JSON.parse(raw) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    // Shape guard, same posture as readPending: anything unexpected is
+    // treated as "no cache" rather than trusted into a verdict.
+    if (!parsed || typeof parsed !== 'object' || !parsed.evald) return null;
+    return {
+      evald: parsed.evald,
+      ingredients: Array.isArray(parsed.ingredients) ? parsed.ingredients : [],
+    };
   } catch {
     return null;
   }
 }
 
-export async function setCachedVerdict(env, key, evald) {
+export async function setCachedVerdict(env, key, evald, ingredients) {
+  if (!key) return;
   try {
-    await env.KV.put(key, JSON.stringify(evald), { expirationTtl: CACHE_TTL });
+    await env.KV.put(
+      key,
+      JSON.stringify({ evald, ingredients: ingredients || [] }),
+      { expirationTtl: CACHE_TTL },
+    );
   } catch {}
 }

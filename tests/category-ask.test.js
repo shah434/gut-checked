@@ -180,14 +180,35 @@ describe('buildCategoryAsk', () => {
   it('produces a 2-button rendering for a 2-row category, with a short "None" label', () => {
     const ask = buildCategoryAsk('peanut');
     // The button ID keeps the FULL row title even though the DISPLAY title
-    // is shortened to fit WhatsApp's 20-char cap — the id is what resolution
-    // matches on, so it must keep naming the row it came from.
+    // is shortened/prefixed to fit WhatsApp's 20-char cap and read as an
+    // action — the id is what resolution matches on, so it must keep naming
+    // the row it came from.
     expect(ask.buttons).toEqual([
-      { id: 'Peanut allergy', title: 'Peanut allergy' },
-      { id: 'None — just this ingredient', title: 'None' },
+      { id: 'Peanut allergy', title: 'Flag Peanut allergy' },
+      { id: 'None — just this ingredient', title: "Don't flag" },
     ]);
     // Every button title must actually fit WhatsApp's 20-char cap.
     for (const b of ask.buttons) expect(b.title.length).toBeLessThanOrEqual(20);
+  });
+
+  // Live user report (2026-08-19): a bare "Peanut allergy" button read as a
+  // label, not an action — the sentence above it asks a yes/no question,
+  // and the button answering it should read like an answer. The id stays
+  // untouched (resolution still matches on it); only the display title
+  // gains the "Flag " prefix.
+  it('prefixes the main option button with "Flag " so it reads as an action, not a label', () => {
+    const ask = buildCategoryAsk('peanut');
+    expect(ask.buttons[0].title).toBe('Flag Peanut allergy');
+    expect(ask.buttons[0].id).toBe('Peanut allergy');
+  });
+
+  // Two of today's categories overflow the 20-char cap once "Flag " is
+  // prepended ("Flag Tree nut allergy" = 21, "Flag Shellfish allergy" = 22)
+  // — both drop the trailing "allergy" word rather than truncate mid-word,
+  // since the ask's own body sentence already said "allergy" a line above.
+  it('drops the trailing "allergy"/"sensitivity" word when "Flag " + the full label would overflow', () => {
+    expect(buildCategoryAsk('tree_nut').buttons[0].title).toBe('Flag Tree nut');
+    expect(buildCategoryAsk('shellfish').buttons[0].title).toBe('Flag Shellfish');
   });
 
   it('produces no buttons for a 3-row category (dairy_free) — stays list-only', () => {

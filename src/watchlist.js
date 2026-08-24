@@ -853,6 +853,18 @@ export const TAG_LIST = [
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'preservative', vegStatus: VEG_STATUS.PLANT },
   { id: 'potassium_sorbate', aliases: ['potassium sorbate', 'e202', 'ins 202'], plainName: 'potassium sorbate',
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'preservative', vegStatus: VEG_STATUS.PLANT },
+  // Natamycin (2026-08-19) — a real gap, not a variant of an existing entry:
+  // had zero matches anywhere in this file before now. Live miss: a cheese
+  // blend's own label named it explicitly ("NATAMYCIN (NATURAL MOLD
+  // INHIBITOR)") and it was invisible to both the watchlist AND
+  // panel-facts.js's additive counter (PROCESSING-COUNT only counts tagged
+  // ingredients carrying a `preservative`/etc. attribute), so a scan with a
+  // real preservative on the label read "0 additives out of 6 ingredients."
+  // Fermentation-derived (produced by Streptomyces natalensis), not animal —
+  // same disclosure-only vegStatus as every other preservative in this
+  // group, per the group comment above.
+  { id: 'natamycin', aliases: ['natamycin', 'e235', 'ins 235', 'pimaricin'], plainName: 'natamycin',
+    category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'preservative', vegStatus: VEG_STATUS.PLANT },
   { id: 'calcium_propionate', aliases: ['calcium propionate', 'e282', 'ins 282'], plainName: 'calcium propionate',
     category: [], tier: TIERS.FOOTNOTE, footnoteGroup: 'preservative', vegStatus: VEG_STATUS.PLANT },
   // sodium nitrite and sodium nitrate are different compounds sharing one
@@ -1028,8 +1040,20 @@ export const TAG_LIST = [
   { id: 'traditional_sugar', phrase: 'jaggery, gur, or misri', aliases: ['jaggery', 'gur', 'khand', 'khandsari', 'misri'],
     attributes: ['added_sugar'],
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
+  // `suppressFootnoteRow` (2026-08-21, Parth's call) — corn starch stays
+  // TIERS.FOOTNOTE (the tag-shape invariant test requires every tag to
+  // carry a real tier, and correctly so: a tierless, empty-category tag
+  // is indistinguishable from the "invisible oversight" that invariant
+  // exists to catch) but is explicitly opted OUT of the verdict's "🧾 Also
+  // in here" row specifically. It was showing up on every scan that had
+  // it (live report: "who cares?") — too common/benign to clear the same
+  // "worth knowing" bar citric acid and vitamin C were already
+  // deliberately left off this tier for (see this file's own header on
+  // that pruning). Still feeds the BLOOD SUGAR panel section via
+  // `attributes: ['refined_starch']`, untouched — collectFootnotes
+  // (verdict-eval.js) is the only reader of this flag.
   { id: 'corn_starch', aliases: ['corn starch', 'cornstarch'],
-    attributes: ['refined_starch'],
+    attributes: ['refined_starch'], suppressFootnoteRow: true,
     category: [], tier: TIERS.FOOTNOTE, vegStatus: VEG_STATUS.PLANT },
   // Bare "modified starch"/"modified food starch" is deliberately NOT
   // routed to the wheat allergen tag. US/CFIA labelling law requires a

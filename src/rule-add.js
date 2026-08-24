@@ -37,6 +37,7 @@ import { TAGS, CATEGORIES, TIERS } from './watchlist.js';
 import { isRestricted, promoteToCategoryRule, ruleLabel } from './profile-edit.js';
 import { ruleTitle } from './profile-view.js';
 import { overlayCategoryFor } from './profiles.js';
+import { TRADITION_TRIGGER_TAGS, scanSuggestsTradition } from './tradition-ask.js';
 
 // WhatsApp's hard cap, minus the Done row this list always carries.
 const WA_LIST_MAX_ROWS = 10;
@@ -97,6 +98,44 @@ export function flaggableFromScan(user, taggedIngredients) {
     out.push(tag);
   }
   return out;
+}
+
+// What we've actually EARNED the right to offer on this scan — flaggable
+// (above) minus the tradition triggers, unless the scan itself carries the
+// strong tradition signal (onion AND garlic AND a root/rare/ginger marker,
+// scanSuggestsTradition).
+//
+// WHY (2026-08-21, Parth — live report: a Wally & Whiz scan with no alliums
+// at all asked "has potato and root vegetables. Want me to flag these from
+// now on?"). flaggableFromScan answers "what COULD be flagged"; it has no
+// notion of whether we have a reason to raise it. For an allergen the reason
+// is self-evident — it's on the label and it can hurt someone. For a
+// tradition ingredient it is not: potato is in a huge share of packaged
+// food, and someone who has never signalled a tradition has been given no
+// reason to be asked about it.
+//
+// This is the SAME call already made for the category-ask path on
+// 2026-07-28, when 'jain'/'baps' were removed from ask-queue.js's PRIORITY
+// for exactly this reason ("onion is in a huge share of Indian packaged
+// food, so it fired on nearly everyone's first scan"). tradition-ask.js's
+// stricter combo trigger replaced it there; this applies the same rule to
+// the add loop, which that change never reached.
+//
+// SCOPED TO TRADITION_TRIGGER_TAGS, not "every non-allergy tag" — the
+// broader read would silently stop offering gelatin, rennet and carmine to
+// a user with no diet set, which are animal-derived and exactly what a
+// cold-start scan SHOULD surface. This list is tradition-ask.js's own, so
+// the set asked about and the set gated on can never drift apart.
+//
+// Not gated on traditionAskEligible: a user who already has an overlay has
+// these tags restricted already (isRestricted, above), so they never reach
+// here — except potato for a BAPS user, where staying quiet is the same
+// right answer. A typed "flag potato" still works either way
+// (parseProfileEdit/planAddRules), the same escape hatch footnote tags have.
+export function offerableFromScan(user, taggedIngredients) {
+  const flaggable = flaggableFromScan(user, taggedIngredients);
+  if (scanSuggestsTradition(taggedIngredients)) return flaggable;
+  return flaggable.filter((tag) => !TRADITION_TRIGGER_TAGS.includes(tag));
 }
 
 // The rule id a tag becomes when flagged.
@@ -236,21 +275,57 @@ export function buildAddOffer(tags, { alreadyNamed = [] } = {}) {
 // Tradition row, which only ever has ONE ingredient to name (notable keeps
 // the first hit per category) — this caller's `tags` can carry both onion
 // AND garlic, so both are named here rather than picking one.
+// Split by the tag's OWN tier (2026-08-21 fix) — TIERS.ALLERGY is a real
+// allergen; anything else this offer can cover (TIERS.RELIGIOUS/LIFESTYLE —
+// potato, root vegetables, onion, garlic, ...) is a Tradition concern, never
+// an Allergy. Live bug: this used to label EVERY tag "🚩 Allergy" unless
+// `includeTradition` was true, and that flag only fires when onion AND
+// garlic are BOTH on the label (scanSuggestsTradition's own, separate
+// "should we also ask the big are-you-Jain question" gate) — a scan with
+// just potato, or just root vegetables, and no alliums at all got its
+// religious-tier tag mislabeled as an allergy every time.
+function isAllergyTag(t) {
+  return TAGS[t]?.tier === TIERS.ALLERGY;
+}
+
 export function buildFormOfferBody(tags, { alreadyNamed = [], includeTradition = false } = {}) {
   const named = new Set(alreadyNamed || []);
   const overlaps = tags.some((t) => named.has(t));
   if (overlaps) return 'Want me to flag these from now on?';
 
-  if (!includeTradition) {
-    return `🚩 _Allergy_: has ${humanList(tags)}. Want me to flag these from now on?`;
+  const allergyTags = tags.filter(isAllergyTag);
+  const traditionTags = tags.filter((t) => !isAllergyTag(t));
+
+  const rows = [];
+  if (allergyTags.length) rows.push(`🚩 _Allergy_: has ${humanList(allergyTags)}.`);
+
+  if (traditionTags.length) {
+    // §10.1's allium clause: only when onion AND garlic are BOTH actually
+    // among the flaggable tags (not just true in general — a user who
+    // already restricted one of them would have it excluded from `tags`
+    // by flaggableFromScan, so re-checking here rather than trusting
+    // includeTradition alone avoids naming an allium that isn't offered)
+    // AND the caller has decided the bigger tradition question rides this
+    // same turn. Named together with the generic clause, matching the
+    // tradition_pick ask's own wording, so the two can't disagree.
+    const hasBothAlliums = traditionTags.includes('onion') && traditionTags.includes('garlic');
+    if (includeTradition && hasBothAlliums) {
+      const rest = traditionTags.filter((t) => t !== 'onion' && t !== 'garlic');
+      const alliumClause = 'onion and garlic that some traditions avoid';
+      rows.push(`🍽 _Tradition_: has ${alliumClause}${rest.length ? `, and ${humanList(rest)}` : ''}.`);
+    } else {
+      rows.push(`🍽 _Tradition_: has ${humanList(traditionTags)}.`);
+    }
   }
-  const alliumClause = 'onion and garlic that some traditions avoid';
-  const mainTags = tags.filter((t) => t !== 'onion' && t !== 'garlic');
-  if (!mainTags.length) {
-    return `🍽 _Tradition_: has ${alliumClause}. Want me to flag these from now on?`;
-  }
-  return `🚩 _Allergy_: has ${humanList(mainTags)}.\n`
-    + `🍽 _Tradition_: has ${alliumClause}. Want me to flag these from now on?`;
+
+  // Trailing "Want me to flag these from now on?" dropped (2026-08-22,
+  // Parth) — this body's ONLY consumer (rebuild-food.js's selectCta
+  // construction) always sends the "Flag and customize" template right
+  // after it, whose fixed body ("Your scan found a few things to flag.")
+  // already asks the same thing. The facts (which allergy/tradition tags)
+  // stay — they're the one place this offer names them at all — only the
+  // redundant closing question is gone.
+  return rows.join('\n');
 }
 
 // -- The picker, re-sent after every pick ---------------------------------
@@ -290,7 +365,7 @@ export function buildAddPicker(tags, { justFlagged = null } = {}) {
   rows.push({ id: ADD_DONE_ROW_ID, title: 'Done ✅', description: "That's everything" });
 
   let body = justFlagged
-    ? `Flagged ${tagPhrase(justFlagged)} 🙏🏾 Anything else from this label?`
+    ? `Flagged ${tagPhrase(justFlagged)}. Anything else from this label?`
     : 'Tap anything you want me to always flag:';
   // Say so when the list is truncated. Silence there is what made the cap a
   // bug rather than a limit in the removal picker.

@@ -95,6 +95,7 @@ const { lookupByUpc, lookupIngredientsByName, findBrandOnlyCandidates } = await 
 const { lookupUsdaByName } = await import('../src/usda-lookup.js');
 const { writeWhySnapshot } = await import('../src/why-snapshot.js');
 const { readPendingPhoto, writePendingPhoto, deletePendingPhoto } = await import('../src/pending-photo.js');
+const { searchProductIngredients } = await import('../src/search.js');
 
 // ── Fixtures ────────────────────────────────────────────────────────────
 function makeEnv() {
@@ -245,6 +246,38 @@ describe('handleRebuildFood — known-ingredient fast path (text, exact tag matc
 
     expect(callClaude).toHaveBeenCalled();
   });
+
+  // W3 (2026-08-24, docs/SPEC_UX_REMEDIATION_2026-08-24.md) — worker.js now
+  // skips the capabilities menu when a brand-new user's first message is a
+  // real question, not a bare greeting. This fast path has its own
+  // sendMessage call and bypasses the main pipeline's newUserIntro entirely,
+  // so it needed its own copy of the same gate — without it, a new user
+  // whose first-ever message happened to hit this exact shortcut ("is honey
+  // vegan?") would get neither the menu nor any introduction at all.
+  it('a NEW user hitting this fast path still gets introduced — the menu they skipped is not simply gone', async () => {
+    const env = makeEnv();
+    const context = makeContext({ isNewUser: true });
+    const intent = makeIntent({ params: { food_text: 'honey' } });
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+
+    await handleRebuildFood('919999999999', 'is honey vegan?', user, intent, env, context);
+
+    const [, msg] = sendMessage.mock.calls[0];
+    expect(msg).toMatch(/^Hi, I'm Samta/);
+    expect(msg).toContain('❌'); // the intro rides the real verdict, not a separate message
+  });
+
+  it('a RETURNING user (isNewUser false, the default) gets no intro on this fast path', async () => {
+    const env = makeEnv();
+    const context = makeContext(); // isNewUser: false
+    const intent = makeIntent({ params: { food_text: 'honey' } });
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+
+    await handleRebuildFood('919999999999', 'is honey vegan?', user, intent, env, context);
+
+    const [, msg] = sendMessage.mock.calls[0];
+    expect(msg).not.toMatch(/I'm Samta/);
+  });
 });
 
 describe('handleRebuildFood — text path, Claude prose + INGREDIENTS_JSON tagging', () => {
@@ -267,7 +300,7 @@ describe('handleRebuildFood — text path, Claude prose + INGREDIENTS_JSON taggi
 
     await handleRebuildFood('919999999999', 'can I eat this random snack with gelatin?', user, intent, env, context);
 
-    const [, msg] = sendMessage.mock.calls[0];
+    const [, msg] = sendButtons.mock.calls[0] || sendMessage.mock.calls[0];
     expect(msg).toContain('Better skip this');
     expect(msg).not.toContain('INGREDIENTS_JSON');
     expect(msg).not.toContain('"tag"');
@@ -292,7 +325,7 @@ describe('handleRebuildFood — text path, Claude prose + INGREDIENTS_JSON taggi
 
     const snapshot = writeWhySnapshot.mock.calls[0][3];
     expect(snapshot.taggedIngredients.some((t) => t.tag === 'gelatin')).toBe(true);
-    const [, msg] = sendMessage.mock.calls[0];
+    const [, msg] = sendButtons.mock.calls[0] || sendMessage.mock.calls[0];
     expect(msg).not.toContain('INGREDIENTS_JSON');
 
     // input_kind: migrations/006_scan_history.sql's own column comment
@@ -904,7 +937,7 @@ describe('handleRebuildFood — image branch A (legible label, code-computed ver
 
     expect(result).toBe(true);
     expect(callClaude).not.toHaveBeenCalled();
-    const [, msg] = sendMessage.mock.calls.at(-1);
+    const [, msg] = sendButtons.mock.calls.at(-1) || sendMessage.mock.calls.at(-1);
     expect(msg).toMatch(/❌/);
     expect(msg).toContain('Test Snack');
   });
@@ -937,7 +970,7 @@ describe('handleRebuildFood — image branch A (legible label, code-computed ver
 
     await handleRebuildFood('919999999999', '', user, intent, env, context);
 
-    const [, msg] = sendMessage.mock.calls.at(-1);
+    const [, msg] = sendButtons.mock.calls.at(-1) || sendMessage.mock.calls.at(-1);
     expect(msg).toMatch(/Your call/);
     expect(msg).not.toMatch(/✅/);
     expect(msg).toMatch(/couldn't read the whole label/i);
@@ -958,6 +991,98 @@ describe('handleRebuildFood — image branch A (legible label, code-computed ver
 
     const verdictCall = sendButtons.mock.calls.at(-1) || sendMessage.mock.calls.at(-1);
     expect(verdictCall[1]).toMatch(/❌/);
+  });
+
+  // Live bug (2026-08-19): a ❌ verdict with no swap suggestion available (no
+  // nutrition claim, no palm-oil footnote — nothing for swap-suggestions.js's
+  // pickReason to key off) used to fall all the way through to a PLAIN
+  // sendMessage, silently dropping "Explain more" along with it — because the
+  // old gate only sent buttons when the row carried more than just Explain
+  // more. A rejected product must always carry a way to ask why; only a
+  // genuinely clean ✅ pass gets to skip the interactive row.
+  it('a ❌ with no swap to offer still sends Explain more — it must never depend on the swap button also qualifying', async () => {
+    const env = makeEnv();
+    const context = makeImageContext();
+    const intent = makeIntent();
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+    identifyImage.mockResolvedValue(legibleScan({
+      ingredients: [{ name: 'Honey', tag: 'honey', confidence: 0.9 }],
+    }));
+
+    await handleRebuildFood('919999999999', '', user, intent, env, context);
+
+    const [, msg, buttons] = sendButtons.mock.calls.at(-1);
+    expect(msg).toMatch(/❌/);
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0].title).toBe('Explain more');
+  });
+
+  // Live bug (2026-08-19): writeWhySnapshot's return value used to be
+  // discarded, so a failed write still left the button pointing at a
+  // scan_id no row was ever written for — tapping it would find nothing.
+  // why-snapshot.js's own header documents the intended contract: a failed
+  // write means "no button available this turn", falling back to the bare
+  // phone-scoped 'why' id — this proves that fallback is actually reached.
+  it('falls back to the bare "why" id when the snapshot write fails, instead of pointing at nothing', async () => {
+    const env = makeEnv();
+    const context = makeImageContext();
+    const intent = makeIntent();
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+    identifyImage.mockResolvedValue(legibleScan({
+      ingredients: [{ name: 'Honey', tag: 'honey', confidence: 0.9 }],
+    }));
+    writeWhySnapshot.mockResolvedValueOnce(null);
+
+    await handleRebuildFood('919999999999', '', user, intent, env, context);
+
+    const [, , buttons] = sendButtons.mock.calls.at(-1);
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]).toEqual({ id: 'why', title: 'Explain more' });
+  });
+
+  // Live bug (2026-08-19): a folded category_pick ask ("I've flagged peanut
+  // a couple of times — want me to always call that out for you?" / "Peanut
+  // allergy" / "None") sent with NO Explain more at all — verdictButtons()
+  // returns [] whenever an ask rides the message (the whole row belongs to
+  // the ask), and only variance_pick ever re-added it. category_pick and
+  // rule_add_offer both always carry exactly 2 buttons, same free 3rd slot
+  // variance_pick already uses — extended here, but deliberately NOT to
+  // tradition_pick (already fills all 3 slots with real answer choices).
+  it('a folded category_pick ask still carries Explain more as its 3rd button', async () => {
+    const env = makeEnv();
+    const context = makeImageContext();
+    const intent = makeIntent();
+    const user = makeUser({ confirmed_profiles: ['vegan'] });
+    identifyImage.mockResolvedValue(legibleScan({
+      ingredients: [{ name: 'Peanut', tag: 'peanut', confidence: 0.95 }],
+    }));
+
+    await handleRebuildFood('919999999999', '', user, intent, env, context);
+
+    const [, , buttons] = sendButtons.mock.calls.at(-1);
+    expect(buttons.map((b) => b.title)).toContain('Explain more');
+    expect(buttons.length).toBeLessThanOrEqual(3);
+  });
+
+  // Same live fix, the OTHER shape (2026-08-19): a 3+-row category ask
+  // (dairy_free) used to go straight out as a WhatsApp list with no button
+  // at all — now it's the "Yes, let's pick?" opener, which DOES carry
+  // buttons, so it should reach this same append-Explain path end to end.
+  it('a 3+-row category ask (dairy_free) opener carries Explain more too', async () => {
+    const env = makeEnv();
+    const context = makeImageContext();
+    const intent = makeIntent();
+    const user = makeUser({ confirmed_profiles: ['vegetarian'] });
+    identifyImage.mockResolvedValue(legibleScan({
+      ingredients: [{ name: 'Milk powder', tag: 'milk_solids', confidence: 0.95 }],
+    }));
+
+    await handleRebuildFood('919999999999', '', user, intent, env, context);
+
+    const [, , buttons] = sendButtons.mock.calls.at(-1);
+    expect(buttons.map((b) => b.title)).toContain("Yes, let's pick");
+    expect(buttons.map((b) => b.title)).toContain('Explain more');
+    expect(buttons.length).toBeLessThanOrEqual(3);
   });
 
   it('an illegible panel falls through to branch B (product lookup), never renders a verdict from a guess', async () => {
@@ -1106,7 +1231,7 @@ describe('handleRebuildFood — image branch B (illegible label, resolved via lo
     const result = await handleRebuildFood('919999999999', '', user, intent, env, context);
 
     expect(result).toBe(true);
-    const [, msg] = sendMessage.mock.calls.at(-1);
+    const [, msg] = sendButtons.mock.calls.at(-1) || sendMessage.mock.calls.at(-1);
     expect(msg).toMatch(/❌/);
     expect(msg).not.toMatch(/couldn't get a reliable/i);
   });
@@ -1199,63 +1324,88 @@ describe('handleRebuildFood — image branch B (illegible label, resolved via lo
     expect(snapshot.coverageInsufficient).toBe(true);
   });
 
-  // ── Early product-name acknowledgment (2026-08-19, cost/UX plan §6) ──────
-  it('branch B with a readable name sends "checking ingredients…" early, then the real answer', async () => {
+
+  // ── weakSource (SPEC_WEAK_SOURCE_2026-08-23.md) ─────────────────────────
+  // Branch B, every structured lookup (OFF/USDA by barcode and by name)
+  // already returns null by default in this file's mocks — these tests only
+  // need to arm searchProductIngredients (Brave) to reach lookupSource ===
+  // 'brave'.
+  it('weakSource, nothing hits any rule: no verdict, an ask, and the photo just received is armed for combine', async () => {
     const env = makeEnv();
     const context = makeImageContext();
     const intent = makeIntent();
     const user = makeUser({ confirmed_profiles: ['vegetarian'] });
-    // Name read off the front; nothing resolves in the lookup chain — the
-    // early acknowledgment must fire regardless of what the lookups do.
-    identifyImage.mockResolvedValue(illegibleScan({ productName: 'Mystery Snack' }));
+    identifyImage.mockResolvedValue(illegibleScan({ productName: 'Wally and Whiz Pink Grapefruit with Apricot' }));
     lookupByUpc.mockResolvedValue(null);
     lookupIngredientsByName.mockResolvedValue(null);
     lookupUsdaByName.mockResolvedValue(null);
+    searchProductIngredients.mockResolvedValue('Sugar, Water, Pectin, Citric Acid');
+    extractIngredientsFromLookup.mockResolvedValue({
+      productName: null,
+      ingredients: [
+        { name: 'Sugar', tag: null, confidence: null },
+        { name: 'Water', tag: null, confidence: null },
+        { name: 'Pectin', tag: null, confidence: null },
+        { name: 'Citric Acid', tag: null, confidence: null },
+      ],
+    });
 
     const result = await handleRebuildFood('919999999999', '', user, intent, env, context);
-    await context.ctx.flush();
 
     expect(result).toBe(true);
-    const msgs = sendMessage.mock.calls.map((c) => c[1]);
-    expect(msgs.some((m) => m === '*Mystery Snack* — let me check the ingredients… 🙏🏾')).toBe(true);
-    // The final answer still comes (guided retry here — nothing resolved).
-    const last = sendMessage.mock.calls.at(-1)[1];
-    expect(last).not.toBe('*Mystery Snack* — let me check the ingredients… 🙏🏾');
+    const [, msg] = sendMessage.mock.calls.at(-1);
+    // No verdict symbol at all — §2.3 is a plain ask, not a ❓.
+    expect(msg).not.toMatch(/❌|❓|✅|Your call/);
+    expect(msg).toContain('Wally and Whiz Pink Grapefruit with Apricot');
+    expect(msg).toMatch(/no label with the ingredient list/i);
+    expect(msg).toMatch(/ingredients list.*barcode/is);
+    // §5 — the photo just received is armed so a follow-up combines with it.
+    expect(writePendingPhoto).toHaveBeenCalledWith(env, '919999999999', { base64: 'AAAA', mimeType: 'image/jpeg' });
+    // §3.3 — never a verdict, never a snapshot to "why"/quantity/compare later.
+    expect(writeWhySnapshot).not.toHaveBeenCalled();
+    const loggedRow = logScanHistory.mock.calls.at(-1)[3];
+    expect(loggedRow.verdict).toBe('unresolved');
+    expect(loggedRow.lookup_source).toBe('brave');
   });
 
-  it('branch B with NO readable name sends no early message — nothing honest to show', async () => {
-    const env = makeEnv();
-    const context = makeImageContext();
-    const intent = makeIntent();
-    const user = makeUser({ confirmed_profiles: ['vegan'] });
-    identifyImage.mockResolvedValue(illegibleScan({ kind: 'unclear' })); // productName null
-    lookupByUpc.mockResolvedValue(null);
-
-    await handleRebuildFood('919999999999', '', user, intent, env, context);
-    await context.ctx.flush();
-
-    const msgs = sendMessage.mock.calls.map((c) => c[1]);
-    expect(msgs.some((m) => m.includes('checking ingredients'))).toBe(false);
-  });
-
-  it('branch A (legible label) never sends the early message — it is already fast', async () => {
+  it('weakSource, a real hit: renders the ❌ normally plus the disclosure, no Worth knowing, no riding ask, still arms the combine', async () => {
     const env = makeEnv();
     const context = makeImageContext();
     const intent = makeIntent();
     const user = makeUser({ confirmed_profiles: ['vegetarian'] });
-    identifyImage.mockResolvedValue({
-      kind: 'ingredient_panel', ingredientsLegible: true,
-      ingredients: [{ name: 'Sugar', tag: null, confidence: null }],
-      productName: 'Test Snack', variant: null, brand: null, barcode: null,
-      containsStatementText: null, panelIncomplete: false,
-      dishName: null, typicalConcerns: [], notes: null, empty: false,
+    identifyImage.mockResolvedValue(illegibleScan({ productName: 'Haribo Goldbears' }));
+    lookupByUpc.mockResolvedValue(null);
+    lookupIngredientsByName.mockResolvedValue(null);
+    lookupUsdaByName.mockResolvedValue(null);
+    searchProductIngredients.mockResolvedValue('Sugar, Glucose Syrup, Gelatin, Citric Acid');
+    extractIngredientsFromLookup.mockResolvedValue({
+      productName: null,
+      ingredients: [
+        { name: 'Sugar', tag: null, confidence: null },
+        { name: 'Glucose Syrup', tag: null, confidence: null },
+        { name: 'Gelatin', tag: 'gelatin', confidence: 0.95 },
+        { name: 'Citric Acid', tag: null, confidence: null },
+      ],
     });
 
-    await handleRebuildFood('919999999999', '', user, intent, env, context);
-    await context.ctx.flush();
+    const result = await handleRebuildFood('919999999999', '', user, intent, env, context);
 
-    const msgs = sendMessage.mock.calls.map((c) => c[1]);
-    expect(msgs.some((m) => m.includes('checking ingredients'))).toBe(false);
+    expect(result).toBe(true);
+    const verdictCall = sendButtons.mock.calls.at(-1) || sendMessage.mock.calls.at(-1);
+    const msg = verdictCall[1];
+    expect(msg).toMatch(/❌/);
+    expect(msg).toMatch(/Has Gelatin/);
+    expect(msg).toMatch(/I read this off the web, not the label/i);
+    // §2.5 — nothing else prints alongside a weak-sourced hit.
+    expect(msg).not.toContain('*Worth knowing*');
+    expect(msg).not.toMatch(/Want me to flag/i);
+    // A snapshot IS written for a real hit (§2.1/§2.2 stay explainable).
+    const snapshot = writeWhySnapshot.mock.calls.at(-1)[3];
+    expect(snapshot.weakSource).toBe(true);
+    expect(snapshot.taggedIngredients.some((i) => i.tag === 'gelatin')).toBe(true);
+    // §5 — armed here too, since the disclosure asks for the real label.
+    expect(writePendingPhoto).toHaveBeenCalledWith(env, '919999999999', { base64: 'AAAA', mimeType: 'image/jpeg' });
   });
+
 });
 

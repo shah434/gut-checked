@@ -22,7 +22,7 @@ export const PRICES = {
 // The apology callers send when callClaude returns null. Kept here so every
 // journey uses identical wording and it can never be mistaken for a verdict.
 export const CLAUDE_UNAVAILABLE =
-  'Sorry — I could not process that right now. Please try again in a moment 🙏🏾';
+  'Sorry — I could not process that right now. Please try again in a moment';
 
 // maxTokens defaults to 250 (tight, for 3-line verdicts). Journeys that
 // genuinely need a longer answer — e.g. restaurant lists — pass a higher
@@ -134,7 +134,20 @@ export async function callClaude(messages, system, env, maxTokens = 250, ctx = n
 //
 // Same null-on-failure contract as callClaude: returns NULL on any HTTP error,
 // missing tool_use block, or network failure. Every caller must handle null.
-export async function callClaudeStructured(messages, system, env, tool, maxTokens = 1200, ctx = null) {
+// `temperature` defaults to 0 (2026-08-19) — every current caller
+// (identify.js's SCAN_TOOL vision extraction, extractIngredientsFromLookup)
+// is objective transcription ("read exactly what's printed"), never
+// creative generation, and this call never set a temperature at all before
+// now — the API default (1.0, full sampling randomness) is exactly wrong
+// for that job. Live bug: the SAME photo, resent, produced a different
+// ingredient list on each vision call — a preservative transcribed as
+// "Potassium Sorbate" once and "Natamycin" the next time, two visually
+// dissimilar words, not a plausible OCR ambiguity. See MEMORY.md's
+// vision-extraction-consistency-todo for the fuller investigation — 0
+// reduces sampling variance, it does not guarantee bit-for-bit determinism
+// (a general limitation of parallelized inference), so this is a measured
+// improvement, not a claimed full fix.
+export async function callClaudeStructured(messages, system, env, tool, maxTokens = 1200, ctx = null, temperature = 0) {
   try {
     const { safeMessages, safeSystem } = sanitize(messages, system);
 
@@ -150,6 +163,7 @@ export async function callClaudeStructured(messages, system, env, tool, maxToken
         body: JSON.stringify({
           model: MODEL_ID,
           max_tokens: maxTokens,
+          temperature,
           system: safeSystem,
           messages: safeMessages,
           tools: [tool],

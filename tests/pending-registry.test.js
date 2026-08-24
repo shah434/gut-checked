@@ -436,6 +436,74 @@ describe('resolvePending — variance_pick (PROFILE_ASK_NEEDS group)', () => {
   });
 });
 
+// tradition_pick (2026-08-19 rework) — down to 2 buttons (Yes, one of
+// these / Neither) so a verdict-riding ask has a free 3rd slot for Explain
+// more; Jain/Swaminarayan moved to a "Which one?" follow-up (its own
+// tradition_which_pick pending), only reached after "yes".
+describe('resolvePending — tradition_pick / tradition_which_pick (PROFILE_ASK_NEEDS group)', () => {
+  it('"Yes, one of these" arms the follow-up and sends "Which one?" — does not resolve an overlay yet', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'tradition_pick', intent: intent() };
+    const params = baseParams({ pending, text: '__trad_yes__', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.religious_overlay).toBeUndefined();
+    // pending_action is stored serialized (a JSON string, matching the real
+    // Supabase text column) — same shape readPending() parses in production.
+    expect(JSON.parse(params.user.pending_action).need).toBe('tradition_which_pick');
+    const waBodies = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(waBodies.some((b) => b.includes('Which one?'))).toBe(true);
+  });
+
+  // Swaminarayan, not Jain, on purpose — Jain's own extras step
+  // (traditionExtras) arms a FOLLOW-UP rule_add_pick pending for leafy_veg
+  // right after accepting, which would make "pending_action is null"
+  // assertions here fail for an unrelated, pre-existing reason. That extras
+  // behavior is real and correct, just not what these tests are about.
+  it('a typed "I\'m Swaminarayan" at the OPENING question still resolves immediately — the two-step dance is a button-UI-only necessity', async () => {
+    mockFetch();
+    const pending = { need: 'tradition_pick', intent: intent() };
+    const params = baseParams({ pending, text: 'swaminarayan', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.religious_overlay).toBe('swaminarayan');
+    expect(params.user.pending_action).toBeNull();
+  });
+
+  it('"Neither" at the opening question declines outright, same as before the rework', async () => {
+    mockFetch();
+    const pending = { need: 'tradition_pick', intent: intent() };
+    const params = baseParams({ pending, text: '__trad_neither__', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.religious_overlay).toBeUndefined();
+    expect(params.user.pending_action).toBeNull();
+  });
+
+  it('the "Which one?" follow-up: tapping Swaminarayan resolves the overlay and clears the pending', async () => {
+    mockFetch();
+    const pending = { need: 'tradition_which_pick', intent: intent() };
+    const params = baseParams({ pending, text: '__trad_baps__', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.religious_overlay).toBe('swaminarayan');
+    expect(params.user.pending_action).toBeNull();
+  });
+
+  it('the "Which one?" follow-up: "Neither" reads as a change of mind — declines, does not loop', async () => {
+    mockFetch();
+    const pending = { need: 'tradition_which_pick', intent: intent() };
+    const params = baseParams({ pending, text: '__trad_neither__', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.religious_overlay).toBeUndefined();
+    expect(params.user.pending_action).toBeNull();
+  });
+
+  it('the "Which one?" follow-up: a bare "yes" means nothing here — falls through unresolved', async () => {
+    mockFetch();
+    const pending = { need: 'tradition_which_pick', intent: intent() };
+    const params = baseParams({ pending, text: '__trad_yes__', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(false);
+    expect(params.user.pending_action).toEqual(pending); // still waiting, not stranded
+  });
+});
+
 // product_pick (2026-08-16) — a bare brand name ("Oreo") matched several real
 // distinct products with no way to tell which one was meant. Never guess:
 // ask which one, and only resolve on an actual match against what was
@@ -578,6 +646,52 @@ describe('resolvePending — category_pick fuzzy replies (context-aware fallback
   });
 });
 
+// category_which_pick (2026-08-19) — the "Yes, let's pick?" opener in front
+// of a 3+-row category list, same rework as tradition_pick: frees a button
+// slot for Explain more on an ask that used to go out as a buttonless list.
+describe('resolvePending — category_which_pick (PROFILE_ASK_NEEDS group)', () => {
+  const openerPending = () => ({ need: 'category_which_pick', intent: intent(), categoryId: 'dairy_free' });
+
+  it('"__cat_yes__" (tap) arms the real category_pick list and sends it — no Claude call', async () => {
+    const calls = mockFetch();
+    const pending = openerPending();
+    const params = baseParams({ pending, text: '__cat_yes__', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(calls.some((c) => c.url.includes('api.anthropic.com'))).toBe(false);
+    const armed = JSON.parse(params.user.pending_action);
+    expect(armed.need).toBe('category_pick');
+    expect(armed.categoryId).toBe('dairy_free');
+    expect(armed.choices).toEqual(['Dairy-free', 'Lactose-free (certified dairy OK)', 'None — just those ingredients']);
+    const waBodies = calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => c.opts.body);
+    expect(waBodies.some((b) => b.includes('Pick one'))).toBe(true);
+  });
+
+  it('a typed "yes" resolves the same way as the button tap', async () => {
+    mockFetch();
+    const pending = openerPending();
+    const params = baseParams({ pending, text: 'yes', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(JSON.parse(params.user.pending_action).need).toBe('category_pick');
+  });
+
+  it('a typed "no" declines outright — same outcome as the list\'s own "None" row', async () => {
+    const calls = mockFetch();
+    const pending = openerPending();
+    const params = baseParams({ pending, text: 'no', user: { pending_action: pending, declined_asks: [] } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.pending_action).toBeNull();
+    const patchBodies = calls.filter((c) => c.url.includes('supabase') || c.url.includes(env.SUPABASE_URL)).map((c) => c.opts?.body || '');
+    expect(patchBodies.some((b) => b.includes('dairy_free'))).toBe(true);
+  });
+
+  it('an ambiguous reply falls through — never guesses', async () => {
+    mockFetch();
+    const pending = openerPending();
+    const params = baseParams({ pending, text: 'maybe later', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(false);
+    expect(params.user.pending_action).toEqual(pending); // still waiting, not stranded
+  });
+});
 
 // Live feedback (twice): picking a rule from the list, then STILL being
 // asked "you want me to stop flagging X?" was a redundant double-
@@ -1294,5 +1408,94 @@ describe('chained diet ask — after a POSITIVE allergy answer only', () => {
     const sends = waSends(calls);
     expect(sends).toHaveLength(1);
     expect(sends[0]).not.toContain("One more and you're set");
+  });
+});
+
+// ============================================
+// The shared escape (W11, docs/SPEC_UX_REMEDIATION_2026-08-24.md). Before
+// this, only the 4 destructive confirmations (delete/reset/rule_clear/
+// diet_switch) had a visible way out; the other ~11 real everyday asks had
+// none but a user typing something unrelated. This is the typed word
+// "cancel" (and its synonyms), handled ONCE at resolvePending's dispatch
+// layer rather than copy-pasted into every handler.
+// ============================================
+describe('the shared escape — "cancel" on a waiting question', () => {
+  const waSends = (calls) =>
+    calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => String(c.opts?.body || ''));
+
+  it('clears the pending and sends the standard cancelled reply', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'diet_pick', intent: intent() };
+    const params = baseParams({ pending, text: 'cancel', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.pending_action).toBeNull();
+    const sends = waSends(calls);
+    expect(sends).toHaveLength(1);
+    expect(sends[0]).toContain("I'll drop that");
+  });
+
+  it('accepts the synonyms, not only the literal word "cancel"', async () => {
+    for (const word of ['nevermind', 'never mind', 'stop']) {
+      const calls = mockFetch();
+      const pending = { need: 'category_pick', intent: intent(), choices: ['Peanut allergy', 'None'] };
+      const params = baseParams({ pending, text: word, user: { pending_action: pending } });
+      expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+      expect(params.user.pending_action).toBeNull();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('is case- and whitespace-insensitive', async () => {
+    mockFetch();
+    const pending = { need: 'tradition_pick', intent: intent() };
+    const params = baseParams({ pending, text: '  Cancel  ', user: { pending_action: pending } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    expect(params.user.pending_action).toBeNull();
+  });
+
+  it('records a history note distinguishing this from a real answer', async () => {
+    mockFetch();
+    const pending = { need: 'diet_pick', intent: intent() };
+    const params = baseParams({ pending, text: 'cancel', user: { pending_action: pending } });
+    await resolvePending(params, PROFILE_ASK_NEEDS);
+    // buildHistoryUpdate wrote history_1_a — the synthetic note, not the
+    // literal word "cancel", so a later Claude call sees a dropped question
+    // rather than believing "cancel" was substantively answered.
+    expect(params.user.history_1_a).toContain('[declined to answer:');
+    expect(params.user.history_1_q).toBe('cancel');
+  });
+
+  it('does NOT fire inside a destructive confirmation — those already resolve any non-YES as their own cancel', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'delete_confirm', intent: intent() };
+    const params = baseParams({ pending, text: 'cancel', user: { pending_action: pending } });
+    expect(await resolvePending(params, EARLY_NEEDS)).toBe(true);
+    const sends = waSends(calls);
+    // resolveDeleteConfirm's own wording, not the shared escape's — proves
+    // dispatch fell through to the handler rather than being intercepted.
+    expect(sends[0]).toContain("still family");
+    expect(sends[0]).not.toContain("I'll drop that");
+  });
+
+  it('does not swallow a real reply to the same pending', async () => {
+    const calls = mockFetch();
+    const pending = { need: 'category_pick', intent: intent(), choices: ['Peanut allergy', 'None'] };
+    const params = baseParams({ pending, text: 'Peanut allergy', user: { pending_action: pending, confirmed_profiles: [] } });
+    expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
+    const sends = waSends(calls);
+    expect(sends.join('')).not.toContain("I'll drop that");
+  });
+
+  it('is text-only — a picker TAP with a coincidentally cancel-like id still resolves as a real answer', async () => {
+    // messageType 'text' is how a tap arrives too (worker.js normalizes it),
+    // so this specifically checks a non-text messageType is never treated as
+    // a cancel, guarding the tryCancel(messageType !== 'text') branch.
+    mockFetch();
+    const pending = { need: 'diet_pick', intent: intent() };
+    const params = baseParams({ pending, text: 'cancel', messageType: 'image', user: { pending_action: pending } });
+    // Falls through to the handler, which itself rejects non-text — proves
+    // the escape did not short-circuit it into a false "handled".
+    const result = await resolvePending(params, PROFILE_ASK_NEEDS);
+    expect(result).toBe(false);
   });
 });

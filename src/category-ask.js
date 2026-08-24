@@ -63,6 +63,15 @@ function isNoneRow(label) {
   return /^None\b/i.test(label || '');
 }
 
+// The "Yes, let's pick?" opener's own sentinel (2026-08-19) — see
+// next-ask.js's categoryDescriptor for the full shape. A 3+-row category
+// (buildCategoryAsk's `buttons: null` case below) has no free button slot
+// for Explain more, since WhatsApp's list message can't carry buttons
+// alongside it. Same fix as tradition_pick: a short opener with a real
+// button slot fires first; "yes" arms the actual list as its own
+// category_pick pending, unchanged from how it already worked.
+export const CATEGORY_YES = '__cat_yes__';
+
 // Whichever religious_overlay is the more SPECIFIC one wins a merge —
 // generic over CATEGORIES' extends graph (watchlist.js), not a hardcoded
 // pair. `extends` points child → parent, e.g. vegan extends vegetarian.
@@ -231,9 +240,41 @@ const ALLERGY_CATEGORIES = ['peanut', 'tree_nut', 'sesame', 'soy', 'shellfish'];
 // titles at 20 chars, and every category's actual "None — just this/those
 // ingredient(s)" row is 27-29 chars, too long to render as a button. The
 // LIST channel keeps the full, more descriptive phrasing; this is ONLY the
-// short display text for the button channel (isNoneRow still recognizes
-// both, since it just checks for a leading "None").
-const NONE_BUTTON_LABEL = 'None';
+// short display text for the button channel.
+//
+// "Don't flag" (2026-08-19, live request) — reads as the direct answer to
+// the ask's own yes/no question, matching "Flag X" above it. The row's id
+// stays "None — just this ingredient/those ingredients" (unchanged) —
+// resolution matches on that, and isNoneRow's `/^None\b/i` check still
+// recognizes it regardless of what this display constant says, so this is
+// purely cosmetic, same as the "Flag " prefix change above it.
+const NONE_BUTTON_LABEL = "Don't flag";
+
+// Button-only display text for the main option (2026-08-19, live user
+// report: a bare "Peanut allergy" button reads as a label, not something to
+// tap — the sentence above it asks a yes/no question, and the button
+// answering it should read like an answer). Same split NONE_BUTTON_LABEL
+// already uses: the id stays the row's own untouched title (what resolution
+// matches on, and what buildCategoryReask/pending-registry.js's re-sent ask
+// still expects to find); only the BUTTON channel's display text changes.
+//
+// Every current 2-row category's label fits "Flag " + label under the
+// 20-char cap except two ("Tree nut allergy", "Shellfish allergy") — those
+// drop the trailing "allergy"/"sensitivity" word rather than truncate
+// mid-word, since the ask's own body sentence already establishes "allergy"
+// a line above. Falls back to a hard truncation only if some future
+// category's label is long enough that even the stripped form overflows —
+// should not happen with today's data, but a button that fails to send
+// (WhatsApp rejects a >20-char title) is worse than one that reads oddly.
+const BUTTON_TITLE_CAP = 20;
+function flagButtonTitle(label) {
+  const withFlag = `Flag ${label}`;
+  if (withFlag.length <= BUTTON_TITLE_CAP) return withFlag;
+  const stripped = label.replace(/\s+(allergy|sensitivity)$/i, '');
+  const strippedWithFlag = `Flag ${stripped}`;
+  if (strippedWithFlag.length <= BUTTON_TITLE_CAP) return strippedWithFlag;
+  return `${withFlag.slice(0, BUTTON_TITLE_CAP - 1).trimEnd()}…`;
+}
 
 // Builds the list-message payload for a category's ask (P1-41). A row's id
 // IS its title (2026-07-27) — numbers are gone from every user-facing option
@@ -262,7 +303,7 @@ export function buildCategoryAsk(catId) {
   // "None"): the id is what resolution matches on, and it must keep naming
   // the row it came from.
   const buttons = rows.length === 2
-    ? [{ id: rows[0].id, title: rows[0].title }, { id: rows[1].id, title: NONE_BUTTON_LABEL }]
+    ? [{ id: rows[0].id, title: flagButtonTitle(rows[0].title) }, { id: rows[1].id, title: NONE_BUTTON_LABEL }]
     : null;
   const fallbackText = `${body}\n\n${rows.map((r) => `• ${r.title}`).join('\n')}`;
   return { body, buttonLabel: 'Choose', rows, buttons, fallbackText };
@@ -280,7 +321,7 @@ export function buildCategoryReask(catId) {
     ? cat.label.replace(' allergy', '').toLowerCase()
     : cat.label;
   const ask = buildCategoryAsk(catId);
-  const body = `Are you sure? I can flag ${label} for you 🙏🏾`;
+  const body = `Are you sure? I can flag ${label} for you`;
   // fallbackText must be rebuilt from THIS body, not inherited from ask —
   // otherwise a failed interactive send degrades to the ORIGINAL ask's
   // text, not the nudge that was actually intended (caught by hand-

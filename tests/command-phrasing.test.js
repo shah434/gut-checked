@@ -17,7 +17,7 @@ import {
 } from '../src/commands.js';
 
 // Mirrors classify.js's own constant. Kept in sync by the last case below.
-const RE_DIET_MENU = /\b(?:change|update|set|reset|switch|edit)\s+(?:my\s+)?(?:strictness|diet(?:ary)?(?:\s+(?:level|restriction)s?)?|level)\b|\b(?:change|update|edit)\s+what\s+i\s+eat\b/i;
+const RE_DIET_MENU = /\b(?:change|update|set|reset|clear|switch|edit)\s+(?:my\s+)?(?:strictness|diet(?:ary)?(?:\s+(?:level|restriction)s?)?|level)\b|\b(?:change|update|edit)\s+what\s+i\s+eat\b/i;
 
 const MATCHERS = {
   profile_view: RE_PROFILE_VIEW,
@@ -36,21 +36,42 @@ describe('every phrasing reaches SOMETHING', () => {
       'my profile', 'show my profile', 'what do you know about me',
       'my preferences', 'my settings', 'my allergies', 'my rules', 'my diet',
       'what do i avoid', 'what am i set as', 'show me what you flag',
+      // "allergen(s)" (2026-08-22, live bug) — a different word from
+      // "allergy"/"allergies" (allerg-EN vs allerg-Y), not a typo of it, so
+      // it never matched any of these until now. See RE_ALLERGY_CLEAR_ALL
+      // and rules_picker's own cases below for the other two live misses on
+      // the same word.
+      'my allergens', 'what are my allergens',
     ],
     diet_menu: [
       'change my diet', 'change diet', 'update my diet', 'switch my diet',
       'set my diet', 'i want to change my diet', 'change what i eat',
+      // "clear my diet" (2026-08-22, live bug) — dead-ended to the food
+      // journey and asked for a label photo. Opens the SAME diet picker as
+      // "change my diet" — this verb does not mutate anything on its own,
+      // a real wipe is still gated behind RE_PROFILE_RESET's confirmation.
+      'clear my diet', 'clear diet',
     ],
     rules_picker: [
       'change my allergies', 'remove an allergy', 'remove a rule',
       'change my restrictions', 'edit my allergies', 'manage my allergies',
       'remove ingredient', 'stop flagging things', 'change my preferences',
+      // The exact live bug report (2026-08-22): "Clear my allergens" dead-
+      // ended to the food journey and asked for a label photo. No "all", so
+      // this lands in the safe picker rather than RE_ALLERGY_CLEAR_ALL's
+      // bulk wipe — same routing "clear my allergies" (above) already gets,
+      // consistent with the destructive-verb-needs-"all" rule
+      // RE_ALLERGY_CLEAR_ALL documents.
+      'clear my allergens', 'clear my allergy',
     ],
     reset: [
       'reset my profile', 'reset', 'start over', 'start again', 'start fresh',
       'clear everything',
     ],
-    clear_all: ['clear all my allergies', 'remove all my rules'],
+    clear_all: [
+      'clear all my allergies', 'remove all my rules',
+      'clear all my allergens', 'remove all my allergens',
+    ],
     add_bare: ['add an allergy', 'i want to add an allergy'],
   };
 

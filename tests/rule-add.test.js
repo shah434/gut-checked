@@ -264,9 +264,9 @@ describe('buildAddOffer — no repetition with the verdict above it', () => {
 // rule-add.js's own header comment for why it moved to match verdict.js's
 // rows rather than being the one place the old wording lingered.
 describe('buildFormOfferBody — the select-form CTA\'s own wording', () => {
-  it('plain case: "🚩 _Allergy_: has X, Y and Z. Want me to flag these from now on?"', () => {
+  it('plain case: "🚩 _Allergy_: has X, Y and Z." — no trailing question (2026-08-22, the template asks it now)', () => {
     expect(buildFormOfferBody(['wheat', 'milk_solids', 'soy']))
-      .toBe('🚩 _Allergy_: has wheat, milk solids and soy. Want me to flag these from now on?');
+      .toBe('🚩 _Allergy_: has wheat, milk solids and soy.');
   });
 
   it('overlap with the verdict\'s own line drops the enumeration, same rule as buildAddOffer', () => {
@@ -278,7 +278,7 @@ describe('buildFormOfferBody — the select-form CTA\'s own wording', () => {
     const body = buildFormOfferBody(['wheat', 'milk_solids', 'garlic', 'soy', 'onion'], { includeTradition: true });
     expect(body).toBe(
       '🚩 _Allergy_: has wheat, milk solids and soy.\n'
-      + '🍽 _Tradition_: has onion and garlic that some traditions avoid. Want me to flag these from now on?'
+      + '🍽 _Tradition_: has onion and garlic that some traditions avoid.'
     );
     // Named once each, not duplicated between the Allergy row and the
     // Tradition row.
@@ -288,7 +288,36 @@ describe('buildFormOfferBody — the select-form CTA\'s own wording', () => {
 
   it('§10.1 with nothing else flaggable: the Tradition row stands alone', () => {
     expect(buildFormOfferBody(['onion', 'garlic'], { includeTradition: true }))
-      .toBe('🍽 _Tradition_: has onion and garlic that some traditions avoid. Want me to flag these from now on?');
+      .toBe('🍽 _Tradition_: has onion and garlic that some traditions avoid.');
+  });
+
+  // Live bug, 2026-08-21: a Wally & Whiz scan (no onion, no garlic — just
+  // potato/root veg) got "🚩 _Allergy_: has potato and root vegetables."
+  // Potato and root veg are TIERS.RELIGIOUS (Jain), never an allergy —
+  // this used to default EVERYTHING to Allergy unless includeTradition was
+  // true, and that flag only ever fires when onion AND garlic are BOTH
+  // present (scanSuggestsTradition's separate gate), so a religious-tier
+  // tag with no alliums on the label was mislabeled every time.
+  it('potato/root veg with no alliums on the label still gets the Tradition row, never Allergy', () => {
+    expect(buildFormOfferBody(['potato', 'other_root_veg']))
+      .toBe('🍽 _Tradition_: has potato and root vegetables.');
+  });
+
+  it('a real allergen alongside a religious-tier tag splits correctly even with includeTradition false', () => {
+    const body = buildFormOfferBody(['wheat', 'potato']);
+    expect(body).toBe(
+      '🚩 _Allergy_: has wheat.\n'
+      + '🍽 _Tradition_: has potato.'
+    );
+  });
+
+  it('onion alone (garlic not flaggable) never gets the shared allium clause — named on its own', () => {
+    // includeTradition can be true (scanSuggestsTradition looked at the
+    // WHOLE label) while only one allium is actually flaggable (the other
+    // already restricted) — the allium clause must not claim garlic is
+    // being offered when it isn't.
+    expect(buildFormOfferBody(['onion', 'potato'], { includeTradition: true }))
+      .toBe('🍽 _Tradition_: has onion and potato.');
   });
 });
 

@@ -44,6 +44,15 @@ describe('SCAN_TOOL schema', () => {
     const body = JSON.parse(global.fetch.mock.calls[0][1].body);
     expect(body.tool_choice).toEqual({ type: 'tool', name: 'report_scan' });
   });
+
+  it('adds barcode_bbox as an OPTIONAL property — it must not be required', () => {
+    // A2 (SPEC_SCAN_IMPROVEMENTS): the model reports the barcode's location so
+    // a missed full-frame decode can crop + upscale + re-decode. It must stay
+    // optional — requiring it would make every scan depend on a field that only
+    // matters on the miss path.
+    expect(SCAN_TOOL.input_schema.properties.barcode_bbox).toBeDefined();
+    expect(SCAN_TOOL.input_schema.required).toEqual(['kind', 'ingredients_legible']);
+  });
 });
 
 describe('identifyImage — ingredient trust', () => {
@@ -357,6 +366,88 @@ describe('extractIngredientsFromLookup', () => {
   });
 });
 
+describe('extractIngredientsFromLookup — ingredient-tag cache (2026-08-20 latency)', () => {
+  function mockKv(store = {}) {
+    return {
+      get: vi.fn(async (k) => (k in store ? store[k] : null)),
+      put: vi.fn(async (k, v) => { store[k] = v; }),
+    };
+  }
+
+  function ingReply(input) {
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        content: [{ type: 'tool_use', name: 'report_ingredients', input }],
+        usage: { input_tokens: 10, output_tokens: 5 },
+      }),
+    };
+  }
+
+  it('caches the labeled result by the exact ingredient text — a repeat scan skips the Claude call', async () => {
+    const env = { ANTHROPIC_KEY: 'k', KV: mockKv() };
+    const args = { productName: 'Mezzla', snippets: 'Chicken Stock, Salt, Gelatin', env, ctx: null };
+    global.fetch.mockResolvedValue(ingReply({
+      ingredients_found: true,
+      ingredients: [{ name: 'Chicken Stock' }, { name: 'Salt' }, { name: 'Gelatin', tag: 'gelatin' }],
+    }));
+
+    const first = await extractIngredientsFromLookup(args);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    // trackSpend also writes env.KV (the spend: counter) — count only the cache put.
+    expect(env.KV.put.mock.calls.filter(([k]) => String(k).startsWith('ingtags:'))).toHaveLength(1);
+    expect(first.ingredients).toHaveLength(3);
+
+    // Same text → cache hit, no Claude call, same tags.
+    global.fetch.mockClear();
+    const second = await extractIngredientsFromLookup(args);
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(second.ingredients).toEqual(first.ingredients);
+    expect(second.ingredients[2].tag).toBe('gelatin');
+
+    // Different text → different key → Claude call again.
+    global.fetch.mockResolvedValue(ingReply({ ingredients_found: false }));
+    const third = await extractIngredientsFromLookup({ ...args, snippets: 'Water, Sugar' });
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(third.ingredients).toEqual([]);
+  });
+
+  it('fails open when the cache read errors — the Claude call still runs', async () => {
+    const env = { ANTHROPIC_KEY: 'k', KV: { get: vi.fn(async () => { throw new Error('kv down'); }), put: vi.fn() } };
+    global.fetch.mockResolvedValue(ingReply({ ingredients_found: true, ingredients: [{ name: 'Salt' }] }));
+    const out = await extractIngredientsFromLookup({ productName: 'X', snippets: 'Salt', env, ctx: null });
+    expect(out.ingredients).toEqual([{ name: 'Salt', tag: null, confidence: null }]);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails open when the cache write errors — still returns the result', async () => {
+    const env = { ANTHROPIC_KEY: 'k', KV: { get: vi.fn(async () => null), put: vi.fn(async () => { throw new Error('kv full'); }) } };
+    global.fetch.mockResolvedValue(ingReply({ ingredients_found: true, ingredients: [{ name: 'Salt' }] }));
+    const out = await extractIngredientsFromLookup({ productName: 'X', snippets: 'Salt', env, ctx: null });
+    expect(out.ingredients).toEqual([{ name: 'Salt', tag: null, confidence: null }]);
+    expect(env.KV.put.mock.calls.filter(([k]) => String(k).startsWith('ingtags:'))).toHaveLength(1);
+  });
+
+  it('returns a fresh object on cache hit so caller mutation cannot poison the cache', async () => {
+    const env = { ANTHROPIC_KEY: 'k', KV: mockKv() };
+    const args = { productName: 'X', snippets: 'Salt', env, ctx: null };
+    global.fetch.mockResolvedValue(ingReply({ ingredients_found: true, ingredients: [{ name: 'Salt' }] }));
+    await extractIngredientsFromLookup(args);
+    const hit1 = await extractIngredientsFromLookup(args);
+    hit1.ingredients.push({ name: 'Injected', tag: 'x' }); // caller mutates (model-veto override style)
+    const hit2 = await extractIngredientsFromLookup(args);
+    expect(hit2.ingredients).toEqual([{ name: 'Salt', tag: null, confidence: null }]);
+  });
+
+  it('does not cache when there is no KV binding (falls back to the Claude call every time)', async () => {
+    global.fetch.mockResolvedValue(ingReply({ ingredients_found: true, ingredients: [{ name: 'Salt' }] }));
+    await extractIngredientsFromLookup({ productName: 'X', snippets: 'Salt', env: { ANTHROPIC_KEY: 'k', KV: null }, ctx: null });
+    await extractIngredientsFromLookup({ productName: 'X', snippets: 'Salt', env: { ANTHROPIC_KEY: 'k', KV: null }, ctx: null });
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('identifyImage — contains_statement_text (build step 8a, vision follow-up)', () => {
   it('carries a transcribed CONTAINS line through as containsStatementText', async () => {
     global.fetch.mockResolvedValue(toolReply({
@@ -377,6 +468,37 @@ describe('identifyImage — contains_statement_text (build step 8a, vision follo
     expect(out.containsStatementText).toBeNull();
   });
 
+});
+
+describe('identifyImage — A2 bbox rescue path', () => {
+  it('survives a model-reported barcode_bbox when the local decode misses', async () => {
+    // In tests the wasm decoder is a stub that always misses, so the crop
+    // +upscale re-decode also misses; the model's transcription must still come
+    // through, and the garbage base64 ('AAAA') must never throw inside the
+    // jpeg decode underneath the crop path.
+    global.fetch.mockResolvedValue(toolReply({
+      kind: 'barcode',
+      ingredients_legible: false,
+      barcode_digits: '8901453000024',
+      barcode_bbox: { x: 0.1, y: 0.1, w: 0.4, h: 0.2 },
+    }));
+    const out = await identifyImage(args);
+    expect(out.kind).toBe('barcode');
+    expect(out.barcode).toBe('8901453000024'); // falls back to the model read
+    expect(out.empty).toBe(false);
+  });
+
+  it('does not attempt a crop when no bbox was reported', async () => {
+    global.fetch.mockResolvedValue(toolReply({
+      kind: 'product_front',
+      ingredients_legible: false,
+      product_name: 'Parle-G Gold',
+    }));
+    const out = await identifyImage(args);
+    expect(out.kind).toBe('product_front');
+    expect(out.productName).toBe('Parle-G Gold');
+    expect(out.barcode).toBeNull();
+  });
 });
 
 describe('identifyImage — prepared food', () => {

@@ -4,7 +4,7 @@
 // evaluate → renderVerdict pipeline on a couple of cases.
 // ============================================
 import { describe, it, expect } from 'vitest';
-import { evaluateVerdict, explainIngredients } from '../src/verdict-eval.js';
+import { evaluateVerdict, explainIngredients, currentUncertain } from '../src/verdict-eval.js';
 import { renderVerdict } from '../src/verdict.js';
 
 // Helpers to build the input contracts tersely.
@@ -23,7 +23,7 @@ describe('evaluateVerdict — disclosure mode (no diet)', () => {
     expect(out.mode).toBe('disclosure');
     // `tag` carried so the renderer can reach the gloss — disclosure mode is
     // the audience least served by a bare "(animal-derived)".
-    expect(out.vegCall).toEqual({ verdict: 'not_safe', deciding: { name: 'gelatin', tag: 'gelatin', detail: 'animal-derived' } });
+    expect(out.vegCall).toEqual({ verdict: 'not_safe', deciding: { name: 'gelatin', tag: 'gelatin', detail: 'animal-derived' }, weakSource: false });
     expect(out.notable).toContainEqual({ category: 'gluten_free', name: 'maida' });
     expect(out.profileLabel).toBeNull();
   });
@@ -32,6 +32,69 @@ describe('evaluateVerdict — disclosure mode (no diet)', () => {
     const out = evaluateVerdict([ing('milk', 'milk_solids'), ing('salt', null)], null);
     expect(out.vegCall.verdict).toBe('safe');
     expect(out.notable).toContainEqual({ category: 'dairy_free', name: 'milk' });
+  });
+
+  // Live bug, 2026-08-22: a Brave-web-sourced scan of "Wally and Whiz Pink
+  // Grapefruit" (label unreadable, weakSource) reported "🍽 Tradition: has
+  // Powdered sugar — some traditions avoid this." Claude's own extraction
+  // had paired the display name "Powdered sugar" with a guessed `potato` tag
+  // while parsing messy web-search text — a low-confidence, model-sourced
+  // mismatch, the same shape isUncertainOnly already exists to catch. The
+  // notable-collection loop just had no gate at all, unlike its two
+  // neighbours (vegViolator/vegUncertain right above it, and
+  // collectFootnotes) which both already check it.
+  // Each test below includes a confident onion+garlic pair alongside the
+  // ingredient under test, so the scan satisfies scanSuggestsTradition and
+  // the ONLY thing being isolated is the isUncertainOnly confidence gate —
+  // see the "scanSuggestsTradition gate" describe block further down for
+  // the SEPARATE gate this scan-level signal enforces.
+  const alliums = [ing('onion powder', 'onion'), ing('garlic powder', 'garlic')];
+
+  it('a low-confidence MODEL tag does not appear in the notable/Worth-knowing list', () => {
+    const guess = ing('Powdered sugar', 'potato', 'model', 0.5);
+    const out = evaluateVerdict([...alliums, guess, ing('sugar', null)], null);
+    expect(out.notable).not.toContainEqual(expect.objectContaining({ name: 'Powdered sugar' }));
+  });
+
+  it('a CONFIDENT model tag still surfaces in notable — the gate is about certainty, not source', () => {
+    // potato tagged by the MODEL at high confidence — isUncertainOnly's
+    // confidence bar applies (potato is RELIGIOUS tier, not allergy-tier),
+    // matching the "CONFIDENT non-allergen model tag" cases already proven
+    // for the veg call earlier in this file.
+    // Potato listed FIRST so it wins the first-hit dedup slot (verdict-eval.js
+    // keeps only the first ingredient per notable category, in scan order) —
+    // that is what proves THIS ingredient, not onion/garlic, was accepted.
+    const confident = ing('aloo', 'potato', 'model', 0.9);
+    const out = evaluateVerdict([confident, ...alliums, ing('sugar', null)], null);
+    expect(out.notable).toContainEqual({ category: 'onion_garlic_potato', name: 'aloo' });
+  });
+
+  it('a genuine dictionary hit is untouched by the gate', () => {
+    const out = evaluateVerdict([...alliums, ing('aloo', 'potato'), ing('sugar', null)], null);
+    expect(out.notable).toContainEqual(expect.objectContaining({ category: 'onion_garlic_potato' }));
+  });
+
+  // 2026-08-22 — disclosure mode (no diet set) is what every user sees BEFORE
+  // telling us anything, and it had NO way to honor a printed label claim: a
+  // "Vegan" pack with an ambiguous mono-/diglyceride still got a hedged veg
+  // call even with the word printed on the front. This is what
+  // opts.resolvedSafe on evaluateDisclosure fixes.
+  it('opts.resolvedSafe clears a possibly-animal ingredient the same way it does in verdict mode', () => {
+    const ambiguous = ing('mono- and diglycerides', 'emulsifier_471_472', 'dictionary');
+    const uncleared = evaluateVerdict([ambiguous, ing('sugar', null)], null);
+    expect(uncleared.vegCall.verdict).toBe('uncertain');
+
+    const cleared = evaluateVerdict([ambiguous, ing('sugar', null)], null, {
+      resolvedSafe: new Set(['emulsifier_471_472']),
+    });
+    expect(cleared.vegCall.verdict).toBe('safe');
+  });
+
+  it('resolvedSafe cannot clear an actual violator — upgrade-only, never from a hard hit', () => {
+    const out = evaluateVerdict([ing('gelatin', 'gelatin')], null, {
+      resolvedSafe: new Set(['gelatin']),
+    });
+    expect(out.vegCall.verdict).toBe('not_safe');
   });
 
   it('surfaces cross-contamination as a caution and flags allergy self-check (P1-13, P1-29b)', () => {
@@ -46,22 +109,54 @@ describe('evaluateVerdict — disclosure mode (no diet)', () => {
     expect(out.hasAllergyTag).toBe(true);
   });
 
+  // 2026-08-22 — the third and most consequential sibling found in the sweep
+  // after the "Powdered sugar"/potato mismatch. `cautions` bypasses BOTH the
+  // notable-loop and allergenMap gates fixed above via an unconditional
+  // merge in evaluateWithProfile, so a MODEL-hallucinated pairing of some
+  // ordinary ingredient's name with a real `cross_contamination:*` tag id
+  // would have stated "may contain traces of peanut" as fact with zero
+  // confidence check — the same shape as the live bug, but landing as a
+  // cross-contamination warning instead of a tradition trivia line.
+  it('a MODEL-tagged cross-contamination guess is held back — cross_contamination is allergy-tier, always uncertain from a model source', () => {
+    const guess = ing('Sea salt', 'cross_contamination:peanut', 'model', 0.95);
+    const out = evaluateVerdict([guess], null);
+    expect(out.cautions).toEqual([]);
+  });
+
   // notableGroup (tag.notableGroup, not tag.category) restores a shared
   // "Onion/Garlic/Potato" disclosure bullet for a no-diet-set user, without
   // making onion/garlic/potato a real selectable CATEGORIES entry the way
   // 'nong' used to be (2026-07-23, NONG retirement).
-  it('onion surfaces under the shared Onion/Garlic/Potato disclosure bullet', () => {
+  //
+  // Gated on scanSuggestsTradition (2026-08-22, live bug — the SAME scan as
+  // the isUncertainOnly finding above, a second real bug on one report). A
+  // lone onion, garlic, or potato used to print "🍽 Tradition: has X — some
+  // traditions avoid this" on its own — but tradition-ask.js's own rule
+  // (2026-07-28, Parth) is explicit that a single one of these "tells you
+  // nothing about the person," which is exactly why the ASK requires
+  // onion+garlic+a rootish marker before it fires. This bullet is the same
+  // claim in statement form, and had no such gate: any one of the three,
+  // alone, was always enough. These three tests now prove the FULL trigger
+  // is required — a bare hit does nothing, and the combination does.
+  it('a LONE onion does NOT surface the Tradition bullet', () => {
     const out = evaluateVerdict([ing('onion powder', 'onion')], null);
-    expect(out.notable).toContainEqual({ category: 'onion_garlic_potato', name: 'onion powder' });
+    expect(out.notable).not.toContainEqual(expect.objectContaining({ category: 'onion_garlic_potato' }));
   });
 
-  it('potato surfaces under the same shared bullet as onion/garlic', () => {
+  it('a LONE potato does NOT surface the Tradition bullet — the exact live bug', () => {
     const out = evaluateVerdict([ing('aloo', 'potato')], null);
-    expect(out.notable).toContainEqual({ category: 'onion_garlic_potato', name: 'aloo' });
+    expect(out.notable).not.toContainEqual(expect.objectContaining({ category: 'onion_garlic_potato' }));
   });
 
-  it('onion and potato in the same scan only produce ONE bullet (deduped by group, first hit wins)', () => {
-    const out = evaluateVerdict([ing('onion powder', 'onion'), ing('aloo', 'potato')], null);
+  it('onion + garlic ALONE, with no rootish marker, still does not surface it', () => {
+    const out = evaluateVerdict([ing('onion powder', 'onion'), ing('garlic powder', 'garlic')], null);
+    expect(out.notable).not.toContainEqual(expect.objectContaining({ category: 'onion_garlic_potato' }));
+  });
+
+  it('onion + garlic + potato TOGETHER surfaces the shared bullet, naming the first hit', () => {
+    const out = evaluateVerdict(
+      [ing('onion powder', 'onion'), ing('garlic powder', 'garlic'), ing('aloo', 'potato')], null
+    );
     const hits = out.notable.filter((n) => n.category === 'onion_garlic_potato');
     expect(hits).toHaveLength(1);
     expect(hits[0].name).toBe('onion powder');
@@ -117,6 +212,23 @@ describe('evaluateVerdict — verdict mode', () => {
     );
     expect(out.verdict).toBe('uncertain');
     expect(out.uncertain.reason).toContain('some novel emulsifier');
+  });
+
+  // Live bug, 2026-08-21: found sweeping for every remaining raw `.name`
+  // interpolation after fixing the same class of bug in whySection and
+  // uncertainReason's gloss branch. This is a THIRD, gloss-less sibling
+  // neither fix touched — `reason` is rendered verbatim by uncertainReason
+  // whenever the tag has no gloss (most tags don't), so a compound
+  // ingredient's raw, comma-bearing parenthetical rode straight into "Why
+  // I'm not sure" uncut.
+  it('a compound ingredient name is trimmed in the uncertain reason, not embedded raw', () => {
+    const out = evaluateVerdict(
+      [ing('Cheddar Cheese Blend (Cultured Milk, Whey, Buttermilk, Salt, Enzymes)', 'gelatin', 'model', 0.5)],
+      profile('Vegan', [restriction('vegan', 'Vegan', ['gelatin'])])
+    );
+    expect(out.verdict).toBe('uncertain');
+    expect(out.uncertain.reason).toContain('Cheddar Cheese Blend');
+    expect(out.uncertain.reason).not.toContain('Cultured Milk, Whey');
   });
 
   // ── An ambiguity on a DECLARED ALLERGY is ❌, never ❓ (2026-08-12) ──────────
@@ -349,6 +461,29 @@ describe('evaluateVerdict — verdict mode', () => {
     ]);
   });
 
+  // Sibling of the disclosure-mode notable-list bug (2026-08-22) — the
+  // verdict-mode "Note" line (allergens) makes the same kind of flat factual
+  // claim off the same collection pattern, and had the identical missing
+  // gate. A model-sourced allergy-tier tag is ALWAYS isUncertainOnly
+  // (zero-false-negative rule, regardless of confidence), so this stops any
+  // unconfirmed allergy guess from being stated here as a fact.
+  it('a MODEL-sourced allergy-tier tag does not appear in the "Note" allergens list', () => {
+    const out = evaluateVerdict(
+      [ing('vegetable protein', 'peanut', 'model', 0.95)],
+      profile('Vegan', [restriction('vegan', 'Vegan', veganTags)])
+    );
+    expect(out.allergens).toEqual([]);
+  });
+
+  it('a MODEL-tagged cross-contamination guess does not reach "Note" either — the caution-merge bypass', () => {
+    // Verdict-mode sibling of the disclosure-mode cautions fix: `cautions`
+    // merges into `allergens` unconditionally after the gated first pass, so
+    // this proves the merge itself is now clean, not just collectCautions.
+    const guess = ing('Sea salt', 'cross_contamination:peanut', 'model', 0.95);
+    const out = evaluateVerdict([guess], profile('Vegan', [restriction('vegan', 'Vegan', veganTags)]));
+    expect(out.allergens).toEqual([]);
+  });
+
   it('allergens is empty when nothing allergy-tier is present', () => {
     const out = evaluateVerdict(
       [ing('sugar', null)],
@@ -481,5 +616,58 @@ describe('allergens dedupe by subject tag (2026-08-12)', () => {
       profile('Vegan', [restriction('vegan', 'Vegan', ['gelatin'])])
     );
     expect(out.allergens.map((a) => a.tag)).toEqual(['soy', 'whey_casein']);
+  });
+});
+
+// currentUncertain (2026-08-22) — the one thing rebuild-food.js's label-claim
+// loop needs from either mode, read from whichever field shape produced it.
+// Built because the loop originally read `evald.uncertain` directly, which
+// silently did nothing for disclosure mode (no `.uncertain` field there —
+// its one uncertain fact lives at `.vegCall`), leaving a "Vegan"-labelled
+// product still hedged for any user with no diet set.
+describe('currentUncertain', () => {
+  it('reads verdict mode\'s uncertain field', () => {
+    const restr = profile('Gluten-free', [restriction('gluten_free', 'Gluten-free', ['wheat', 'barley', 'rye'])]);
+    const gf = evaluateVerdict([ing('modified starch', 'wheat', 'model', 0.5), ing('sugar', null)], restr);
+    expect(gf.verdict).toBe('uncertain');
+    expect(currentUncertain(gf)).toEqual({ tag: 'wheat', category: 'gluten_free', name: 'modified starch', source: 'model' });
+  });
+
+  it('reads disclosure mode\'s vegCall field, hardcoding category to vegetarian', () => {
+    const out = evaluateVerdict([ing('mono- and diglycerides', 'emulsifier_471_472'), ing('sugar', null)], null);
+    expect(out.mode).toBe('disclosure');
+    expect(out.vegCall.verdict).toBe('uncertain');
+    expect(currentUncertain(out)).toEqual({
+      tag: 'emulsifier_471_472', category: 'vegetarian', name: 'mono- and diglycerides', source: 'dictionary',
+    });
+  });
+
+  // 2026-08-22, second gap: rebuild-food.js's OFF-corroboration lookup
+  // (resolveUncertainVeganStatus) gates on `u.source === 'dictionary'`, and
+  // disclosure mode's `vegCall.deciding` never carried a `source` at all until
+  // now — so that lookup silently never fired for a no-profile scan, even
+  // though it fires for the identical ambiguity in verdict mode.
+  it('carries source through for disclosure mode too, so the OFF-lookup gate can see it', () => {
+    const dictionary = evaluateVerdict([ing('mono- and diglycerides', 'emulsifier_471_472', 'dictionary')], null);
+    expect(currentUncertain(dictionary).source).toBe('dictionary');
+
+    const modelGuess = evaluateVerdict([ing('vegetable protein', 'emulsifier_471_472', 'model', 0.5)], null);
+    expect(currentUncertain(modelGuess)?.source).toBe('model');
+  });
+
+  it('is null when there is no uncertain fact at all', () => {
+    expect(currentUncertain(evaluateVerdict([ing('salt', null)], null))).toBeNull();
+    expect(currentUncertain(evaluateVerdict([ing('gelatin', 'gelatin')], null))).toBeNull();
+  });
+
+  it('is null for the weakSource/coverageInsufficient uncertain varieties in both modes — no specific ingredient to resolve', () => {
+    expect(currentUncertain(evaluateVerdict([ing('salt', null)], null, { weakSource: true }))).toBeNull();
+    const restr = profile('Vegan', [restriction('vegan', 'Vegan', ['gelatin'])]);
+    expect(currentUncertain(evaluateVerdict([ing('salt', null)], restr, { coverageInsufficient: true }))).toBeNull();
+  });
+
+  it('handles a null evald without throwing', () => {
+    expect(currentUncertain(null)).toBeNull();
+    expect(currentUncertain(undefined)).toBeNull();
   });
 });

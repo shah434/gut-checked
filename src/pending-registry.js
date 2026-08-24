@@ -49,9 +49,10 @@ import { serializePending, readPending } from './pending.js';
 import { sendMessage, sendButtons, sendList, sendCtaUrl } from './whatsapp.js';
 import { renderSwapSuggestion } from './verdict.js';
 import { updateUser, deleteUser } from './database.js';
+import { buildHistoryUpdate } from './utils.js';
 import { DIET_PICK_MAP, DIET_PICKLIST, DIET_CHAIN_BODY } from './onboarding.js';
 import { parseDietAndAllergiesLocally, resolveUnresolvedAllergyTerms } from './diet-allergy-parser.js';
-import { resolveCategoryPick, buildCategoryAsk, buildCategoryReask } from './category-ask.js';
+import { resolveCategoryPick, buildCategoryAsk, buildCategoryReask, CATEGORY_YES } from './category-ask.js';
 import { buildVarianceAsk, buildVarianceReask, varianceLabel } from './variance-ask.js';
 import { interpretPendingReply } from './pending-interpreter.js';
 import { classifyYesNo } from './yes-no.js';
@@ -71,7 +72,7 @@ import { parseProfileEdit, shouldTryProfileEdit, isActionableEdit } from './edit
 import { logAsk } from './ask-events.js';
 import { loadLedger, recordOutcome, resetAsk, saveLedger, canAsk, recordShown, dietClock, DIET_ASK_KEY } from './ask-ledger.js';
 import {
-  traditionAskEligible, buildTraditionAsk, resolveTraditionPick, traditionExtras,
+  traditionAskEligible, buildTraditionAsk, buildTraditionWhichAsk, resolveTraditionPick, traditionExtras,
   flagSuggestsTradition, TRADITION_ASK_KEY, TRADITION_DECLINED_TEXT,
 } from './tradition-ask.js';
 import {
@@ -133,7 +134,7 @@ import { handleRebuildFood } from './rebuild-food.js';
 const ALLERGY_OFFER_BODY =
   "One more thing — anything you're allergic to?";
 const ALLERGY_OFFER_TYPED =
-  `${ALLERGY_OFFER_BODY}\n\nJust type it, like "allergic to peanuts and sesame" 🙏🏾`;
+  `${ALLERGY_OFFER_BODY}\n\nJust type it, like "allergic to peanuts and sesame"`;
 
 // Send the profile-edit form link. The one way to reach the full editor —
 // allergies, diet, and (for Jain/Swaminarayan) the tradition detail list.
@@ -185,7 +186,7 @@ async function offerTraditionForm({ phone, user, env, overlay }) {
   const label = overlay === 'swaminarayan' ? 'Swaminarayan' : 'Jain';
   const examples = TRADITION_EXAMPLES[overlay] || 'the ingredients you avoid';
   const body = `You can go further and tell me exactly what you avoid — things like ${examples}.`;
-  const typed = `${body}\n\nOr just tell me, like "potato is fine for me" 🙏🏾`;
+  const typed = `${body}\n\nOr just tell me, like "potato is fine for me"`;
   const fallback = () => sendMessage(phone, typed, env);
   try {
     if (!env?.SELECT_FORM_ORIGIN) { await fallback(); return true; }
@@ -329,13 +330,13 @@ export async function applyUnflag(phone, user, tags, env, { waitCtx, source = 'c
     lines.push(
       `I've removed your own ${label(rule)} rule — but I'll still flag ${label(rule)}`
       + `${heldBy ? `, because it's part of your ${heldBy} rules` : ''}. `
-      + `Say "change my diet" if that's what you want to change 🙏🏾`
+      + `Say "change my diet" if that's what you want to change`
     );
   }
   for (const { rule, heldBy } of plan.refused) {
     lines.push(
       `I'll keep flagging ${label(rule)} — that's a core rule for your`
-      + `${heldBy ? ` ${heldBy}` : ''} profile, not something I can turn off by chat 🙏🏾`
+      + `${heldBy ? ` ${heldBy}` : ''} profile, not something I can turn off by chat`
     );
   }
   // Undo, offered on the confirmation the app is already sending — no extra
@@ -410,7 +411,7 @@ async function stashUndo(phone, rules, env) {
 export async function applyRuleUndo(phone, user, undoId, env, waitCtx) {
   const rules = await readRuleUndo(env, phone, undoId);
   if (!Array.isArray(rules) || !rules.length) {
-    await sendMessage(phone, `Nothing recent to undo — say "my profile" to see your rules 🙏🏾`, env);
+    await sendMessage(phone, `Nothing recent to undo — say "my profile" to see your rules`, env);
     return;
   }
 
@@ -446,7 +447,7 @@ export async function applyRuleUndo(phone, user, undoId, env, waitCtx) {
   logProfileEdit(env, waitCtx, phone, 'undo', { flagged: rules });
   await sendMessage(
     phone,
-    `Put back — I'll keep flagging ${rules.map(ruleLabel).join(', ')} for you. 🙏🏾`,
+    `Put back — I'll keep flagging ${rules.map(ruleLabel).join(', ')} for you.`,
     env
   );
 }
@@ -495,12 +496,12 @@ export async function applyConversationalEdit({
     if (alreadyFlagged.length) {
       parts.push(plan.added.length
         ? `(Already flagging ${alreadyFlagged.join(', ')}.)`
-        : `Already flagging ${alreadyFlagged.join(', ')} for you — nothing to change 🙏🏾`);
+        : `Already flagging ${alreadyFlagged.join(', ')} for you — nothing to change`);
     }
   }
 
   if (edit.refused.length) {
-    parts.push(`I'll keep flagging ${edit.refused.map(ruleLabel).join(', ')} — that's a core rule for your profile, not something I can turn off by chat 🙏🏾`);
+    parts.push(`I'll keep flagging ${edit.refused.map(ruleLabel).join(', ')} — that's a core rule for your profile, not something I can turn off by chat`);
   }
 
   // An edit naming a food we have no rule for must SAY SO. Staying silent
@@ -513,7 +514,7 @@ export async function applyConversationalEdit({
     // list would start denying a food the moment someone acts on it.
     const canFlag = flaggableRestrictions();
     const canFlagList = `${canFlag.slice(0, -1).join(', ')} and ${canFlag.at(-1)}`;
-    parts.push(`I can't track ${named} yet — so I don't want to promise I'll catch it 🙏🏾\n\nRight now I can flag ${canFlagList}. Tell me any of those and I'll watch for them on every scan.`);
+    parts.push(`I can't track ${named} yet — so I don't want to promise I'll catch it\n\nRight now I can flag ${canFlagList}. Tell me any of those and I'll watch for them on every scan.`);
   }
 
   if (parts.length) await sendMessage(phone, parts.join('\n\n'), env);
@@ -616,7 +617,7 @@ async function sendRulePicker(phone, user, picker, env, { auto = false } = {}) {
 export async function armClearAllergiesConfirmation(phone, user, env, rules = null) {
   const list = (rules && rules.length ? rules : allergyRules(user));
   if (!list.length) {
-    await sendMessage(phone, `You don't have any rules to clear 🙏🏾`, env);
+    await sendMessage(phone, `You don't have any rules to clear`, env);
     return;
   }
   const rec = serializePending({
@@ -644,7 +645,7 @@ export async function armClearAllergiesConfirmation(phone, user, env, rules = nu
 export async function presentRemovableRulesPicker(phone, user, env, waitCtx, { auto = false } = {}) {
   const picker = buildRemovableRulesPicker(user, { offerDone: auto });
   if (!picker.tags.length) {
-    await sendMessage(phone, `You don't have any rules I can turn off right now 🙏🏾`, env);
+    await sendMessage(phone, `You don't have any rules I can turn off right now`, env);
     return;
   }
   // Applying a single remaining rule outright is right when the user OPENED
@@ -666,9 +667,9 @@ async function resolveDeleteConfirm({ phone, text, messageType, user, env, track
   user.pending_action = null;
   if (messageType === 'text' && text.trim().toUpperCase() === 'YES') {
     await deleteUser(phone, env);
-    await sendMessage(phone, "You've been removed from the family. Take care. 🙏🏾", env);
+    await sendMessage(phone, "You've been removed from the family. Take care.", env);
   } else {
-    await sendMessage(phone, "Deletion cancelled — you're still family. 🙏🏾", env);
+    await sendMessage(phone, "Deletion cancelled — you're still family.", env);
   }
   return true;
 }
@@ -709,9 +710,9 @@ async function resolveResetConfirm({ phone, text, messageType, user, env, track 
     // button sent before the reset must not be able to resurrect rules onto
     // the freshly-cleared profile.
     await deleteRuleUndos(env, phone);
-    await sendMessage(phone, "Done — your profile and scan history are back to a clean slate. Scan a label or tell me what you follow whenever you're ready. 🙏🏾", env);
+    await sendMessage(phone, "Done — your profile and scan history are back to a clean slate. Scan a label or tell me what you follow whenever you're ready.", env);
   } else {
-    await sendMessage(phone, "Reset cancelled — your profile is unchanged. 🙏🏾", env);
+    await sendMessage(phone, "Reset cancelled — your profile is unchanged.", env);
   }
   return true;
 }
@@ -791,7 +792,7 @@ async function resolveDietSwitchConfirm({ phone, text, messageType, user, env, t
     // we'd never enforce (2026-07-27).
     await applyDietStatement({ phone, trimmed: pending.text, user, env, track });
   } else {
-    await sendMessage(phone, `No changes — sticking with what you had. 🙏🏾`, env);
+    await sendMessage(phone, `No changes — sticking with what you had.`, env);
   }
   return true;
 }
@@ -834,7 +835,7 @@ async function resolveRuleRemovePick({ phone, text, messageType, user, env, trac
     track('rule_remove_done');
     await updateUser(phone, { pending_action: null }, env);
     user.pending_action = null;
-    await sendMessage(phone, `Okay — leaving the rest as they are. 🙏🏾`, env);
+    await sendMessage(phone, `Okay — leaving the rest as they are.`, env);
     return true;
   }
 
@@ -872,7 +873,7 @@ async function resolveRuleClearConfirm({ phone, text, messageType, user, env, tr
   await updateUser(phone, { pending_action: null }, env);
   user.pending_action = null;
   if (answer !== 'yes') {
-    await sendMessage(phone, `No changes — your allergy rules are as they were. 🙏🏾`, env);
+    await sendMessage(phone, `No changes — your allergy rules are as they were.`, env);
     return true;
   }
   // The rules stored at ARM time, not a fresh list: the user confirmed the
@@ -904,7 +905,7 @@ async function resolveRuleRemoveMore({ phone, text, messageType, user, env, trac
   if (answer === 'yes') {
     await presentRemovableRulesPicker(phone, user, env, waitCtx);
   } else {
-    await sendMessage(phone, `Okay, done — nothing else changed. 🙏🏾`, env);
+    await sendMessage(phone, `Okay, done — nothing else changed.`, env);
   }
   return true;
 }
@@ -1011,7 +1012,7 @@ export async function resolveDietPickFreeText({ phone, trimmed, user, env, waitC
 
   let confirmMsg;
   if (parts.length > 0) {
-    confirmMsg = `Got it — ${parts.join(' and ')}. 🙏🏾`;
+    confirmMsg = `Got it — ${parts.join(' and ')}.`;
     if (finalUnresolved.length > 0) {
       const named = finalUnresolved.map((t) => `"${t}"`).join(', ');
       confirmMsg += `\n\nDidn't catch ${named} though — if that's something to avoid, just tell me again, like "also flag ${finalUnresolved[0]}".`;
@@ -1021,7 +1022,7 @@ export async function resolveDietPickFreeText({ phone, trimmed, user, env, waitC
     // but nothing — not even with Claude's help — could be placed. Say so
     // plainly rather than a "Got it" for something that wasn't gotten.
     const named = finalUnresolved.map((t) => `"${t}"`).join(', ');
-    confirmMsg = `I didn't recognize ${named} — if that's something to avoid, just tell me again, like "flag ${finalUnresolved[0]} for me", and I'll try to place it. 🙏🏾`;
+    confirmMsg = `I didn't recognize ${named} — if that's something to avoid, just tell me again, like "flag ${finalUnresolved[0]} for me", and I'll try to place it.`;
   }
   await sendMessage(phone, confirmMsg, env);
   // Only a real DIET answers the diet question. This path also accepts
@@ -1055,7 +1056,7 @@ async function resolveDietPick({ phone, trimmed, messageType, user, env, ctx: wa
   if (norm === '8' || /^skip/.test(norm)) {
     await updateUser(phone, { pending_action: null }, env);
     user.pending_action = null;
-    await sendMessage(phone, "No worries — I'll keep learning as you scan 🙏🏾", env);
+    await sendMessage(phone, "No worries — I'll keep learning as you scan", env);
     // 'soft', NOT 'declined' (2026-07-28). "Skip for now" is what the row
     // literally says, and `declined` is terminal — recording it there would
     // retire the diet question on one tap, which is the behaviour this whole
@@ -1284,7 +1285,7 @@ async function resolveCategoryPickReply({ phone, trimmed, messageType, user, env
     // column would take the decline down with it.
     await saveLedger(updateUser, phone,
       recordOutcome(loadLedger(user), pending.categoryId, 'declined'), env);
-    await sendMessage(phone, `Got it — I'll leave that alone and just flag the specific ingredients 🙏🏾`, env);
+    await sendMessage(phone, `Got it — I'll leave that alone and just flag the specific ingredients`, env);
     logAsk(env, waitCtx, phone, 'category_pick', 'declined');
     return true;
   }
@@ -1341,6 +1342,63 @@ async function resolveCategoryPickReply({ phone, trimmed, messageType, user, env
   const chained = await sendChainedDietAsk(phone, user, env, waitCtx, pending.intent, confirmText);
   if (!chained) await sendMessage(phone, confirmText, env);
   logAsk(env, waitCtx, phone, 'category_pick', 'accepted');
+  return true;
+}
+
+// The "Yes, let's pick?" opener's own resolver (2026-08-19) — see
+// next-ask.js's categoryDescriptor for why this exists (a 3+-row category
+// has no free button slot for Explain more without this extra step).
+// Deliberately simple: a real yes/no question, not an N-way choice, so a
+// plain classifyYesNo pre-check is enough — no interpreter fallback, same
+// as this codebase treats every other bare yes/no. An ambiguous reply
+// just falls through (returns false) rather than guessing.
+async function resolveCategoryWhichPickReply({ phone, trimmed, messageType, user, env, ctx: waitCtx, track, pending }) {
+  if (messageType !== 'text') return false;
+  const norm = (trimmed || '').trim().toLowerCase();
+  const isYes = norm === CATEGORY_YES.toLowerCase() || classifyYesNo(trimmed) === 'yes';
+  const isNo = !isYes && classifyYesNo(trimmed) === 'no';
+
+  if (isNo) {
+    // Same outcome the real list's own "None" row already resolves to
+    // (resolveCategoryPickReply's decline branch) — reproduced directly
+    // here since this step never built the list, so there's no row to
+    // resolve against, only a bare yes/no.
+    track('category_which_declined');
+    const declined = Array.isArray(user.declined_asks) ? user.declined_asks : [];
+    await updateUser(phone, {
+      pending_action: null,
+      declined_asks: [...new Set([...declined, pending.categoryId])],
+    }, env);
+    user.pending_action = null;
+    await saveLedger(updateUser, phone,
+      recordOutcome(loadLedger(user), pending.categoryId, 'declined'), env);
+    await sendMessage(phone, `Got it — I'll leave that alone and just flag the specific ingredients`, env);
+    logAsk(env, waitCtx, phone, 'category_pick', 'declined');
+    return true;
+  }
+
+  if (!isYes) return false; // not an answer to this — falls through to routing
+
+  track('category_which_yes');
+  const ask = buildCategoryAsk(pending.categoryId);
+  const rec = serializePending({
+    need: 'category_pick', intent: pending.intent, categoryId: pending.categoryId,
+    choices: ask.rows.map((r) => r.title), folded: pending.folded,
+  });
+  if (!rec) {
+    // Can't arm the real list — fall back to the plain-text version rather
+    // than leave the user stuck with an unanswerable "yes".
+    await updateUser(phone, { pending_action: null }, env);
+    user.pending_action = null;
+    await sendMessage(phone, ask.fallbackText, env);
+    return true;
+  }
+  await updateUser(phone, { pending_action: rec }, env);
+  user.pending_action = rec;
+  // Short, no recap — "yes" was just said, same reasoning as
+  // buildTraditionWhichAsk's own follow-up body.
+  await sendList(phone, 'Pick one:', ask.buttonLabel, ask.rows, env, `Pick one:\n\n${ask.rows.map((r) => `• ${r.title}`).join('\n')}`);
+  logAsk(env, waitCtx, phone, 'category_pick', 'shown');
   return true;
 }
 
@@ -1449,7 +1507,7 @@ async function resolveVariancePick({ phone, trimmed, messageType, user, env, ctx
       declined_asks: [...new Set([...declined, tag])],
     }, env);
     await saveLedger(updateUser, phone, recordOutcome(ledger, tag, 'accepted'), env);
-    await sendMessage(phone, `Got it — I'll flag that for you 🙏🏾`, env);
+    await sendMessage(phone, `Got it — I'll flag that for you`, env);
   } else {
     // planVariance, not a hand-rolled merge (2026-07-27): it applies canUnflag,
     // so a pending armed under one overlay can't write an override the user's
@@ -1465,8 +1523,8 @@ async function resolveVariancePick({ phone, trimmed, messageType, user, env, ctx
     await sendMessage(
       phone,
       plan.allowed.length
-        ? `Got it — I won't flag that for you anymore. If that ever changes, just tell me 🙏🏾`
-        : `That one's part of your profile's core rules, so I'll keep flagging it 🙏🏾`,
+        ? `Got it — I won't flag that for you anymore. If that ever changes, just tell me`
+        : `That one's part of your profile's core rules, so I'll keep flagging it`,
       env
     );
   }
@@ -1521,7 +1579,7 @@ async function resolveRuleAddOffer({ phone, trimmed, messageType, user, env, ctx
     await updateUser(phone, { pending_action: null }, env);
     await saveLedger(updateUser, phone, ledger, env);
     user.pending_action = null;
-    await sendMessage(phone, `No problem — I'll keep pointing things out as I find them 🙏🏾`, env);
+    await sendMessage(phone, `No problem — I'll keep pointing things out as I find them`, env);
     logAsk(env, waitCtx, phone, 'rule_add_offer', 'declined');
     return true;
   }
@@ -1564,7 +1622,7 @@ async function resolveRuleAddPick({ phone, trimmed, messageType, user, env, ctx:
     // routes to the add loop instead of the category ask, so tapping Done
     // was the common exit and it led nowhere). Someone who has just finished
     // flagging is exactly as engaged as someone the loop ran out of rows for.
-    const doneText = `Okay — that's everything 🙏🏾`;
+    const doneText = `Okay — that's everything`;
     const chained = await sendChainedDietAsk(phone, user, env, waitCtx, pending?.intent, doneText);
     if (!chained) await sendMessage(phone, doneText, env);
     return true;
@@ -1605,7 +1663,7 @@ async function resolveRuleAddPick({ phone, trimmed, messageType, user, env, ctx:
   // flagged at least one thing by hand. Same chain as the category ask's
   // accept: it only fires for someone who still has no diet, and it takes
   // the pending back over from the null just written above.
-  const doneText = `Flagged ${tagPhrase(picked)} 🙏🏾 I'll watch for it from now on.`;
+  const doneText = `Flagged ${tagPhrase(picked)}. I'll watch for it from now on.`;
   const chained = await sendChainedDietAsk(phone, user, env, waitCtx, pending?.intent, doneText);
   if (!chained) await sendMessage(phone, doneText, env);
   return true;
@@ -1699,13 +1757,13 @@ async function sendTraditionAsk(phone, user, env, { justFlagged = null } = {}) {
   return true;
 }
 
-async function resolveTraditionPickReply({ phone, trimmed, messageType, user, env, ctx: waitCtx, track }) {
-  if (messageType !== 'text') return false;
-  const action = resolveTraditionPick(trimmed);
-  if (!action) return false;   // not an answer to this — falls through to routing
-
-  const ledger = loadLedger(user);
-
+// Shared by both resolvers below (2026-08-19 two-step rework) — the actual
+// decline/accept outcome is identical whichever question it was answered
+// from: "Neither" typed at the "Which one?" follow-up is just as much a
+// change-of-mind decline as "Neither" at the opening question, and Jain/
+// Swaminarayan resolve the same way whether typed straight at the opener
+// (skipping the two-step dance entirely) or picked from the follow-up.
+async function applyTraditionOutcome(action, { phone, user, env, ctx: waitCtx, track, ledger }) {
   if (action.decline) {
     track('tradition_declined');
     await updateUser(phone, { pending_action: null }, env);
@@ -1732,7 +1790,7 @@ async function resolveTraditionPickReply({ phone, trimmed, messageType, user, en
   await sendMessage(
     phone,
     `Got it — I'll check everything against ${label} rules from now on. `
-    + `If something's different for your family, just tell me when I flag it 🙏🏾`,
+    + `If something's different for your family, just tell me when I flag it`,
     env
   );
 
@@ -1743,6 +1801,53 @@ async function resolveTraditionPickReply({ phone, trimmed, messageType, user, en
   const extras = traditionExtras(overlay).filter((t) => !isRestricted(user, t));
   if (extras.length) await sendAddPicker(phone, user, extras, env);
   return true;
+}
+
+async function resolveTraditionPickReply({ phone, trimmed, messageType, user, env, ctx: waitCtx, track }) {
+  if (messageType !== 'text') return false;
+  const action = resolveTraditionPick(trimmed);
+  if (!action) return false;   // not an answer to this — falls through to routing
+
+  const ledger = loadLedger(user);
+
+  // "Yes, one of these" (tap or typed) — not a final answer, arm the
+  // follow-up instead of writing a profile field. A typed "I'm Jain"/"I'm
+  // Swaminarayan" never reaches this branch at all — resolveTraditionPick
+  // resolves those directly, so the two-step dance is a BUTTON-UI necessity
+  // (WhatsApp's 3-button cap), never forced on someone who just typed the
+  // answer outright.
+  if (action.needsFollowUp) {
+    track('tradition_yes');
+    const rec = serializePending({ need: 'tradition_which_pick', intent: { journey: 'food', params: {} } });
+    if (!rec) {
+      // Can't arm the follow-up — fall back to a typed instruction rather
+      // than leave the user stuck with an unanswerable "yes".
+      await updateUser(phone, { pending_action: null }, env);
+      user.pending_action = null;
+      await sendMessage(phone, 'Which one — Jain or Swaminarayan?', env);
+      return true;
+    }
+    await updateUser(phone, { pending_action: rec }, env);
+    user.pending_action = rec;
+    const which = buildTraditionWhichAsk();
+    await sendButtons(phone, which.body, which.buttons, env);
+    logAsk(env, waitCtx, phone, 'tradition_pick', 'yes');
+    return true;
+  }
+
+  return applyTraditionOutcome(action, { phone, user, env, ctx: waitCtx, track, ledger });
+}
+
+// The "Which one?" follow-up's own resolver — armed only after "Yes, one of
+// these". "Neither" here reads as a change of mind (decline), same outcome
+// as declining the opener; "yes" is meaningless here (nothing left to say
+// yes to) so it falls through unresolved rather than looping the follow-up.
+async function resolveTraditionWhichPickReply({ phone, trimmed, messageType, user, env, ctx: waitCtx, track }) {
+  if (messageType !== 'text') return false;
+  const action = resolveTraditionPick(trimmed);
+  if (!action || action.needsFollowUp) return false;
+  const ledger = loadLedger(user);
+  return applyTraditionOutcome(action, { phone, user, env, ctx: waitCtx, track, ledger });
 }
 
 // product_pick (2026-08-16) — rebuild-food.js's text product-name fast path
@@ -1779,6 +1884,95 @@ async function resolveProductPick({ phone, text, trimmed, messageType, user, env
   });
 }
 
+// ── The shared escape (W11, docs/SPEC_UX_REMEDIATION_2026-08-24.md) ────────
+//
+// 24 pending shapes exist (pending.js's ALLOWED_NEEDS). Before this, exactly
+// 4 offered a visible way out — delete_confirm, reset_confirm,
+// rule_clear_confirm, diet_switch_confirm — and all four are destructive
+// yes/no confirmations. The 20 everyday asks a user actually meets on a
+// normal scan (category_pick, diet_pick, tradition_pick, ...) had none. An
+// INVISIBLE escape already existed (any unrelated message quietly clears the
+// pending — worker.js's fallback), but nothing told anyone it was there.
+//
+// This is the visible half. One word, matched exactly the way every other
+// row id in this app is: the option's own name, never a number
+// (CLAUDE.md — "never number a user-facing option list"). Placed at the
+// SHARED dispatch layer specifically so it cannot drift into two different
+// words per-picker — which is exactly how the four existing confirmations
+// ended up split between "Cancel" and "Keep current".
+const CANCEL_WORDS = new Set(['cancel', 'nevermind', 'never mind', 'stop']);
+
+function isCancelReply(trimmed) {
+  return CANCEL_WORDS.has((trimmed || '').trim().toLowerCase());
+}
+
+// One line, reused everywhere, so it is the thing a user learns once. Does
+// NOT claim anything was deleted or changed — this cancels a QUESTION, most
+// of which (unlike delete/reset) never touched the profile in the first
+// place.
+const CANCELLED_TEXT = "No worries — I'll drop that. 🙏🏾".replace(' 🙏🏾', '');
+// (🙏🏾 stripped per W12, same pass — see docs/SPEC_UX_REMEDIATION_2026-08-24.md)
+
+// The history note (see the block comment above HANDLERS below for why this
+// exists). `subject` is a short, human phrase naming what was asked — each
+// call site supplies its own, matching the [sent a photo of ...] /
+// [asked why about ...] synthetic-question convention already used elsewhere
+// in this file and in rebuild-food.js.
+function cancelHistoryNote(subject) {
+  return `[declined to answer: ${subject}]`;
+}
+
+// Shared handling for a cancel reply. Called ONCE, from resolvePending
+// itself, before dispatch to the specific handler — not copy-pasted into
+// each of the 15 handlers below. That placement is deliberate: a per-handler
+// copy is exactly how the four existing destructive confirms ended up split
+// between "Cancel" and "Keep current" in the first place (two different
+// people wrote two different words for the same idea).
+//
+// Text-only: a cancel is something the user TYPES. The four destructive
+// confirms (delete_confirm, reset_confirm, diet_switch_confirm,
+// rule_clear_confirm) already resolve ANY non-"YES" text as a cancel inside
+// their own handler — see resolveDeleteConfirm above for the pattern — so
+// they are excluded here entirely rather than given a second, possibly
+// conflicting cancel path.
+const CANCEL_EXCLUDED_NEEDS = new Set([
+  'delete_confirm', 'reset_confirm', 'diet_switch_confirm', 'rule_clear_confirm',
+]);
+
+// What the history note calls each question, so "[declined to answer: ...]"
+// reads sensibly. Missing on purpose from this map: the four excluded needs
+// above (never reach here) and rule_remove_pick/rule_remove_more, both of
+// which already have their own complete, safe exit ("done" / a plain
+// yes-no) and don't need a second one.
+const CANCEL_SUBJECTS = {
+  diet_pick: 'which diet you follow',
+  category_pick: 'whether to flag an ingredient',
+  category_which_pick: 'which ingredient to flag',
+  variance_pick: 'a tradition detail',
+  rule_add_offer: 'whether to always flag an ingredient',
+  rule_add_pick: 'which ingredient to flag',
+  tradition_pick: 'which tradition you follow',
+  tradition_which_pick: 'a tradition detail',
+  product_pick: 'which product you meant',
+};
+
+// Returns true if this call consumed the message (a cancel matched and was
+// handled); false means "not a cancel, dispatch to the handler as normal."
+async function tryCancel({ phone, trimmed, messageType, user, env }, need) {
+  if (CANCEL_EXCLUDED_NEEDS.has(need)) return false;
+  if (messageType !== 'text' || !isCancelReply(trimmed)) return false;
+  const subject = CANCEL_SUBJECTS[need] || 'a question';
+  const historyUpdate = buildHistoryUpdate(user, trimmed, cancelHistoryNote(subject));
+  const fields = { pending_action: null, ...historyUpdate };
+  await updateUser(phone, fields, env);
+  // Mutate the in-memory user too, same convention every handler in this file
+  // follows (see resolveDeleteConfirm etc.) — later checks in the SAME
+  // request must see the cleared pending, not a stale copy.
+  Object.assign(user, fields);
+  await sendMessage(phone, CANCELLED_TEXT, env);
+  return true;
+}
+
 // ── Registry ─────────────────────────────────────────────────────────────────
 
 const HANDLERS = {
@@ -1787,6 +1981,7 @@ const HANDLERS = {
   rule_remove_pick: resolveRuleRemovePick,
   diet_pick: resolveDietPick,
   category_pick: resolveCategoryPickReply,
+  category_which_pick: resolveCategoryWhichPickReply,
   variance_pick: resolveVariancePick,
   diet_switch_confirm: resolveDietSwitchConfirm,
   rule_remove_more: resolveRuleRemoveMore,
@@ -1794,6 +1989,7 @@ const HANDLERS = {
   rule_add_offer: resolveRuleAddOffer,
   rule_add_pick: resolveRuleAddPick,
   tradition_pick: resolveTraditionPickReply,
+  tradition_which_pick: resolveTraditionWhichPickReply,
   product_pick: resolveProductPick,
 };
 
@@ -1818,7 +2014,7 @@ export const EARLY_NEEDS = ['delete_confirm', 'reset_confirm', 'rule_remove_pick
 // EARLY_NEEDS and needed a 5-min TTL and an ownership guard to stop a stale
 // one swallowing real messages — putting these in the later group avoids
 // that class of problem rather than mitigating it.
-export const PROFILE_ASK_NEEDS = ['diet_pick', 'category_pick', 'variance_pick', 'rule_add_offer', 'rule_add_pick', 'tradition_pick', 'product_pick'];
+export const PROFILE_ASK_NEEDS = ['diet_pick', 'category_pick', 'category_which_pick', 'variance_pick', 'rule_add_offer', 'rule_add_pick', 'tradition_pick', 'tradition_which_pick', 'product_pick'];
 
 // params: { phone, text, trimmed?, messageType, user, env, ctx, track, pending }
 // `trimmed` is optional — derived from `text` if omitted, so callers that
@@ -1834,5 +2030,12 @@ export async function resolvePending(params, allowedNeeds = null) {
   const handler = HANDLERS[need];
   if (!handler) return false;
   const trimmed = params.trimmed ?? (params.text || '').trim();
-  return handler({ ...params, trimmed });
+  const withTrimmed = { ...params, trimmed };
+  // W11 — the shared escape, checked BEFORE the specific handler so it can
+  // never be shadowed by a handler's own matching logic (e.g. category_pick's
+  // prefix match, which could otherwise swallow "cancel" as a hit against
+  // some row starting with "can..."). See tryCancel above for what's excluded
+  // and why.
+  if (await tryCancel(withTrimmed, need)) return true;
+  return handler(withTrimmed);
 }

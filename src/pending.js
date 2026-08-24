@@ -44,7 +44,7 @@ const ALLOWED_JOURNEYS = new Set([
 // (remove_confirm removed 2026-07-26 — allergy-tier unflagging no longer
 // gets an extra Yes/Cancel step; picking it from a removal list IS the
 // confirmation now.)
-const ALLOWED_NEEDS = new Set(['city', 'city_pick', 'fast_pick', 'tithi_followup', 'tithi_food_followup', 'food_followup', 'upvas_pick', 'delete_confirm', 'reminder_confirm', 'diet_pick', 'category_pick', 'variance_pick', 'reset_confirm', 'rule_remove_pick', 'diet_switch_confirm', 'rule_remove_more', 'rule_clear_confirm', 'rule_add_offer', 'rule_add_pick', 'tradition_pick', 'swap_offer', 'product_pick']);
+const ALLOWED_NEEDS = new Set(['city', 'city_pick', 'fast_pick', 'tithi_followup', 'tithi_food_followup', 'food_followup', 'upvas_pick', 'delete_confirm', 'reminder_confirm', 'diet_pick', 'category_pick', 'category_which_pick', 'variance_pick', 'reset_confirm', 'rule_remove_pick', 'diet_switch_confirm', 'rule_remove_more', 'rule_clear_confirm', 'rule_add_offer', 'rule_add_pick', 'tradition_pick', 'tradition_which_pick', 'swap_offer', 'product_pick']);
 // ── Serialize ───────────────────────────────────────────────────────────────
 // Build the JSON string to store in users.pending_action.
 // Returns null if the input is structurally invalid — callers should treat a
@@ -70,6 +70,15 @@ export function serializePending({ need, intent, choices, reminder, categoryId, 
   }
   if (need === 'category_pick' && !isValidCategoryPick({ categoryId, choices })) {
     console.log(`[pending] refuse_serialize category_pick_invalid`);
+    return null;
+  }
+  // category_which_pick (2026-08-19) — the "Yes, let's pick?" opener in
+  // front of a 3+-row category list (buildCategoryOpenAsk's caller in
+  // next-ask.js). Only needs the category id — the actual row choices
+  // aren't offered yet at this step, they're built fresh from categoryId
+  // once "yes" is tapped, same as the direct category_pick path already did.
+  if (need === 'category_which_pick' && (typeof categoryId !== 'string' || !categoryId)) {
+    console.log(`[pending] refuse_serialize category_which_pick_without_categoryId`);
     return null;
   }
   if (need === 'variance_pick' && (typeof tag !== 'string' || !tag)) {
@@ -143,6 +152,10 @@ export function serializePending({ need, intent, choices, reminder, categoryId, 
     // buildCategoryAsk would otherwise reconstruct (pending-registry.js).
     if (folded) record.folded = true;
   }
+  if (need === 'category_which_pick') {
+    record.categoryId = categoryId;
+    if (folded) record.folded = true;
+  }
   if (need === 'variance_pick') {
     record.tag = tag;
     if (swap !== undefined && swap !== null) record.swap = swap;
@@ -206,6 +219,10 @@ export function readPending(storedValue) {
     console.log(`[pending] event=corrupt reason=category_pick_invalid`);
     return null;
   }
+  if (parsed.need === 'category_which_pick' && (typeof parsed.categoryId !== 'string' || !parsed.categoryId)) {
+    console.log(`[pending] event=corrupt reason=category_which_pick_without_categoryId`);
+    return null;
+  }
   if (parsed.need === 'variance_pick' && (typeof parsed.tag !== 'string' || !parsed.tag)) {
     console.log(`[pending] event=corrupt reason=variance_pick_without_tag`);
     return null;
@@ -249,6 +266,10 @@ export function readPending(storedValue) {
     clean.choices = parsed.choices;
     if (parsed.folded === true) clean.folded = true;
   }
+  if (parsed.need === 'category_which_pick') {
+    clean.categoryId = parsed.categoryId;
+    if (parsed.folded === true) clean.folded = true;
+  }
   if (parsed.need === 'variance_pick') {
     clean.tag = parsed.tag;
     if (parsed.swap !== undefined) clean.swap = parsed.swap;
@@ -272,6 +293,9 @@ export function readPending(storedValue) {
     swap_offer:          30 * 60 * 1000,         // 30 min — same convention as reminder_confirm
     diet_pick:           24 * 60 * 60 * 1000,     // 24h — matches the WhatsApp session window
     category_pick:       24 * 60 * 60 * 1000,     // 24h — same convention as diet_pick
+    // The "Yes, let's pick?" opener (2026-08-19) — a direct continuation of
+    // a tap, same convention as tradition_which_pick.
+    category_which_pick: 30 * 60 * 1000,          // 30 min
     variance_pick:       24 * 60 * 60 * 1000,     // 24h — same convention as diet_pick/category_pick
     reset_confirm:       10 * 60 * 1000,          // 10 min — high stakes, mirrors delete_confirm
     rule_remove_pick:    30 * 60 * 1000,           // 30 min — a settings-browse session
@@ -288,6 +312,12 @@ export function readPending(storedValue) {
     // Asked once per user, ever. 24h matches diet_pick/category_pick's
     // WhatsApp-session convention — it is the same kind of question.
     tradition_pick:     24 * 60 * 60 * 1000,      // 24h
+    // The "which one?" follow-up (2026-08-19) — a direct continuation of a
+    // tap the user just made, not a fresh browsing session. Shorter than
+    // tradition_pick itself, but still forgiving (matches rule_add_pick's
+    // "opened a picker" convention) — someone can genuinely get pulled away
+    // between the two taps.
+    tradition_which_pick: 30 * 60 * 1000,         // 30 min
     rule_clear_confirm: 10 * 60 * 1000,           // 10 min — high stakes (bulk), mirrors delete_confirm/reset_confirm
     city:                7 * 24 * 60 * 60 * 1000,
     city_pick:           7 * 24 * 60 * 60 * 1000,

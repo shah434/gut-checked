@@ -11,6 +11,7 @@ import { describe, it, expect } from 'vitest';
 import { ruleSetVersion } from '../src/rule-set-version.js';
 import { TAG_LIST } from '../src/watchlist.js';
 import { HIGH_SOLID, HIGH_LIQUID, LOW_FIBER_SOLID } from '../src/nutrition-claims.js';
+import { CLAIM_RULES } from '../src/label-claims.js';
 
 async function sha256Hex(str) {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
@@ -37,13 +38,43 @@ describe('ruleSetVersion', () => {
     expect(v1).toBe(v2);
   });
 
-  it('is genuinely derived from TAG_LIST + the exported thresholds — an independent re-hash matches', async () => {
+  it('is genuinely derived from TAG_LIST + thresholds + claim rules — an independent re-hash matches', async () => {
     const payload = stableStringify({
       tags: TAG_LIST,
       thresholds: { HIGH_SOLID, HIGH_LIQUID, LOW_FIBER_SOLID },
+      claims: CLAIM_RULES,
     });
     const independent = (await sha256Hex(payload)).slice(0, 12);
     expect(await ruleSetVersion()).toBe(independent);
+  });
+
+  it('the claim rules are actually IN the hash — dropping them changes it', async () => {
+    // The regression guard for 2026-08-22: label-claims.js decides verdicts,
+    // so a pattern edit (adding a language, widening the negation) has to age
+    // out every entry cached under the old patterns. If CLAIM_RULES ever falls
+    // out of the payload, this fails instead of the fix silently going
+    // invisible on already-scanned products for the full 90-day TTL.
+    const withClaims = stableStringify({
+      tags: TAG_LIST,
+      thresholds: { HIGH_SOLID, HIGH_LIQUID, LOW_FIBER_SOLID },
+      claims: CLAIM_RULES,
+    });
+    const withoutClaims = stableStringify({
+      tags: TAG_LIST,
+      thresholds: { HIGH_SOLID, HIGH_LIQUID, LOW_FIBER_SOLID },
+    });
+    expect(withClaims).not.toBe(withoutClaims);
+    expect(await ruleSetVersion()).toBe((await sha256Hex(withClaims)).slice(0, 12));
+  });
+
+  it('CLAIM_RULES survives stableStringify as real content, not empty regex objects', async () => {
+    // JSON.stringify(/x/) is "{}" — hashing the regex literals directly would
+    // give the SAME hash for every possible pattern set, which is a hash that
+    // silently never moves. CLAIM_RULES stores sources as strings for this
+    // reason; this pins that it stayed that way.
+    const s = stableStringify(CLAIM_RULES);
+    expect(s).toContain('gluten');
+    expect(s).not.toContain('"patterns":{"vegan":[{}]');
   });
 
   it('would move if a tag were added — reordering keys in an object must not, since that is a harmless refactor', async () => {

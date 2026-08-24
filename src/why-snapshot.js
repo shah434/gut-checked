@@ -23,7 +23,7 @@
 // ============================================
 import { hashPhone } from './utils.js';
 import { ruleSetVersion } from './rule-set-version.js';
-import { sbTableUrl, sbHeaders, sbSelectFirst, sbDelete, sbPurgeExpired } from './supabase.js';
+import { sbTableUrl, sbHeaders, sbSelectFirst, sbSelectMany, sbDelete, sbPurgeExpired } from './supabase.js';
 
 const SNAPSHOT_TTL_MS = 24 * 60 * 60 * 1000; // 24h — P1-25's acceptance window
 
@@ -99,6 +99,25 @@ export async function readLatestWhySnapshot(env, phone) {
   if (!row) return null;
   if (new Date(row.expires_at).getTime() <= Date.now()) return null;
   return row.payload;
+}
+
+// Two most recent scans for this phone (SPEC_ANSWER_ENGINE_2026-08-21.md
+// §5.3, comparison — no button, typed trigger only). Same 24h TTL as every
+// other read here, applied per row: a scan that fell out of the window is
+// filtered out, not returned as if it were still current, so a comparison
+// never pairs a fresh scan with a stale one silently — the caller sees
+// fewer than 2 rows and says so, per §5.3's "fewer than two → say what's
+// needed, don't error."
+export async function readRecentWhySnapshots(env, phone, limit = 2) {
+  const rows = await sbSelectMany(
+    env, 'why_snapshots',
+    `phone_number=eq.${encodeURIComponent(phone)}&order=created_at.desc&limit=${limit}`,
+    'why'
+  );
+  const now = Date.now();
+  return rows
+    .filter((r) => new Date(r.expires_at).getTime() > now)
+    .map((r) => r.payload);
 }
 
 // Reset/clean-slate (pending-registry.js's reset_confirm) — drops every

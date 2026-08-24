@@ -314,7 +314,25 @@ export function renderStatusPage(message) {
 // ── The page ─────────────────────────────────────────────────────────────────
 
 const PAGE_STYLE = `
-:root { color-scheme: light dark; }
+:root {
+  color-scheme: light dark;
+  /* Accent green, split in two because one value cannot pass WCAG AA in both
+     modes (W8, docs/SPEC_UX_REMEDIATION_2026-08-24.md). The old #0a7 measured
+     2.99:1 on white — failing as link text AND as the submit button's fill,
+     which carries white text and so fails in dark mode too, where the fill
+     never changed.
+
+     --accent      green used as TEXT, border or outline. Must clear 4.5:1
+                   against the mode's own background, so it flips:
+                   #067a55 on white = 5.35:1, #00aa77 on #121212 = 6.26:1.
+     --accent-solid  the submit button's fill, which always carries white
+                   text. Fixed in both modes: white on #067a55 = 5.35:1.
+                   Do NOT point this at --accent — the dark-mode value would
+                   drop the button back to 2.99:1. */
+  --accent: #067a55;
+  --accent-solid: #067a55;
+}
+@media (prefers-color-scheme: dark) { :root { --accent: #00aa77; } }
 * { box-sizing: border-box; }
 body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -325,10 +343,10 @@ body {
 h1 { font-size: 1.25rem; margin: 0.25rem 0 0.25rem; }
 .subhead { color: #666; font-size: 0.92rem; margin-bottom: 1.1rem; }
 @media (prefers-color-scheme: dark) { .subhead { color: #aaa; } }
-.back { display: inline-block; margin-bottom: 0.75rem; color: #0a7; text-decoration: none; font-size: 0.95rem; }
+.back { display: inline-block; margin-bottom: 0.75rem; color: var(--accent); text-decoration: none; font-size: 0.95rem; }
 .dots { display: flex; gap: 6px; margin-bottom: 0.9rem; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: #ccc; }
-.dot.filled { background: #0a7; }
+.dot.filled { background: var(--accent); }
 fieldset { border: none; padding: 0; margin: 0 0 1.25rem; }
 legend { font-weight: 600; padding: 0; margin-bottom: 0.5rem; }
 .row {
@@ -338,13 +356,13 @@ legend { font-weight: 600; padding: 0; margin-bottom: 0.5rem; }
 .row.highlighted { background: #fff3cd; }
 @media (prefers-color-scheme: dark) { .row.highlighted { background: #4a3c12; } }
 .row input { width: 20px; height: 20px; flex-shrink: 0; margin-top: 2px; }
-.row input:focus-visible { outline: 3px solid #0a7; outline-offset: 2px; }
+.row input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .row .label { flex: 1; }
 .badge { display: block; font-size: 0.78rem; color: #8a6d00; margin-top: 2px; }
 @media (prefers-color-scheme: dark) { .badge { color: #e0c25a; } }
 .btn {
   display: block; width: 100%; padding: 0.85rem; border-radius: 10px; border: none;
-  background: #0a7; color: #fff; font-size: 1rem; font-weight: 600; cursor: pointer;
+  background: var(--accent-solid); color: #fff; font-size: 1rem; font-weight: 600; cursor: pointer;
   margin-top: 0.5rem;
 }
 .btn:disabled { opacity: 0.6; }
@@ -362,7 +380,7 @@ legend { font-weight: 600; padding: 0; margin-bottom: 0.5rem; }
   background: #fff; color: #1a1a1a; border-radius: 12px; padding: 1.25rem; max-width: 26rem;
 }
 @media (prefers-color-scheme: dark) { .dialog { background: #1e1e1e; color: #f0f0f0; } }
-.dialog .btn.secondary { background: transparent; color: #0a7; border: 1px solid #0a7; }
+.dialog .btn.secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
 .screen { display: none; }
 .screen.active { display: block; }
 </style>`;

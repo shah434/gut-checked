@@ -82,6 +82,20 @@ describe('renderVerdict — the new anatomy (§3.1–3.3, 2026-08-12; rows relab
     expect(msg).not.toContain('🚫');
   });
 
+  // Live bug (2026-08-19): the Why row named the ingredient straight from
+  // `d.name` with no shortNotableName pass, so a multi-cheese blend's raw
+  // label sub-ingredient list ("Medium White Cheddar Cheese (Cultured Milk,
+  // Salt, Enzymes)") rendered in full — the exact shape shortNotableName
+  // exists to strip (its own doc comment in utils.js uses this string as the
+  // textbook example), just never wired into violationPhrase. Every other
+  // row that names an ingredient already ran it; this was the one gap.
+  it('strips a raw label sub-ingredient list from the Why row (shortNotableName)', () => {
+    const msg = renderVerdict({ ...base, verdict: 'not_safe', productName: 'Tillamook Mexican Blend',
+      violations: [viol('Medium White Cheddar Cheese (Cultured Milk, Salt, Enzymes)', 'milk_solids')] });
+    expect(msg).not.toContain('Cultured Milk, Salt, Enzymes');
+    expect(msg).toContain('Medium White Cheddar Cheese');
+  });
+
   it('never puts a reason on a ✅ — silence means it passed', () => {
     const msg = renderVerdict({ ...base, verdict: 'safe', productName: 'X' });
     expect(msg.split('\n').filter(Boolean)).toHaveLength(2);
@@ -138,8 +152,10 @@ describe('renderVerdict — the new anatomy (§3.1–3.3, 2026-08-12; rows relab
 
   it('the Allergy row FACT appears on every state, including ❌', () => {
     // The row splits: the fact is safety information and is never withheld;
-    // only the question waits for a scan where they might actually eat it.
-    // We do not know they won't eat it — we know we told them not to.
+    // only the question waits — for a scan where they might actually eat it
+    // AND (2026-08-20) for a tappable answer to exist. With no ask riding and
+    // no flag button armed, "want me to remember that?" would be a question
+    // the user can only answer by typing, so it is suppressed; the fact stays.
     //
     // Named by the ALLERGEN CATEGORY, not by "pistachios" the ingredient
     // (2026-08-12, live user report — see the shortens/caps/category tests
@@ -149,7 +165,9 @@ describe('renderVerdict — the new anatomy (§3.1–3.3, 2026-08-12; rows relab
     const ok = renderVerdict({ ...base, verdict: 'safe', productName: 'X', allergens });
     const no = renderVerdict({ ...base, verdict: 'not_safe', productName: 'X', allergens,
       violations: [viol('egg', 'egg')] });
-    expect(ok).toContain('🚩 _Allergy_: has tree nuts. Want me to remember that?');
+    expect(ok).toContain('🚩 _Allergy_: has tree nuts.');
+    // No ask riding and no flag button armed → no question (2026-08-20).
+    expect(ok).not.toContain('Want me to remember');
     // "also has" is gone (2026-08-17) — it existed to point back at
     // unlabelled prose above it; a labelled row needs no antecedent.
     expect(no).toContain('🚩 _Allergy_: has tree nuts.');
@@ -195,7 +213,7 @@ describe('renderVerdict — the new anatomy (§3.1–3.3, 2026-08-12; rows relab
         name: 'Enriched Flour Bleached (Wheat Flour, Niacin, Iron, Thiamin Mononitrate, Riboflavin, Folic Acid)',
         tag: 'wheat',
       }] });
-    expect(msg).toBe('*X*\n*✅ Fits your rules*\n\n*Worth knowing*\n🚩 _Allergy_: has gluten. Want me to remember that?');
+    expect(msg).toBe('*X*\n*✅ Fits your rules*\n\n*Worth knowing*\n🚩 _Allergy_: has gluten.');
   });
 
   it('collapses milk, whey and ghee — three tags, one concern — into one "dairy"', () => {
@@ -428,6 +446,39 @@ describe('renderVerdict — disclosure mode (no diet), mirrors verdict mode\'s s
     expect(msg).toContain('🚩 _Allergy_: contains dairy.');
     expect(msg).not.toContain('Not vegetarian');
   });
+
+  // Live bug (2026-08-19): a folded category ask riding a disclosure-mode
+  // scan ("I've flagged peanut a couple of times...") hid the ENTIRE Worth
+  // knowing block, even for a product with an unrelated Wellness fact to
+  // report — the whole block used to be gated on `!askingAboutTags.size`.
+  // Wellness/the footnote tier are never about identity/flagging, so a
+  // riding ask can never actually duplicate them; only Tradition/Allergy
+  // can (a tradition ask's own body already says "has onion, garlic...",
+  // a category ask names the same tags the Allergy row would) — verdict
+  // mode's own Worth-knowing block already had exactly this split.
+  it('an ask riding the message still shows Wellness/footnote — only Tradition/Allergy are ever suppressed', () => {
+    const msg = renderVerdict({
+      mode: 'disclosure', productName: 'Bloem Cool', profileLabel: null,
+      vegCall: { verdict: 'safe' },
+      notable: [{ category: 'peanut', name: 'peanut' }],
+      btw: 'over half of this is sugar.',
+      footnotes: [{ tag: 'palm_oil', name: 'Palm Oil' }],
+      askingAboutTags: new Set(['peanut']),
+    });
+    expect(msg).toContain('*Worth knowing*');
+    expect(msg).toContain('💡 _Wellness_: over half of this is sugar.');
+    expect(msg).toContain('🧾 _Also in here_: Palm Oil — high in saturated fat.');
+    expect(msg).not.toContain('🚩 _Allergy_');
+  });
+
+  it('with no ask riding at all, Tradition/Allergy show too (unchanged from before the fix)', () => {
+    const msg = renderVerdict({
+      mode: 'disclosure', productName: 'Bloem Cool', profileLabel: null,
+      vegCall: { verdict: 'safe' },
+      notable: [{ category: 'peanut', name: 'peanut' }],
+    });
+    expect(msg).toContain('🚩 _Allergy_: contains peanut.');
+  });
 });
 
 describe('never repeats a customization count (2026-07-25, dropped)', () => {
@@ -511,7 +562,7 @@ describe('there is no ingredient list anywhere (2026-08-12)', () => {
       { name: 'gelatin', tag: 'gelatin', violates: 'Vegan', overridden: false, alwaysWarn: false, source: 'dictionary' },
       { name: 'sugar', tag: null, violates: null, overridden: false, alwaysWarn: false, source: 'dictionary' },
     ]);
-    expect(msg).toContain('Has gelatin — made from animal bones and skin.');
+    expect(msg).toContain('has gelatin — made from animal bones and skin.');
     expect(msg).not.toContain('sugar');
     expect(msg).not.toContain('*Everything in it*');
     expect(msg).not.toMatch(/^·/m);
@@ -524,9 +575,12 @@ describe('there is no ingredient list anywhere (2026-08-12)', () => {
       profileParts: [{ label: 'Peanut allergy', kind: 'avoid' }],
       violations: [{ name: 'may contain peanuts', tag: 'cross_contamination:peanut', violates: 'Peanut allergy', source: 'dictionary' }],
     });
-    // Capitalized as its own sentence, not "Has may contain peanuts" —
-    // the name is already a full advisory sentence (2026-08-17 fix).
-    expect(msg).toContain('May contain peanuts.');
+    // Capitalized as its own sentence inside whySection, not "Has may
+    // contain peanuts" — the name is already a full advisory sentence
+    // (2026-08-17 fix). lowerFirst then re-lowercases just the very first
+    // character when this folds into the "Why this is {emoji}:" line
+    // (2026-08-21 ELI5 redesign) — expected here in its final, rendered form.
+    expect(msg).toContain('may contain peanuts.');
   });
 
   it('disclosure mode explains the veg call rather than listing', () => {
@@ -534,7 +588,7 @@ describe('there is no ingredient list anywhere (2026-08-12)', () => {
       mode: 'disclosure',
       vegCall: { verdict: 'not_safe', deciding: { name: 'gelatin', tag: 'gelatin', detail: 'animal-derived' } },
     });
-    expect(msg).toContain('Not vegetarian. Has gelatin — made from animal bones and skin.');
+    expect(msg).toContain('not vegetarian. Has gelatin — made from animal bones and skin.');
   });
 });
 
@@ -634,18 +688,18 @@ describe('what Explain more says it checked against (§7.1.3)', () => {
     expect(why([
       { label: 'Vegetarian', kind: 'identity' },
       { label: 'Peanut allergy', kind: 'avoid' },
-    ])).toContain('Nothing here breaks vegetarian, and no peanut.');
+    ])).toContain('nothing here breaks vegetarian, and no peanut.');
   });
 
   it('reads as English with an identity alone', () => {
     expect(why([{ label: 'Vegetarian', kind: 'identity' }]))
-      .toContain('Nothing here breaks vegetarian.');
+      .toContain('nothing here breaks vegetarian.');
   });
 
   it('reads as English with only personal rules', () => {
     // "breaks no peanut" does not parse — a rule is a thing the food HAS.
     expect(why([{ label: 'Peanut allergy', kind: 'avoid' }]))
-      .toContain('Nothing here has peanut.');
+      .toContain('nothing here has peanut.');
   });
 
   it('carries no section headers beyond Why', () => {
@@ -703,7 +757,7 @@ describe('a personal rule is never called a diet (§3.2.1 successor)', () => {
       [{ label: 'Vegetarian', kind: 'identity' }, { label: 'Peanut allergy', kind: 'avoid' }],
       'Vegetarian, Peanut allergy',
     );
-    expect(msg).toContain('*WHAT I CHECKED*');
+    expect(msg).toContain('Why this is ✅:');
     expect(msg).toContain('vegetarian, and no peanut');
   });
 
@@ -767,7 +821,7 @@ describe('an assumed base diet is never stated as the user’s', () => {
     const msg = why(assumed);
     // An assumed diet is never named as a rule the user set — the *Why*
     // line lists only what they chose, and they chose nothing here.
-    expect(msg).toContain('Nothing here has peanut.');
+    expect(msg).toContain('nothing here has peanut.');
     expect(msg).not.toMatch(/your Vegetarian diet/);
   });
 
@@ -911,7 +965,7 @@ describe('receiptLine / why — never claim an unpicked diet either', () => {
       panel: computePanelFacts({ ingredients: [], nutriments: {} }), ingredients: [],
       explained: [], productName: 'Snack', profileLabel: 'Vegetarian, Peanut allergy', profileParts: assumed,
     });
-    expect(msg).toContain('Nothing here has peanut.');
+    expect(msg).toContain('nothing here has peanut.');
     expect(msg).not.toContain('your Vegetarian, Peanut allergy restrictions');
   });
 
@@ -921,7 +975,7 @@ describe('receiptLine / why — never claim an unpicked diet either', () => {
       panel: computePanelFacts({ ingredients: [], nutriments: {} }), ingredients: [],
       explained: [], productName: 'Snack',
     });
-    expect(msg).toContain('Nothing here breaks');
+    expect(msg).toContain('nothing here breaks');
   });
 
   it('"why" is unchanged for a picked diet', () => {
@@ -930,7 +984,7 @@ describe('receiptLine / why — never claim an unpicked diet either', () => {
       panel: computePanelFacts({ ingredients: [], nutriments: {} }), ingredients: [],
       explained: [], productName: 'Snack', profileLabel: 'Vegan', profileParts: picked,
     });
-    expect(msg).toContain('Nothing here breaks vegan.');
+    expect(msg).toContain('nothing here breaks vegan.');
   });
 });
 
@@ -1032,15 +1086,15 @@ describe('the FAT/SUGAR sections say numbers in a unit a person can act on (§7.
 
   it('states the sugar bar in TEASPOONS, the same unit as the amount', () => {
     const msg = why([], { sugars: 58 });
-    expect(msg).toContain('about 15 teaspoons per 100g');
-    expect(msg).toMatch(/called high at 5 teaspoons per 100g.*about (three|3) times/);
+    expect(msg).toContain('about 15 teaspoons in every 100g');
+    expect(msg).toMatch(/"High" starts at 5 teaspoons.*about (three|3) times/);
     // The lab figure alone, with no unit conversion, is what this replaced.
     expect(msg).not.toMatch(/\b58g\b/);
   });
 
   it('spells the multiple in words — a decimal is a thing to decode', () => {
     const msg = why([], { satfat: 35 });
-    expect(msg).toMatch(/about seven times/);
+    expect(msg).toMatch(/about seven times/i);
     expect(msg).not.toContain('7x');
     expect(msg).not.toMatch(/\b7\.0\b/);
   });
@@ -1053,13 +1107,13 @@ describe('the FAT/SUGAR sections say numbers in a unit a person can act on (§7.
 
   it('names saturated fat once, in kitchen terms, only when no specific ingredient is already named', () => {
     const msg = why([], { satfat: 35 });
-    expect(msg).toContain('the kind in ghee, coconut oil and palm oil');
+    expect(msg).toContain('the kind in ghee, coconut and palm oil');
     // When ghee itself is the named ingredient, the gloss would be
     // circular ("mostly from ghee — the kind in ghee...") — 3b's own
     // ingredient-naming already does the disambiguation job in that case.
     const namedMsg = why([{ name: 'Ghee', tag: 'ghee_butter_cream' }], { satfat: 35 });
     expect(namedMsg).toContain('mostly from ghee');
-    expect(namedMsg).not.toContain('the kind in ghee, coconut oil and palm oil');
+    expect(namedMsg).not.toContain('the kind in ghee, coconut and palm oil');
   });
 
   it('carries no daily running total — this app is not a tracker (§9)', () => {
@@ -1089,7 +1143,7 @@ describe('the sugar+fibre combination fact — must have BOTH (2026-08-14)', () 
 
   it('flags an ORDINARY high-sugar, low-fibre product — no Btw bar needed', () => {
     const msg = why(32, 1.2);
-    expect(msg).toContain('and not much fibre, so it hits your body fast');
+    expect(msg).toContain('and no fibre to slow it');
   });
 
   it('stays SILENT on high sugar alone — fibre must also be low', () => {
@@ -1102,9 +1156,18 @@ describe('the sugar+fibre combination fact — must have BOTH (2026-08-14)', () 
     expect(msg).not.toContain('hits your body fast');
   });
 
-  it('never says the product is fine — only the two facts and the mechanism', () => {
+  // Scoped to the SUGAR-NO-FIBRE finding itself (2026-08-21) — the message
+  // AS A WHOLE now legitimately can say "fine"/"okay": the takeaway's
+  // frequency close (SPEC_EXPLAIN_MORE_ELI5.md §4) is a deliberate,
+  // documented exception to the panel/verdict-boundary rule this test
+  // originally encoded (see the spec's own "Decided: the frequency close
+  // stays" section). What the exception does NOT cover is the finding's
+  // OWN sentence — the BLOOD SUGAR bullet and summary must still be pure
+  // description, never editorializing on their own.
+  it('never says the FINDING itself is fine — only the two facts and the mechanism', () => {
     const msg = why(32, 1.2);
-    expect(msg).not.toMatch(/\bfine\b|\bokay\b|don'?t worry|\bhealthy\b/i);
+    const bloodSugarBlock = msg.split('🌾 *BLOOD SUGAR*')[1]?.split('🫀')[0] || '';
+    expect(bloodSugarBlock).not.toMatch(/\bfine\b|\bokay\b|don'?t worry|\bhealthy\b/i);
   });
 });
 

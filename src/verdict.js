@@ -174,14 +174,14 @@ const FOOTNOTE_GROUP_LABEL = {
   flavor_enhancer: { one: 'flavor enhancer', many: 'flavor enhancers' },
 };
 
-// One plain fact appended after the group/name, for the two footnotes people
+// One plain fact appended after the group/name, for the footnotes people
 // actually ask "so what is that" about (2026-08-14, live request). Everything
 // else in this tier stays name-only on purpose — see FOOTNOTE_ASIDE_ORDER's
 // comment: the tier forbids a health judgement, and most of these entries
 // (colors, preservatives, sweeteners) have no single fact that's true of the
-// whole group without becoming one. These two are different: BOTH clauses are
-// fixed facts about what the thing IS, true every time, never a verdict on
-// whether that's good or bad — the reader still decides that part.
+// whole group without becoming one. Every entry here is different: each
+// clause is a fixed fact about what the thing IS, true every time, never a
+// verdict on whether that's good or bad — the reader still decides that part.
 //
 // seed_oil: what the group name doesn't explain by itself to someone who has
 // never seen the term — it's a category of oils, not one thing.
@@ -192,9 +192,32 @@ const FOOTNOTE_GROUP_LABEL = {
 // OFF/USDA record and is only as reliable as that one entry. "High in
 // saturated fat" here is always true; that per-product number sometimes
 // isn't, which is exactly why the two lines are built differently.
+//
+// coconut_oil/olive_oil/avocado_oil (2026-08-22, live bug — "Also in here:
+// Coconut oil" named the ingredient and said nothing else) and
+// flaxseed/chia/vanaspati/interesterified_fat/traditional_sugar (same sweep,
+// added together): every wording below already exists verbatim as an
+// Explain-More panel fact in panel-facts.js (stableFatGreen's "a good fat,
+// not a refined seed oil", FAT-OMEGA3's "a source of omega-3", FAT-TRANS's
+// "that means trans fat, the worst kind", SUGAR-OK's "still sugar") — copied
+// here, not reworded, so the quick verdict and the deep panel never say two
+// different things about the same fact. The other ~25 solo footnote tags
+// (dyes, preservatives, sodium triggers, ...) are deliberately NOT given one
+// yet — several would need real judgment calls this file's own header warns
+// against making casually (verdict-eval.js's isUncertainOnly/collectFootnotes
+// discipline is about WHETHER to report a tag; this is the same "don't imply
+// a verdict the tier forbids" discipline applied to HOW to word it).
 const FOOTNOTE_FACT = {
   seed_oil: 'pressed from seeds like sunflower, canola or corn',
   palm_oil: 'high in saturated fat',
+  coconut_oil: 'a good fat, not a refined seed oil',
+  olive_oil: 'a good fat, not a refined seed oil',
+  avocado_oil: 'a good fat, not a refined seed oil',
+  flaxseed: 'a source of omega-3',
+  chia: 'a source of omega-3',
+  vanaspati: 'trans fat, the worst kind',
+  interesterified_fat: 'trans fat, the worst kind',
+  traditional_sugar: 'still sugar',
 };
 
 // One aside, so one group — "assuming that's the most important one" is the
@@ -444,7 +467,21 @@ function namedPhrase(xs, cap = ASIDE_NAMES) {
 // clause that may not be what actually matched (rule-add.js's own tradition
 // clause has this exact gap; not fixed here, see open item in
 // docs/PLAN_VERDICT_ROWS_2026-08-17.md §11.1).
-function disclosureWorthKnowingRows(v) {
+// `suppressIdentity` (2026-08-19 fix) — live report: a disclosure-mode scan
+// with a folded category ask riding it ("I've flagged peanut a couple of
+// times...") showed NO Worth knowing block at all, even when the label also
+// had an unrelated nutrition fact to report. The caller used to gate this
+// WHOLE function on `!asking.size`, on the reasoning that the Tradition/
+// Allergy rows can repeat a riding ask's own wording (buildTraditionAsk's
+// body already says "has onion, garlic..."; a category ask names the same
+// tags the Allergy row would) — true for those two, but Wellness and the
+// footnote tier are never about identity/flagging, so a riding ask can never
+// duplicate them. Verdict mode's own Worth-knowing block (renderVerdict,
+// below) already has this exact split — Wellness/footnote fire
+// unconditionally, only the Allergy row's question is ever gated — this
+// brings disclosure mode in line with it instead of a blunter whole-block
+// gate.
+function disclosureWorthKnowingRows(v, { suppressIdentity = false } = {}) {
   const notable = Array.isArray(v.notable) ? v.notable : [];
   const traditionHit = notable.find((n) => n.category === 'onion_garlic_potato');
 
@@ -457,13 +494,13 @@ function disclosureWorthKnowingRows(v) {
   }
 
   const rows = [];
-  if (traditionHit) {
+  if (!suppressIdentity && traditionHit) {
     rows.push(`🍽 _Tradition_: has ${shortNotableName(traditionHit.name)} — some traditions avoid this.`);
   }
   if (v.btw) rows.push(`💡 _Wellness_: ${v.btw}`);
   const footnote = footnoteRow(v.footnotes);
   if (footnote) rows.push(`🧾 _Also in here_: ${footnote}`);
-  if (catLabels.length) rows.push(`🚩 _Allergy_: contains ${namedPhrase(catLabels)}.`);
+  if (!suppressIdentity && catLabels.length) rows.push(`🚩 _Allergy_: contains ${namedPhrase(catLabels)}.`);
   return rows;
 }
 
@@ -739,6 +776,14 @@ export const CALL = {
   unread: "📷 I couldn't read the label",
 };
 
+// The one source-disclosure string, reused verbatim everywhere a weak-sourced
+// hit renders a real verdict (SPEC_WEAK_SOURCE_2026-08-23.md §2). One string,
+// so the copy can't drift between the not_safe/uncertain/disclosure call
+// sites that each attach it.
+export const WEAK_SOURCE_DISCLOSURE =
+  "📷 _Heads up_: I read this off the web, not the label. They don't always match.\n" +
+  "Send a photo of the *ingredients list* or *barcode* and I'll confirm.";
+
 // "Contains" vs "Might have" (PRD-verdict-message.md §3.2.2, step 8).
 //
 // A dictionary match is a fact: the alias was on the label. A MODEL tag is
@@ -769,8 +814,17 @@ function glossFor(tag) {
 }
 
 // One violation, rendered. Gloss wins over detail; neither is required.
+//
+// `shortNotableName` before `softenCaps` (2026-08-19 fix — live bug: a
+// multi-cheese blend's watchlist hit carried its own label sub-ingredient
+// list straight into this row, "Medium White Cheddar Cheese (Cultured Milk,
+// Salt, Enzymes) (animal-derived)" — the exact shape shortNotableName exists
+// to strip (utils.js's own doc comment uses this string as the textbook
+// example), just never wired into this call site. Every other row that
+// names an ingredient already runs it (verdict.js:312, :461, :1344); the Why
+// row was the one gap.
 function violationPhrase(d) {
-  const name = softenCaps(d.name);
+  const name = softenCaps(shortNotableName(d.name));
   const gloss = glossFor(d.tag);
   if (gloss) return `${name} — ${gloss}`;
   return d.detail ? `${name} (${d.detail})` : name;
@@ -921,7 +975,12 @@ export function verdictButtons(v) {
 function uncertainReason(u) {
   if (!u) return null;
   const gloss = glossFor(u.tag);
-  if (gloss && u.name) return `Has ${u.name} — ${gloss}.`;
+  // shortNotableName + softenCaps here too (2026-08-20 fix) — same bug as
+  // whySection's violations loop, just in the ❓ sibling path that fix
+  // didn't touch: a raw, ALL-CAPS, comma-bearing compound name ("Has WHITE
+  // COATING (SUGAR, PALM KERNEL OIL, NATURAL FLAVOR, SUNFLOWER LECITHIN (AN
+  // EMULSIFIER), SALT)") went straight into "WHY I'M NOT SURE" uncut.
+  if (gloss && u.name) return `Has ${softenCaps(shortNotableName(u.name))} — ${gloss}.`;
   const r = u.reason;
   return r ? `${r.charAt(0).toUpperCase()}${r.slice(1)}.` : null;
 }
@@ -1109,14 +1168,18 @@ export function renderVerdict(v) {
 
     // The veg call is the one thing we CAN say without a profile, so it leads
     // — as a plain statement about the food, not a verdict about the user.
+    //
+    // weakSource (2026-08-23, SPEC_WEAK_SOURCE_2026-08-23.md): the OLD
+    // "clean read off a weak source" branch that used to live here is GONE —
+    // that case no longer reaches this function at all. evaluateVerdict
+    // returns `{ mode: 'weak_source_unresolved' }` for it, and the caller
+    // (rebuild-food.js) sends the ask (§2.3) directly, never renderVerdict.
+    // What CAN still reach here with `v.vegCall.weakSource` true is a real
+    // HIT found in web copy — not_safe or uncertain below — which renders
+    // exactly as it would off a label, plus the disclosure block appended
+    // after it.
     if (v.vegCall) {
-      if (v.vegCall.weakSource) {
-        // Doubt about the SOURCE, not the ingredients. "Might not be
-        // vegetarian" would point at the wrong thing — it implies we saw
-        // something suspicious. We saw no label at all.
-        body.push('', "📷 I couldn't read the label.",
-          "I found this online, but that's not the same as the packet. Send a photo of the ingredients and I'll check properly.");
-      } else if (v.vegCall.verdict === 'not_safe' && v.vegCall.deciding) {
+      if (v.vegCall.verdict === 'not_safe' && v.vegCall.deciding) {
         // Two sentences, not one clause. violationPhrase may already carry an
         // em-dash for its gloss, and "Not vegetarian — has gelatin — made from
         // animal bones and skin" reads as a list of asides.
@@ -1125,6 +1188,11 @@ export function renderVerdict(v) {
         body.push('', `Might not be vegetarian. ${softenCaps(v.vegCall.deciding.name)} could come from plants or animals, and the label doesn't say.`);
       } else {
         body.push('', 'Vegetarian.');
+      }
+      if (v.vegCall.weakSource) {
+        body.push('', WEAK_SOURCE_DISCLOSURE);
+        // Nothing else on a weak-sourced disclosure message — §2.5.
+        return finishVerdict(v, body);
       }
     }
 
@@ -1145,10 +1213,11 @@ export function renderVerdict(v) {
     const asking = v.askingAboutTags instanceof Set
       ? v.askingAboutTags
       : new Set(v.askingAboutTags || []);
-    if (!asking.size && !v.askEnumerates) {
-      const rows = disclosureWorthKnowingRows(v);
-      if (rows.length) body.push('', '*Worth knowing*', ...rows);
-    }
+    // Only the Tradition/Allergy rows are ever suppressed now — see
+    // disclosureWorthKnowingRows' own comment for why Wellness/footnote no
+    // longer are.
+    const rows = disclosureWorthKnowingRows(v, { suppressIdentity: !!asking.size || !!v.askEnumerates });
+    if (rows.length) body.push('', '*Worth knowing*', ...rows);
 
     // Promoted allergy line sits WITH the body — this is the "we might be
     // wrong and it matters" case.
@@ -1271,6 +1340,18 @@ export function renderVerdict(v) {
     body.push(`*${nameLine}*`, `*${CALL.safe}*`);
   }
 
+  // weakSource (2026-08-23, SPEC_WEAK_SOURCE_2026-08-23.md §2.1/§2.2): a real
+  // hit found in web copy rather than a label. `v.verdict` is always
+  // not_safe or uncertain here — evaluateVerdict never sets weakSource on a
+  // 'safe' result (a clean weak-sourced read returns the
+  // `weak_source_unresolved` sentinel instead, handled entirely by the
+  // caller before renderVerdict is ever invoked). Nothing else may print
+  // alongside it — §2.5 — so this returns immediately, before Worth knowing.
+  if (v.weakSource) {
+    body.push('', WEAK_SOURCE_DISCLOSURE);
+    return finishVerdict(v, body);
+  }
+
   // renderCheckedAs is deliberately NOT called here any more — §3.2.1 moved
   // profile visibility off the verdict. It still serves "why" and the
   // prepared-food path, which have no other surface for it.
@@ -1362,24 +1443,18 @@ export function renderVerdict(v) {
     // ("and N more"), a different rule from every other row in the message.
     // namedPhrase applies the one shared cap+tail.
     const directPhrase = namedPhrase(direct);
-    const asking = v.askingAboutTags instanceof Set
-      ? v.askingAboutTags
-      : new Set(v.askingAboutTags || []);
-    // The question is suppressed on ❌. When a DIFFERENT ask is riding this
-    // same turn but covers different tags (e.g. a vegetarian picker while
-    // this row is about gluten), it stays suppressed — "want me to flag
-    // these" would refer to the wrong thing. But when next-ask.js already
-    // decided this ask's tags overlap what's named right here
-    // (v.combineAskWithHeadsUp, 2026-08-12) — a category ask offering to flag
-    // the exact allergen(s) just listed — the question folds into this row
-    // instead of repeating itself as its own sentence a breath later
-    // (rebuild-food.js drops that ask's standalone body in this case). The
-    // decision is made once, in next-ask.js, and threaded through here rather
-    // than recomputed — so the pending record's `folded` flag (read back by
-    // pending-registry.js when interpreting a free-text reply) can never
-    // disagree with what this row actually renders.
+    // The question is asked ONLY when a tap can answer it (2026-08-20
+    // decision): either the riding ask's own buttons cover these tags
+    // (combineAskWithHeadsUp — its buttons are the answer), or the "Yes,
+    // avoid it" flag button is armed (flagPendingArmed — never set today;
+    // verdictButtons keeps the coupling explicit). Asking "want me to
+    // remember that?" with no tappable answer would leave a question the user
+    // can only answer by typing. The FACT renders either way — safety info is
+    // never withheld — only the question waits for an affordance. The
+    // decision lives in next-ask.js (combineAskWithHeadsUp) so the pending's
+    // `folded` flag can never disagree with what this row renders.
     const ridingSameTags = !!v.combineAskWithHeadsUp;
-    const askable = v.verdict !== 'not_safe' && (!asking.size || ridingSameTags);
+    const askable = v.verdict !== 'not_safe' && (ridingSameTags || !!v.flagPendingArmed);
     const phrases = [];
     if (direct.length) phrases.push(`has ${directPhrase}`);
     if (advisory.length) phrases.push(joinList(advisory));
@@ -1440,21 +1515,87 @@ function finishVerdict(v, body) {
 // checked against" section, no thresholds table, no buttons. This message
 // exists to EXPLAIN, and a data dump is not an explanation.
 
-// The recap: product name and the call, on one line. By the time this arrives
-// the verdict may have scrolled away, so this is the one repetition worth
-// paying for. A line, not a section.
-const RECAP_CALL = {
-  not_safe: 'better skip this',
-  uncertain: 'your call',
-  safe: 'fits your rules',
+// The recap: product name only, bold (SPEC_EXPLAIN_MORE_ELI5.md §2/§3,
+// 2026-08-21). The verdict call used to ride this same line
+// ("Product — better skip this"); it moved to its own `Why this is {emoji}:`
+// line below, so this is just the one repeated fact worth paying for — what
+// the verdict was ABOUT — not restating the verdict itself a second time.
+function recapLine(productName) {
+  const name = displayName(productName) || 'This';
+  return `*${name}*`;
+}
+
+// lowercase the first character only — used to fold a full sentence
+// ("Has Milk.") into a colon-led line ("Why this is ❌: has Milk.") without
+// re-casing anything AFTER the first letter (a second sentence starting
+// with a capital, mid-string, is still correct English and must survive).
+function lowerFirst(s) {
+  return s ? s.charAt(0).toLowerCase() + s.slice(1) : s;
+}
+
+// §5 — `Why this is {emoji}:` replaces the old standalone ALL-CAPS header
+// (`WHY THIS IS ❌` / `WHY I'M NOT SURE` / `WHAT I CHECKED`) with one prefix
+// that folds directly into the same line as whySection's sentence, instead
+// of a header line above it. Disclosure keeps its own wording — there is no
+// verdict emoji for "no profile set", so `Why this is ✅:` would be a claim
+// this mode never makes.
+function whyLinePrefix(evald) {
+  if (evald?.mode === 'disclosure') return 'What I can tell you:';
+  // Pulls the emoji out of CALL (the verdict message's own header text,
+  // e.g. "⚠️ Your call"), not SYMBOL — those two maps disagree for
+  // 'uncertain' (SYMBOL is ❓, CALL is ⚠️), which made this line show a
+  // different emoji than the verdict message above it for the exact same
+  // scan (live bug, 2026-08-21, found immediately after fixing the
+  // weakSource verdict-disagreement bug this line sits next to). CALL is
+  // the one already displayed to the user, so it's the only correct source
+  // here — a single first "word" split, not a separate map that can drift.
+  const call = CALL[evald?.verdict];
+  const emoji = call?.split(' ')[0];
+  return emoji ? `Why this is ${emoji}:` : null;
+}
+
+// §4 — the one-sentence takeaway that leads Explain more: "A {what it is},
+// {headline fact}. {frequency}." Two DELIBERATE simplifications versus the
+// spec's own worked examples, recorded rather than silently guessed at:
+//
+//   - "than most" needs category medians the engine doesn't compute yet —
+//     the spec itself defers this ("needs median values per category from
+//     an OFF data dump"). The headline fact is the top panel bullet's own
+//     (already-ELI5'd) text, not a category comparison.
+//   - "top ingredient singularised" (e.g. "pea snack") is real NLP with
+//     real failure modes — a top ingredient like "chickpea protein"
+//     singularises into nonsense. This ships the spec's own named safe
+//     fallback instead: plain "snack"/"drink" from `isLiquid`, every time.
+const TAKEAWAY_CLOSE = {
+  RED: 'Fine once in a while, not something to eat often.',
+  MAYBE: 'Okay sometimes, just not every day.',
+  GREEN: 'A good everyday pick.',
 };
 
-function recapLine(evald, productName) {
-  const name = displayName(productName);
-  if (evald?.mode === 'disclosure') return name;
-  const call = RECAP_CALL[evald?.verdict];
-  if (!name) return call ? call.charAt(0).toUpperCase() + call.slice(1) : null;
-  return call ? `${name} — ${call}` : name;
+function overallPanelSeverity(facts) {
+  if ((facts || []).some((f) => f.severity === 'RED')) return 'RED';
+  if ((facts || []).some((f) => f.severity === 'MAYBE')) return 'MAYBE';
+  return 'GREEN';
+}
+
+function takeawayLine(panel, isLiquid) {
+  const facts = panel?.facts || [];
+  if (!facts.length) return null;
+  const overall = overallPanelSeverity(facts);
+  const additiveCount = panel?.counts?.additives || 0;
+  const noun = isLiquid ? 'drink' : 'snack';
+  const adjective = additiveCount > 0 ? 'processed' : (overall === 'GREEN' ? 'clean' : null);
+  const subject = adjective ? `A ${adjective} ${noun}` : `A ${noun}`;
+  // The vacuous "0 additives out of 0 ingredients" (no label data at all)
+  // must never become the headline — it isn't a fact about the food, it's
+  // an admission nothing was read.
+  const headlineCandidates = facts.filter((f) => !(f.ruleId === 'PROCESSING-COUNT' && f.evidence?.total === 0));
+  const headline = [...headlineCandidates].sort((a, b) =>
+    (PANEL_SEVERITY_ORDER[a.severity] - PANEL_SEVERITY_ORDER[b.severity]) || (a.rank - b.rank))[0];
+  const close = TAKEAWAY_CLOSE[overall];
+  if (!headline) return `${subject}. ${close}`;
+  const headlineClause = lowerFirst(headline.text).replace(/\.$/, '');
+  return `${subject}, ${headlineClause}. ${close}`;
 }
 
 // *Why* — what we found AND what it means, in the same sentence.
@@ -1494,7 +1635,13 @@ function whySection(evald) {
   }
 
   if (evald?.mode === 'disclosure') {
-    if (evald.vegCall?.weakSource) return null;
+    // weakSource (2026-08-23): a real hit found in web copy still gets its
+    // normal Why sentence below — the disclosure is a separate line the
+    // renderer appends, not a reason to withhold the Why itself. The old
+    // "clean read, weakSource true, deciding null" shape this guarded
+    // against no longer reaches whySection at all — evaluateVerdict returns
+    // the weak_source_unresolved sentinel for it, and the caller never builds
+    // a snapshot or an Explain-more panel from that outcome.
     if (evald.vegCall?.verdict === 'not_safe' && evald.vegCall.deciding) {
       return `Not vegetarian. Has ${violationPhrase(evald.vegCall.deciding)}.`;
     }
@@ -1510,7 +1657,13 @@ function whySection(evald) {
   if (!violations.length) return null;
   let glossed = 0;
   const parts = violations.map((v) => {
-    const name = softenCaps(v.name);
+    // shortNotableName here too (2026-08-20 fix) — this WHY builder had its
+    // own inline `name`/`gloss` logic that never routed through it, unlike
+    // violationPhrase (the main verdict message's equivalent), so a compound
+    // ingredient's comma-bearing parenthetical rode straight into Explain
+    // more's WHY line uncut: live bug, "Has Gooles Macaron (Wheat Flour,
+    // Chickpea Protein, Wheat Protein)." instead of "Has Goodles macaroni".
+    const name = softenCaps(shortNotableName(v.name));
     const gloss = glossFor(v.tag);
     if (gloss && glossed < MAX_GLOSSES) { glossed += 1; return `${name} — ${gloss}`; }
     return name;
@@ -1577,15 +1730,10 @@ function humanJoin(xs) {
 // renderWhyExplanation so the two paths cannot silently diverge on it.
 // ============================================
 
-// §"The three verdict states, and the one with no profile" — the table this
-// spec's own retrospective called "missing entirely" until this step.
-function explainMoreHeader(evald) {
-  if (evald?.mode === 'disclosure') return "WHAT I CAN TELL YOU";
-  if (evald?.verdict === 'not_safe') return 'WHY THIS IS ❌';
-  if (evald?.verdict === 'uncertain') return "WHY I'M NOT SURE";
-  if (evald?.verdict === 'safe') return 'WHAT I CHECKED';
-  return null;
-}
+// The old ALL-CAPS per-state header (`WHY THIS IS ❌` / `WHAT I CHECKED` /
+// etc.) was replaced 2026-08-21 by `whyLinePrefix`, which folds the same
+// four states into one inline `Why this is {emoji}:` line instead of a
+// standalone header (SPEC_EXPLAIN_MORE_ELI5.md §5).
 
 // §"The spine" — plainName wins, aliasPlainNames wins over that when the
 // matched alias carries its own override (same containment check
@@ -1631,7 +1779,11 @@ function isFatLikeIngredient(ingredient) {
   return false;
 }
 
-function buildSpine(ingredients) {
+// Exported 2026-08-21 so its own tests (plainName coverage) can call it
+// directly instead of round-tripping through renderExplainMorePanel, which
+// no longer renders the spine at all (see the ELI5 redesign comment at that
+// function's own call site).
+export function buildSpine(ingredients) {
   const first3 = (ingredients || []).slice(0, 3).filter((i) => i && typeof i.name === 'string' && i.name.trim());
   // "If fewer than two resolve, the spine is omitted rather than guessed."
   if (first3.length < 2) return null;
@@ -1715,11 +1867,11 @@ function bloodSugarSummary(facts) {
   const has = (id) => facts.some((f) => f.ruleId === id);
   const brake = facts.some((f) => BLOOD_SUGAR_BRAKES.has(f.ruleId));
   const red = facts.some((f) => f.severity === 'RED');
-  if (red && brake) return "Fast energy, though there's some fibre to slow it.";
-  if (red) return 'Fast energy, and little fibre to slow it down.';
+  if (red && brake) return "Quick energy, but a bit of fibre to slow it.";
+  if (red) return 'Quick energy, and nothing in it to slow it down.';
   // No RED at all. A GREEN-only section is the genuinely good case; anything
   // with a 🟡 in it is leaning fast without being bad enough to call RED.
-  if (facts.some((f) => f.severity === 'MAYBE')) return 'Leans fast — not much fibre here.';
+  if (facts.some((f) => f.severity === 'MAYBE')) return 'Mostly quick energy — not much to slow it.';
   if (has('BLOODSUGAR-WHOLE-GRAIN') || facts.length) return 'Slow, steady energy.';
   return null;
 }
@@ -1734,11 +1886,11 @@ function fatSummary(facts) {
   // Trans fat outranks everything, including a mix — it is the one kind with
   // an unambiguous public-health position, and burying it inside "a mix"
   // would be the one genuinely misleading outcome here.
-  if (ids.has('FAT-TRANS')) return 'Contains trans fat — the one kind health bodies say to avoid.';
-  if (harsh && good) return 'A mix — good fats, and saturated fat too.';
-  if (ids.has('FAT-SATFAT') || ids.has('FAT-PALM-OIL')) return 'Heavy on saturated fat.';
-  if (ids.has('FAT-SEED-OIL')) return 'Made with refined oils.';
-  if (good) return 'The fats here are the better kinds.';
+  if (ids.has('FAT-TRANS')) return 'Has trans fat — the one kind every health body says to skip.';
+  if (harsh && good) return 'A mix — some good fats, some not.';
+  if (ids.has('FAT-SATFAT') || ids.has('FAT-PALM-OIL')) return 'Lots of the hard kind of fat.';
+  if (ids.has('FAT-SEED-OIL')) return 'Made with processed seed oils.';
+  if (good) return 'These are the better kinds of fat.';
   return null;
 }
 
@@ -1754,10 +1906,16 @@ function processingSummary(facts) {
   // count fact ("0 additives out of 0 ingredients") stays as the bullet
   // instead, self-evidently vacuous the way it always was.
   if (total === 0) return null;
-  const outOf = `${additiveCount} additive${additiveCount === 1 ? '' : 's'} out of ${total} ingredient${total === 1 ? '' : 's'}`;
-  if (additiveCount === 0) return 'No additives.';
-  if (additiveCount <= 2) return `Lightly processed — ${outOf}.`;
-  return `Heavily processed — ${additiveCount} of the ${total} ingredients are additives.`;
+  if (additiveCount === 0) return 'Nothing factory-made.';
+  // "More than half the ingredients are factory-made" is the spec's own
+  // worked example for this branch, but it's only TRUE when additiveCount
+  // actually exceeds total/2 — the branch itself only requires
+  // additiveCount > 2, so 3-of-20 would hit this same line and "more than
+  // half" would be a false claim. Keeping the real count instead (§6's own
+  // preamble rule: "keep the number") rather than a proportion word that
+  // isn't always accurate.
+  if (additiveCount <= 2) return `Lightly processed — ${additiveCount} of the ${total} are factory-made.`;
+  return `Heavily processed — ${additiveCount} of the ${total} ingredients are factory-made.`;
 }
 
 const SECTION_SUMMARY = {
@@ -1831,11 +1989,25 @@ function renderPanelSection(meta, allFacts, coverageInsufficient) {
 // panel.sources is already gated on that by computePanelFacts (empty unless
 // a per-100g fact fired), so this only has to format it, never decide it.
 const SOURCE_NAME = { FSSAI: 'FSSAI (India)', FSA: 'FSA (UK)' };
-const FOOTER_DIVIDER = '----------------------------------------';
-function sourcingLine(panel) {
-  const sources = panel?.sources;
-  if (!sources?.length) return null;
-  return `Based on official nutrition guidelines from ${sources.map((s) => SOURCE_NAME[s] || s).join(' and ')}.`;
+const FOOTER_DIVIDER = '-----------------';
+// Always-on footer (2026-08-21, Parth's call) — this used to skip the whole
+// divider+footer block when panel.sources was empty (computePanelFacts only
+// populates it when a per-100g fact fired, e.g. a real sugar/fat/salt
+// number). Live report: a scan whose panel was entirely ingredient-based
+// (corn starch, coconut oil — no nutrition-panel numbers at all) rendered
+// with NO footer, NO divider, and NO "Checked as" separation at all, which
+// read as broken rather than as "nothing was measured".
+//
+// panel.sources ITSELF is unchanged and still means what it always did —
+// "did a per-100g fact actually fire" — panel-facts.test.js pins that
+// directly. Only the DISPLAY policy changed here: the footer always names
+// both standards now, regardless of whether this particular scan's facts
+// happened to use a measured number. Known cost, accepted: on an all-
+// ingredient-basis panel this now cites FSSAI/FSA a touch more generally
+// than "we measured against exactly this" — traded for a message that
+// never looks like it lost its own footer.
+function sourcingLine() {
+  return `Based on guidelines from ${SOURCE_NAME.FSSAI} and ${SOURCE_NAME.FSA}`;
 }
 
 /**
@@ -1849,31 +2021,46 @@ function sourcingLine(panel) {
  * caller-level concern (same as it already is for the verdict message and
  * for renderWhyExplanation above); this function returns text only.
  */
-export function renderExplainMorePanel({ evald, panel, ingredients, explained, productName, profileLabel, profileParts = evald?.profileParts || null, coverageInsufficient = false }) {
+export function renderExplainMorePanel({ evald, panel, ingredients, explained, productName, profileLabel, profileParts = evald?.profileParts || null, coverageInsufficient = false, isLiquid = false }) {
   const v = { ...evald, profileLabel, profileParts };
   const out = [];
 
-  const recap = recapLine(v, productName);
+  const recap = recapLine(productName);
   if (recap) out.push(recap);
 
-  // Weak-source disclosure — copied verbatim from renderWhyExplanation, not
-  // reimplemented, so the two paths cannot silently diverge on this case. A
-  // partly-sourced, unread-panel scan gets none of the spine/panel-sections
-  // treatment below — there is nothing reliable to build them from.
-  if (v.mode === 'disclosure' && v.vegCall?.weakSource) {
-    out.push('', '*What I could check*',
-      'I have an ingredient list from an online database — not from your packet, and recipes change.');
-    const names = (explained || []).map((i) => i.name).filter(Boolean);
-    if (names.length) out.push('', '*What that list says*', names.join(', ') + '.');
-    out.push('', "Send a photo of the ingredients and I'll check properly.");
+  // weakSource (2026-08-23, SPEC_WEAK_SOURCE_2026-08-23.md §2.5): a real hit
+  // found in web copy rather than a label. Explains the hit itself — same
+  // Why sentence the verdict message showed — then stops: no panel sections
+  // (sugar/salt/additives), no sourcing footer, no "Checked as". Those
+  // describe a product we did not actually read; a weak source may raise a
+  // concern, never anything else (§1). Works identically in both modes —
+  // `v.weakSource` (verdict mode) and `v.vegCall?.weakSource` (disclosure)
+  // both only ever mean "a real hit, weakly sourced" now; the OLD "clean
+  // read, weak source" shape this block used to special-case cannot reach
+  // here at all — evaluateVerdict returns the weak_source_unresolved
+  // sentinel for it, and no snapshot is ever written from that outcome.
+  const isWeakSourceHit = v.mode === 'disclosure' ? !!v.vegCall?.weakSource : !!v.weakSource;
+  if (isWeakSourceHit) {
+    const whyPrefix = whyLinePrefix(v);
+    const why = whySection(v);
+    if (whyPrefix) out.push('', why ? `${whyPrefix} ${lowerFirst(why)}` : whyPrefix);
+    out.push('', WEAK_SOURCE_DISCLOSURE);
     return assemble([out.join('\n')]);
   }
 
-  const header = explainMoreHeader(v);
+  // §2/§4 (ELI5 redesign, 2026-08-21) — the one-sentence takeaway that
+  // leads the message, so the reader isn't the one averaging four sections
+  // into an opinion. `panel` is profile-independent (computePanelFacts
+  // never reads `v`), so this renders in every mode, disclosure included.
+  const takeaway = takeawayLine(panel, isLiquid);
+  if (takeaway) out.push('', `What is it: ${takeaway}`);
+
+  // §5 — one inline line, `{prefix} {sentence}`, replacing the old
+  // standalone ALL-CAPS header + separate sentence below it.
+  const whyPrefix = whyLinePrefix(v);
   const why = whySection(v);
-  if (header) {
-    out.push('', `*${header}*`);
-    if (why) out.push(why);
+  if (whyPrefix) {
+    out.push('', why ? `${whyPrefix} ${lowerFirst(why)}` : whyPrefix);
     // mode === 'disclosure' means no profile is set, by construction
     // (evaluateVerdict dispatches here only when !profile.hasProfile) — the
     // ask always applies, no extra condition to get wrong.
@@ -1882,8 +2069,14 @@ export function renderExplainMorePanel({ evald, panel, ingredients, explained, p
     }
   }
 
-  const spine = buildSpine(ingredients);
-  if (spine) out.push('', '*WHAT THIS IS*', spine);
+  // The spine (*WHAT THIS IS*, buildSpine) is intentionally NOT rendered
+  // here (2026-08-21 ELI5 redesign, Parth's call): the reader is holding
+  // the packet and can read the ingredient list themselves, and the
+  // section's only cost was message length — the exact thing this
+  // redesign exists to cut. `buildSpine` and its tests stay in the code,
+  // uncalled, so this is a one-line change to bring back
+  // (`const spine = buildSpine(ingredients); if (spine) out.push('', spine);`)
+  // rather than a rewrite.
 
   for (const meta of SECTION_DISPLAY) out.push('', ...renderPanelSection(meta, panel?.facts, coverageInsufficient));
 
@@ -1905,7 +2098,7 @@ export function renderExplainMorePanel({ evald, panel, ingredients, explained, p
   // first and "what was this checked against" only once someone has read
   // the whole thing and still wants to know.
   const checkedAs = renderCheckedAs(v);
-  if (checkedAs) out.push('', checkedAs, '', 'Change your profile by typing "my profile".');
+  if (checkedAs) out.push('', checkedAs, '', 'Write "my profile" to change your profile.');
 
   return assemble([out.join('\n')]);
 }

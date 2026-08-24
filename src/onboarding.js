@@ -3,31 +3,72 @@ import { hasConfirmedDiet } from './profiles.js';
 // onboarding.js — Welcome message + strictness question text
 // ============================================
 
-// One clear first action (the label scan is the "magic moment"), then a short
-// "you can also" list. Resist growing this back into a six-bullet menu — a new
-// user should know exactly what to do first.
+// The line every user meets first, on day one. Shared verbatim by the
+// welcome message, the capabilities menu, and getAboutMessage() below — a
+// user asking "who are you?" should hear the same opening they already
+// know, not a second description of the same app. Keep it here, in ONE
+// place: typed twice, the two would drift the first time either gets
+// reworded (SPEC_ANSWER_ENGINE_2026-08-21.md §2.2).
+export const WELCOME_OPENING = "Hello, I'm Samta 😄 — I check every ingredient against your own rules.";
+
+// Plain-text fallback for getCapabilitiesMenu()'s interactive send — NOT a
+// second draft of it. Before 2026-08-24 (W3, item 13,
+// docs/SPEC_UX_REMEDIATION_2026-08-24.md) this was hand-written independently
+// and carried a DIFFERENT "you can also" list than the menu it was meant to
+// degrade to (sunset/restaurants/swap here, vs swap/medicine/restaurants/my-
+// scans there) — the exact drift the source comment on WELCOME_OPENING above
+// already warned about for that constant, just not yet applied to this one.
+// getWelcomeMessage() is called from exactly one place other than itself
+// (`grep getWelcomeMessage\(` — worker.js and commands.js, both as `sendList`'s
+// final fallback arg): it never ships as its own primary message, so there is
+// no reason for its body to differ from the thing it stands in for.
 export function getWelcomeMessage() {
-  return `Hello 🙏🏾 I'm Samta 😄 — I check every ingredient against your own rules.
+  const menu = getCapabilitiesMenu();
+  return `${menu.body}\n\n${menu.rows.map((r) => `• ${r.title.replace(/^\S+\s/, '')}`).join('\n')}`;
+}
 
-📸 *Try this:* send a photo of any food label and I'll check every ingredient and flag what I think might be high risk.
+// About Samta (SPEC_ANSWER_ENGINE_2026-08-21.md §2.2) — a fixed, hand-written
+// answer to "who are you / how do you know this / is my data safe". No model
+// ever generates this: a paraphrase of "here's what I can't do" is how a
+// promise we can't keep gets invented. Reached only via commands.js's
+// isAboutRequest() keyword match — never offered, never a menu row
+// (§0.2 — these are questions people already ask; we answer, we don't
+// advertise).
+export function getAboutMessage() {
+  return `${WELCOME_OPENING}
 
-As you scan, tell me what you'd like flagged every time — I'll build that into your profile.
+*How I do it*
+Send me a photo of any food label — I read every ingredient and flag what might be a problem for you. That checking is done by code against a fixed ingredient list, not guessed from memory.
 
-You can also ask:
-• What time is sunset in my city?
-• Find veg restaurants near me
-• Swap onion, garlic, gelatin & more
-
-Just type in your own words!`;
+*Your information*
+Your rules and your scans belong to you. Type *delete me* any time and all of it goes.`;
 }
 
 // Capabilities welcome — a MIX, shown on a new user's first message, on "help",
 // on a bare greeting, and on "what can you do?" questions (all three welcome
-// triggers). The two free-text actions that need the user to supply content —
-// label scan and food/swap questions — are taught as EXAMPLES in the body, so
-// the user just types/sends and hits the normal food journey (no dead-end
-// "signpost" tap, no Claude-routing guesswork). The one-shot/deterministic
-// actions (tithi, sunrise, sunset, pachkhan, restaurant) are tappable rows.
+// triggers). The label-scan action is taught in the body (the only free-text
+// action that needs the user to supply content); it hits the normal food
+// journey (no dead-end "signpost" tap, no Claude-routing guesswork). The
+// one-shot/deterministic actions (sunrise, sunset, restaurant) are tappable
+// rows — a different affordance (tap, not type), which is why they stay even
+// though the WRITTEN body below now teaches exactly one thing.
+//
+// Cut to one action, plus the photo-framing tip (2026-08-24, W3 items 12 +
+// 24, docs/SPEC_UX_REMEDIATION_2026-08-24.md). The old body listed five
+// things in sequence — greeting, try-this, a profiling nudge ("tell me what
+// you'd like flagged"), a four-line "you can also" list, and "type in your
+// own words" — before the user had done anything at all. Users scan and
+// satisfice: they act on the first plausible instruction and the rest goes
+// unread, so a five-item first message effectively taught nothing past the
+// first line anyway. The dropped "you can also" content is NOT relocated to
+// a post-first-scan message in this pass — that is a real, separate feature
+// (a new send trigger plus a one-time flag to avoid repeating it every scan),
+// not a copy edit, and was not built without a design decision on its shape.
+// The framing tip ("fill the frame with the ingredients list") is new here —
+// it existed only in the REACTIVE blurry-photo retry copy
+// (rebuild-food.js's SCAN_FAILED_RETRY-adjacent asks), arriving after a
+// wasted scan. Teaching it up front prevents a share of those failures
+// before they cost anything.
 //
 // Each row's `id` is the clean phrase the app actually receives and routes on —
 // verified to classify to the intended journey, so the current logic is
@@ -35,17 +76,9 @@ Just type in your own words!`;
 // sent message; only the id reaches routing. getWelcomeMessage() is the
 // plain-text fallback if the interactive send fails.
 export function getCapabilitiesMenu() {
-  const body = `Hello 🙏🏾 I'm Samta 😄 — I check every ingredient against your own rules.
+  const body = `${WELCOME_OPENING}
 
-📸 Try this: send a photo of any food label and I'll check every ingredient and flag what I think might be high risk.
-
-As you scan, tell me what you'd like flagged every time — I'll build that into your profile.
-
-You can also ask me to:
-• Swap ingredients — onion, garlic, gelatin & more
-• Check medicines — if they are vegetarian
-• Find veg-friendly restaurants nearby
-• Show "my scans" — a quick list of what you've checked recently`;
+📸 Send a photo of any food label — fill the frame with the ingredients list — and I'll check every ingredient against your rules.`;
   const buttonLabel = 'See what else to ask';
   // Tithi/pachkhan are Jain-specific (community-gated elsewhere) — dropped
   // from this DEFAULT menu since every new user starts in general disclosure
@@ -57,6 +90,17 @@ You can also ask me to:
     { id: 'What veg friendly restaurants are close by?', title: '🍴 Restaurants nearby', description: 'What veg-friendly restaurants are close by?' },
   ];
   return { body, buttonLabel, rows };
+}
+
+// W3 (2026-08-24, docs/SPEC_UX_REMEDIATION_2026-08-24.md) — a bare "hi" from
+// a user who has messaged before got the identical first-time welcome,
+// re-explaining what Samta is and re-teaching the label-scan action to
+// someone who already knows both. Same rows/buttonLabel as
+// getCapabilitiesMenu() (they're still useful taps for a returning user);
+// only the body changes, dropping WELCOME_OPENING's introduction entirely.
+export function getReturningGreeting() {
+  const menu = getCapabilitiesMenu();
+  return { ...menu, body: 'Hey! What can I help with — scan a label, or pick one below?' };
 }
 
 // The Jain/BAPS "no levels" explainers and getStrictnessDetails were DELETED

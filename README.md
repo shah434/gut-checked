@@ -41,7 +41,10 @@ the test environment.
 
 ### Correct and refine
 - **undo** / "remove a rule" reverts a rule you no longer want.
-- **Swap suggestions** point at a safer alternative when one exists.
+- **Swap suggestions** point at a safer alternative when one exists. Parked as
+  of 2026-09-12 — the code is in the tree but switched off in every
+  environment behind `SWAP_ENABLED` in `wrangler.toml`, so no swap button,
+  template or typed "swap" offer reaches anyone today.
 
 ### The Jain roots (kept)
 Fasting/pachkhan rules, the tithi calendar, sunrise/sunset times, temples and
@@ -66,7 +69,8 @@ Mostly **deterministic code, not a vibe**. The scan pipeline:
    personal rules, and genuinely uncertain cases are handled separately.
 4. **Answer** — a verdict line plus reasons and panel facts (claims vs
    reality, sugar / refined-carbs / sodium checks when nutrition data is on
-   the label), with a swap suggestion when useful.
+   the label). A swap suggestion used to ride along here; it is off behind
+   `SWAP_ENABLED` (see above).
 
 Anything the engine can't answer deterministically gets a constrained help
 path — never a silent guess. The full specification lives in

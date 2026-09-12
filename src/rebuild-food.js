@@ -2029,8 +2029,44 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // category search 503'd on four of five calls and took 6.2s on the one
     // that worked, which cannot sit on a path someone is waiting on. The next
     // scan in that category is the one that benefits.
+    //
+    // SWAP_ENABLED (2026-09-12) — the whole feature's one off switch. It is
+    // checked HERE, at the single place `swapSuggestion` is produced, rather
+    // than at each of the four surfaces that show a swap button, because
+    // every one of those surfaces already derives from this one value:
+    //
+    //   - verdictButtons' own row            (verdict.js, gated on !!v.swap)
+    //   - the variance ask's 3rd button      (swapButtonApplies, below)
+    //   - the approved WhatsApp template     (hasSwap -> pickActionTemplate)
+    //   - the typed "swap"/"yes" offer       (swapOfferActive -> swap_offer pending)
+    //
+    // A null suggestion is the ORDINARY path for most scans (no nutrient
+    // claim, no palm-oil footnote), so switching the feature off exercises
+    // code that already runs thousands of times a day — not a new branch.
+    // Guarding the surfaces individually would have been four gates that can
+    // drift; this is one that cannot.
+    //
+    // The discovery block is inside the guard on purpose: it is the only work
+    // on this path that exists SOLELY for swaps. Two different costs, and
+    // they are worth stating separately because a first draft of this comment
+    // got it wrong in both directions:
+    //   - `await readCachedCandidates(...)` below is an awaited KV round trip
+    //     sitting INLINE, before the verdict is rendered or sent. Skipping it
+    //     genuinely takes time off time-to-verdict on every swap-eligible
+    //     scan. (Small, but real — do not describe this guard as saving "no
+    //     latency".)
+    //   - warmCategoryCache is fire-and-forget through ctx.waitUntil, exactly
+    //     so it cannot add a millisecond to the reply. Skipping it saves
+    //     background OpenFoodFacts traffic, not reply time.
+    // Either way, a parked feature should not go on paying for candidates
+    // nothing will ever show.
+    //
+    // Absence means OFF — an unset var reads as undefined, not 'true' — so
+    // the feature stays dark anywhere the var was never declared.
+    const swapEnabled = env.SWAP_ENABLED === 'true';
+
     let discoveredSwap = null;
-    const swapCategory = swapClaim ? pickSwapCategory(productCategories) : null;
+    const swapCategory = (swapEnabled && swapClaim) ? pickSwapCategory(productCategories) : null;
     if (swapCategory) {
       const cached = await readCachedCandidates(env, swapCategory);
       if (!cached) {
@@ -2053,9 +2089,9 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // pure and always available — see swap-suggestions.js. Scoped to
     // swapClaim (the visible nutrient only), not the full productClaims —
     // see the comment above swapNutrient.
-    const swapSuggestion = suggestSwap({
+    const swapSuggestion = swapEnabled ? suggestSwap({
       productClaims: swapClaim ? [swapClaim] : [], footnotes: evald.footnotes, upc: upcUsed, discovered: discoveredSwap,
-    });
+    }) : null;
     if (swapSuggestion) console.log(`[swap] tier=${swapSuggestion.tier}`);
     // -- One-time "got allergies?" hint (profiling audit, 2026-07-24) ------
     // The lazy category-ask only catches an allergy the moment it actually

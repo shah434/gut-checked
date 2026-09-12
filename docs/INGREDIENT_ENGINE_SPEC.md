@@ -778,6 +778,12 @@ One line, plain, no link. **Name only the standards actually used in that messag
 
 **The swap button.**
 
+> **Status, 2026-09-12: dark.** Everything in this section still describes the
+> code as written, but no swap button ships today — `SWAP_ENABLED` is `"false"`
+> in every environment (`wrangler.toml`), and `src/rebuild-food.js` returns a
+> null `swapSuggestion`, so `swapButtonApplies` never has a swap to attach.
+> MEMORY.md §7l carries the reasoning.
+
 `Find a swap` sits at the end of explain more, not just on the verdict. Someone who has read four sections of why a product is a problem is at the exact moment of wanting a better option — and today they'd have to go back to the verdict message to find that button.
 
 It reuses `BUTTON.swap` and the existing `swapButtonApplies` gate, so it appears under the same conditions and resolves down the same path. No new id, no second door.

@@ -103,6 +103,10 @@ const { writeWhySnapshot } = await import('../src/why-snapshot.js');
 const { readPendingPhoto, writePendingPhoto, deletePendingPhoto } = await import('../src/pending-photo.js');
 const { decodeBarcodeWithVariants } = await import('../src/barcode-decode.js');
 const { searchProductIngredients } = await import('../src/search.js');
+// Not mocked — the real serializer/parser pair, used to read back what
+// handleRebuildFood actually wrote into pending_action (the SWAP_ENABLED
+// residual-pending case below).
+const { readPending } = await import('../src/pending.js');
 
 // ── Fixtures ────────────────────────────────────────────────────────────
 function makeEnv() {
@@ -734,7 +738,13 @@ describe('handleRebuildFood — known-PRODUCT fast path, TEXT only ("can I eat O
   // concern (salt) elsewhere in the panel. The swap suggestion is built for
   // it (pickSwapNutrient finds it); the button must now appear.
   it('a ✅ with a GREEN Btw line but a hidden RED salt concern still shows the swap button', async () => {
-    const env = makeEnv();
+    // SWAP_ENABLED set explicitly (2026-09-12): the feature now ships behind
+    // an off-by-default switch (rebuild-food.js), so the default test env has
+    // no swap at all. Turned ON here rather than deleting the case — what
+    // this guards (a RED nutrient hidden behind a GREEN Btw line still earns
+    // the button) is the behaviour we need back, unchanged, when the switch
+    // flips. The off state has its own case below.
+    const env = { ...makeEnv(), SWAP_ENABLED: 'true' };
     const context = makeContext();
     const intent = makeIntent({ params: { food_text: 'test crackers' } });
     const user = makeUser({ confirmed_profiles: ['vegetarian'] });
@@ -771,6 +781,275 @@ describe('handleRebuildFood — known-PRODUCT fast path, TEXT only ("can I eat O
     // was won by a GREEN fact (the edge case this widening exists for).
     const buttons = sendButtons.mock.calls.at(-1)?.[2] || [];
     expect(buttons.some((b) => b.id === 'swap')).toBe(true);
+  });
+
+  // The SWAP_ENABLED off switch (2026-09-12). Deliberately the SAME product
+  // as the case above — the one scan we know produces a swap — so the only
+  // difference between the two is the flag itself. A test that proved
+  // "no swap button" on a product that never had one would prove nothing.
+  //
+  // This case proves the ✅ half only. The Explain-more half — the regression
+  // that actually matters — is the NEXT test, on a ❌, and it lives there for
+  // a reason worth recording: it was written here first, as a conditional
+  // `if (buttonCall)` tacked onto this test, and it never executed once.
+  // With the switch off this scan's row is just [Explain more] (length 1) on
+  // a clean ✅ pass, so §3.7's furniture rule sends it as a PLAIN message and
+  // sendButtons is never called — the assertion guarding "the row must not
+  // lose everything" was skipped on every run, on the one verdict state
+  // where that row is deliberately absent. A guard that cannot fail is not a
+  // guard. Split in two: this asserts the plain-message shape it really has,
+  // and the ❌ case below asserts the button row unconditionally.
+  it('with SWAP_ENABLED off, the same scan shows no swap button', async () => {
+    const env = makeEnv(); // no SWAP_ENABLED — absence means off
+    const context = makeContext();
+    const intent = makeIntent({ params: { food_text: 'test crackers' } });
+    const user = makeUser({ confirmed_profiles: ['vegetarian'] });
+    lookupIngredientsByName.mockResolvedValue({
+      productName: 'Test Crackers', brands: 'X',
+      ingredientsText: 'Maize Flour, Sugar, Vegetable Oil, Salt',
+      nutriments: {
+        sodium_100g: 1.2, sugars_100g: 5, fiber_100g: 8,
+        fat_100g: 5, 'saturated-fat_100g': 2,
+      },
+      isLiquid: false, isConcentrate: false,
+      additivesTags: null, allergensTags: null, categoriesTags: null,
+    });
+    extractIngredientsFromLookup.mockResolvedValue({
+      productName: null,
+      ingredients: [
+        { name: 'Maize Flour', tag: null, confidence: null },
+        { name: 'Sugar', tag: null, confidence: null },
+        { name: 'Vegetable Oil', tag: null, confidence: null },
+        { name: 'Salt', tag: null, confidence: null },
+      ],
+    });
+
+    const result = await handleRebuildFood('919999999999', 'can I eat these crackers?', user, intent, env, context);
+
+    expect(result).toBe(true);
+    // Positive assertion first: this scan really did produce the crackers
+    // verdict. Without it, "no swap button" would also pass if the scan had
+    // degraded to an error message, or sent nothing at all — the assertion
+    // would be true for entirely the wrong reason.
+    const verdictSend = sendButtons.mock.calls.at(-1) || sendMessage.mock.calls.at(-1);
+    expect(verdictSend[1]).toMatch(/Test Crackers/);
+    expect(verdictSend[1]).toMatch(/✅/);
+    const buttons = sendButtons.mock.calls.at(-1)?.[2] || [];
+    expect(buttons.some((b) => b.id === 'swap')).toBe(false);
+  });
+
+  // The regression guard the case above could not carry (see its comment).
+  // A ❌ is NOT a clean pass, so rebuild-food.js's furniture rule sends the
+  // row through sendButtons even when it holds a single button — which makes
+  // this the state where "the swap went away and took Explain more with it"
+  // is actually observable. That is the live 2026-08-19 bug, recorded in
+  // rebuild-food.js's own comment: a flaky OFF nutrient lookup dropped the
+  // swap button on a ❌, and because Explain more only rode along when
+  // buttons.length was already > 1, the whole row silently disappeared —
+  // a rejected product with no way to ask why. Turning the feature off
+  // permanently must not re-create that, so sendButtons being called at all
+  // is asserted unconditionally here.
+  it('with SWAP_ENABLED off, a ❌ verdict keeps its Explain more button', async () => {
+    const env = makeEnv(); // no SWAP_ENABLED — absence means off
+    const context = makeContext();
+    const intent = makeIntent({ params: { food_text: 'test biscuits' } });
+    const user = makeUser({ confirmed_profiles: ['vegetarian'] });
+    lookupIngredientsByName.mockResolvedValue({
+      productName: 'Test Biscuits', brands: 'X',
+      ingredientsText: 'Wheat Flour, Sugar, Palm Oil, Gelatin, Salt',
+      // Same salt/sugar numbers as the crackers, so a swap is on offer here
+      // too when the switch is on — the ❌ is the only difference.
+      nutriments: {
+        sodium_100g: 1.2, sugars_100g: 5, fiber_100g: 8,
+        fat_100g: 5, 'saturated-fat_100g': 2,
+      },
+      isLiquid: false, isConcentrate: false,
+      additivesTags: null, allergensTags: null, categoriesTags: null,
+    });
+    extractIngredientsFromLookup.mockResolvedValue({
+      productName: null,
+      ingredients: [
+        { name: 'Wheat Flour', tag: null, confidence: null },
+        { name: 'Sugar', tag: null, confidence: null },
+        { name: 'Palm Oil', tag: null, confidence: null },
+        { name: 'Gelatin', tag: 'gelatin', confidence: 0.95 },
+        { name: 'Salt', tag: null, confidence: null },
+      ],
+    });
+
+    await handleRebuildFood('919999999999', 'can I eat these biscuits?', user, intent, env, context);
+
+    expect(sendButtons).toHaveBeenCalled();
+    const [, body, buttons] = sendButtons.mock.calls.at(-1);
+    expect(body).toMatch(/❌/);
+    expect(buttons.some((b) => b.id === 'swap')).toBe(false);
+    expect(buttons.some((b) => b.id === 'why' || String(b.id).startsWith('why:'))).toBe(true);
+  });
+
+  // The same crackers the two cases above use — the one scan we know produces
+  // a swap — factored out so every SWAP_ENABLED case below differs ONLY in
+  // the flag and (where it matters) the OFF category list that swap
+  // DISCOVERY, not the generic line, keys off.
+  function mockSwapWorthyCrackers(categoriesTags = null) {
+    lookupIngredientsByName.mockResolvedValue({
+      productName: 'Test Crackers', brands: 'X',
+      ingredientsText: 'Maize Flour, Sugar, Vegetable Oil, Salt',
+      nutriments: {
+        sodium_100g: 1.2, sugars_100g: 5, fiber_100g: 8,
+        fat_100g: 5, 'saturated-fat_100g': 2,
+      },
+      isLiquid: false, isConcentrate: false,
+      additivesTags: null, allergensTags: null, categoriesTags,
+    });
+    extractIngredientsFromLookup.mockResolvedValue({
+      productName: null,
+      ingredients: [
+        { name: 'Maize Flour', tag: null, confidence: null },
+        { name: 'Sugar', tag: null, confidence: null },
+        { name: 'Vegetable Oil', tag: null, confidence: null },
+        { name: 'Salt', tag: null, confidence: null },
+      ],
+    });
+  }
+
+  function scanCrackers(env) {
+    return handleRebuildFood(
+      '919999999999', 'can I eat these crackers?',
+      makeUser({ confirmed_profiles: ['vegetarian'] }),
+      makeIntent({ params: { food_text: 'test crackers' } }),
+      env, makeContext(),
+    );
+  }
+
+  const swapInRow = () => (sendButtons.mock.calls.at(-1)?.[2] || []).some((b) => b.id === 'swap');
+
+  // Every off-case below asserts `swapInRow() === false`, and in the off
+  // state the row is empty — so that assertion alone is true of a scan that
+  // silently degraded, errored, or sent nothing at all. This companion says
+  // the verdict really was produced, which is what makes the `false` mean
+  // "the switch removed the button" rather than "nothing happened".
+  const expectCrackersVerdictWithoutSwap = () => {
+    const verdictSend = sendButtons.mock.calls.at(-1) || sendMessage.mock.calls.at(-1);
+    expect(verdictSend).toBeTruthy();
+    expect(verdictSend[1]).toMatch(/Test Crackers/);
+    expect(swapInRow()).toBe(false);
+  };
+
+  // The case above proves ABSENCE is off. This one proves the value prod
+  // actually ships is off: wrangler.toml's prod block sets the string
+  // "false", which is a different input from an unset var and the only one
+  // that will ever run in production.
+  it('SWAP_ENABLED="false" — the literal value prod ships — shows no swap button', async () => {
+    mockSwapWorthyCrackers();
+
+    await scanCrackers({ ...makeEnv(), SWAP_ENABLED: 'false' });
+
+    expectCrackersVerdictWithoutSwap();
+  });
+
+  // `env.SWAP_ENABLED === 'true'` is a strict string compare on purpose, so
+  // every near-miss fails CLOSED. wrangler.toml vars arrive as strings, but a
+  // `.dev.vars`, a dashboard edit, or a future JSON config can hand over a
+  // boolean or a "True" — none of which may turn a parked feature back on by
+  // accident.
+  it.each([['True'], ['TRUE'], ['1'], ['yes'], [true], [1]])(
+    'SWAP_ENABLED=%p is NOT the string "true" and leaves the feature off',
+    async (value) => {
+      mockSwapWorthyCrackers();
+
+      await scanCrackers({ ...makeEnv(), SWAP_ENABLED: value });
+
+      expectCrackersVerdictWithoutSwap();
+    },
+  );
+
+  // The cost half of the switch, which the button assertions cannot see: off
+  // must also skip swap DISCOVERY — the OFF category read (and, on a miss,
+  // the background cache warm it triggers). readCachedCandidates is the only
+  // door into that block and it reads exactly one KV key shape, so "no
+  // swapcat: read" is the whole proof. `categoriesTags` is set here because
+  // pickSwapCategory returns null without it, which would skip the block for
+  // an unrelated reason and prove nothing.
+  it('with the switch off, no swap category is read from KV', async () => {
+    const env = makeEnv();
+    const keys = [];
+    const realGet = env.KV.get;
+    env.KV.get = async (k) => { keys.push(k); return realGet(k); };
+    mockSwapWorthyCrackers(['en:crackers']);
+
+    await scanCrackers(env);
+
+    // The cache warm needs no separate assertion, and the title no longer
+    // claims one: warmCategoryCache is only reachable INSIDE the discovery
+    // block, on the miss branch of this very read (rebuild-food.js —
+    // `const cached = await readCachedCandidates(...)` then `if (!cached)
+    // warmCategoryCache(...)`). No read means the block never ran, so no
+    // warm can have been queued. Asserting it directly would mean mocking
+    // swap-discovery.js, which would also blind the on-state control below.
+    expect(keys.some((k) => String(k).startsWith('swapcat:'))).toBe(false);
+  });
+
+  // Control for the case above — without it, "no swapcat: read" could just
+  // mean this product never reaches discovery at all.
+  it('with the switch on, the SAME scan does read the swap category cache', async () => {
+    const env = { ...makeEnv(), SWAP_ENABLED: 'true' };
+    const keys = [];
+    const realGet = env.KV.get;
+    env.KV.get = async (k) => { keys.push(k); return realGet(k); };
+    mockSwapWorthyCrackers(['en:crackers']);
+
+    await scanCrackers(env);
+
+    expect(keys.some((k) => String(k).startsWith('swapcat:'))).toBe(true);
+  });
+
+  // The fourth surface, and the only one with state behind it: the typed
+  // "swap"/"yes" offer is a swap_offer pending written BEFORE the send. Off
+  // must not arm it — an armed swap_offer with no offer visible would eat
+  // the next "yes" the user sends for some other reason.
+  it('with the switch off, no swap_offer pending is armed', async () => {
+    mockSwapWorthyCrackers();
+
+    await scanCrackers(makeEnv());
+
+    const armed = updateUser.mock.calls.some(
+      ([, fields]) => String(fields?.pending_action || '').includes('swap_offer'),
+    );
+    expect(armed).toBe(false);
+  });
+
+  // Control: the same scan with the switch on DOES arm it, so the case above
+  // is testing the flag and not some unrelated reason the offer stood down.
+  it('with the switch on, the SAME scan arms a swap_offer pending', async () => {
+    mockSwapWorthyCrackers();
+
+    await scanCrackers({ ...makeEnv(), SWAP_ENABLED: 'true' });
+
+    const armed = updateUser.mock.calls.some(
+      ([, fields]) => String(fields?.pending_action || '').includes('swap_offer'),
+    );
+    expect(armed).toBe(true);
+  });
+
+  // The residual case the switch deliberately does NOT cover: a swap_offer
+  // armed before the flag flipped is still honoured, because worker.js's
+  // resolver and pending-registry.js's variance_pick "swap" branch were left
+  // ungated on purpose. serializePending is the shared contract between the
+  // write here and those reads, so an off-flag environment must still be able
+  // to READ BACK a record written while it was on — otherwise the button
+  // already on someone's phone falls through to normal routing.
+  it('a swap_offer written while the switch was on still round-trips after it flips off', async () => {
+    mockSwapWorthyCrackers();
+    await scanCrackers({ ...makeEnv(), SWAP_ENABLED: 'true' });
+    const written = updateUser.mock.calls
+      .map(([, fields]) => fields?.pending_action)
+      .filter((p) => String(p || '').includes('swap_offer'))
+      .at(-1);
+
+    const back = readPending(written);
+
+    expect(back?.need).toBe('swap_offer');
+    expect(back?.swap?.text).toBeTruthy();
   });
 });
 
@@ -1186,15 +1465,38 @@ describe('handleRebuildFood — image branch A (legible label, code-computed ver
     identifyImage.mockResolvedValue(legibleScan({
       kind: 'product_front', ingredientsLegible: false, ingredients: [], productName: 'Mystery Snack',
     }));
+    // Stated explicitly (2026-09-12) instead of assumed. The comment below
+    // has always claimed "all mocked to null", but nothing in this test said
+    // so: `vi.clearAllMocks()` clears recorded CALLS, not implementations, so
+    // this inherited whichever product an earlier test happened to leave on
+    // the mock — a real product, which branch B then legitimately rendered a
+    // verdict for. The assertion only passed because that verdict carried
+    // enough buttons to go out via sendButtons, leaving some other message
+    // last on sendMessage. It was testing the wrong thing for the wrong
+    // reason, and the SWAP_ENABLED switch surfaced it by removing one button.
+    lookupIngredientsByName.mockResolvedValue(null);
 
     await handleRebuildFood('919999999999', '', user, intent, env, context);
 
     // No OFF/USDA/Brave mock returned anything usable (all mocked to null),
     // so this should degrade to the "couldn't get a reliable list" fallback
     // rather than inventing a verdict — never crash either way.
+    //
+    // Checks BOTH send channels, not sendMessage alone — same "don't assume
+    // which one fired" discipline the ❌ test above uses, so a verdict going
+    // out on the button path can't slip past.
+    //
+    // Asserts across every send rather than picking "the last one": an
+    // earlier draft took `[...sendMessage.mock.calls, ...sendButtons.mock
+    // .calls].at(-1)`, which is CONCATENATION order, not chronological —
+    // it returns the last sendButtons call whenever sendButtons fired at
+    // all, even if the verdict-bearing sendMessage came afterwards. That is
+    // the same "asserted on the wrong channel" hole this repair exists to
+    // close, just mirrored. What the test actually means is "no send
+    // carried a verdict", so that is what it now says.
     expect(sendMessage).toHaveBeenCalled();
-    const [, msg] = sendMessage.mock.calls.at(-1);
-    expect(msg).not.toMatch(/❌|✅/);
+    const allSends = [...sendMessage.mock.calls, ...sendButtons.mock.calls];
+    for (const send of allSends) expect(send[1]).not.toMatch(/❌|✅/);
   });
 
   it('a single-ingredient label photo marks the "why" snapshot singleIngredient (build step 12)', async () => {

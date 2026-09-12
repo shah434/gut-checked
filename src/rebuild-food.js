@@ -23,6 +23,7 @@ import { nextAsk } from './next-ask.js';
 import { buildFormOfferBody } from './rule-add.js';
 import { scanSuggestsTradition, traditionAskEligible } from './tradition-ask.js';
 import { effectiveRestrictions, hasConfirmedAllergy, hasConfirmedDiet } from './profiles.js';
+import { settledCategories } from './allergen-relevance.js';
 import { dietGapLine } from './diet-counterfactual.js';
 // INGREDIENTS_JSON_INSTRUCTION is no longer used here — both image branches
 // get ingredients from structured tool output (identify.js) rather than a
@@ -441,7 +442,13 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       const fastPathIntro = (isNewUser && messageType === 'text')
         ? `Hi, I'm Samta 😄 I check every ingredient against your own rules.\n\n`
         : '';
-      const verdictMsg = fastPathIntro + renderVerdict({ ...evald, productName: null });
+      // Same settled-categories filter as the main pipeline below — this
+      // fast path renders its own verdict, so it needs its own copy of the
+      // gate or the same allergen would be dropped on a photo and kept on a
+      // typed question about the same food.
+      const verdictMsg = fastPathIntro + renderVerdict({
+        ...evald, productName: null, settledAllergenCats: settledCategories(user),
+      });
 
       // AWAITED, not ctx.waitUntil — and BEFORE the send. This snapshot is
       // what "why"/"Explain more" reads back, and a fire-and-forget write
@@ -2433,6 +2440,12 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       askEnumerates: ask?.kind === 'rule_add_offer',
       askingAboutTags,
       combineAskWithHeadsUp: foldAskIntoHeadsUp,
+      // Allergy categories this user has already ANSWERED on — a select-form
+      // box they saw and left empty, or an ask they said no to. The "🚩
+      // _Allergy_:" row drops those, because it is a question and they have
+      // answered it (allergen-relevance.js). Cross-contamination advisories
+      // are never dropped, and "explain more" still lists everything.
+      settledAllergenCats: settledCategories(user),
     });
 
     // The KV `log:image:*` blob was DELETED here (perf review 2026-08-11). It

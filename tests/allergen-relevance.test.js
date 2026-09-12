@@ -9,8 +9,11 @@
 import { describe, it, expect } from 'vitest';
 import {
   isSurprisingAllergen, relevantAskCategories, askCategoryFor,
-  ASKABLE_CATEGORIES, EXPECTED,
+  ASKABLE_CATEGORIES, EXPECTED, settledCategories,
 } from '../src/allergen-relevance.js';
+import { evaluateVerdict } from '../src/verdict-eval.js';
+import { renderVerdict } from '../src/verdict.js';
+import { effectiveRestrictions } from '../src/profiles.js';
 
 describe('isSurprisingAllergen — fails toward showing', () => {
   it('shows when categoryTags is missing entirely', () => {
@@ -163,5 +166,94 @@ describe('table integrity', () => {
       expect(k, k).toBe(k.toLowerCase());
       expect(k.startsWith('en:'), k).toBe(true);
     }
+  });
+});
+
+
+// ── The line stops once it has been answered ────────────────────────────────
+// This module's header always said the row is a question, not a standing
+// warning — but only the ASK consulted the ledger, so the row itself ran
+// forever. These pin the half that was missing.
+function ledger(entries) {
+  return { scans: 3, all_scans: 3, cooldown_until: 0, stopped: false, asks: entries };
+}
+function entry(outcome, extra = {}) {
+  return { shown: 1, soft: 0, at_appearances: 0, at_scan: 0, outcome, ...extra };
+}
+
+describe('settledCategories — an ANSWER, never a used-up budget', () => {
+  it('counts a form box left empty (recorded as "accepted" with no rule)', () => {
+    expect([...settledCategories({ ask_state: ledger({ sesame: entry('accepted') }) })]).toEqual(['sesame']);
+  });
+
+  it('counts an outright "no" to the ask', () => {
+    expect([...settledCategories({ ask_state: ledger({ soy: entry('declined') }) })]).toEqual(['soy']);
+  });
+
+  it('counts the legacy declined_asks array', () => {
+    expect([...settledCategories({ declined_asks: ['peanut'] })]).toEqual(['peanut']);
+  });
+
+  it('does NOT count an ask that merely ran out of turns — nobody answered it', () => {
+    expect([...settledCategories({ ask_state: ledger({ soy: entry(null, { shown: 3 }) }) })]).toEqual([]);
+    expect([...settledCategories({ ask_state: ledger({ soy: entry(null, { soft: 2 }) }) })]).toEqual([]);
+  });
+
+  it('ignores ledger keys that are not askable allergy categories', () => {
+    expect([...settledCategories({ ask_state: ledger({ diet_pick: entry('accepted'), onion: entry('accepted') }) })]).toEqual([]);
+  });
+
+  it('is empty for a user with no history at all', () => {
+    expect([...settledCategories({})]).toEqual([]);
+    expect([...settledCategories(null)]).toEqual([]);
+  });
+});
+
+describe('the allergy row drops categories the user has answered', () => {
+  const user = { confirmed_profiles: ['vegetarian'], base_diet: 'vegetarian' };
+  const ing = (name, tag) => ({ name, tag, confidence: 1, source: 'dictionary' });
+  const label = [ing('Wheat flour', 'wheat'), ing('Sesame seeds', 'sesame'), ing('Sugar', null)];
+
+  function render(u, ingredients) {
+    const profile = effectiveRestrictions(u);
+    const evald = evaluateVerdict(ingredients, profile);
+    return renderVerdict({
+      ...evald, productName: 'Til Chikki', profileLabel: profile.label,
+      settledAllergenCats: settledCategories(u),
+    });
+  }
+
+  it('still names an allergen nobody has answered about', () => {
+    expect(render(user, label)).toMatch(/has gluten and sesame/);
+  });
+
+  it('stops naming it once the user has said no', () => {
+    const answered = { ...user, ask_state: ledger({ sesame: entry('accepted'), gluten_free: entry('accepted') }) };
+    const msg = render(answered, label);
+    expect(msg).not.toMatch(/sesame/i);
+    expect(msg).not.toMatch(/Worth knowing/);
+  });
+
+  it('NEVER drops a "may contain" advisory — a shared factory is a different risk', () => {
+    const answered = {
+      ...user,
+      ask_state: ledger({ sesame: entry('accepted'), gluten_free: entry('accepted'), peanut: entry('accepted') }),
+    };
+    const msg = render(answered, [...label, ing('may contain peanuts', 'cross_contamination:peanut')]);
+    expect(msg).toMatch(/may contain peanuts/);
+  });
+
+  it('keeps an allergen the user was never asked about, even when others are settled', () => {
+    const answered = { ...user, ask_state: ledger({ gluten_free: entry('accepted') }) };
+    const msg = render(answered, label);
+    expect(msg).toMatch(/sesame/);
+    expect(msg).not.toMatch(/gluten/);
+  });
+
+  it('with no settledAllergenCats passed at all, behaves exactly as before', () => {
+    const profile = effectiveRestrictions(user);
+    const evald = evaluateVerdict(label, profile);
+    expect(renderVerdict({ ...evald, productName: 'Til Chikki', profileLabel: profile.label }))
+      .toMatch(/has gluten and sesame/);
   });
 });

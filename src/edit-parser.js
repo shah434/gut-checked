@@ -190,7 +190,7 @@ ${tagIds}
 
 RULES:
 - "unflag": the user wants an ingredient to STOP being flagged going forward — "remove gelatin", "stop flagging MSG", "I eat potatoes now", "but I eat eggs", "unflag onion", "don't flag garlic".
-- "flag": the user wants an ingredient to START being flagged — "flag peanut for me", "also flag soy", "I don't eat mushrooms", "add dairy to my restrictions".
+- "flag": the user wants an ingredient to START being flagged — "flag peanut", "flag peanut for me", "also flag soy", "I don't eat mushrooms", "add dairy to my restrictions".
 - "unclear": the message isn't a profile-edit request at all, OR it names something with no matching tag id in the list above. Never guess a close-but-wrong tag — "unclear" with an empty tag is always safer than a wrong tag. ALWAYS set "reason" when action is "unclear":
     - "no_matching_tag" — the user IS asking to flag/avoid a food, but nothing in the tag list matches it ("allergic to shellfish", "flag mustard for me", "I can't eat celery"). Also set "term" to the food word they used, lowercase, singular. This includes AMBIGUOUS words that could map to more than one tag ("nuts" — could be peanut or tree_nut): set term to that word rather than picking one.
     - "not_an_edit" — the message isn't a profile-edit request at all (a question, a greeting, a scan comment).
@@ -337,7 +337,22 @@ export async function parseProfileEdit(text, env, user) {
 // so it never matched here. Same fix applied together with the identical gap
 // in commands.js's RULE_NOUN/RE_ALLERGY_CLEAR_ALL/RE_ALLERGY_ADD_BARE and
 // diet-allergy-parser.js's ALLERGY_TRAILING_RE.
-export const RE_EDIT_SIGNAL = /\b(?:remove|unflag|stop flagging|don'?t flag|no longer flag)\b|\bflag\b[^.?!]*\bfor me\b|\balso flag\b|\badd\b[^.?!]*\b(?:restrictions?|profile|diet)\b|\bi (?:eat|can eat|do eat)\b|\bi don'?t eat\b|\b(?:is|are) (?:fine|ok|okay) (?:for|with) me\b|\bi(?:'m| am) (?:ok|okay|fine) with\b|\ballergic\b|\ballerg(?:y|ies|ens?)\b|\bi can'?t (?:eat|have)\b|\bintolerant\b|\bintolerance\b/i;
+// `\bflag\s+[a-z]` (2026-09-12) — bare "flag sesame" wrote NOTHING before
+// today. The only `flag` branch was the one immediately after it, which
+// requires a trailing "for me", so the two shortest, most obvious ways to say
+// this ("flag sesame", "flag sesame please") both fell silently through to the
+// food journey — the exact silent no-op on safety-critical input this gate's
+// own header calls the failure to avoid. Found while adding the select-form
+// save message, which now teaches this phrase: copy that names a trigger
+// phrase has to be checked against the trigger, not assumed.
+//
+// Widening `flag` is cheap in the direction that matters. A false positive
+// ("do you flag nuts?") costs one Haiku call that comes back with nothing
+// actionable and falls through to normal routing (commands.js's
+// applyConversationalEdit returns false and the handler continues) — and
+// "what do you flag for me" is claimed by RE_PROFILE_VIEW well before this
+// gate is ever consulted.
+export const RE_EDIT_SIGNAL = /\b(?:remove|unflag|stop flagging|don'?t flag|no longer flag)\b|\bflag\s+[a-z]|\bflag\b[^.?!]*\bfor me\b|\balso flag\b|\badd\b[^.?!]*\b(?:restrictions?|profile|diet)\b|\bi (?:eat|can eat|do eat)\b|\bi don'?t eat\b|\b(?:is|are) (?:fine|ok|okay) (?:for|with) me\b|\bi(?:'m| am) (?:ok|okay|fine) with\b|\ballergic\b|\ballerg(?:y|ies|ens?)\b|\bi can'?t (?:eat|have)\b|\bintolerant\b|\bintolerance\b/i;
 
 // Indirect avoidance phrasing. Fires even when the food named is one we don't
 // track: "I can't track celery yet" is a far better answer than silence, and

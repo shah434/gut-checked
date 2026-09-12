@@ -1436,6 +1436,30 @@ export function renderVerdict(v) {
       // category (e.g. a declared sulfite sensitivity) — naming SOMETHING
       // beats silence on a safety row, even if it can't be grouped.
       const cat = askCategoryFor(a.tag);
+      // Already answered -> not news. `settledAllergenCats` is the set of
+      // categories this user has actually given an answer on
+      // (allergen-relevance.js's settledCategories — a form box they saw and
+      // left empty, or an ask they said no to), and this row is a QUESTION by
+      // design, not a standing warning. Asking it again forever is the thing
+      // that module's header says it must not become.
+      //
+      // Applied HERE, and only to `direct`, for three separate reasons:
+      //
+      //   1. The ADVISORY branch above has already `continue`d. A "may
+      //      contain sesame" is a different risk from sesame in the recipe —
+      //      the watchlist marks those tags `alwaysWarn` and the evaluator
+      //      never filters them by anyone's profile — so they survive this
+      //      regardless of what was ticked. That is the safety floor under
+      //      this change.
+      //   2. In the RENDERER, not the evaluator: `evald.allergens` stays
+      //      complete, so "explain more" still lists everything, and nothing
+      //      that reasons about allergens (next-ask's fold, pickBtwFact's
+      //      dedupe) starts seeing a shorter list than the label actually has.
+      //      Only the sentence gets shorter.
+      //   3. Absent/empty set = today's behaviour exactly, which is what
+      //      keeps every existing caller and test unaffected. The scan path
+      //      opts in by passing it.
+      if (cat && v.settledAllergenCats?.has?.(cat)) continue;
       const label = cat ? HEADS_UP_ALLERGEN_LABEL[cat] || cat.replace(/_/g, ' ') : n;
       if (!seenCategory.has(label)) { seenCategory.add(label); direct.push(label); }
     }

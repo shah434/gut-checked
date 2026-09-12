@@ -6,6 +6,8 @@ import {
   verifyWrittenRow,
 } from '../src/select-apply.js';
 import { findVariancePointToAsk } from '../src/variance-ask.js';
+import { findTriggeredCategory } from '../src/category-ask.js';
+import { shouldTryProfileEdit } from '../src/edit-parser.js';
 import { loadLedger, readLedger, resetAsk } from '../src/ask-ledger.js';
 import { ADD_ASK_KEY } from '../src/rule-add.js';
 
@@ -176,12 +178,43 @@ describe('computePlan — the diff (§7.1)', () => {
 });
 
 describe('buildConfirmationMessage (§7.9)', () => {
-  it('nothing changed reads as "nothing to change", not "All set"', () => {
+  it('nothing changed reads as "nothing to change", not "All set" — the recovery line must not flip the headline', () => {
     const user = { confirmed_profiles: ['vegetarian', 'peanut'] };
     const plan = computePlan(user, sanitizePayload(user, heldIds(user), { screen1Checked: ['category:peanut'] }));
     const msg = buildConfirmationMessage(plan);
     expect(msg.headline).toMatch(/Nothing to change/);
+    expect(msg.lines).toEqual(['Missed something? Just tell me any time — like "flag sesame".']);
+  });
+
+  it('no lines at all when screen 1 was never shown and nothing changed', () => {
+    // No held rules, so an empty submission removes nothing — this isolates
+    // the "screen 1 invisible" case (a diet-only link) from a removal.
+    const user = { confirmed_profiles: ['vegetarian'] };
+    const plan = computePlan(user, sanitizePayload(user, [], {}));
+    const msg = buildConfirmationMessage(plan);
+    expect(msg.headline).toMatch(/Nothing to change/);
     expect(msg.lines).toEqual([]);
+  });
+
+  it('the recovery line comes LAST, after the real changes', () => {
+    const user = { confirmed_profiles: ['vegetarian'] };
+    const plan = computePlan(user, sanitizePayload(user, heldIds(user), { screen1Checked: ['category:peanut'] }));
+    const msg = buildConfirmationMessage(plan);
+    expect(msg.headline).toBe('All set');
+    expect(msg.lines[0]).toMatch(/From now on I'll watch for peanut/);
+    expect(msg.lines[msg.lines.length - 1]).toMatch(/Missed something\?/);
+  });
+
+  // The line names a trigger phrase, so the phrase has to trigger. "flag
+  // sesame" routed to NOTHING until edit-parser.js's RE_EDIT_SIGNAL was
+  // widened in the same change; this is what stops the copy and the gate
+  // from drifting apart.
+  it('the phrase the recovery line teaches actually reaches the profile-edit path', () => {
+    const user = { confirmed_profiles: ['vegetarian'] };
+    const plan = computePlan(user, sanitizePayload(user, heldIds(user), { screen1Checked: [] }));
+    const line = buildConfirmationMessage(plan).lines.find((l) => /Missed something/.test(l));
+    const taught = line.match(/like "([^"]+)"/)[1];
+    expect(shouldTryProfileEdit(taught)).toBe(true);
   });
 
   it('a survivor (stillFlagged), nothing added: the "survived only" sentence (§7.9), not the bracket style', () => {
@@ -196,6 +229,32 @@ describe('buildConfirmationMessage (§7.9)', () => {
     const plan = computePlan(user, sanitizePayload(user, heldIds(user), { screen1Checked: ['category:peanut'] }));
     const msg = buildConfirmationMessage(plan);
     expect(msg.lines[0]).toBe("From now on I'll watch for peanut and dairy (comes with Vegan).");
+  });
+
+  // The diet and the newly-watched rules are one act, so they are one
+  // sentence. They used to print as two unrelated announcements about the
+  // same thirty seconds of work ("From now on I'll watch for peanut." /
+  // "You're Vegan now.").
+  it('a diet change and an added rule read as ONE sentence', () => {
+    const user = { confirmed_profiles: ['vegetarian'] };
+    const plan = computePlan(user, sanitizePayload(user, heldIds(user), { screen1Checked: ['category:peanut'], diet: 'Vegan' }));
+    const msg = buildConfirmationMessage(plan);
+    expect(msg.lines[0]).toBe("You're Vegan now, and I'll watch for peanut too.");
+  });
+
+  it('does NOT join when the diet sentence already carries its own skip clause — that produced two "too"s', () => {
+    const user = { confirmed_profiles: ['vegetarian'] };
+    const plan = computePlan(user, sanitizePayload(user, heldIds(user), { screen1Checked: ['category:peanut'], diet: 'Jain' }));
+    const msg = buildConfirmationMessage(plan);
+    expect(msg.lines[0]).toMatch(/^You're Jain now, so I'll skip .* too\.$/);
+    expect(msg.lines[1]).toBe("From now on I'll watch for peanut.");
+    expect(msg.lines[0]).not.toMatch(/too,/);
+  });
+
+  it('a plain diet change keeps one sentence shape with the overlay branch', () => {
+    const user = { confirmed_profiles: ['vegetarian'] };
+    const plan = computePlan(user, sanitizePayload(user, heldIds(user), { screen1Checked: [], diet: 'Vegan' }));
+    expect(buildConfirmationMessage(plan).lines[0]).toBe("You're Vegan now.");
   });
 
   it('newly added caps at 3 named then "and N more"', () => {
@@ -310,8 +369,10 @@ describe('computePlan — form submission records tradition decisions in ask_sta
     }
   });
 
-  it('does not touch ask_state when there is no variance submission', () => {
-    const plan = computePlan(jain(), sanitizePayload(jain(), heldIds(jain()), { screen1Checked: [] }));
+  it('does not touch ask_state when there is no variance submission and screen 1 was not shown', () => {
+    // [] for the shown rows is what select-route.js passes when screen 1 was
+    // invisible — nothing was asked on this visit, so nothing is answered.
+    const plan = computePlan(jain(), sanitizePayload(jain(), [], { screen1Checked: [] }));
     expect(plan.fields.ask_state).toBeUndefined();
   });
 
@@ -369,5 +430,88 @@ describe('applySubmit\'s ask_state compose — pins the fix for the clobber bug'
     const naiveLedger = readLedger(user); // the pre-fix version: always from `user`, never `fields`
     const naiveWithAskState = { ...plan.fields, ask_state: resetAsk(naiveLedger, ADD_ASK_KEY) };
     expect(naiveWithAskState.ask_state.asks.onion).toBeUndefined();
+  });
+});
+
+// An UNCHECKED box on screen 1 is an answer — the same rule the tradition
+// screen above has always applied, extended to the screen that was missing
+// it. Before this, a user who was shown "Sesame allergy", left it empty and
+// submitted got asked "want me to always flag sesame?" on their next label
+// with sesame in it.
+describe('computePlan — screen 1 silence is an answer', () => {
+  const shown = ['category:peanut', 'category:sesame', 'category:egg'];
+
+  it('records an unticked row as answered, so the per-scan ask stops', () => {
+    const user = { confirmed_profiles: ['vegetarian'] };
+    const plan = computePlan(user, sanitizePayload(user, shown, { screen1Checked: ['category:peanut'] }));
+    expect(plan.fields.ask_state.asks.sesame.outcome).toBe('accepted');
+  });
+
+  it('does NOT record a ticked row — that rule is confirmed, and turning it off later should be askable again', () => {
+    const user = { confirmed_profiles: ['vegetarian'] };
+    const plan = computePlan(user, sanitizePayload(user, shown, { screen1Checked: ['category:peanut'] }));
+    expect(plan.fields.ask_state.asks.peanut).toBeUndefined();
+  });
+
+  it('records nothing for rows that were never rendered', () => {
+    // tree_nut was not on the shown list, so it was never asked and must
+    // stay askable.
+    const user = { confirmed_profiles: ['vegetarian'] };
+    const plan = computePlan(user, sanitizePayload(user, shown, { screen1Checked: [] }));
+    expect(plan.fields.ask_state.asks.tree_nut).toBeUndefined();
+  });
+
+  it('an unticked "Egg allergy" also answers the eggless ask, which keys on the same ingredient', () => {
+    const user = { confirmed_profiles: ['vegetarian'] };
+    const plan = computePlan(user, sanitizePayload(user, shown, { screen1Checked: [] }));
+    expect(plan.fields.ask_state.asks.eggless.outcome).toBe('accepted');
+  });
+
+  it('an unticked dairy row does NOT answer the vegan ask — vegan asks about egg and honey too', () => {
+    const user = { confirmed_profiles: ['vegetarian'] };
+    const plan = computePlan(user, sanitizePayload(user, ['category:dairy_free'], { screen1Checked: [] }));
+    expect(plan.fields.ask_state.asks.dairy_free.outcome).toBe('accepted');
+    expect(plan.fields.ask_state.asks.vegan).toBeUndefined();
+    expect(plan.fields.ask_state.asks.vegetarian).toBeUndefined();
+  });
+
+  it('uses "accepted", which leaves the global cooldown clear — a form submit is not "leave me alone"', () => {
+    const user = { confirmed_profiles: ['vegetarian'] };
+    const plan = computePlan(user, sanitizePayload(user, shown, { screen1Checked: [] }));
+    expect(plan.fields.ask_state.cooldown_until).toBe(0);
+  });
+
+  it('composes with a tradition submission instead of clobbering it', () => {
+    const user = {
+      base_diet: 'vegetarian', religious_overlay: 'jain', confirmed_profiles: ['vegetarian'],
+    };
+    const payload = {
+      screen1Checked: [],
+      variance: { tradition: 'jain', ids: [...CATEGORIES.jain.variancePoints] },
+    };
+    const plan = computePlan(user, sanitizePayload(user, shown, payload));
+    expect(plan.fields.ask_state.asks.onion.outcome).toBe('accepted');
+    expect(plan.fields.ask_state.asks.sesame.outcome).toBe('accepted');
+  });
+});
+
+// The end-to-end point of the change: the engine that raises the ask must
+// actually go quiet afterwards. findTriggeredCategory is the gate.
+describe('an unticked allergy box silences the per-scan category ask', () => {
+  it('asks before the form, and not after', () => {
+    const user = { confirmed_profiles: ['vegetarian'] };
+    const profile = { restrictions: [] };
+    const flagHits = { sesame: 3 };
+    const scanTags = ['sesame'];
+
+    const before = findTriggeredCategory(user, flagHits, profile, scanTags, loadLedger(user));
+    expect(before).toBe('sesame');
+
+    const plan = computePlan(
+      user,
+      sanitizePayload(user, ['category:sesame'], { screen1Checked: [] })
+    );
+    const after = { ...user, ...plan.fields };
+    expect(findTriggeredCategory(after, flagHits, profile, scanTags, loadLedger(after))).toBeNull();
   });
 });

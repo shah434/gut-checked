@@ -1,7 +1,7 @@
 // ============================================
 // pending-photo.js — the cached first photo behind the "send a clearer
 // picture" combine (migrations/027_pending_photos.sql). One row PER PHONE,
-// holding the bytes of the most recent incomplete-label photo, 10-min TTL.
+// holding the bytes of the most recent incomplete-label photo, 2-min TTL.
 //
 // Supabase-backed, not KV (2026-08-18, same bug class as why_snapshots /
 // rule_undos — see PLAN_KV_STALE_READ_FIXES_2026-08-17.md §3): Cloudflare
@@ -16,16 +16,35 @@
 // right question. Writes are UPSERTS (Prefer: resolution=merge-duplicates),
 // so re-arming with the newest photo REPLACES — a third photo never
 // accumulates (the combine is bounded to two photos).
+//
+// TTL 10min -> 2min (2026-08-24, docs/SPEC_PHOTO_COMBINE_IDENTITY_CHECK_2026-08-24.md
+// phase 1) — live bug: a phone-keyed, product-blind 10-minute window let an
+// unrelated LATER product get silently merged with a stale held photo from
+// an earlier, different scan ("Jules Destrooper" leaking into a completely
+// different product's identification). This window's only real job is to
+// span the gap between "send a clearer picture" and someone standing in an
+// aisle taking that second photo — a few seconds to at most a couple of
+// minutes, not a whole shopping trip. Shrinking it is phase 1 of that spec:
+// zero model risk, fully testable, and shrinks the bug's exposure on its
+// own before any smarter same-product check (phase 2/3) is even built.
 // ============================================
 import { hashPhone } from './utils.js';
 import { sbTableUrl, sbHeaders, sbSelectFirst, sbDelete, sbPurgeExpired } from './supabase.js';
 
-const PENDING_PHOTO_TTL_MS = 10 * 60 * 1000; // 10 min, matching the old KV TTL
+const PENDING_PHOTO_TTL_MS = 2 * 60 * 1000; // 2 min — see TTL comment above
 
+// productName/barcode (2026-08-24, phase 2 of the identity-check spec) —
+// whatever this scan already resolved, so a LATER combine attempt can check
+// identity before trusting the merge (readPendingPhoto below). Both
+// optional: a scan that never resolved either passes null/undefined here,
+// same as it always implicitly did, and the combine falls back to today's
+// unconditional-merge behaviour for that row (spec §3.5) — this can only
+// ever ADD a way to catch a proven mismatch, never remove today's default.
+//
 // Upserts the most recent incomplete photo for this phone (one row per
 // phone, replaced on re-arm). Returns true on success, false on any failure —
 // a failed write means the next photo is simply scanned fresh, never a crash.
-export async function writePendingPhoto(env, phone, { base64, mimeType }) {
+export async function writePendingPhoto(env, phone, { base64, mimeType, productName = null, barcode = null }) {
   const now = Date.now();
   try {
     const res = await fetch(sbTableUrl(env, 'pending_photos'), {
@@ -38,6 +57,8 @@ export async function writePendingPhoto(env, phone, { base64, mimeType }) {
         phone_number: phone,
         base64,
         mime_type: mimeType,
+        product_name: productName,
+        barcode,
         expires_at: new Date(now + PENDING_PHOTO_TTL_MS).toISOString(),
       }),
     });
@@ -56,11 +77,18 @@ export async function writePendingPhoto(env, phone, { base64, mimeType }) {
 // construction (this is the one single-slot-per-phone case in the ephemeral
 // state tables), expiry-checked. Returns null on any failure — the caller
 // degrades to an ordinary fresh scan, never a crash.
+//
+// productName/barcode come back as whatever was stored (null for a
+// pre-migration row, or a scan that resolved neither) — the caller decides
+// what "no identity on file" means, this function only reports what's there.
 export async function readPendingPhoto(env, phone) {
   const row = await sbSelectFirst(env, 'pending_photos', `phone_number=eq.${encodeURIComponent(phone)}&limit=1`, 'coverage');
   if (!row) return null;
   if (new Date(row.expires_at).getTime() <= Date.now()) return null;
-  return { base64: row.base64, mimeType: row.mime_type };
+  return {
+    base64: row.base64, mimeType: row.mime_type,
+    productName: row.product_name ?? null, barcode: row.barcode ?? null,
+  };
 }
 
 // Consume a combined row (pending-registry-style "clears the stash"): the

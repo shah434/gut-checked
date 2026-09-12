@@ -1381,6 +1381,106 @@ Test count 2,311 → 2,383.
 
 ---
 
+## 7p. The select form's silence is an answer (2026-09-12)
+
+Branch `feature/form-answers-settle-asks`. One question started it: *if a
+user sets diet and allergies through the web form, do we ask them about
+allergies again later?* We did — and the audit turned up two live bugs on the
+way to fixing it.
+
+**The asymmetry.** Screen 3 (Jain/BAPS variance) had always treated an
+unticked box as a real answer: `computePlan` records `recordOutcome(tag,
+'accepted')` for every point on that screen, ticked or not. Screen 1
+(allergies) recorded nothing. `findTriggeredCategory` only skips a category
+the user has CONFIRMED, so someone shown "Sesame allergy", who left it empty
+and submitted, got *"want me to always flag sesame?"* two scans later — a
+question they had answered by omission minutes earlier. Worse, `applySubmit`
+resets `ADD_ASK_KEY` and clears the global cooldown on every save, so the
+re-ask arrived sooner than it otherwise would. Not a considered difference —
+the two screens were written to different rules.
+
+**What landed:**
+
+- **Unticked screen-1 rows are now recorded as answered** (`select-apply.js`).
+  Three guards: only rows actually RENDERED (`sanitized.shownScreen1Ids`,
+  which `select-route.js` passes as `[]` whenever `prefill.screen1.visible` is
+  false — a diet-only link never showed a box, so its silence means nothing);
+  only UNTICKED rows (a ticked one lands in `confirmed_profiles`, which the
+  engine already honours, and recording it would bind a state the form never
+  asked about); category rows only. Outcome is `'accepted'`, matching the
+  variance block — in this ledger's vocabulary that means "answered", and
+  unlike `'declined'` it doesn't arm the global cooldown, which would be
+  backwards for someone who just filled in a form.
+- **`askKeysAnsweredBy(catId)`** — an unticked "Egg allergy" (`egg`) also
+  settles `eggless`, since `egg` is not itself an ask key and `eggless` is the
+  key the engine would later raise about the same ingredient. Written as a
+  discriminator-subset test, not an egg→eggless map, so it stays true if the
+  watchlist grows another such pair — and stays conservative: `dairy_free`
+  does NOT settle `vegan` (vegan asks about egg and honey too).
+- **`settledCategories(user)`** (`allergen-relevance.js`) + the `🚩 _Allergy_`
+  row now drops categories the user has answered on. That module's header
+  always said the row is "a question, not a standing warning… we never raise
+  it again" — but only the ASK consulted the ledger; the RENDER never did, so
+  the row ran forever. Recording form silence is what made it urgent: a user
+  can now say no to seven boxes in one breath and be told about two of them
+  on every scan for the rest of time.
+
+**Three deliberate boundaries on that filter:**
+1. SETTLED means answered (`'accepted'`/`'declined'`/legacy `declined_asks`),
+   never merely retired. An ask that exhausted its 3-appearance budget or took
+   two soft "not now"s was never answered, so the fact is still news.
+   `isRetired` is the right predicate for whether to ASK and the wrong one
+   here.
+2. Cross-contamination advisories are NEVER dropped — the `direct`/`advisory`
+   split happens before the filter. "May contain sesame" is a different risk
+   class (`alwaysWarn`, never profile-filtered) and is the safety floor under
+   this whole change.
+3. Filtered in the RENDERER, not the evaluator. `evald.allergens` stays
+   complete, so "explain more" still lists everything, `next-ask`'s fold and
+   `pickBtwFact`'s dedupe still see the real list — and **the verdict cache
+   needed no schema bump**, because what gets stored is unchanged. Only the
+   sentence got shorter.
+
+**Two live bugs found on the way, both fixed here:**
+
+- **`flag sesame` wrote nothing.** `RE_EDIT_SIGNAL`'s only `flag` branch was
+  `\bflag\b[^.?!]*\bfor me\b` — the trailing "for me" was mandatory, so the
+  two shortest forms ("flag sesame", "flag sesame please") fell silently
+  through to the food journey. Exactly the silent no-op on safety-critical
+  input that gate's own header exists to prevent. Found only because the new
+  save-message copy teaches that phrase: **copy naming a trigger phrase must
+  be checked against the trigger, not assumed.** There is now a test that
+  extracts the phrase from the rendered sentence and asserts it routes, so the
+  two can't drift. Single-term flags still go to Haiku (unchanged — they
+  always did, even with "for me"); 2+ terms resolve from the dictionary.
+- **A paragraph break inside one confirmation line.** The WhatsApp caller
+  joins `lines` with blank lines, but the saved web screen wraps each entry in
+  its own `<p>` (`select-form.js:639`), so an embedded `\n\n` would have
+  rendered as one run-on paragraph there. Caught by a test, not by reading.
+
+**Copy (§7.9).** The save message read as two unrelated announcements about
+the same thirty seconds of work — "From now on I'll watch for peanut." /
+"You're Vegan now." Now one sentence: *"You're Vegan now, and I'll watch for
+peanut too."* The diet leads (bigger fact, the line users re-read) and the
+rules ride on the end. `"You're set as X now"` → `"You're X now"`, matching
+the overlay branch — a third sentence shape for one fact was what made the
+line hard to join onto anything. NOT joined when the overlay skip clause is
+present (`dietSkipNames`), since that sentence is long and already ends in
+"too". New last line, shown only when screen 1 actually rendered:
+*Missed something? Just tell me any time — like "flag sesame".*
+
+**The trade, stated plainly.** A deliberately empty box is now honoured, and
+an ACCIDENTALLY empty one loses its most visible reminder. Three recovery
+paths remain: "may contain" advisories still print, "explain more" still
+lists every ingredient, and the save message now teaches the fix. Judged worth
+it — the noise was on every scan for every user; a missed tick is occasional
+and still recoverable. **Live effect beyond form users:** anyone who has ever
+tapped "don't flag that" on an allergy ask stops seeing that row immediately.
+
+Test count 2,669 → 2,696.
+
+---
+
 ## 8. Next, in order
 
 **Handoff as of 2026-08-19.** State: `main` = `f854e97`, prod (via CI) +

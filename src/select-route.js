@@ -103,7 +103,26 @@ export async function handleSelectApi(req, env, ctx) {
     return jsonResponse({ ok: false }, 500);
   }
 
-  const storedIds = (row.prefill?.screen1?.rows || []).map((r) => r.id);
+  // Only the rows screen 1 ACTUALLY RENDERED, and only when that screen was
+  // visible at all. Both halves matter now that an unchecked row is recorded
+  // as a real answer (select-apply.js's computePlan):
+  //
+  //   - `visible: false` is the scan-mode link whose scan turned up nothing
+  //     allergy-tier, and the `hideDiet` allergy link's mirror case. The
+  //     form opens straight on screen 2 and the user never sees an allergy
+  //     box, so an empty screen1Checked means "never asked", not "no".
+  //     Passing [] here is what keeps those submissions from silencing every
+  //     allergy ask the user has never been shown.
+  //   - A session row written before this change has no `visible` key, so it
+  //     reads falsy and records nothing — the old behaviour, which is the
+  //     safe direction to fail in.
+  //
+  // Narrowing the allowlist to the same set is correct too: when screen 1
+  // didn't render, it has nothing to submit, and allowedScreen1Ids(user)
+  // still covers the eight + held either way (select-apply.js §9).
+  const storedIds = row.prefill?.screen1?.visible
+    ? (row.prefill?.screen1?.rows || []).map((r) => r.id)
+    : [];
   const sanitized = sanitizePayload(user, storedIds, payload);
   const plan = computePlan(user, sanitized);
 

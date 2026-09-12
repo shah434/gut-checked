@@ -30,17 +30,39 @@ describe('writePendingPhoto', () => {
       mime_type: 'image/jpeg',
     });
     expect(body.expires_at).toBeTruthy();
+    // productName/barcode default to null when the caller doesn't have
+    // either (2026-08-24, phase 2 of the identity-check spec) — not
+    // omitted from the payload, since PostgREST needs the column present
+    // to overwrite a previous row's value on re-arm.
+    expect(body.product_name).toBeNull();
+    expect(body.barcode).toBeNull();
   });
 
-  it('expires_at is 10 min out, matching the old KV TTL', async () => {
+  it('stores productName/barcode when the caller has them', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', fetchMock);
+    await writePendingPhoto(env, '15551234567', {
+      base64: 'AAAA', mimeType: 'image/jpeg', productName: 'Jules Destrooper Rice Crackers', barcode: '012345678905',
+    });
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.product_name).toBe('Jules Destrooper Rice Crackers');
+    expect(body.barcode).toBe('012345678905');
+  });
+
+  // 10min -> 2min (2026-08-24, docs/SPEC_PHOTO_COMBINE_IDENTITY_CHECK_2026-08-24.md
+  // phase 1) — live bug: a 10-minute, product-blind window let an unrelated
+  // LATER product silently combine with a stale held photo from an earlier,
+  // different scan. This window only needs to span "send a clearer picture"
+  // -> someone actually taking that second photo, not a whole shopping trip.
+  it('expires_at is 2 min out', async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true });
     vi.stubGlobal('fetch', fetchMock);
     const before = Date.now();
     await writePendingPhoto(env, '15551234567', { base64: 'AAAA', mimeType: 'image/jpeg' });
     const body = JSON.parse(fetchMock.mock.calls[0][1].body);
     const msOut = new Date(body.expires_at).getTime() - before;
-    expect(msOut).toBeGreaterThanOrEqual(10 * 60 * 1000 - 1000);
-    expect(msOut).toBeLessThanOrEqual(10 * 60 * 1000 + 1000);
+    expect(msOut).toBeGreaterThanOrEqual(2 * 60 * 1000 - 1000);
+    expect(msOut).toBeLessThanOrEqual(2 * 60 * 1000 + 1000);
   });
 
   it('returns false, never throws, on an HTTP error', async () => {
@@ -67,13 +89,28 @@ describe('readPendingPhoto — phone-keyed (one slot per phone is correct here)'
     expect(url).toContain('limit=1');
   });
 
-  it('returns the cached photo as { base64, mimeType } when a live row matches', async () => {
+  it('returns the cached photo as { base64, mimeType, productName: null, barcode: null } when a live row matches with no identity stored', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
       ok: true,
       json: async () => [{ base64: 'AAAA', mime_type: 'image/jpeg', expires_at: new Date(Date.now() + 60000).toISOString() }],
     }));
     const photo = await readPendingPhoto(env, '15551234567');
-    expect(photo).toEqual({ base64: 'AAAA', mimeType: 'image/jpeg' });
+    expect(photo).toEqual({ base64: 'AAAA', mimeType: 'image/jpeg', productName: null, barcode: null });
+  });
+
+  // 2026-08-24, phase 2 of the identity-check spec — the round-trip the
+  // combine gate (rebuild-food.js) actually depends on.
+  it('round-trips productName/barcode when the row carries them', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => [{
+        base64: 'AAAA', mime_type: 'image/jpeg', expires_at: new Date(Date.now() + 60000).toISOString(),
+        product_name: 'Jules Destrooper Rice Crackers', barcode: '012345678905',
+      }],
+    }));
+    const photo = await readPendingPhoto(env, '15551234567');
+    expect(photo.productName).toBe('Jules Destrooper Rice Crackers');
+    expect(photo.barcode).toBe('012345678905');
   });
 
   it('returns null when no row matches (empty array)', async () => {

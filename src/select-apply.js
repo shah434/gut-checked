@@ -18,6 +18,7 @@ import { ALLERGY_ONLY_CATEGORIES, DIET_IDENTITY_KEYS, hasConfirmedDiet } from '.
 import { allowedScreen1Ids, DIET_ROW_IDS, currentDietRowId, screen1EligibleIds } from './select-form.js';
 import { DIET_PICK_MAP } from './onboarding.js';
 import { readLedger, resetAsk, loadLedger, recordOutcome } from './ask-ledger.js';
+import { PRIORITY } from './ask-queue.js';
 import { ADD_ASK_KEY } from './rule-add.js';
 import { updateUser } from './database.js';
 import { leaseSession, releaseSession, commitSession } from './select-session.js';
@@ -41,7 +42,8 @@ const DIET_LABEL_MAP = (() => {
 // checkable. Everything else is dropped silently, never reported as an
 // error — the frontend is untrusted (§9).
 export function sanitizePayload(user, storedScreen1Ids, payload) {
-  const allowed1 = new Set([...allowedScreen1Ids(user), ...(Array.isArray(storedScreen1Ids) ? storedScreen1Ids : [])]);
+  const shownScreen1Ids = Array.isArray(storedScreen1Ids) ? [...new Set(storedScreen1Ids)] : [];
+  const allowed1 = new Set([...allowedScreen1Ids(user), ...shownScreen1Ids]);
   const screen1Ids = Array.isArray(payload?.screen1Checked)
     ? [...new Set(payload.screen1Checked.filter((id) => typeof id === 'string' && allowed1.has(id)))]
     : [];
@@ -58,7 +60,13 @@ export function sanitizePayload(user, storedScreen1Ids, payload) {
     };
   }
 
-  return { screen1Ids, dietId, variance };
+  // The rows screen 1 put in front of the user this visit — NOT the allowlist
+  // above, which is deliberately wider (it unions in everything the user
+  // holds so a stale link can still submit). computePlan reads this to record
+  // the rows left UNCHECKED as answered, and that recording must only ever
+  // cover questions actually shown. The caller is responsible for passing []
+  // when screen 1 wasn't visible (select-route.js).
+  return { screen1Ids, dietId, variance, shownScreen1Ids };
 }
 
 // ── §7.1 — the diff ──────────────────────────────────────────────────────────
@@ -94,6 +102,34 @@ function overlayCatFor(dietId) {
   if (dietId === 'Jain') return 'jain';
   if (dietId === 'Swaminarayan') return 'baps';
   return null;
+}
+
+// Which per-scan category asks a screen-1 row ANSWERS, whether it was ticked
+// or not — the ask-ledger keys to record against (they key on the category
+// id, ask-queue.js's PRIORITY).
+//
+// Usually just the row's own category. The exception is the pair the
+// watchlist models as parent/child: "Egg allergy" (`egg`) extends `eggless`,
+// and `egg` is not itself an ask key — the question the engine would later
+// raise about the very same ingredient is keyed `eggless`. Without the second
+// half of this, ticking nothing on a screen that showed "Egg allergy" would
+// still produce "do you avoid egg?" two scans later, which is the whole bug
+// this function exists to close.
+//
+// Stated as a subset test rather than a hand-written egg->eggless map so it
+// stays true if the watchlist grows another such pair: an ask is answered by
+// this row only when EVERY ingredient it would ask about is an ingredient
+// this row already covers. That keeps it conservative in the direction that
+// matters — `dairy_free` does not silence `vegan` (vegan asks about egg and
+// honey too), and nothing on screen 1 silences `vegetarian`.
+function askKeysAnsweredBy(catId) {
+  const own = CATEGORIES[catId]?.discriminators || [];
+  if (!own.length) return [];
+  const covered = new Set(own);
+  return PRIORITY.filter((key) => {
+    const d = CATEGORIES[key]?.discriminators || [];
+    return d.length > 0 && d.every((tag) => covered.has(tag));
+  });
 }
 
 // PURE. Computes everything a submit would do, without writing anything.
@@ -167,6 +203,13 @@ export function computePlan(user, sanitized) {
   //
   // Recorded for every point on the screen, checked or not — each one was a
   // real, deliberate answer, not just the ones that changed from default.
+  // ONE ledger for the whole submit — screen 1's silences below write to the
+  // same object. Two independent loadLedger calls each setting `ask_state`
+  // would mean whichever spread last silently erased the other, which is
+  // exactly how the original variance write was lost (applySubmit, 2026-08-14).
+  let ledger = loadLedger(user);
+  let ledgerTouched = false;
+
   if (variance && variance.tradition === expectedOverlay) {
     const points = CATEGORIES[variance.tradition]?.variancePoints || [];
     const checked = new Set(variance.ids);
@@ -174,9 +217,47 @@ export function computePlan(user, sanitized) {
     const allow = points.filter((id) => !checked.has(id));
     variancePlan = planVariance(afterDiet, { allow, avoid }, 'select_form');
 
-    let ledger = loadLedger(user);
     for (const tag of points) ledger = recordOutcome(ledger, tag, 'accepted');
-    variancePlan = { ...variancePlan, fields: { ...variancePlan.fields, ask_state: ledger } };
+    ledgerTouched = ledgerTouched || points.length > 0;
+  }
+
+  // -- screen 1's UNCHECKED rows are answers too -------------------------
+  //
+  // Same principle as the variance block above, applied to the screen that
+  // had been missing it. A user who is shown "Sesame allergy" and leaves the
+  // box empty has said no; the per-scan engine had no way to know that
+  // (findTriggeredCategory only skips a category the user has CONFIRMED), so
+  // the next label with sesame on it asked "want me to always flag sesame?"
+  // — a question they had answered by omission minutes earlier. The onion
+  // screen and the allergy screen were treating the same gesture as two
+  // different things.
+  //
+  // `shownScreen1Ids` is the rendered row list, and it is [] whenever screen
+  // 1 wasn't visible (select-route.js) — silence only counts as an answer
+  // when the question was actually on the page.
+  //
+  // UNCHECKED ONLY, deliberately. A ticked row lands in confirmed_profiles,
+  // which findTriggeredCategory already honours, so recording it buys
+  // nothing — and it would bind a state this form never asked about: if the
+  // user later turns that rule off through some other surface, the question
+  // becomes live again and should be askable again.
+  //
+  // Category rows only. The tag rows on this screen are personal rules the
+  // user already holds, and no category ask keys on them.
+  //
+  // 'accepted', matching the variance block: in this ledger's vocabulary it
+  // means "the question was answered", not "the answer was yes" — and unlike
+  // 'declined' it doesn't arm the global cooldown, which would be backwards
+  // for someone who just sat and filled in a form.
+  const shownIds = Array.isArray(sanitized.shownScreen1Ids) ? sanitized.shownScreen1Ids : [];
+  for (const rowId of shownIds) {
+    if (checkedSet.has(rowId)) continue;
+    const { kind, id } = parseRuleId(rowId);
+    if (kind !== 'category') continue;
+    for (const key of askKeysAnsweredBy(id)) {
+      ledger = recordOutcome(ledger, key, 'accepted');
+      ledgerTouched = true;
+    }
   }
 
   const fields = {
@@ -184,6 +265,7 @@ export function computePlan(user, sanitized) {
     ...removePlan.fields,
     ...dietFields,
     ...variancePlan.fields,
+    ...(ledgerTouched ? { ask_state: ledger } : {}),
   };
 
   // Removal confirm (§7.6): 2+ rules, or any single allergy-tier one.
@@ -201,6 +283,11 @@ export function computePlan(user, sanitized) {
     dietFrom: currentDiet,
     dietTo: dietChanging ? dietId : null,
     variance: { allowed: variancePlan.allowed, avoided: variancePlan.avoided },
+    // Whether the allergy screen was in front of the user this visit — the
+    // same fact the silence-recording above turns on, so the confirmation's
+    // "missed something?" line can never be shown for boxes that were never
+    // offered, nor withheld from boxes that were.
+    screen1Shown: shownIds.length > 0,
     confirmNeeded: isSwitch || removalNeedsConfirm,
   };
 }
@@ -360,7 +447,17 @@ function namesJoined(names) {
 // survived removal, in ONE sentence (§7.9's "why 1 and 3 became one line").
 // Added is capped at 3 named then "and N more"; survivors are NEVER trimmed
 // and each carries its own "(comes with X)" bracket.
-function buildWatchLine(plan) {
+// `asClause` (2026-09-12) — render as a continuation of the diet sentence
+// ("..., and I'll watch for peanut too.") instead of a standalone one. The
+// two used to be emitted as separate paragraphs, which read as two unrelated
+// announcements about the same thirty seconds of work:
+//
+//     From now on I'll watch for peanut.
+//
+//     You're Vegan now.
+//
+// They are one act, so they are now one sentence whenever both happened.
+function buildWatchLine(plan, { asClause = false } = {}) {
   const addedNames = plan.added.map(shortName);
   const survivorEntries = [...plan.stillFlagged, ...plan.refused].filter((s) => s.heldBy);
   if (!addedNames.length && !survivorEntries.length) return null;
@@ -385,7 +482,9 @@ function buildWatchLine(plan) {
     : namesJoined(addedNames);
   const survivorParts = survivorEntries.map((s) => `${shortName(s.rule)} (comes with ${s.heldBy})`);
   const parts = [addedPart, ...survivorParts];
-  return `From now on I'll watch for ${namesJoined(parts)}.`;
+  return asClause
+    ? `and I'll watch for ${namesJoined(parts)} too.`
+    : `From now on I'll watch for ${namesJoined(parts)}.`;
 }
 
 // Line 2: what I've stopped watching for — capped at 3 named then "and a few
@@ -405,27 +504,96 @@ function buildStoppedLine(plan) {
 // diet line, which is the one thing a user re-reads)" — so every still-
 // avoided variance point is named, never silently sliced (the app's own
 // stated convention: a truncation that doesn't say so is a bug, not a cap).
+// The variance points a newly-picked overlay will now skip, already joined
+// for copy — or null when there are none (and for every non-overlay diet).
+// Pulled out of buildDietLine so buildConfirmationMessage can ask the same
+// question without re-deriving it or matching on the rendered string: this
+// clause is what makes the diet sentence long and gives it its own trailing
+// "too", which is precisely when the watch clause must NOT be joined onto it.
+function dietSkipNames(plan) {
+  if (!plan.dietChanged || plan.dietTo === 'Skip for now') return null;
+  const overlay = overlayCatFor(plan.dietTo);
+  if (!overlay) return null;
+  const points = CATEGORIES[overlay]?.variancePoints || [];
+  const avoided = points.filter((id) => plan.variance.avoided.includes(id) || !plan.variance.allowed.includes(id));
+  return avoided.length ? namesJoined(avoided.map(shortName)) : null;
+}
+
 function buildDietLine(plan) {
   if (!plan.dietChanged || plan.dietTo === 'Skip for now') return null;
   const overlay = overlayCatFor(plan.dietTo);
   if (overlay) {
-    const points = CATEGORIES[overlay]?.variancePoints || [];
-    const avoided = points.filter((id) => plan.variance.avoided.includes(id) || !plan.variance.allowed.includes(id));
-    const named = avoided.length ? namesJoined(avoided.map(shortName)) : null;
+    const named = dietSkipNames(plan);
     return named
       ? `You're ${plan.dietTo} now, so I'll skip ${named} too.`
       : `You're ${plan.dietTo} now.`;
   }
-  return `You're set as ${plan.dietTo} now.`;
+  // "You're Vegan now", matching the overlay branch's opening above. It read
+  // "You're set as Vegan now" — a third sentence shape for the same fact,
+  // and the one that made this line hardest to join onto anything else.
+  return `You're ${plan.dietTo} now.`;
 }
 
 // Returns { headline, lines } — lines is a plain array of strings, one per
 // paragraph, in the fixed order §7.9 specifies. Callers join with blank
 // lines for WhatsApp and with <p> tags for the saved screen.
+// Line 4 — the recovery path, and the ONLY thing standing between a
+// mis-tapped checkbox and a rule that silently never existed.
+//
+// Submitting this form now SETTLES every allergy box left empty (computePlan
+// above): the per-scan engine stops asking about them, which is what the form
+// is for — a deliberate blank is an answer, and re-asking is a nag. The cost
+// is that an ACCIDENTAL blank — the box someone meant to tick and missed —
+// loses the one mechanism that used to catch it later.
+//
+// The underlying fact is never hidden either way: an unticked allergen still
+// prints on every verdict that contains it ("🚩 _Allergy_: has gluten and
+// sesame" — verdict.js's allergens block is gated only on whether the user
+// already holds the rule, never on an ask). So a forgotten tick costs the ❌,
+// not the information. This line is what turns that standing disclosure into
+// something the user can act on, shown at the one moment they are looking at
+// what they just saved and might think "did I miss one?".
+//
+// The example phrase is load-bearing, not decoration — same reasoning as the
+// verdict CTA's own comment (verdict.js): a bare ingredient name matches
+// nothing, so the copy has to demonstrate a phrasing that actually routes.
+// "flag sesame" did NOT route until it was made to (edit-parser.js's
+// RE_EDIT_SIGNAL, same change as this line); the two must not drift apart.
+//
+// Shown only when screen 1 actually rendered — on a diet-only or
+// tradition-only visit there were no boxes to miss, and the line would be
+// answering a question nobody asked.
+const MISSED_SOMETHING_LINE = 'Missed something? Just tell me any time — like "flag sesame".';
+
 export function buildConfirmationMessage(plan) {
-  const lines = [buildWatchLine(plan), buildStoppedLine(plan), buildDietLine(plan)].filter(Boolean);
-  if (!lines.length) {
-    return { headline: 'Nothing to change — you’re all good', lines: [] };
+  // The diet leads when it changed — it is the biggest fact, and the one the
+  // user re-reads — and the newly-watched rules ride on the end of that same
+  // sentence rather than arriving as their own announcement. Order is
+  // therefore diet-then-watch here, the reverse of §7.9's original 1/2/3,
+  // because a sentence cannot be continued by something printed above it.
+  const dietLine = buildDietLine(plan);
+  // Not joined when the diet sentence already carries its own skip clause —
+  // that one is long, unbounded by design (§7.9 caps it at nothing), and
+  // already ends in "too". Appending a second clause to it produced
+  // "...mushroom and honey too, and I'll watch for peanut too."
+  const joinable = !!dietLine && plan.added.length > 0 && dietSkipNames(plan) === null;
+  const watchLine = buildWatchLine(plan, { asClause: joinable });
+  // One ARRAY ENTRY PER PARAGRAPH — never a '\n\n' inside a single entry.
+  // The WhatsApp caller joins these with blank lines, but the saved screen
+  // wraps each entry in its own <p>, so an embedded break would render as one
+  // run-on paragraph there (§7.9).
+  const opening = joinable
+    // buildDietLine always ends in a period; the clause continues that
+    // sentence, so the period comes off and a comma goes in.
+    ? [`${dietLine.replace(/\.$/, '')}, ${watchLine}`]
+    : [dietLine, watchLine];
+  const changes = [...opening, buildStoppedLine(plan)].filter(Boolean);
+  // The headline reads off the CHANGES, never off the recovery line — a visit
+  // that altered nothing is still "nothing to change", and letting an
+  // always-present line flip that to "All set" would state the opposite.
+  const lines = plan.screen1Shown ? [...changes, MISSED_SOMETHING_LINE] : changes;
+  if (!changes.length) {
+    return { headline: 'Nothing to change — you’re all good', lines };
   }
   return { headline: 'All set', lines };
 }

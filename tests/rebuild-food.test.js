@@ -80,6 +80,12 @@ vi.mock('../src/pending-photo.js', () => ({
   writePendingPhoto: vi.fn(async () => true),
   deletePendingPhoto: vi.fn(async () => true),
 }));
+// 2026-08-24, phase 2 of the identity-check spec — the combine gate's local
+// barcode decode of the NEW photo. Defaults to null (no barcode found),
+// matching the real function's behaviour on a photo with none.
+vi.mock('../src/barcode-decode.js', () => ({
+  decodeBarcodeWithVariants: vi.fn(async () => null),
+}));
 vi.mock('../src/claude.js', async (importOriginal) => {
   const actual = await importOriginal();
   return { ...actual, callClaude: vi.fn() };
@@ -95,6 +101,7 @@ const { lookupByUpc, lookupIngredientsByName, findBrandOnlyCandidates } = await 
 const { lookupUsdaByName } = await import('../src/usda-lookup.js');
 const { writeWhySnapshot } = await import('../src/why-snapshot.js');
 const { readPendingPhoto, writePendingPhoto, deletePendingPhoto } = await import('../src/pending-photo.js');
+const { decodeBarcodeWithVariants } = await import('../src/barcode-decode.js');
 const { searchProductIngredients } = await import('../src/search.js');
 
 // ── Fixtures ────────────────────────────────────────────────────────────
@@ -812,6 +819,92 @@ describe('handleRebuildFood — coverage.insufficient second-photo combine (buil
     expect(deletePendingPhoto).toHaveBeenCalledWith(env, '919999999999');
   });
 
+  // 2026-08-24, phase 2 of docs/SPEC_PHOTO_COMBINE_IDENTITY_CHECK_2026-08-24.md
+  // §3 — the deterministic gate for the live bug this spec fixes: a
+  // phone-keyed, product-blind combine let an unrelated LATER product merge
+  // with a stale held photo from an earlier, different scan.
+  describe('§3 — the barcode identity gate', () => {
+    it('two DIFFERENT valid barcodes: refuses to combine, drops the stale row, reads only the new photo', async () => {
+      const env = makeEnv();
+      readPendingPhoto.mockResolvedValue({
+        base64: 'FIRSTPHOTO', mimeType: 'image/png',
+        productName: 'Jules Destrooper Rice Crackers', barcode: '012345678905',
+      });
+      decodeBarcodeWithVariants.mockResolvedValue('987654321012'); // the NEW photo's own barcode
+      const context = makeImageContext();
+      const intent = makeIntent();
+      const user = makeUser({ confirmed_profiles: ['vegetarian'] });
+      identifyImage.mockResolvedValue(legibleScan());
+
+      await handleRebuildFood('919999999999', '', user, intent, env, context);
+
+      expect(identifyImage).toHaveBeenCalledTimes(1);
+      const call = identifyImage.mock.calls[0][0];
+      // Reads ONLY the new photo — the held one is disqualified, not combined.
+      expect(call.base64).toBe('AAAA');
+      expect(call.mimeType).toBe('image/jpeg');
+      expect(call.secondImage).toBeNull();
+      // The stale row is dropped (§3.6) — not left to be re-checked against
+      // a third photo too.
+      expect(deletePendingPhoto).toHaveBeenCalledWith(env, '919999999999');
+    });
+
+    it('two barcodes that MATCH: combines as normal', async () => {
+      const env = makeEnv();
+      readPendingPhoto.mockResolvedValue({
+        base64: 'FIRSTPHOTO', mimeType: 'image/png',
+        productName: 'Test Snack', barcode: '012345678905',
+      });
+      decodeBarcodeWithVariants.mockResolvedValue('012345678905'); // same barcode
+      const context = makeImageContext();
+      const intent = makeIntent();
+      const user = makeUser({ confirmed_profiles: ['vegetarian'] });
+      identifyImage.mockResolvedValue(legibleScan());
+
+      await handleRebuildFood('919999999999', '', user, intent, env, context);
+
+      const call = identifyImage.mock.calls[0][0];
+      expect(call.base64).toBe('FIRSTPHOTO');
+      expect(call.secondImage).toEqual({ base64: 'AAAA', mimeType: 'image/jpeg' });
+    });
+
+    it('held row has no barcode on file: combines as normal — §3.5, inconclusive defaults to combine', async () => {
+      const env = makeEnv();
+      readPendingPhoto.mockResolvedValue({
+        base64: 'FIRSTPHOTO', mimeType: 'image/png', productName: 'Test Snack', barcode: null,
+      });
+      const context = makeImageContext();
+      const intent = makeIntent();
+      const user = makeUser({ confirmed_profiles: ['vegetarian'] });
+      identifyImage.mockResolvedValue(legibleScan());
+
+      await handleRebuildFood('919999999999', '', user, intent, env, context);
+
+      // Nothing to compare against, so the new photo's barcode is never
+      // even decoded — no reason to pay for it.
+      expect(decodeBarcodeWithVariants).not.toHaveBeenCalled();
+      const call = identifyImage.mock.calls[0][0];
+      expect(call.secondImage).toEqual({ base64: 'AAAA', mimeType: 'image/jpeg' });
+    });
+
+    it('held row has a barcode but the new photo\'s cannot be decoded: combines as normal — inconclusive, not a refusal', async () => {
+      const env = makeEnv();
+      readPendingPhoto.mockResolvedValue({
+        base64: 'FIRSTPHOTO', mimeType: 'image/png', productName: 'Test Snack', barcode: '012345678905',
+      });
+      decodeBarcodeWithVariants.mockResolvedValue(null); // new photo: no barcode found
+      const context = makeImageContext();
+      const intent = makeIntent();
+      const user = makeUser({ confirmed_profiles: ['vegetarian'] });
+      identifyImage.mockResolvedValue(legibleScan());
+
+      await handleRebuildFood('919999999999', '', user, intent, env, context);
+
+      const call = identifyImage.mock.calls[0][0];
+      expect(call.secondImage).toEqual({ base64: 'AAAA', mimeType: 'image/jpeg' });
+    });
+  });
+
   // The marker gate is GONE (2026-08-18): "is there a photo worth combining"
   // is answered directly by the row existing, not by what the bot last said.
   // A live pending photo combines even when history carries an unrelated
@@ -858,7 +951,7 @@ describe('handleRebuildFood — coverage.insufficient second-photo combine (buil
 
     await handleRebuildFood('919999999999', '', user, intent, env, context);
 
-    expect(writePendingPhoto).toHaveBeenCalledWith(env, '919999999999', { base64: 'AAAA', mimeType: 'image/jpeg' });
+    expect(writePendingPhoto).toHaveBeenCalledWith(env, '919999999999', { base64: 'AAAA', mimeType: 'image/jpeg', productName: 'Test Snack', barcode: null });
   });
 
   it('coverage now complete after combining — does NOT re-arm the pending row', async () => {
@@ -890,7 +983,7 @@ describe('handleRebuildFood — coverage.insufficient second-photo combine (buil
     await handleRebuildFood('919999999999', '', user, intent, env, context);
 
     expect(deletePendingPhoto).toHaveBeenCalledWith(env, '919999999999');
-    expect(writePendingPhoto).toHaveBeenCalledWith(env, '919999999999', { base64: 'AAAA', mimeType: 'image/jpeg' });
+    expect(writePendingPhoto).toHaveBeenCalledWith(env, '919999999999', { base64: 'AAAA', mimeType: 'image/jpeg', productName: 'Test Snack', barcode: null });
   });
 });
 
@@ -1360,7 +1453,7 @@ describe('handleRebuildFood — image branch B (illegible label, resolved via lo
     expect(msg).toMatch(/no label with the ingredient list/i);
     expect(msg).toMatch(/ingredients list.*barcode/is);
     // §5 — the photo just received is armed so a follow-up combines with it.
-    expect(writePendingPhoto).toHaveBeenCalledWith(env, '919999999999', { base64: 'AAAA', mimeType: 'image/jpeg' });
+    expect(writePendingPhoto).toHaveBeenCalledWith(env, '919999999999', { base64: 'AAAA', mimeType: 'image/jpeg', productName: 'Wally and Whiz Pink Grapefruit with Apricot', barcode: null });
     // §3.3 — never a verdict, never a snapshot to "why"/quantity/compare later.
     expect(writeWhySnapshot).not.toHaveBeenCalled();
     const loggedRow = logScanHistory.mock.calls.at(-1)[3];
@@ -1404,7 +1497,7 @@ describe('handleRebuildFood — image branch B (illegible label, resolved via lo
     expect(snapshot.weakSource).toBe(true);
     expect(snapshot.taggedIngredients.some((i) => i.tag === 'gelatin')).toBe(true);
     // §5 — armed here too, since the disclosure asks for the real label.
-    expect(writePendingPhoto).toHaveBeenCalledWith(env, '919999999999', { base64: 'AAAA', mimeType: 'image/jpeg' });
+    expect(writePendingPhoto).toHaveBeenCalledWith(env, '919999999999', { base64: 'AAAA', mimeType: 'image/jpeg', productName: 'Haribo Goldbears', barcode: null });
   });
 
 });

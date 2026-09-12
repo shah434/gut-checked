@@ -518,6 +518,22 @@ describe('shouldTryProfileEdit', () => {
     });
   }
 
+  // The short form, which the select-form's save message now teaches. Before
+  // 2026-09-12 the only `flag` branch required a trailing "for me", so a bare
+  // "flag sesame" wrote nothing at all and said nothing about it.
+  it('fires on a bare "flag X", not just "flag X for me"', () => {
+    for (const phrase of ['flag sesame', 'flag sesame please', 'flag peanuts and sesame',
+      'Flag Sesame']) {
+      expect(shouldTryProfileEdit(phrase), phrase).toBe(true);
+    }
+  });
+
+  it('does not fire on "flag" with nothing after it', () => {
+    for (const phrase of ['flag', 'red flag']) {
+      expect(shouldTryProfileEdit(phrase), phrase).toBe(false);
+    }
+  });
+
   it('still fires on every explicit edit verb it always did', () => {
     for (const phrase of ['remove gelatin', 'flag peanut for me', 'also flag soy',
       'stop flagging MSG', 'I eat potatoes now', "I'm allergic to peanuts",

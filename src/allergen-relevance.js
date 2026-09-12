@@ -28,6 +28,7 @@
 
 import { TAGS } from './watchlist.js';
 import { subjectTag } from './verdict-eval.js';
+import { readLedger } from './ask-ledger.js';
 
 // ── The ask is per CATEGORY, never per ingredient ───────────────────────────
 //
@@ -143,6 +144,51 @@ export function relevantAskCategories(allergens, categoryTags) {
     if (!a || !isSurprisingAllergen(a.tag, categoryTags)) continue;
     const cat = askCategoryFor(a.tag);
     if (cat && !out.includes(cat)) out.push(cat);
+  }
+  return out;
+}
+
+// ── Settled categories: the line is a QUESTION, so it stops once answered ───
+//
+// This module's own header states the design: "Answer no, or ignore it twice,
+// and ask-ledger.js retires the key permanently and we never raise it again."
+// That was true of the ASK and false of the LINE — `findTriggeredCategory`
+// consulted the ledger, the render never did, so a user who had answered
+// still read "🚩 _Allergy_: has gluten and sesame." on every scan for the
+// rest of time. A permanent line is precisely what the header says this is
+// not ("A first-time question is not noise; a permanent one would be").
+//
+// It became worth fixing the moment the select form started recording an
+// unticked allergy box as an answer (2026-09-12, select-apply.js): before
+// that, most users had answered nothing, so the line was usually still a
+// fair question. Now someone can tick "peanut" on a form, say no to seven
+// other boxes in the same breath, and be told about two of those seven
+// forever.
+//
+// SETTLED means the user gave an answer, not that the ask ran out of road:
+//
+//   'accepted'  — they answered. Either they said yes (and hold a rule now,
+//                 so the allergen never reaches this line anyway — it is a
+//                 ❌ instead), or they left the form's box empty, which
+//                 select-apply.js records with this same outcome.
+//   'declined'  — they said no to the ask outright ("just this ingredient").
+//   declined_asks — the legacy array the ledger was migrated from. Read
+//                 directly because withLegacyDeclines only folds it in for
+//                 keys with no ask_state entry yet.
+//
+// Deliberately NOT settled: an ask retired by exhausting its 3-appearance
+// budget, or by two soft "not now"s. Nobody answered those, so the fact is
+// still news, and `isRetired` is therefore the wrong predicate here even
+// though it is the right one for whether to ASK again.
+export function settledCategories(user) {
+  const out = new Set();
+  for (const cat of (Array.isArray(user?.declined_asks) ? user.declined_asks : [])) {
+    if (ASKABLE_CATEGORIES.has(cat)) out.add(cat);
+  }
+  const asks = readLedger(user).asks || {};
+  for (const [key, entry] of Object.entries(asks)) {
+    if (!ASKABLE_CATEGORIES.has(key)) continue;
+    if (entry?.outcome === 'accepted' || entry?.outcome === 'declined') out.add(key);
   }
   return out;
 }

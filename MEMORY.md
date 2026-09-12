@@ -1187,6 +1187,69 @@ that is German (`lang:"en"`, name "Orangensaft"), and
 
 ## 7l. Swap suggestions, and why the named-product tier was cut (2026-08-10)
 
+> **OFF EVERYWHERE SINCE 2026-09-12.** Parth parked the whole feature — it
+> isn't ready — behind `SWAP_ENABLED` in `wrangler.toml`: `"false"` in BOTH
+> prod and staging. The first cut kept staging `"true"` for testability and
+> Parth rejected that: it would have meant every staging QA pass exercising
+> the opposite branch from prod, so the one path real users take (including a
+> different pre-approved `scan_action_*` template) would be the path nothing
+> ever ran. Same path in both environments now. The var is still declared
+> per-environment so picking the feature back up is a one-line flip: set
+> staging `"true"`, deploy staging only, prod stays dark.
+> The switch is read in exactly ONE
+> place, `rebuild-food.js` where `swapSuggestion` is built, because all four
+> visible surfaces derive from that one value (the verdict button row; the
+> variance ask's 3rd button; the approved `scan_action_*_swap` WhatsApp
+> templates, picked via `hasSwap`; and the typed "swap"/"yes" offer, which is
+> the `swap_offer` pending). Off also skips the OFF category lookup and cache
+> warm, so a parked feature stops paying for candidates nobody will see.
+> The two RESOLVERS are deliberately NOT gated (`worker.js`'s `swap_offer`
+> branch, `pending-registry.js`'s `variance_pick` "swap" branch): a button
+> already on someone's phone keeps working until its pending expires (30 min
+> / 24h). Gating them would make that tap fall through to normal routing and
+> answer something unrelated — worse than honouring an offer we made.
+> Flipping the switch needs a deploy; a KV toggle was rejected because it puts
+> an extra read on every scan.
+>
+> **A FIFTH surface, found by the ship red-team pass and not obvious:** turning
+> the swap off also removes the *Explain more* BUTTON from one class of scan.
+> `sendVerdictWithAsk`'s §3.7 furniture rule is `if (buttons.length > 1 ||
+> !isCleanPass)`. A clean ✅ carrying a swap used to send `[Find a swap,
+> Explain more]` (length 2) through `sendButtons`; with the swap gone the row
+> is `[Explain more]` alone (length 1) on a clean pass, which that rule
+> deliberately downgrades to a plain message with no buttons. So a ✅ with a
+> hidden RED nutrient concern (the crackers case in the tests) loses its tap;
+> typed `why` still works. This is the documented baseline behaviour, not a
+> regression — but it IS user-visible and it is why the off-state test had to
+> move to a ❌ to observe a button row at all.
+>
+> **Re-enabling is NOT a one-line flip — read this first.** The template
+> surface carries a "Find a swap" quick-reply that resolves NOWHERE, and the
+> switch is currently masking it. `selectCta` is built only for
+> `CTA_ASK_KINDS` (`rule_add_offer`/`tradition_pick`/`diet_pick`), so `ask` is
+> always truthy there, so `swapOfferActive` (which needs `!ask`) is always
+> false and no `swap_offer` pending is ever armed on that path — while
+> `pickActionTemplate` still returns `scan_action_flag_swap` /
+> `scan_action_diet_swap`, whose button sends the text `swap`. worker.js:660
+> honours that only for `need === 'swap_offer'`, and pending-registry's
+> variance branch needs `pending.swap`; neither holds, so the tap falls
+> through to classify's `RE_SUBSTITUTE` and answers something unrelated.
+> Before setting this back to `"true"`: either stash the suggestion on the
+> ask's own pending (`pending.js` already accepts an optional `swap` on
+> `variance_pick`) or drop the swap cells from the template table until a
+> resolver exists.
+>
+> **Stale-pending note.** `else if (swapOfferActive)` was the only
+> `pending_action` write on the no-ask scan path, so with the switch off a
+> scan no longer clobbers whatever was armed. Combined with worker.js
+> resolving pendings only for `messageType === 'text'` (an image never clears
+> one), a swap offer for product A can outlive a photo scan of product B
+> inside its 30-minute window. Self-limiting: no new `swap_offer` is ever
+> armed while the switch is off, so this drains within 30 minutes of the
+> deploy and cannot recur.
+>
+> Everything below still stands for whenever it comes back on.
+
 Branch `feature/swap-suggestions`, PR #100. Shipped as ONE line of
 category-level advice (`swap-suggestions.js`, pure and synchronous) plus an
 empty hand-verified seed table. An earlier version of this PR had a Kroger

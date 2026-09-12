@@ -24,6 +24,17 @@ SELECT_FORM_ORIGIN = "asksamta-ingredient.greenbitenyc.workers.dev"
 # opened", found live 2026-08-14), and the PROD number would be wrong here
 # for the same reason BOT_WA_LINK is deliberately NOT reused for this.
 SELECT_FORM_WA_NUMBER = "19387770555"
+# "Find a swap" master switch (2026-09-12). "true" turns the feature on;
+# anything else — including deleting this line — leaves it off. Checked in
+# exactly one place (rebuild-food.js, where swapSuggestion is built), which
+# is why one value darkens all four surfaces: the verdict button row, the
+# variance ask's 3rd button, the approved scan_action_*_swap templates, and
+# the typed "swap"/"yes" offer. Off in prod while the feature is unfinished.
+#
+# Flipping this needs a deploy. That was the deliberate trade: the runtime
+# alternative (a KV key) would put an extra read on every single scan, which
+# is not worth paying for a feature that is parked.
+SWAP_ENABLED = "false"
 
 [[kv_namespaces]]
 binding = "KV"
@@ -48,6 +59,16 @@ BOT_WA_LINK = "www.isitjain.us"
 SELECT_FORM_ORIGIN = "asksamta-ingredient-staging.greenbitenyc.workers.dev"
 # Staging's OWN number — see the comment on SELECT_FORM_WA_NUMBER above.
 SELECT_FORM_WA_NUMBER = "15551677091"
+# OFF in staging too (Parth, 2026-09-12). The first cut kept staging ON for
+# testability, and that was the wrong shape: it meant every staging QA pass
+# exercised the OPPOSITE branch from prod, so the one path real users take
+# would be the one nothing ever ran — including a different pre-approved
+# scan_action_* template. Both environments now take the same path.
+#
+# The var stays per-environment (rather than collapsing to one constant)
+# precisely so this is a one-line flip when the feature is picked back up:
+# set staging to "true", deploy staging only, and prod stays dark.
+SWAP_ENABLED = "false"
 
 [[env.staging.kv_namespaces]]
 binding = "KV"

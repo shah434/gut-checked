@@ -25,7 +25,7 @@ import { explainIngredients, evaluateVerdict } from './verdict-eval.js';
 import { renderExplainMorePanel } from './verdict.js';
 import { computePanelFacts, SECTION } from './panel-facts.js';
 import { readWhySnapshot, readLatestWhySnapshot, readRecentWhySnapshots } from './why-snapshot.js';
-import { RULE_UNDO_PREFIX } from './rule-undo.js';
+import { RULE_UNDO_PREFIX, readLatestRuleUndo } from './rule-undo.js';
 import { overlayCategoryFor } from './profiles.js';
 import {
   armDeleteConfirmation, armResetConfirmation, applyConversationalEdit,
@@ -642,6 +642,29 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
     return true;
   }
 
+  // -- TYPED "undo" ---------------------------------------------------------
+  // The button above carries its own undo_id. A typed word carries nothing,
+  // and `rule_undo:<uuid>` is not something a person can type — so this is the
+  // one place CLAUDE.md's "a tap and a typed name resolve through one path"
+  // could not hold, because the id is not a name. Typing "undo" used to fall
+  // through to the food journey and answer "I can only check ingredients from
+  // a real label", with the rule still removed (live, 2026-09-14), right after
+  // the user had switched off a safety rule by accident.
+  //
+  // Resolves to the most recent LIVE removal for this phone. Deliberately
+  // anchored to the bare word: "undo" inside a longer sentence is far more
+  // likely to be discussion than a command.
+  //
+  // applyRuleUndo is called even when there is no row, with an id that cannot
+  // match, so the "Nothing recent to undo" copy stays in exactly one place
+  // rather than being duplicated here.
+  if (messageType === 'text' && /^(?:undo|undo that|put (?:it|that) back)[.!]*$/i.test(text.trim())) {
+    track('rule_undo');
+    const latest = await readLatestRuleUndo(env, phone);
+    await applyRuleUndo(phone, user, latest?.undoId ?? '', env, ctx);
+    return true;
+  }
+
   // -- Quick-edit button: "Change my diet" ---------------------------------
   // Re-fires the diet picklist with returning-user copy (DIET_REPICK_BODY);
   // the reply resolves through worker.js's existing diet_pick handler, so
@@ -834,13 +857,31 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
         // class the vocabulary-integrity tests exist to stop. So the reply
         // hands over the working incantation ("I'm non veg" resolves via
         // hasSelfDeclaredDiet today) plus the general invitation.
-        await sendMessage(phone, `Got it — ${declared}. We don't offer meat-based diets as a pick, but reply *"I'm non veg"* and I'll set your profile to Non-vegetarian. Tell me any other diet in your own words and I'll set that instead.`, env);
+        // Opens by saying nothing changed, NOT with "Got it — not vegan".
+        // That old opener read as a confirmation of a change this branch does
+        // not make: "I'm not vegan anymore" answered "Got it — not vegan" and
+        // "my profile" a moment later still said Diet: Vegan (live,
+        // 2026-09-14). The rest of the sentence explained the real next step,
+        // but the first three words had already claimed the edit.
+        await sendMessage(phone, `I haven't changed anything yet — we don't offer meat-based diets as a pick, but reply *"I'm non veg"* and I'll set your profile to Non-vegetarian. Tell me any other diet in your own words and I'll set that instead.`, env);
       } else {
         // Genuinely-unsupported diet ("im pescatarian", "im omnivore"): the
         // reply must end with a real next step, not silence (2026-08-19
         // dead-end fix). Arms the SAME diet_pick picker the first-scan flow
         // uses — a tap or typed diet resolves through the normal path, and a
         // photo is never treated as an answer to it (pending-registry.js).
+        // Names only the plant-based base diets ON PURPOSE (copy decision
+        // 2026-08-19, pinned by tests/diet-miss-visibility.test.js): the
+        // picker sent immediately below offers Jain and Swaminarayan too, so
+        // listing them here as well would make the refusal longer without
+        // telling the user anything the next message doesn't.
+        //
+        // The wording was widened on 2026-09-14 to also mention
+        // Non-vegetarian — and reverted, because that is a product decision,
+        // not a bug fix. See docs/SPEC_BUG_FIXES_2026-09-14.md §9: the
+        // sibling branch just above DOES offer "I'm non veg", so "im a meat
+        // eater" is refused here while "I'm not vegan anymore" is offered the
+        // very thing the meat eater asked for. Worth settling deliberately.
         await sendMessage(phone, `That diet isn't one I support right now — I'm built for Vegetarian, Eggetarian, and Vegan eating`, env);
         const rec = serializePending({ need: 'diet_pick', intent: { journey: 'food', params: {} } });
         if (rec) {
@@ -1095,7 +1136,13 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
   // key always answered, just backed by something that gives a correct
   // answer to it now.
   const whyTapMatch = messageType === 'text' && /^why:(.+)$/i.exec(text.trim());
-  const isWhyBareKeyword = messageType === 'text' && ['why', 'details'].includes(text.trim().toLowerCase());
+  // 'explain more' is the BUTTON'S OWN LABEL (verdict.js's why button), and it
+  // was the one wording this list did not accept — a user who read the button
+  // and typed it got "I can only check ingredients from a real label" instead
+  // of their explanation (live, 2026-09-14). Same shape as the typed-"undo"
+  // dead-end. 'explain' alone is included for the obvious shortening.
+  const isWhyBareKeyword = messageType === 'text'
+    && ['why', 'details', 'explain more', 'explain'].includes(text.trim().toLowerCase());
   if (whyTapMatch || isWhyBareKeyword) {
     track('why');
     const snapshot = whyTapMatch

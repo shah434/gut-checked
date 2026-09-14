@@ -498,6 +498,33 @@ describe('parseProfileEdit — multi-target unflag (2026-07-25 fix)', () => {
 // positive costs one call that comes back "not an edit" and falls through
 // harmlessly; a false NEGATIVE is a silent no-op on safety-critical input.
 // Every phrase in the first block wrote NOTHING before 2026-07-27.
+describe('shouldTryProfileEdit — misspelled allergy words (2026-09-14)', () => {
+  // "alergic to peanut" returned false, so parseProfileEdit was never called
+  // and a declared peanut allergy was dropped in silence — the user was told
+  // to send a photo of a label (live, 2/2). The filter is meant to be biased
+  // toward firing; it wasn't covering the commonest slip there is.
+  it('fires on the common misspellings, not just the correct ones', () => {
+    for (const phrase of [
+      'allergic to peanuts', 'alergic to peanut', 'im alergic to sesame',
+      'allergy to soy', 'alergy to soy', 'allergies', 'allergen',
+      'I have a peanut alergy',
+    ]) {
+      expect(shouldTryProfileEdit(phrase), phrase).toBe(true);
+    }
+  });
+
+  // The fix widened a regex, so the guard that matters is what it must NOT
+  // start matching. These were false before and must stay false.
+  it('does not start firing on ordinary messages', () => {
+    for (const phrase of [
+      'what is in this?', 'hello there', 'I am vegan', 'is this healthy',
+      'what time is sunset', 'thanks!',
+    ]) {
+      expect(shouldTryProfileEdit(phrase), phrase).toBe(false);
+    }
+  });
+});
+
 describe('shouldTryProfileEdit', () => {
   const reaches = [
     "I'm sensitive to dairy",

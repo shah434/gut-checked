@@ -79,6 +79,28 @@ export async function readRuleUndo(env, phone, undoId) {
   return row.rules;
 }
 
+// The most recent LIVE row for this phone, for a TYPED "undo".
+//
+// The button carries its own undo_id; a typed word carries nothing, and the
+// id (`rule_undo:<uuid>`) is not something a person can type. So typing
+// "undo" used to fall through to the food journey and answer "I can only
+// check ingredients from a real label" — right after the user had removed a
+// safety rule by accident (live, 2026-09-14).
+//
+// Newest-first with the expiry filtered in the query, so an expired row is
+// never picked over a live one. Same phone scoping as readRuleUndo: only this
+// phone's own removals are reachable.
+export async function readLatestRuleUndo(env, phone) {
+  const row = await sbSelectFirst(
+    env, 'rule_undos',
+    `phone_number=eq.${encodeURIComponent(phone)}&expires_at=gt.${encodeURIComponent(new Date().toISOString())}`
+      + '&order=created_at.desc&limit=1',
+    'undo'
+  );
+  if (!row) return null;
+  return { undoId: row.undo_id, rules: row.rules };
+}
+
 // Consume a successfully-undone row (the old KV design deleted its key after
 // reading; this keeps that "clears the stash" behavior so a second tap of the
 // same button says "Nothing recent to undo" instead of re-running the undo).

@@ -9,6 +9,7 @@
 // ============================================
 
 import { lookupSession, sessionIsLive } from './select-session.js';
+import { hashPhone } from './utils.js';
 import { renderSelectPage, renderStatusPage } from './select-form.js';
 import { sanitizePayload, computePlan, buildConfirmDialog, buildConfirmationMessage, applySubmit } from './select-apply.js';
 import { getUser } from './database.js';
@@ -123,6 +124,27 @@ export async function handleSelectApi(req, env, ctx) {
   const storedIds = row.prefill?.screen1?.visible
     ? (row.prefill?.screen1?.rows || []).map((r) => r.id)
     : [];
+  // A payload carrying none of the three keys the form actually sends is a
+  // malformed submission, not an empty one — reject it BEFORE anything is
+  // committed, and leave the session usable.
+  //
+  // Found 2026-09-14: posting {"screen2":"Jain"} (wrong key) answered
+  // {"ok":true,"headline":"✅ Saved."} and consumed the one-shot session, so
+  // the next correctly-shaped submission got 410 expired. The user is told it
+  // saved, nothing they chose is applied, and their link is dead.
+  //
+  // This is deliberately narrower than "the plan changed nothing". An empty
+  // plan can be a REAL answer — an allergy screen submitted with every box
+  // untouched records exactly that (commit a1a7ab3), and must still commit.
+  // The difference is whether the client sent a shape this endpoint knows.
+  // A real browser always sends at least one of these keys.
+  const payloadShapeKnown = payload && typeof payload === 'object'
+    && ('diet' in payload || 'screen1Checked' in payload || 'variance' in payload);
+  if (!payloadShapeKnown) {
+    console.log(`[select-route] submit_bad_payload phone=${await hashPhone(phone)} keys=${JSON.stringify(Object.keys(payload || {})).slice(0, 120)}`);
+    return jsonResponse({ ok: false, reason: 'bad_payload' }, 400);
+  }
+
   const sanitized = sanitizePayload(user, storedIds, payload);
   const plan = computePlan(user, sanitized);
 
@@ -131,6 +153,36 @@ export async function handleSelectApi(req, env, ctx) {
   // the client resubmits the exact same payload with confirmed:true.
   if (plan.confirmNeeded && !confirmed) {
     return jsonResponse({ confirm: buildConfirmDialog(user, plan) }, 409);
+  }
+
+  // Nothing to apply — say so, and DON'T burn the session.
+  //
+  // A submission the server could not act on used to return
+  // {"ok":true,"headline":"✅ Saved."} and commit the one-shot session anyway,
+  // so the next (correct) submission got 410 expired: the user was told it
+  // saved, nothing changed, and their link was dead (2026-09-14). A real
+  // browser sends a shape the server understands, so this needs version skew
+  // or a client bug to happen — but it is exactly the failure that must not
+  // be silent, because the user has no other way to find out.
+  //
+  // The test is deliberately BROADER than plan.fields being empty:
+  // `fields` can legitimately carry nothing but an ask_state ledger touch,
+  // which IS a real answer ("an untouched allergy box is an answer", commit
+  // a1a7ab3) and must still commit. So this only fires when the payload
+  // produced no rule change, no diet change, no variance change AND no
+  // ledger write at all.
+  const appliesNothing =
+    !plan.added.length && !plan.removed.length && !plan.dietChanged
+    && !plan.variance.allowed.length && !plan.variance.avoided.length
+    && Object.keys(plan.fields).length === 0;
+  if (appliesNothing) {
+    console.log(`[select-route] submit_no_op phone=${await hashPhone(phone)}`);
+    return jsonResponse({
+      ok: true,
+      headline: 'Nothing to change.',
+      confirmationLines: ["I didn't get any changes from that — your settings are as they were.", 'Your link still works, so you can try again.'],
+      ...(env.SELECT_FORM_WA_NUMBER ? { waLink: `https://wa.me/${env.SELECT_FORM_WA_NUMBER}` } : {}),
+    });
   }
 
   const result = await applySubmit(token, phone, user, plan.fields, env);

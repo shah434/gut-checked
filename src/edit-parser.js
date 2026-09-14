@@ -246,6 +246,35 @@ function partitionUnflag(rules, user) {
   return { unflag, refused };
 }
 
+// ── Mixed add+remove detection ──────────────────────────────────────────────
+// The whole parser — dictionary shortcuts AND the Claude path — is single-
+// action by construction: VALID_ACTIONS is {flag, unflag, unclear} and the
+// model returns ONE `tag`. So "add sesame and remove peanut" cannot be
+// represented at all. What happened live (3/3, 2026-09-14) is that
+// tryUnflagClause matched the removal, returned unflag-only, and the addition
+// vanished with nothing said — and the half that vanished was the one that
+// ADDS protection.
+//
+// This does NOT make the parser multi-action; that is a schema change (see
+// docs/SPEC_BUG_FIXES_2026-09-14.md §4). It detects the shape so the caller
+// can tell the user which half it did not do, which turns a silent loss into
+// a visible one. That is the whole point: a user who is told "Done — peanut
+// unflagged" and nothing else believes sesame is now flagged.
+//
+// Both sides must be UNAMBIGUOUS, because a false positive here adds a
+// confusing line to an ordinary edit:
+//   - ADD avoids a bare \bflag\b, since "don't flag X" and "stop flagging X"
+//     are removals that contain it.
+//   - REMOVE is the same verb set RE_EDIT_SIGNAL uses for removals.
+const RE_ADD_HALF = /\b(?:add|also flag)\b|\b[ae]l+erg\w*\b/i;
+const RE_REMOVE_HALF = /\b(?:remove|unflag|stop flagging|don'?t flag|no longer flag)\b/i;
+
+export function looksMixedEdit(text) {
+  const t = (text || '').trim();
+  if (!t) return false;
+  return RE_ADD_HALF.test(t) && RE_REMOVE_HALF.test(t);
+}
+
 export async function parseProfileEdit(text, env, user) {
   // Dictionary-first shortcut for "allergic to X"-style phrasing, reusing
   // diet-allergy-parser.js's extraction (same "allergic"/"allergy" signal it
@@ -352,7 +381,20 @@ export async function parseProfileEdit(text, env, user) {
 // applyConversationalEdit returns false and the handler continues) — and
 // "what do you flag for me" is claimed by RE_PROFILE_VIEW well before this
 // gate is ever consulted.
-export const RE_EDIT_SIGNAL = /\b(?:remove|unflag|stop flagging|don'?t flag|no longer flag)\b|\bflag\s+[a-z]|\bflag\b[^.?!]*\bfor me\b|\balso flag\b|\badd\b[^.?!]*\b(?:restrictions?|profile|diet)\b|\bi (?:eat|can eat|do eat)\b|\bi don'?t eat\b|\b(?:is|are) (?:fine|ok|okay) (?:for|with) me\b|\bi(?:'m| am) (?:ok|okay|fine) with\b|\ballergic\b|\ballerg(?:y|ies|ens?)\b|\bi can'?t (?:eat|have)\b|\bintolerant\b|\bintolerance\b/i;
+// The allergy alternative is \b[ae]l+erg\w*\b, not \ballergic\b — it has to
+// survive a misspelling. "alergic to peanut" (one L) matched nothing, so
+// shouldTryProfileEdit returned false, parseProfileEdit was never called, and
+// a declared peanut allergy was discarded in silence; the user got "I can only
+// check ingredients from a real label" (live, 2/2, 2026-09-14 —
+// docs/SPEC_BUG_FIXES_2026-09-14.md §5).
+//
+// It DELIBERATELY over-fires. It covers allergic/alergic/allergy/alergy/
+// allergies/allergen/allergen(s) and nonsense like "aelergic" too. That is the
+// right direction to be wrong in: a false positive costs one cheap parser call
+// that returns nothing, and a miss silently drops the single most
+// safety-critical thing a user can type. CLAUDE.md says this filter should be
+// biased toward firing for exactly this reason.
+export const RE_EDIT_SIGNAL = /\b(?:remove|unflag|stop flagging|don'?t flag|no longer flag)\b|\bflag\s+[a-z]|\bflag\b[^.?!]*\bfor me\b|\balso flag\b|\badd\b[^.?!]*\b(?:restrictions?|profile|diet)\b|\bi (?:eat|can eat|do eat)\b|\bi don'?t eat\b|\b(?:is|are) (?:fine|ok|okay) (?:for|with) me\b|\bi(?:'m| am) (?:ok|okay|fine) with\b|\b[ae]l+erg\w*\b|\bi can'?t (?:eat|have)\b|\bintolerant\b|\bintolerance\b/i;
 
 // Indirect avoidance phrasing. Fires even when the food named is one we don't
 // track: "I can't track celery yet" is a far better answer than silence, and

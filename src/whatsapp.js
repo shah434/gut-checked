@@ -7,6 +7,46 @@ import { LOCATION_SHARE_INVITE } from './prompts.js';
 
 const WA_BASE = `https://graph.facebook.com/v22.0`;
 
+// ── Outbound reply logging (staging only) ───────────────────────────────────
+// WHY THIS EXISTS. There is no local dev server, so the only way to see what
+// the bot SAYS is to read it on a phone. That makes a ~190-row test plan
+// (docs/TEST_PLAN_SCAN.md) a two-person job: one person types, screenshots
+// each reply, and relays it. With this flag a synthetic webhook POST to
+// staging is enough — the reply text lands in `wrangler tail --env staging`
+// and the run needs no phone at all.
+//
+// OFF IN PRODUCTION, declared explicitly as "false" in wrangler.toml's
+// top-level [vars] rather than left absent — same discipline as SWAP_ENABLED
+// (see CLAUDE.md): a reader should be able to see prod's state, not infer it
+// from a missing key. Absence still means off.
+//
+// LOGGED BEFORE THE SEND, deliberately. The main use is a made-up test number
+// that is not on WhatsApp at all, so the Meta call FAILS — and the reply text
+// is exactly what's wanted in that case. Logging after a success check would
+// print nothing in the one situation this was built for.
+//
+// PHONE NUMBERS STAY HASHED (house rule, CLAUDE.md). The reply BODY is
+// printed, so anything the bot says about a user is visible in staging logs —
+// which is why this must never be switched on against real users in prod.
+//
+// One line per reply, with the body JSON-escaped, so a multi-line verdict
+// stays greppable and can be unescaped again by whatever reads the tail.
+const OUTBOUND_LOG_CAP = 4000; // WhatsApp's own body limit is 4096
+
+async function logOutbound(kind, to, body, env) {
+  if (env?.LOG_REPLIES !== 'true') return;
+  try {
+    const text = typeof body === 'string' ? body : JSON.stringify(body);
+    const capped = text.length > OUTBOUND_LOG_CAP
+      ? text.slice(0, OUTBOUND_LOG_CAP) + `…[+${text.length - OUTBOUND_LOG_CAP} chars]`
+      : text;
+    console.log(`[reply] kind=${kind} to=${await hashPhone(to)} body=${JSON.stringify(capped)}`);
+  } catch (err) {
+    // Never let a debug log break a real send.
+    console.log(`[reply] log_failed kind=${kind} err=${err.message}`);
+  }
+}
+
 // Returns true/false. Every existing caller ignores the return value (fire-
 // and-forget, same as before) — the select form (PRD-select-form.md §7.8) is
 // the first caller that needs to know whether the confirmation actually
@@ -17,6 +57,7 @@ export async function sendMessage(to, text, env) {
     console.log(`[whatsapp] refused_empty_send to=${await hashPhone(to)}`);
     return false;
   }
+  await logOutbound('text', to, text, env);
   const res = await fetch(
     `${WA_BASE}/${env.PHONE_NUMBER_ID}/messages`,
     {
@@ -47,6 +88,7 @@ export async function sendMessage(to, text, env) {
 // never left waiting on a question the user can't see.
 export async function sendButtons(to, bodyText, buttons, env, headerImageUrl = null) {
   const capped = buttons.slice(0, 3);
+  await logOutbound('buttons', to, { body: bodyText, buttons: capped.map((b) => `${b.id}|${b.title}`) }, env);
   const res = await fetch(
     `${WA_BASE}/${env.PHONE_NUMBER_ID}/messages`,
     {
@@ -93,6 +135,10 @@ export async function sendButtons(to, bodyText, buttons, env, headerImageUrl = n
 // so a stored pending is never left waiting on a menu the user can't see.
 export async function sendList(to, bodyText, buttonLabel, rows, env, fallbackText = null) {
   const capped = rows.slice(0, 10);
+  // rows.length, not capped.length — a profile with more removable rules than
+  // the API's 10-row ceiling is a real case the test plan asks about (§11.4.2),
+  // and the dropped rows are invisible from the phone.
+  await logOutbound('list', to, { body: bodyText, button: buttonLabel, rowsTotal: rows.length, rows: capped.map((r) => `${r.id}|${r.title}`) }, env);
   const res = await fetch(
     `${WA_BASE}/${env.PHONE_NUMBER_ID}/messages`,
     {
@@ -146,6 +192,7 @@ export async function sendList(to, bodyText, buttonLabel, rows, env, fallbackTex
 // truncated list picker (§10.1: "the user must never be left with a question
 // they cannot answer"), never a generic text rendering of a URL button.
 export async function sendCtaUrl(to, bodyText, displayText, url, env, fallback) {
+  await logOutbound('cta_url', to, { body: bodyText, cta: displayText, url }, env);
   const res = await fetch(
     `${WA_BASE}/${env.PHONE_NUMBER_ID}/messages`,
     {
@@ -205,6 +252,7 @@ export async function sendCtaUrl(to, bodyText, displayText, url, env, fallback) 
 // resolved to nothing, because nothing here ever built a `quick_reply`
 // component at all.
 export async function sendTemplate(to, name, languageCode, bodyParams, urlButtonParam, env, quickReplyOverrides) {
+  await logOutbound('template', to, { name, languageCode, bodyParams, urlButtonParam }, env);
   const components = [];
   if (bodyParams?.length) {
     components.push({
@@ -261,6 +309,7 @@ export async function sendTemplate(to, name, languageCode, bodyParams, urlButton
 // message (already fully handled by the pin path). On failure, falls back to
 // plain text with the manual share instructions, so the ask never dies.
 export async function sendLocationRequest(to, bodyText, env) {
+  await logOutbound('location_request', to, bodyText, env);
   const res = await fetch(
     `${WA_BASE}/${env.PHONE_NUMBER_ID}/messages`,
     {

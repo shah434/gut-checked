@@ -21,7 +21,7 @@
 // ============================================
 
 import { hashPhone } from './utils.js';
-import { sbPurgeExpired } from './supabase.js';
+import { sbPurgeExpired, sbDelete } from './supabase.js';
 
 const SELECT_SESSIONS_URL = (env) => `${env.SUPABASE_URL}/rest/v1/select_sessions`;
 const SB_HEADERS = (env, extra = {}) => ({
@@ -207,6 +207,21 @@ export async function commitSession(token, env) {
 // accepted trade: a link nobody ever tapped holds one stale ingredient
 // snapshot for at most 7 days past its own 12h expiry, then this purge
 // deletes the row outright.
+// Every session row for one phone, live or spent — called ONLY from
+// deleteUser. A select token is a bearer credential: whoever holds the URL can
+// write to whatever account owns that phone number. Before this existed, a
+// link issued BEFORE deletion still set diet + tradition on the account
+// recreated AFTER it, and messaged the user "All set. You're Jain now"
+// (verified live 2026-09-14, docs/SPEC_BUG_FIXES_2026-09-14.md §3).
+//
+// handleSelectApi's own `submit_no_user` guard does not cover this: any
+// inbound message after a deletion recreates the user, so the stale token
+// resolves against the new row and the guard never fires. The credential has
+// to die with the account.
+export async function deleteSessionsForPhone(env, phone) {
+  return sbDelete(env, 'select_sessions', `phone_number=eq.${encodeURIComponent(phone)}`, 'select-session');
+}
+
 export async function purgeExpiredSessions(env) {
   // The 7-day grace is the ONLY difference from the other tables' purges —
   // see the comment block above for why sessions keep a post-expiry window.

@@ -24,6 +24,11 @@ SELECT_FORM_ORIGIN = "asksamta-ingredient.greenbitenyc.workers.dev"
 # opened", found live 2026-08-14), and the PROD number would be wrong here
 # for the same reason BOT_WA_LINK is deliberately NOT reused for this.
 SELECT_FORM_WA_NUMBER = "19387770555"
+# Outbound reply logging (src/whatsapp.js logOutbound). MUST stay "false"
+# here: it prints the BODY of every reply to the logs, which in prod means
+# real users' verdicts and profile details. Declared explicitly rather than
+# omitted so prod's state is readable, not inferred — same as SWAP_ENABLED.
+LOG_REPLIES = "false"
 # "Find a swap" master switch (2026-09-12). "true" turns the feature on;
 # anything else — including deleting this line — leaves it off. Checked in
 # exactly one place (rebuild-food.js, where swapSuggestion is built), which
@@ -59,6 +64,10 @@ BOT_WA_LINK = "www.isitjain.us"
 SELECT_FORM_ORIGIN = "asksamta-ingredient-staging.greenbitenyc.workers.dev"
 # Staging's OWN number — see the comment on SELECT_FORM_WA_NUMBER above.
 SELECT_FORM_WA_NUMBER = "15551677091"
+# ON here, and only here — this is what lets a test run read the bot's replies
+# out of `wrangler tail --env staging` instead of off a phone. See the header
+# comment on logOutbound in src/whatsapp.js.
+LOG_REPLIES = "true"
 # OFF in staging too (Parth, 2026-09-12). The first cut kept staging ON for
 # testability, and that was the wrong shape: it meant every staging QA pass
 # exercised the OPPOSITE branch from prod, so the one path real users take

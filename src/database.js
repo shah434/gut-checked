@@ -7,6 +7,12 @@
 // ============================================
 
 import { hashPhone } from './utils.js';
+// Deletion-time cleanup only (see deleteUser). Neither module imports this
+// one, so there is no cycle.
+import { deleteWhySnapshots } from './why-snapshot.js';
+import { deleteSessionsForPhone } from './select-session.js';
+import { deleteRuleUndos } from './rule-undo.js';
+import { deletePendingPhoto } from './pending-photo.js';
 
 const KV_USER_PREFIX = 'user:';
 const KV_USER_TTL = 86400; // 24h safety net — not the freshness mechanism
@@ -250,6 +256,12 @@ export async function fetchScheduledReminders(phone, env) {
   }
 }
 
+// Returns TRUE only when the account really went. The caller sends the
+// goodbye message, and it used to send it unconditionally while this function
+// returned quietly on a failed DELETE — so a Supabase hiccup told someone
+// they had been removed while their row sat there untouched
+// (docs/SPEC_BUG_FIXES_2026-09-14.md §1). Same discipline updateUser already
+// offers with { ok }: report what happened and let the caller decide.
 export async function deleteUser(phone, env) {
   // 1. Supabase first — hard delete the row
   const res = await fetch(
@@ -265,10 +277,47 @@ export async function deleteUser(phone, env) {
   if (!res.ok) {
     const errBody = await res.text();
     console.log(`[db] deleteUser_error status=${res.status} body=${errBody.slice(0, 200)}`);
-    return; // Don't clear KV if Supabase delete failed — row still exists
+    // Don't clear KV if Supabase delete failed — row still exists. And don't
+    // run the cleanups below: the account survives, so its snapshots, sessions
+    // and undo rows must survive with it.
+    return false;
   }
 
-  // 2. Clear KV cache entry only after confirmed Supabase delete
+  // 2. The four phone-keyed tables that do NOT cascade.
+  //
+  // Only scan_history has ON DELETE CASCADE (migration 006). These four are
+  // keyed by phone_number with no foreign key, so before this they outlived
+  // the account — all verified live on 2026-09-14
+  // (docs/SPEC_BUG_FIXES_2026-09-14.md §3):
+  //
+  //   why_snapshots   24h   "why" replayed the deleted scan, profile and all
+  //   select_sessions  7d   the old settings link still WROTE to the account
+  //                         recreated afterwards, and messaged the user
+  //   rule_undos      15m   tapping the old Undo put a deleted rule back on
+  //                         the new account
+  //   pending_photos  10m   (same shape; untested — needs a photo)
+  //
+  // The confirmation the user just accepted says "permanently removes your
+  // account and all saved data", so this is what makes that sentence true.
+  //
+  // allSettled, not all: one failed cleanup must not abort the others or the
+  // deletion itself — a leftover row is bad, four leftover rows are worse.
+  // Failures are logged individually rather than swallowed, because a row
+  // that survives a deletion is a privacy problem and should be visible.
+  const cleanups = await Promise.allSettled([
+    deleteWhySnapshots(env, phone),
+    deleteSessionsForPhone(env, phone),
+    deleteRuleUndos(env, phone),
+    deletePendingPhoto(env, phone),
+  ]);
+  const cleanupNames = ['why_snapshots', 'select_sessions', 'rule_undos', 'pending_photos'];
+  cleanups.forEach((r, i) => {
+    if (r.status === 'rejected') {
+      console.log(`[db] delete_cleanup_failed table=${cleanupNames[i]} err=${r.reason?.message || r.reason}`);
+    }
+  });
+
+  // 3. Clear KV cache entry only after confirmed Supabase delete
   try {
     await env.KV.delete(`${KV_USER_PREFIX}${phone}`);
   } catch (err) {
@@ -276,6 +325,7 @@ export async function deleteUser(phone, env) {
   }
 
   console.log(`[db] user_deleted phone=${await hashPhone(phone)}`);
+  return true;
 }
 
 // Invalidate the KV cache entry for a user, forcing the next getUser to
@@ -299,6 +349,17 @@ export async function invalidateUserKV(phone, env) {
 // (§7.2.1 — a second `updateUserVerified` would mean a second copy of the
 // MERGE_ONLY_FIELDS/KV logic below, which is the exact kind of drift this
 // file has already been rewritten once to stop).
+// What to send when a profile write did not land. Mirrors CLAUDE_UNAVAILABLE's
+// job for the API: one string, one meaning, so a failed save never reaches the
+// user dressed as a success. Lives here because this is the module that knows
+// a write failed.
+//
+// It says what is TRUE (nothing changed) rather than apologising vaguely — the
+// user needs to know their rule is not set, because the next scan will be
+// judged without it.
+export const PROFILE_WRITE_FAILED =
+  "Something went wrong on my end and that didn't save — your settings are unchanged. Please try again in a moment.";
+
 export async function updateUser(phone, fields, env) {
   // 1. Supabase first — source of truth
   const patchRes = await fetch(

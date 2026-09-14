@@ -362,3 +362,27 @@ export function splitIngredientText(raw) {
 
   return { ingredients: withPosition(out), advisory, usable: out.length > 0, warnings };
 }
+
+// toTaggableEntries(split) — the split turned into the entry list the tagger
+// takes. ONE definition, exported, because the caller that inlined its own
+// copy dropped `advisory` and shipped a live safety bug: a peanut-allergy
+// user pasting "...salt. May contain peanuts." got ✅ (3/3 on staging,
+// 2026-09-14). The unit tests all passed throughout, because they built their
+// own entry list and never exercised the assembly.
+//
+// So the test and the app now call THIS, and a regression in the join fails
+// the suite instead of only showing up on someone's phone.
+//
+// position/bucket are null for an advisory on purpose: it has no place in the
+// printed ingredient order, and bucketFor asks how much of the product an
+// ingredient is — neither question applies to a contamination warning.
+export function toTaggableEntries(split) {
+  return [
+    ...(split?.ingredients || []).map((i) => ({
+      name: i.name, tag: null, confidence: null, position: i.position, bucket: i.bucket,
+    })),
+    ...(split?.advisory || []).map((name) => ({
+      name, tag: null, confidence: null, position: null, bucket: null,
+    })),
+  ];
+}

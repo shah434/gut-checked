@@ -1602,7 +1602,22 @@ function overallPanelSeverity(facts) {
   return 'GREEN';
 }
 
-function takeawayLine(panel, isLiquid) {
+// suppressClose — drop the RECOMMENDATION half ("A good everyday pick.") while
+// keeping the FACT half, whenever the safety verdict says skip or unsure.
+//
+// Live, 2026-09-14: a vegan with a peanut allergy scanned sugar/gelatin/
+// peanut butter/milk solids and Explain more read
+//
+//   What is it: A clean snack, 0 of the 5 ingredients are factory-made.
+//                A good everyday pick.
+//   Why this is ❌: has gelatin ... Also milk solids and peanut butter.
+//
+// two contradictory sentences, adjacent. The panel axis is NOT reaching the
+// verdict (CLAUDE.md's separation holds — it is still ❌); the problem is that
+// TAKEAWAY_CLOSE is advice, and advice contradicting the verdict directly
+// above it is worse than no advice. The processing FACT stays because it is
+// true and useful either way; only "a good everyday pick" goes.
+function takeawayLine(panel, isLiquid, { suppressClose = false } = {}) {
   const facts = panel?.facts || [];
   if (!facts.length) return null;
   const overall = overallPanelSeverity(facts);
@@ -1616,10 +1631,10 @@ function takeawayLine(panel, isLiquid) {
   const headlineCandidates = facts.filter((f) => !(f.ruleId === 'PROCESSING-COUNT' && f.evidence?.total === 0));
   const headline = [...headlineCandidates].sort((a, b) =>
     (PANEL_SEVERITY_ORDER[a.severity] - PANEL_SEVERITY_ORDER[b.severity]) || (a.rank - b.rank))[0];
-  const close = TAKEAWAY_CLOSE[overall];
-  if (!headline) return `${subject}. ${close}`;
+  const close = suppressClose ? '' : TAKEAWAY_CLOSE[overall];
+  if (!headline) return close ? `${subject}. ${close}` : `${subject}.`;
   const headlineClause = lowerFirst(headline.text).replace(/\.$/, '');
-  return `${subject}, ${headlineClause}. ${close}`;
+  return close ? `${subject}, ${headlineClause}. ${close}` : `${subject}, ${headlineClause}.`;
 }
 
 // *Why* — what we found AND what it means, in the same sentence.
@@ -2076,7 +2091,12 @@ export function renderExplainMorePanel({ evald, panel, ingredients, explained, p
   // leads the message, so the reader isn't the one averaging four sections
   // into an opinion. `panel` is profile-independent (computePanelFacts
   // never reads `v`), so this renders in every mode, disclosure included.
-  const takeaway = takeawayLine(panel, isLiquid);
+  // The recommendation is dropped on ❌ and ❓ — see takeawayLine. Disclosure
+  // mode is deliberately NOT included: there is no personal verdict there for
+  // the line to contradict.
+  const takeaway = takeawayLine(panel, isLiquid, {
+    suppressClose: v?.verdict === 'not_safe' || v?.verdict === 'uncertain',
+  });
   if (takeaway) out.push('', `What is it: ${takeaway}`);
 
   // §5 — one inline line, `{prefix} {sentence}`, replacing the old

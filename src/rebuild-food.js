@@ -34,7 +34,7 @@ import { decodeBarcodeWithVariants } from './barcode-decode.js';
 import { parseIngredientsJson, parseProductNameLine, retagAgainstWatchlist,
          verifySplitPreservesTags, rawLabelReason, buildExtractionInput, tagsFromOffAdditives,
          tagsFromClassLabeledAdditives, tagsFromAllergensTags } from './ingredient-tagging.js';
-import { splitIngredientText, LEADING_LABEL } from './ingredient-split.js';
+import { splitIngredientText, toTaggableEntries, LEADING_LABEL } from './ingredient-split.js';
 import { parseContainsStatement } from './contains-statement.js';
 import { findTagByExactAlias } from './watchlist.js';
 import { evaluateVerdict, currentUncertain } from './verdict-eval.js';
@@ -1466,13 +1466,24 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     if (LEADING_LABEL.test(text)) {
       const split = splitIngredientText(text);
       if (split.usable) {
-        preExtractedIngredients = split.ingredients.map((i) => ({
-          name: i.name, tag: null, confidence: null, position: i.position, bucket: i.bucket,
-        }));
+        // toTaggableEntries, not an inline map: this branch used to build its
+        // own list from split.ingredients and silently dropped split.advisory,
+        // so "May contain peanuts" never reached the tagger and a declared
+        // peanut allergy got a clean ✅ (live, 3/3, 2026-09-14 —
+        // docs/SPEC_BUG_FIXES_2026-09-14.md §2). Nothing downstream needed
+        // fixing: retagAgainstWatchlist already resolves that sentence to
+        // `peanut` and evaluateVerdict already returns not_safe for it.
+        //
+        // The other paths never had the bug — lookup and Brave go through
+        // buildExtractionInput (which appends the advisory under its own
+        // heading), and the photo path carries advisories inside the
+        // ingredients array because identify.js's SCAN_TOOL asks for them
+        // there. This makes the paste path behave like both.
+        preExtractedIngredients = toTaggableEntries(split);
         searchSnippets = text;
         response = '';
         labeledListDone = true;
-        console.log(`[text] labeled_list items=${split.ingredients.length} latency=${Date.now() - t0}ms`);
+        console.log(`[text] labeled_list items=${split.ingredients.length} advisory=${(split.advisory || []).length} latency=${Date.now() - t0}ms`);
       } else {
         console.log(`[text] labeled_list_unusable warnings=${split.warnings.join(',')}`);
       }

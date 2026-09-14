@@ -13,6 +13,8 @@ import { describe, it, expect } from 'vitest';
 import { findTagByAlias, findAllTagsByAlias, allTriggersForCategory, TAGS } from '../src/watchlist.js';
 import { effectiveRestrictions } from '../src/profiles.js';
 import { evaluateVerdict } from '../src/verdict-eval.js';
+import { splitIngredientText, toTaggableEntries } from '../src/ingredient-split.js';
+import { retagAgainstWatchlist } from '../src/ingredient-tagging.js';
 
 describe('cross_contamination:nuts_unspecified — warns BOTH nut groups', () => {
   it('matches an unspecified-nut advisory that previously matched nothing', () => {
@@ -92,5 +94,65 @@ describe('widened phrasings resolve to the CAUTION, not the direct allergen', ()
       expect(t.category.length, t.id).toBeGreaterThan(0);
       expect(t.alwaysWarn, t.id).toBe(true);
     }
+  });
+});
+
+// ── The PASTED-LABEL path, end to end (2026-09-14) ─────────────────────────
+// Every test above passes a hand-made tag straight to evaluateVerdict, so all
+// of them stayed green while the live app answered ✅ to a peanut-allergy user
+// pasting "...salt. May contain peanuts." (3/3 on staging). The advisory was
+// parsed correctly and then dropped by rebuild-food.js's labeled-list branch,
+// which read split.ingredients and never split.advisory.
+//
+// These walk the whole path a pasted label really takes — raw string →
+// splitIngredientText → the SAME assembly rebuild-food.js does →
+// retagAgainstWatchlist → evaluateVerdict — so a regression in the JOIN
+// between those steps fails here, not just a regression inside one of them.
+describe('pasted label: advisory sentences reach the verdict', () => {
+  // toTaggableEntries is the REAL assembly rebuild-food.js calls, imported
+  // rather than copied. A mirrored copy here would have passed happily
+  // through the entire live bug.
+  const verdictFor = (raw, profile) =>
+    evaluateVerdict(retagAgainstWatchlist(toTaggableEntries(splitIngredientText(raw))), profile);
+
+  const allergyProfile = (category, label) => ({
+    hasProfile: true, profileLabel: label, overrides: {},
+    restrictions: [{ category, label, violatingTags: allTriggersForCategory(category) }],
+  });
+
+  it('splitIngredientText puts the advisory in its own bucket, not in ingredients', () => {
+    const split = splitIngredientText('Ingredients: rolled oats, sugar, salt. May contain peanuts.');
+    expect(split.ingredients.map((i) => i.name)).toEqual(['rolled oats', 'sugar', 'salt']);
+    expect(split.advisory).toEqual(['May contain peanuts']);
+  });
+
+  it('"May contain peanuts" is ❌ for a declared peanut allergy', () => {
+    const ev = verdictFor(
+      'Ingredients: rolled oats, sugar, salt. May contain peanuts.',
+      allergyProfile('peanut', 'Peanut allergy'),
+    );
+    expect(ev.verdict).toBe('not_safe');
+  });
+
+  it('an unspecified "May contain nuts" is ❌ for peanut AND for tree nut', () => {
+    const raw = 'Ingredients: rolled oats, sugar, salt. May contain nuts.';
+    expect(verdictFor(raw, allergyProfile('peanut', 'Peanut allergy')).verdict).toBe('not_safe');
+    expect(verdictFor(raw, allergyProfile('tree_nut', 'Tree nut allergy')).verdict).toBe('not_safe');
+  });
+
+  it('a label with no advisory is still ✅ — the fix must not flag everything', () => {
+    const ev = verdictFor(
+      'Ingredients: rolled oats, sugar, salt.',
+      allergyProfile('peanut', 'Peanut allergy'),
+    );
+    expect(ev.verdict).toBe('safe');
+  });
+
+  it('the advisory does not invent a violation for an unrelated allergy', () => {
+    const ev = verdictFor(
+      'Ingredients: rolled oats, sugar, salt. May contain peanuts.',
+      allergyProfile('sesame', 'Sesame allergy'),
+    );
+    expect(ev.verdict).toBe('safe');
   });
 });

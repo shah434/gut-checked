@@ -48,7 +48,7 @@
 import { serializePending, readPending } from './pending.js';
 import { sendMessage, sendButtons, sendList, sendCtaUrl } from './whatsapp.js';
 import { renderSwapSuggestion } from './verdict.js';
-import { updateUser, deleteUser } from './database.js';
+import { updateUser, deleteUser, PROFILE_WRITE_FAILED } from './database.js';
 import { buildHistoryUpdate } from './utils.js';
 import { DIET_PICK_MAP, DIET_PICKLIST, DIET_CHAIN_BODY } from './onboarding.js';
 import { parseDietAndAllergiesLocally, resolveUnresolvedAllergyTerms } from './diet-allergy-parser.js';
@@ -67,8 +67,8 @@ import {
 } from './profile-edit.js';
 import { DIET_IDENTITY_KEYS, hasConfirmedDiet, hasConfirmedAllergy } from './profiles.js';
 import { buildSelectModel } from './select-form.js';
-import { createSession } from './select-session.js';
-import { parseProfileEdit, shouldTryProfileEdit, isActionableEdit } from './edit-parser.js';
+import { createSession, deleteSessionsForPhone } from './select-session.js';
+import { parseProfileEdit, shouldTryProfileEdit, isActionableEdit, looksMixedEdit } from './edit-parser.js';
 import { logAsk } from './ask-events.js';
 import { loadLedger, recordOutcome, resetAsk, saveLedger, canAsk, recordShown, dietClock, DIET_ASK_KEY } from './ask-ledger.js';
 import {
@@ -82,6 +82,7 @@ import {
 import { logProfileEdit } from './edit-events.js';
 import { deleteScanHistory } from './scan-history.js';
 import { deleteWhySnapshots } from './why-snapshot.js';
+import { deletePendingPhoto } from './pending-photo.js';
 import { deleteRuleUndo, deleteRuleUndos, readRuleUndo, RULE_UNDO_PREFIX, writeRuleUndo } from './rule-undo.js';
 import { handleRebuildFood } from './rebuild-food.js';
 
@@ -307,7 +308,17 @@ export async function applyUnflag(phone, user, tags, env, { waitCtx, source = 'c
   const plan = planUnflag(user, tags);
   const label = ruleLabel;
 
-  await updateUser(phone, plan.fields, env);
+  // The write is checked before anything is reported. It used to be fire-and-
+  // hope: on a failed PATCH the user still got "Done — peanut unflagged" and
+  // the rule was still on at the next scan (docs/SPEC_BUG_FIXES_2026-09-14.md
+  // §1). Object.assign below would ALSO have made the in-memory user disagree
+  // with the database for the rest of the request, so a re-issued verdict in
+  // this same turn would have used a profile that was never saved.
+  const { ok: writeOk } = await updateUser(phone, plan.fields, env);
+  if (!writeOk) {
+    await sendMessage(phone, PROFILE_WRITE_FAILED, env);
+    return;
+  }
   Object.assign(user, plan.fields);
 
   // What actually came off vs what survived (migration 019). stillFlagged and
@@ -487,7 +498,14 @@ export async function applyConversationalEdit({
     flagged = plan.added.map(ruleLabel);
     alreadyFlagged = plan.alreadyActive.map(ruleLabel);
     if (plan.added.length) {
-      await updateUser(phone, plan.fields, env);
+      // Checked, not assumed — see applyUnflag above. A failed write here is
+      // the worst of the set: the user has just declared an allergy and is
+      // told it is flagged when it is not.
+      const { ok: flagWriteOk } = await updateUser(phone, plan.fields, env);
+      if (!flagWriteOk) {
+        await sendMessage(phone, PROFILE_WRITE_FAILED, env);
+        return true;
+      }
       // Keep the in-memory user in step — anything later in this same
       // request (a re-issued verdict, the profile view) reads `user`.
       Object.assign(user, plan.fields);
@@ -500,8 +518,42 @@ export async function applyConversationalEdit({
     }
   }
 
+  // Two changes in one message, and the parser can only carry one (it is
+  // single-action by construction — see looksMixedEdit). Say which half did
+  // not happen. Before this the other half vanished in silence and the reply
+  // read as complete success, so a user who typed "add sesame and remove
+  // peanut" was told "Done — peanut unflagged" and reasonably believed sesame
+  // was now flagged (live, 3/3, 2026-09-14).
+  //
+  // Only fires when exactly ONE bucket came back, so a message the parser DID
+  // handle in full never picks up this line.
+  if (looksMixedEdit(text) && (edit.flag.length === 0) !== (edit.unflag.length === 0)) {
+    const missing = edit.flag.length === 0 ? 'the one to add' : 'the one to remove';
+    parts.push(
+      `That looked like two changes in one message and I can only do one at a time — I haven't done ${missing}. `
+      + `Send it on its own and I'll apply it, like "flag sesame" or "stop flagging peanut".`
+    );
+  }
+
   if (edit.refused.length) {
-    parts.push(`I'll keep flagging ${edit.refused.map(ruleLabel).join(', ')} — that's a core rule for your profile, not something I can turn off by chat`);
+    // `refused` is the PARSER's judgement, and it was being printed as fact.
+    // A plain vegetarian asking to stop flagging sesame was told "I'll keep
+    // flagging sesame — that's a core rule for your profile" when sesame is
+    // not one of vegetarian's 21 triggers and nothing was flagging it at all
+    // (live, 2/2, 2026-09-14). Someone with a sesame allergy could read that
+    // as confirmation they are covered, which is the opposite of true.
+    //
+    // isRestricted is the code that actually owns the question, so ask it
+    // before making a claim about the user's own rules.
+    const stillOn = edit.refused.filter((r) => isRestricted(user, parseRuleId(r).id));
+    const neverOn = edit.refused.filter((r) => !isRestricted(user, parseRuleId(r).id));
+    if (stillOn.length) {
+      parts.push(`I'll keep flagging ${stillOn.map(ruleLabel).join(', ')} — that's a core rule for your profile, not something I can turn off by chat`);
+    }
+    if (neverOn.length) {
+      const names = neverOn.map(ruleLabel).join(', ');
+      parts.push(`${names} ${neverOn.length > 1 ? "aren't" : "isn't"} on your list — nothing is flagging ${neverOn.length > 1 ? 'those' : 'that'} right now. Say "flag ${ruleLabel(neverOn[0])}" if you'd like me to.`);
+    }
   }
 
   // An edit naming a food we have no rule for must SAY SO. Staying silent
@@ -666,7 +718,16 @@ async function resolveDeleteConfirm({ phone, text, messageType, user, env, track
   await updateUser(phone, { pending_action: null }, env);
   user.pending_action = null;
   if (messageType === 'text' && text.trim().toUpperCase() === 'YES') {
-    await deleteUser(phone, env);
+    // The goodbye is sent ONLY on a confirmed delete. It used to go out
+    // regardless, so a failed Supabase DELETE told the user their account and
+    // all their data were gone while the row was still there — the worst
+    // possible thing to be wrong about on this particular message
+    // (docs/SPEC_BUG_FIXES_2026-09-14.md §1).
+    const deleted = await deleteUser(phone, env);
+    if (!deleted) {
+      await sendMessage(phone, "Something went wrong on my end — your account has NOT been deleted. Please try again in a moment.", env);
+      return true;
+    }
     await sendMessage(phone, "You've been removed from the family. Take care.", env);
   } else {
     await sendMessage(phone, "Deletion cancelled — you're still family.", env);
@@ -710,6 +771,18 @@ async function resolveResetConfirm({ phone, text, messageType, user, env, track 
     // button sent before the reset must not be able to resurrect rules onto
     // the freshly-cleared profile.
     await deleteRuleUndos(env, phone);
+    // select_sessions and pending_photos, for the same reason the undo rows
+    // above are cleared: a link or a held photo issued BEFORE the reset must
+    // not be able to write to the profile the user just cleared.
+    //
+    // Verified live 2026-09-14: a /select link from before a reset was POSTed
+    // after it and set Diet: Vegetarian + Tradition: Jain on the freshly-reset
+    // profile, announcing "All set. You're Jain now" as though the user had
+    // done it. Same shape as the deletion leak in
+    // docs/SPEC_BUG_FIXES_2026-09-14.md §3 — reset was simply missing two of
+    // the four tables deleteUser now clears.
+    await deleteSessionsForPhone(env, phone);
+    await deletePendingPhoto(env, phone);
     await sendMessage(phone, "Done — your profile and scan history are back to a clean slate. Scan a label or tell me what you follow whenever you're ready.", env);
   } else {
     await sendMessage(phone, "Reset cancelled — your profile is unchanged.", env);
@@ -997,7 +1070,21 @@ export async function resolveDietPickFreeText({ phone, trimmed, user, env, waitC
   // conversational one — and finalUnresolved here is the richest source of
   // "which foods do people name that we can't track" in the whole app.
   logProfileEdit(env, waitCtx, phone, 'diet_pick', editLog);
-  await updateUser(phone, fields, env);
+  // Checked before the confirmation goes out. This is the exact path caught
+  // live on 2026-09-14: "I am vegan" answered "Got it — you're set as Vegan"
+  // while the PATCH 504'd, and "my profile" a moment later said "You haven't
+  // set a diet yet" (docs/SPEC_BUG_FIXES_2026-09-14.md §1). It is also the
+  // path most first-time allergies arrive through, so a silent loss here is
+  // the costliest of the three.
+  const { ok: dietWriteOk } = await updateUser(phone, fields, env);
+  if (!dietWriteOk) {
+    // `true` = handled. The function's success path returns true and callers
+    // treat a falsy result as "not mine, keep routing" — returning undefined
+    // here would send the failure line AND let the message fall through to
+    // another handler, so the user would get two replies to one message.
+    await sendMessage(phone, PROFILE_WRITE_FAILED, env);
+    return true;
+  }
   // Keep the in-memory user in step, not just pending_action: applyDietStatement
   // may hand this same object to the edit parser immediately afterwards, and a
   // stale base_diet/confirmed_profiles there would have planUnflag judge

@@ -32,7 +32,7 @@
 // why a candidate must still pass the full ingredient-level safety gate.
 // ============================================
 
-import { splitIngredientText } from './ingredient-split.js';
+import { splitIngredientText, toTaggableEntries } from './ingredient-split.js';
 import { retagAgainstWatchlist } from './ingredient-tagging.js';
 import { evaluateVerdict } from './verdict-eval.js';
 import { normalizeOff, LOW_FIBER_SOLID } from './nutrition-claims.js';
@@ -162,7 +162,18 @@ export function warmCategoryCache(env, ctx, category) {
 export function isSafeCandidate(candidateText, profile) {
   const split = splitIngredientText(candidateText);
   if (!split.usable || !split.ingredients.length) return false;
-  const tagged = retagAgainstWatchlist(split.ingredients);
+  // toTaggableEntries, so the candidate's OWN "may contain..." advisory is
+  // part of the safety check. With split.ingredients alone the advisory was
+  // dropped, and this function's whole promise — "never recommend a product
+  // we would refuse" — did not hold for exactly the user it matters most to:
+  // a peanut-allergic user could have been offered a swap whose label says
+  // "May contain peanuts". Same one-line loss as the paste path in
+  // docs/SPEC_BUG_FIXES_2026-09-14.md §2, found by sweeping for it.
+  //
+  // Dormant when found (SWAP_ENABLED is "false" in both environments), so
+  // this never reached a user — it was a landmine for whenever that flag is
+  // flipped, not a live bug.
+  const tagged = retagAgainstWatchlist(toTaggableEntries(split));
   if (!tagged || !tagged.length) return false;
   const v = evaluateVerdict(tagged, profile);
   if (v.mode === 'verdict') return v.verdict === 'safe';

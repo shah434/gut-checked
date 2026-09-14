@@ -89,8 +89,11 @@ Also flagged in `docs/CODE_ANALYSIS_2026-07-26.md` §5.1: `APP_SECRET` unset.
 
 ## 4. Current state
 
-**`main` is deployed to PRODUCTION** (2026-08-19, worker `asksamta-ingredient`,
-HEAD `f854e97`; prod deploys via CI on every push, staging via `npx wrangler
+**`main` is deployed to PRODUCTION** (2026-09-14, worker `asksamta-ingredient`,
+HEAD `1234727` — the 2026-09-14 test run: a staging reply-logging harness and 12
+bug fixes, all verified live, then regression re-run 10/10. Read
+`docs/SPEC_BUG_FIXES_2026-09-14.md` and `docs/TEST_PLAN_SCAN.md` before touching
+the profile-edit, delete or paste-scan paths. Previously 2026-08-19 / `f854e97`; prod deploys via CI on every push, staging via `npx wrangler
 deploy --env staging`). **Migrations 022–027 have all been run in BOTH Supabase
 projects** (026/027 run by Parth on 2026-08-17). The 2026-08-19 sessions are
 §7m (vocabulary integrity + meat-diet replies) and §7n (cost/UX review fixes,
@@ -1546,17 +1549,25 @@ Test count 2,669 → 2,696.
 
 ## 8. Next, in order
 
-**Handoff as of 2026-08-19.** State: `main` = `f854e97`, prod (via CI) +
-staging deployed, 2,311 tests passing, working tree clean. Everything in §7m
-and §7n is live. There is no local dev server — staging IS the test
-environment.
+**Handoff as of 2026-09-14.** State: `main` = `1234727`, prod (via CI) +
+staging deployed, 2,717 tests passing. There is no local dev server — staging
+IS the test environment, and `LOG_REPLIES` + `scripts/send-msg.mjs` +
+`scripts/run-scenarios.mjs` now let you drive it with NO phone at all (the
+harness that found 12 bugs in a day; see `docs/TEST_PLAN_SCAN.md`).
+
+**Two items below were overtaken on 2026-09-14 and are struck through rather
+than deleted, because the expectations they carried are now the OPPOSITE of
+what ships.**
 
 1. **Live-test the shipped fixes on staging (~5 min).** Message the staging
    bot and confirm:
    - "im a meat eater" / "im pescatarian" → the "isn't one I support" reply
      **plus the supported-diet picker** (the 2026-08-19 dead-end fix)
-   - "im not veg" → the meat-family reply ("reply \"I'm non veg\"…"), NOT the
-     refusal; then "im non veg" → profile set to Non-vegetarian
+   - ~~"im not veg" → the meat-family reply~~ **REVERSED 2026-09-14 (Parth):
+     the app is not meant for meat eaters, so it no longer offers
+     Non-vegetarian anywhere. "im not veg" now gets the SAME refusal +
+     picker as "im a meat eater". Typing "I'm non veg" still SETS it, though
+     — closing that is a separate, still-open decision.**
    - "im omnivore" → same (was telemetry-only before this session)
    - "im vegan" → resolves normally, NO not-supported reply
    - a "may contain crustaceans and peanuts" label → BOTH halves flagged
@@ -1565,7 +1576,11 @@ environment.
      mismatch — §7n's "watch in traffic")
    - re-scan the SAME product after a cacheable verdict → same answer, fast
      (and a re-scan of a CHANGED label now re-evaluates — §7n)
-2. **Watch the telemetry before deciding the meat-diet question.** The
+2. **~~Watch the telemetry before deciding the meat-diet question.~~ DECIDED
+   2026-09-14 (Parth): the app is not for meat eaters — do not resolve them to
+   `non_vegetarian`, do not add them to the picker, do not offer it in copy.
+   The telemetry note below is kept only as the record of how the question was
+   framed.** The
    `diet_unresolved_declared` journey count in `weekly_journey_mix` (and its
    reply sibling) decides the open product question: should meat-eaters be
    resolved to the existing `non_vegetarian` profile, or offered in the
@@ -1626,6 +1641,56 @@ Run the query before building any of these:**
 4. ~~`cross_contamination:nuts_unspecified`~~ — SHIPPED 2026-08-10, PR #96.
 5. Verdict-call streaming, so the verdict line can send before the full
    response completes.
+
+**From the 2026-09-14 test run, still open (read
+`docs/SPEC_BUG_FIXES_2026-09-14.md` §§12-13 first):**
+
+A. **The photo half of `docs/TEST_PLAN_SCAN.md` is untested** — barcode
+   decoding, front vs back, partial panels, the vision-consistency
+   measurement, the two-photo combine, weak-source verdicts, and the
+   `pending_photos` leak. All of it needs a real photo corpus (§9 of that doc
+   lists the shots to take). **The first thing to check: does a "may contain"
+   advisory survive the PHOTO path?** The paste path now carries advisories
+   deterministically; photo and lookup carry them only if the MODEL repeats
+   them. If photos drop it, that is worse than the bug already fixed.
+
+B. **§8 stale-read scenarios not re-run against the fixed code.** The
+   2026-09-14 regression run was 10/10, but staging's KV daily write quota was
+   exhausted throughout, so dedup and the user-cache write were both failing —
+   the caching layer was never exercised. Re-run after 00:00 UTC. (~250 test
+   messages exhausts the free-tier quota, and when it goes, webhook dedup stops
+   silently.)
+
+C. **B4 — two edits in one message, and one reply instead of three.** The
+   parser is single-action by construction (`VALID_ACTIONS` = flag|unflag|
+   unclear, one `tag`), so "add sesame and remove peanut" cannot be
+   represented; today it does the removal and SAYS it skipped the addition.
+   Fixing it means a multi-action schema. Bundle it with making `applyUnflag`
+   RETURN its lines instead of sending them — otherwise a mixed edit still
+   costs three messages (confirmation, "remove another?", then the leftover
+   explanation, in that order). Parth's requirement: one message. ~half a day
+   plus a couple of hours, mostly proving the model splits real sentences
+   reliably.
+
+D. **The B1 failure paths have never been seen fire.** Four paths now check
+   `updateUser`'s `{ ok }` before confirming, but proving the failure message
+   appears needs fault injection. Also: those four were found by pattern-
+   matching, not an exhaustive audit of all 109 call sites.
+
+E. **"I'm non veg" still SETS a meat diet** even though nothing offers it any
+   more (resolves via `diet-allergy-parser`'s own map). Open decision.
+
+F. **Two stale comments claim Jain onion/garlic are non-negotiable** —
+   `src/watchlist.js` (above the `baps` entry) and `src/profiles.js` (inside
+   `effectiveRestrictions`). Commit `78a4a3b` (2026-08-13) deliberately
+   reversed that. They cost a verification round and nearly produced a false
+   high-severity bug report on 2026-09-14.
+
+G. **A Hindi ingredient list pasted as TEXT is refused** ("I can only check
+   ingredients from a real label") — `splitIngredientText` bails on non-Latin
+   script by design. Refusing beats guessing, but it is a real gap on the paste
+   path for Indian users. The photo path may already handle it; §6.6 of the
+   test plan settles it.
 
 **From the 2026-08-10 session, still open:**
 

@@ -847,41 +847,28 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
     if (declared && !isRestrictionCompound && (isNegation || !containsKnownDiet)) {
       console.log(`[diet] unsupported_self_declared_replied term="${declared}"`);
       track('diet_unresolved_declared_reply');
-      if (isNegation) {
-        // "im not veg" IS a meat-family declaration (2026-08-19) — the
-        // negation is the point, and it must reach the same outcome as the
-        // positive "im non veg" instead of the generic refusal. Deliberately
-        // NOT auto-applied and NOT a new DIET_WORD_TO_PICK_KEY key: adding
-        // "not vegetarian" as a key would make longest-first matching claim
-        // the negation in "im not vegetarian, im vegan" — the wrong-match
-        // class the vocabulary-integrity tests exist to stop. So the reply
-        // hands over the working incantation ("I'm non veg" resolves via
-        // hasSelfDeclaredDiet today) plus the general invitation.
-        // Opens by saying nothing changed, NOT with "Got it — not vegan".
-        // That old opener read as a confirmation of a change this branch does
-        // not make: "I'm not vegan anymore" answered "Got it — not vegan" and
-        // "my profile" a moment later still said Diet: Vegan (live,
-        // 2026-09-14). The rest of the sentence explained the real next step,
-        // but the first three words had already claimed the edit.
-        await sendMessage(phone, `I haven't changed anything yet — we don't offer meat-based diets as a pick, but reply *"I'm non veg"* and I'll set your profile to Non-vegetarian. Tell me any other diet in your own words and I'll set that instead.`, env);
-      } else {
-        // Genuinely-unsupported diet ("im pescatarian", "im omnivore"): the
-        // reply must end with a real next step, not silence (2026-08-19
-        // dead-end fix). Arms the SAME diet_pick picker the first-scan flow
-        // uses — a tap or typed diet resolves through the normal path, and a
-        // photo is never treated as an answer to it (pending-registry.js).
-        // Names only the plant-based base diets ON PURPOSE (copy decision
-        // 2026-08-19, pinned by tests/diet-miss-visibility.test.js): the
-        // picker sent immediately below offers Jain and Swaminarayan too, so
-        // listing them here as well would make the refusal longer without
-        // telling the user anything the next message doesn't.
-        //
-        // The wording was widened on 2026-09-14 to also mention
-        // Non-vegetarian — and reverted, because that is a product decision,
-        // not a bug fix. See docs/SPEC_BUG_FIXES_2026-09-14.md §9: the
-        // sibling branch just above DOES offer "I'm non veg", so "im a meat
-        // eater" is refused here while "I'm not vegan anymore" is offered the
-        // very thing the meat eater asked for. Worth settling deliberately.
+      // Both a negation ("im not veg") and an unsupported diet ("im
+      // pescatarian") get the SAME refusal, and the same picker after it.
+      //
+      // The negation used to get its own branch that handed over the working
+      // incantation: "reply *\"I'm non veg\"* and I'll set your profile to
+      // Non-vegetarian" (2026-08-19). Removed 2026-09-14 on Parth's call —
+      // the app is not meant for meat eaters, so it should not advertise a
+      // meat diet, and the two branches contradicting each other was how that
+      // came to light: "I'm not vegan anymore" was offered the very thing
+      // "im a meat eater" was refused.
+      //
+      // NOTE: this stops OFFERING it, not setting it. "I'm non veg" still
+      // resolves through diet-allergy-parser's own map, so a user who already
+      // knows the phrase keeps working. Turning that off is a separate
+      // decision.
+      //
+      // Names only the plant-based base diets ON PURPOSE (copy decision
+      // 2026-08-19, pinned by tests/diet-miss-visibility.test.js): the picker
+      // sent immediately below offers Jain and Swaminarayan too, so listing
+      // them here as well would make the refusal longer without telling the
+      // user anything the next message doesn't.
+      {
         await sendMessage(phone, `That diet isn't one I support right now — I'm built for Vegetarian, Eggetarian, and Vegan eating`, env);
         const rec = serializePending({ need: 'diet_pick', intent: { journey: 'food', params: {} } });
         if (rec) {

@@ -128,15 +128,28 @@ describe('handleCommand — unsupported diet declarations get an honest reply', 
     expect(waMessages(calls).join('\n')).toMatch(/isn't one I support/);
   });
 
-  it('"im not veg" gets the meat-family path — same destination as "im non veg", never the generic refusal', async () => {
+  // REVERSED 2026-09-14 (Parth): this used to assert that "im not veg" got the
+  // meat-family path — "reply I'm non veg and I'll set Non-vegetarian" — and
+  // explicitly NOT the generic refusal. The app is not meant for meat eaters,
+  // so it should not advertise a meat diet. The two branches disagreeing is
+  // what surfaced it: "I'm not vegan anymore" was offered exactly what "im a
+  // meat eater" was refused.
+  //
+  // What is asserted now is the OPPOSITE of what was asserted before, so this
+  // comment is the record of why — the old expectation was not wrong when it
+  // was written, it was overtaken by a product decision.
+  it('"im not veg" now gets the same refusal as any other unsupported diet, and never offers Non-vegetarian', async () => {
     const calls = mockAll();
     expect(await handleCommand(phone, 'im not veg', 'text', { ...baseUser }, env, track, null)).toBe(true);
     const reply = waMessages(calls).join('\n');
-    expect(reply).toMatch(/I'm non veg/);
-    expect(reply).not.toMatch(/isn't one I support/);
-    // No profile write, no picker — just the working instruction.
-    expect(calls.filter((c) => c.opts?.method === 'PATCH')).toHaveLength(0);
-    expect(reply).not.toMatch(/Want me to set one of these instead/);
+    expect(reply).toMatch(/isn't one I support/);
+    expect(reply).not.toMatch(/non veg/i);
+    expect(reply).not.toMatch(/Non-vegetarian/);
+    // Still no diet applied — the refusal arms the picker, it never writes.
+    const patchBodies = calls.filter((c) => c.opts?.method === 'PATCH').map((c) => JSON.parse(c.opts.body));
+    expect(patchBodies.some((b) => b.base_diet)).toBe(false);
+    // And it is no longer a dead end: the same picker the other branch arms.
+    expect(reply).toMatch(/Want me to set one of these instead/);
   });
 
   it('never calls a KNOWN diet unsupported — "im vegan" resolves via the spontaneous path', async () => {

@@ -866,3 +866,39 @@ silently stop working:
 The code degrades politely (both writes are documented as best-effort and
 neither aborts the message), which is the right behaviour. Worth knowing it is
 reachable: this was ~250 test messages in one day on the free tier.
+
+---
+
+### Regression re-run, 2026-09-14 (after the fixes shipped)
+
+Ran against staging `5840b3d7` — the same code deployed to production as
+`0f5bffa`. This is the re-run the fix session flagged as its own open gap: the
+fixes were each verified on the path they touched, but the original scenarios
+had not been re-run end to end afterwards.
+
+**10 of 10 correct. No regressions found.**
+
+| Re-run | Result |
+|---|---|
+| Diet set (vegetarian) | ✓ set and shown |
+| "I have a peanut allergy" | ✓ stored as the CATEGORY |
+| Two allergies in one message | ✓ both |
+| Diet said twice | ✓ switch confirmation, not a silent overwrite |
+| Vegetarian unflags shellfish | ✓ "core rule" + ❌ on the check |
+| Vegan + dairy allergy → switch to vegetarian | ✓ milk solids still ❌ |
+| Three allergies, remove one | ✓ other two still ❌ |
+| Allergy first, then diet | ✓ same end state as the other order |
+| Reset + confirm | ✓ clean slate |
+| Delete → rebuild as Jain → "can I eat peanut" | ✓ **✅ Fits your rules** with an informational allergy note — the deleted rule is genuinely gone |
+
+**Caveat on this run.** Staging's Cloudflare KV daily write quota was already
+exhausted (`KV put() limit exceeded for the day`), so two things were off
+throughout: webhook dedup (`[dedup] put_failed`) and the user-cache write
+(`[cache] kv_write_error`). Correctness is unaffected — Supabase is the source
+of truth and reads fall back to it — and every scenario above behaved. But this
+run does NOT exercise the KV caching layer, so the stale-read scenarios in §8
+are still unproven against the fixed code. Re-run those after the quota resets
+(00:00 UTC).
+
+Worth noting in its own right: ~250 test messages in a day is enough to exhaust
+the free-tier KV write quota, and when it goes, dedup silently stops working.

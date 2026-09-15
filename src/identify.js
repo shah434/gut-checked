@@ -176,8 +176,50 @@ export const SCAN_TOOL = {
           'verbatim, including the word "Contains". Omit this field entirely otherwise — most ' +
           'products carry no such line at all, and inventing or assuming one is worse than leaving ' +
           'it out, the same way a guessed ingredient would be. Do NOT include a "may contain..." ' +
-          'precautionary sentence here — those belong in the ingredients list above, worded as ' +
-          'printed, same as today.',
+          'precautionary sentence here — those go in allergy_advisory_text below, worded as ' +
+          'printed.',
+      },
+      // allergy_advisory_text (2026-09-14, TEST_PLAN_SCAN.md P1). The
+      // PRECAUTIONARY sentence gets its own slot, for the same reason
+      // contains_statement_text has one: a dedicated field is answered, a
+      // clause buried in another field's description is not.
+      //
+      // The ingredients array above has asked for this sentence since build
+      // step 8, and the model does supply it there — sometimes. Live, staging,
+      // 3/3 on a sharp crop of IMG_6044.JPG with no barcode in frame: all 19
+      // ingredients came back in order with brackets intact, and
+      // contains_statement_text correctly held "CONTAINS WHEAT AND SOY." —
+      // while the paragraph two lines below it, "This product is made in a
+      // facility that processes foods containing wheat, milk, soy, TREE NUTS,
+      // sesame...", was returned in NEITHER field. A tree-nut-allergic user
+      // got "fits your rules". The panel was read almost perfectly; the
+      // advisory simply was not reported.
+      //
+      // That is a prompt-shaped failure, and P1's own write-up called the
+      // trap: "a prompt instruction that is already there and already ignored
+      // is not a fix." What demonstrably DOES work on this same call is a
+      // named field of its own — contains_statement_text is filled correctly
+      // and consistently, including (on the Vosges bar, P4) with an advisory
+      // sentence the model chose to put there unasked.
+      //
+      // Copy it VERBATIM, exclusion sentences included: deciding what an
+      // advisory means is stripExclusionClauses' job (watchlist.js), in code,
+      // where it is testable. Never ask the model to judge.
+      allergy_advisory_text: {
+        type: 'string',
+        description:
+          'If a PRECAUTIONARY allergy sentence is ACTUALLY PRINTED on this label, copy the whole ' +
+          'thing verbatim — every sentence of it, including any sentence saying which allergens ' +
+          'are NOT used. These are the sentences about what the food may have picked up rather ' +
+          'than what is in the recipe, and they are worded many ways: "May contain...", "Made in ' +
+          'a facility that also processes...", "Processed on shared equipment with...", ' +
+          '"Individuals with Food Allergies: ...". Report it wherever it appears on the label, ' +
+          'including under a heading of its own, and even when it sits well below the ingredient ' +
+          'list. This is SEPARATE from contains_statement_text, which is for the legal ' +
+          '"Contains: X, Y" declaration of what IS in the product. A label may carry both, one, ' +
+          'or neither — when it carries both, fill in both. Omit this field entirely if no such ' +
+          'sentence is printed: most labels carry none, and inventing one is worse than leaving ' +
+          'it out, exactly as for a guessed ingredient.',
       },
       product_name: {
         type: 'string',
@@ -580,6 +622,12 @@ function normalise(raw, decodedBarcode) {
     // Only meaningful alongside a legible read — an illegible panel already
     // routes to branch B via a different mechanism, not this flag.
     panelIncomplete: legible && ingredients.length > 0 && raw.panel_possibly_incomplete === true,
+    // See allergy_advisory_text in SCAN_TOOL. NOT gated on `legible`: the
+    // advisory is a separate sentence from the ingredient list and stays true
+    // when the list itself could not be transcribed — the same reasoning
+    // contains-statement.js's header gives for not gating that parser on the
+    // splitter.
+    allergyAdvisoryText: str(raw.allergy_advisory_text),
     productName: nameIsIngredientDerived ? null : rawProductName,
     variant: str(raw.variant),
     brand: str(raw.brand),
@@ -676,7 +724,7 @@ export async function identifyImage({ base64, mimeType, caption, env, ctx, onBar
       return {
         kind: 'barcode', ingredientsLegible: false, ingredients: [],
         productName: null, variant: null, brand: null, barcode: primaryDecoded,
-        containsStatementText: null,
+        containsStatementText: null, allergyAdvisoryText: null,
         dishName: null, typicalConcerns: [], notes: 'vision call failed', empty: false,
       };
     }
@@ -710,6 +758,7 @@ export async function identifyImage({ base64, mimeType, caption, env, ctx, onBar
     `ingredients=${out.ingredients.length} name="${out.productName || ''}" ` +
     `variant="${out.variant || ''}" ` +
     `barcode=${out.barcode || 'none'}${decoded ? ' (decoded)' : ''}` +
+    (out.allergyAdvisoryText ? ' advisory=yes' : '') +
     (out.notes ? ` notes="${out.notes}"` : '')
   );
 

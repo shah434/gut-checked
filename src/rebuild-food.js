@@ -574,6 +574,11 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // separate from productRawIngredientsText, which is scoped to structured
   // OFF/USDA sources and deliberately never populated on the vision path.
   let visionContainsStatementText = null;
+  // Branch A only — the PRECAUTIONARY sentence, per SCAN_TOOL's
+  // allergy_advisory_text. Separate field, separate variable, because the two
+  // are separate claims: one says an allergen IS present, the other that it
+  // may have been picked up. They get different tags downstream.
+  let visionAdvisoryText = null;
   let barcodePresent = false;
   let lookupSource = null;
   let splitGate = null;
@@ -884,6 +889,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         // own contains_statement_text field, merged into taggedIngredients
         // further down alongside the OFF/USDA-path CONTAINS merge.
         visionContainsStatementText = scan.containsStatementText || null;
+        visionAdvisoryText = scan.allergyAdvisoryText || null;
         // coverage.insufficient — a real list WAS read, but the panel may
         // have continued past what's visible. Read by evaluateVerdict below.
         panelIncomplete = scan.panelIncomplete;
@@ -1704,6 +1710,21 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     if (fromField.length) {
       taggedIngredients.push(...fromField);
       console.log(`[allergens] vision_contains_field added=${fromField.map((t) => t.tag).join(',')}`);
+    }
+  }
+  // The precautionary sentence, from its own SCAN_TOOL field (P1, 2026-09-14).
+  // Same tagger as the contains field, and for the same reason: whichever slot
+  // an advisory sentence lands in, it must produce the same tags. Exclusion
+  // sentences inside it ("Amy's Kitchen does not use any peanuts...") are
+  // dropped deterministically by stripExclusionClauses, inside the splitter —
+  // never here, and never by the model.
+  if (taggedIngredients && visionAdvisoryText) {
+    const already = new Set(taggedIngredients.map((t) => t.tag).filter(Boolean));
+    const fromAdvisory = tagsFromContainsField(visionAdvisoryText)
+      .filter((t) => !already.has(t.tag));
+    if (fromAdvisory.length) {
+      taggedIngredients.push(...fromAdvisory);
+      console.log(`[allergens] vision_advisory_field added=${fromAdvisory.map((t) => t.tag).join(',')}`);
     }
   }
   if (taggedIngredients?.length) {

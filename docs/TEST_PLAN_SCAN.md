@@ -445,6 +445,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 
 | # | Sev | Bug | Repro | Found |
 |---|---|---|---|---|
+| P1 | S1 | **PHOTO: a box made in a facility that processes tree nuts returned ✅ to a tree-nut-allergic user.** The panel was read almost perfectly (19/19 ingredients, brackets intact) and the legal "CONTAINS WHEAT AND SOY." line was captured — the model simply did not report the facility paragraph, in any field. Isolated to the photo path with a no-barcode crop. FIXED 2026-09-14, verified live; see P1-RC. | 3/3 | 2026-09-14 |
 | B10 | S1 | **A /select link issued before deletion still WRITES to the account after deletion.** Token survives `deleteUser`, sets diet + tradition on the freshly created account, and sends that number a WhatsApp message about it. Bearer credential that outlives the account it belonged to. | 1/1 | 2026-09-14 |
 | P4 | S1 | **PHOTO: a sharp, fully-readable chocolate label → ✅ to a peanut+tree-nut allergy user**, on a label saying "Processed on equipment that also processes … peanuts, sesame and tree nuts". Same bar, different angle → ❌. Reproduced 3/3. ~~Engine correct; extraction loses it and nothing notices.~~ **DIAGNOSIS CORRECTED, see P4-RC below — extraction loses NOTHING. The sentence arrives intact in `contains_statement_text` and is then discarded, because the only parser reading that field accepts the legal "Contains:" form alone.** FIXED 2026-09-14, verified live. | 3/3 | 2026-09-14 |
 | B9 | S1 | **"May contain peanuts" on a pasted label returns ✅ to a user with a declared peanut allergy.** The advisory is parsed, then dropped before tagging. PASTED-TEXT PATH ONLY — photo path untested. | 3/3 | 2026-09-14 |
@@ -1177,3 +1178,115 @@ survived because it was never tested — the failing count (`ingredients=1`) was
 read as evidence of the cause rather than as a symptom to explain. One log line
 printing the actual extracted fields overturned it in a single run. **Log what
 came back before theorising about what was lost.**
+
+---
+
+### PHOTO findings part 4, 2026-09-14 — P1 isolated, and the fix that would have made it worse
+
+**P1-RC — The advisory sentence was never reported. Adding a field for it was
+half the fix; the other half stops that field causing a NEW wrong answer. (S1,
+FIXED and verified live.)**
+
+#### Isolating it
+
+P1's own write-up could not say whether the ✅ came from the photo or from the
+OFF record, because a barcode was in frame and branch B ran too. So the panel
+was cropped out of `IMG_6044.JPG` with the barcode excluded — a sharp,
+fully-legible ingredients block, exactly the shot the onboarding copy asks for.
+
+Three runs, identical:
+
+```
+[image] branch=A ingredients=19 upc=none
+[dbg] contains="CONTAINS WHEAT AND SOY."
+      items=["FILTERED WATER","ORGANIC UNBLEACHED DURUM WHEAT SEMOLINA FLOUR", ...19 items]
+```
+
+**Nothing was under-read.** Nineteen ingredients, in label order, compound
+brackets intact, and the legal Contains line captured correctly. And the
+paragraph printed two lines below it —
+
+> Individuals with Food Allergies: This product is made in a facility that
+> processes foods containing wheat, milk, soy, **tree nuts, sesame** and other
+> seeds (including sunflower seeds). Amy's Kitchen does not use any peanuts,
+> fish, shellfish or eggs.
+
+— was returned in **neither** field. Verdict to a tree-nut-allergic user:
+**✅ Fits your rules.**
+
+So P1 is not a coverage problem, not a barcode problem, and not a branch-B
+problem. The model reads the ingredient list and the legal line, and skips the
+precautionary paragraph. P2 (a genuinely short read) is a different failure and
+is still open.
+
+#### Half one: give the sentence its own field
+
+`SCAN_TOOL` has asked for advisory sentences since build step 8 — inside the
+ingredients array's description. P1's own note called the trap: *"a prompt
+instruction that is already there and already ignored is not a fix."*
+
+What demonstrably works on this same call is a **named field**.
+`contains_statement_text` is filled correctly and consistently — including, on
+the Vosges bar (P4), with an advisory sentence the model put there unasked. So
+`allergy_advisory_text` was added as a field of its own, asking for the
+paragraph verbatim, wherever it appears on the label, including under a heading.
+
+Three runs after: `advisory=yes` on all three.
+
+#### Half two: and that alone would have created a worse bug
+
+Feeding that paragraph to the tagger, before any guard existed:
+
+```
+retagAgainstWatchlist([{ name: <the paragraph> }])
+  → cross_contamination:{tree_nut, shellfish, peanut, sesame, wheat, egg, dairy, soy}
+```
+
+**Peanut, shellfish and egg are tagged off the sentence that exists to rule them
+out.** Half one on its own would have turned P1's single wrong ✅ into a wrong ❌
+for every peanut-allergic user who scans this box — trading one safety bug for
+another, on a label that says the opposite in plain English.
+
+`stripExclusionClauses` (`watchlist.js`) drops a sentence only when it carries an
+explicit exclusion (`does not use`, `free from`, `contains no`, …) AND no
+disclosure wording of its own (`facility`, `equipment`, `may contain`, `made
+in`…). It runs inside `splitCombinedAdvisory`, so **both doors** get it — the
+advisory field and the ingredients array alike.
+
+The asymmetry is deliberate: a sentence that does both ("processes tree nuts but
+does not use peanuts") is KEPT and over-tags. A false alarm is survivable; a
+missed allergen is not.
+
+#### Verified live on staging, no-barcode crop
+
+| Profile | Before | After | Correct? |
+|---|---|---|---|
+| **Tree nut allergy** | ✅ Fits your rules | **❌ Better skip this — May contain tree nuts** | ✅ the facility processes tree nuts |
+| **Peanut allergy** | ✅ Fits your rules | ✅ Fits your rules | ✅ the label rules peanuts out |
+
+```
+[allergens] vision_contains_field added=soy
+[allergens] vision_advisory_field added=cross_contamination:tree_nut,sesame,wheat,dairy,soy
+```
+
+Five tags, 3/3 runs. No peanut, no shellfish, no egg.
+
+Regression, same profile as P4 (peanut + tree nut):
+
+| Photo | Result | |
+|---|---|---|
+| `IMG_6044.JPG` (full box, barcode in frame) | ❌ May contain tree nuts | P1 now caught on the barcode path too — the vision scan runs either way |
+| `IMG_6014.JPG` (Vosges, failing angle) | ❌ | P4 fix holds |
+| `IMG_5978.JPG` (cane sugar) | ✅ | unchanged |
+
+`tests/allergy-advisory-exclusions.test.js` — 11 tests. Verified by removing the
+guard: 3 fail without it. Full suite 2736 pass.
+
+#### Still open after this
+
+- **P2** — a panel genuinely read short, with no advisory to recover. Untouched.
+- **P3** — same photo, different panel facts between runs. Untouched.
+- **The bracket-boundary slip** (P4-RC) — untouched.
+- **Advisory recall across the corpus is measured on ONE label.** Whether
+  `allergy_advisory_text` is reported reliably on the other 100 photos is
+  unmeasured, and is the obvious next run.

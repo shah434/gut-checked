@@ -50,7 +50,10 @@ that exact barcode, which agrees word for word.
 > Corn syrup\*, cane sugar, modified cornstarch\*, gelatin, water, natural
 > flavors, tetrasodium pyrophosphate.
 
-Three scans of the same photo returned three different lists:
+**This is not confined to one photo.** Two of the three photos in the
+consistency run fabricate; `IMG_6049` (granola) invents "Almonds" — a tree nut
+not in the product — in 3 of 4 runs. Three scans of the marshmallow photo
+returned three different lists:
 
 | run | extracted |
 |---|---|
@@ -97,11 +100,16 @@ and would have caught this product outright. Note the existing asymmetry in
 `rebuild-food.js`: branch A currently keeps the photo-sourced list on purpose.
 This changes that rule, so it needs its own decision and its own tests.
 
-**B. For the other half (no barcode), a second independent read.** Ask again on
-the panel region alone and compare. Two independent fabrications rarely agree —
-run A and run B above share only gum arabic and dextrose — whereas two
-transcripts of the same printed text agree almost exactly. Disagreement is the
-signal; it costs a second call and only on branch A.
+**B. For the other half (no barcode), a second independent read — comparing the
+ITEM LISTS, never the count.** Measured, not assumed: `IMG_6049` returned
+exactly 10 ingredients on all four runs while the content changed underneath
+("Almonds" invented in 3 of 4, "Evercrisp pressed cane juice" and "Wheat germ"
+in all 4, four real ingredients dropped in all 4). A count-based comparison
+passes every one of those runs. A list comparison fails 3 of 4.
+
+The control says this is viable: a clear photo (`IMG_5987`) returned 18
+ingredients on five consecutive runs, identical every time. So disagreement
+between two reads is signal, not noise.
 
 **Evidence that fix B is viable.** The same marshmallow product appears in three
 corpus photos of differing quality:
@@ -176,10 +184,25 @@ none, so the field itself works. This is recall on the sentences that are there.
 
 ### Proposed fix
 
-P7's fix B (a second, narrower read) is the same mechanism and should be built
-once for both. A read that asks ONLY "is an allergy sentence printed here, and
-what does it say, word for word?" is a much easier task than transcribing a
-whole panel, and is the natural place to also catch this.
+**Not P7's fix B.** An earlier draft of this spec said the two were the same
+mechanism and should be built once. The consistency run disproved it:
+`advisory=false` on **all 14 logged runs**, including five scans of `IMG_6049`,
+whose packet prints MAY CONTAIN TREE NUTS, WHEAT, SOY AND SESAME. The miss is
+**deterministic, not flaky** — asking the same question twice returns the same
+blind spot twice.
+
+What is needed is a differently-SHAPED ask, not a repeat of the same one: a
+narrow call on the panel region that asks only *"is an allergy sentence printed
+here, and what does it say, word for word?"* — no ingredient list, no product
+name, no barcode. That is a much smaller task than transcribing a panel, and it
+is the one question the current call is demonstrably bad at answering while
+busy doing everything else.
+
+Untested. Before building it, run that narrow ask against the ten labels below
+and see whether recall actually moves. If it does not, the sentence is not
+reachable through this model at all and the honest fallback is to tell the user
+so — "I can't reliably read warning lines; check the packet yourself if you have
+an allergy" — rather than ship a fix that does not work.
 
 The rate is now measured: **1 in 10**, on 20 photos. 11 candidates remain
 unchecked, all of them repeat shots of products already covered, so the figure

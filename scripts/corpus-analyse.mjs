@@ -2,54 +2,59 @@
 // corpus-analyse.mjs — turn a corpus run into the number the run exists for:
 // how often an allergen line printed on a label reaches the tagging path.
 //
-//   node scripts/corpus-analyse.mjs <tail.log> <runner-stdout> <photo-dir>
+//   node scripts/corpus-analyse.mjs <tail.log> <photo-dir>
 //
-// MATCHING. The tail capture identifies users by hashPhone() output, never the
-// raw number (src/utils.js — deliberate, and not worth weakening for a test),
-// so results cannot be matched to photos by phone. They are matched
-// POSITIONALLY instead: the runner is strictly sequential and each ATTEMPT
-// produces exactly one request event, so the runner's own attempt log — which
-// names the file per attempt — lines up with the log's events in order.
+// MATCHING, and why it is done this way. Two obvious keys both fail:
 //
-// This is why the runner prints a line per attempt rather than per photo. A
-// parallel runner would break the mapping silently, which is the failure mode
-// worth guarding: it would not error, it would just mislabel every row.
+//   - by phone: the tail capture carries hashPhone() output, never the raw
+//     number (src/utils.js, deliberate) — so there is nothing to match on.
+//   - by position: `wrangler tail` DROPS events under load. A 103-photo run
+//     with retries produced 152 attempts and 149 logged events. Three missing
+//     events do not cost three rows, they shift every row after the first gap,
+//     and nothing about the output looks wrong. That is the dangerous failure:
+//     a plausible, fully-populated, completely mislabelled table.
+//
+// So rows are keyed on CONTENT: the test hook logs each image's base64 length
+// (`[test-hook] inline_image bytes=N`), and base64 length is a function of file
+// size, which is distinct for all 103 corpus photos (verified: 103 distinct
+// values, zero collisions, and all 149 logged events matched a file exactly).
+// Drops now cost exactly the rows they drop.
+//
+// If a future corpus ever does collide, this exits rather than guessing.
 // ============================================
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile, readdir, stat } from 'node:fs/promises';
+import { join } from 'node:path';
 
-const [log, runnerOut, dir] = process.argv.slice(2);
-if (!log || !runnerOut || !dir) {
-  console.error('usage: node scripts/corpus-analyse.mjs <tail.log> <runner-stdout> <photo-dir>');
+const [log, dir] = process.argv.slice(2);
+if (!log || !dir) {
+  console.error('usage: node scripts/corpus-analyse.mjs <tail.log> <photo-dir>');
   process.exit(1);
 }
 
 const files = (await readdir(dir)).filter((f) => f.endsWith('.jpg')).sort();
-
-// One entry per ATTEMPT, in order. GAVE_UP is a summary line, not an attempt.
-const attempts = (await readFile(runnerOut, 'utf8'))
-  .split('\n')
-  .map((l) => l.match(/\[corpus\] (ok|RETRY|SEND_FAIL) (\S+)/))
-  .filter(Boolean)
-  .map((m) => ({ result: m[1], file: m[2] }));
-
-const events = (await readFile(log, 'utf8'))
-  .split(/\n(?=\{\n)/)
-  .filter((c) => c.includes('"outcome"'));
-
-if (events.length !== attempts.length) {
-  console.error(`WARNING: ${attempts.length} attempts but ${events.length} log events.`);
-  console.error('Positional matching is unreliable — treat everything below as suspect.');
+const byLength = new Map();
+for (const f of files) {
+  const { size } = await stat(join(dir, f));
+  const b64 = 4 * Math.ceil(size / 3);
+  if (byLength.has(b64)) {
+    console.error(`FATAL: ${f} and ${byLength.get(b64)} have the same base64 length (${b64}).`);
+    console.error('Content matching is not safe for this corpus. Fix before trusting any output.');
+    process.exit(1);
+  }
+  byLength.set(b64, f);
 }
 
-const best = new Map(); // file -> result of its successful attempt
-for (let i = 0; i < Math.min(attempts.length, events.length); i++) {
-  const { file } = attempts[i];
-  const c = events[i];
-  const ok = c.includes('"outcome": "ok"');
-  if (!ok && best.has(file)) continue;
+const events = (await readFile(log, 'utf8')).split(/\n(?=\{\n)/).filter((c) => c.includes('"outcome"'));
+
+const best = new Map();
+let unmatched = 0;
+for (const c of events) {
+  const b = c.match(/inline_image bytes=(\d+)/);
+  const file = b && byLength.get(Number(b[1]));
+  if (!file) { unmatched++; continue; }
   const ident = c.match(/\[identify\] kind=(\w+) legible=(\w+) ingredients=(\d+)/);
   const rec = {
-    ok,
+    ok: c.includes('"outcome": "ok"'),
     kind: ident?.[1] ?? '-',
     read: ident ? Number(ident[3]) : 0,
     tagged: Number(c.match(/\[tagging\] branch=\w+ ingredients=\d+ tagged=(\d+)/)?.[1] ?? 0),
@@ -70,6 +75,7 @@ for (const f of files) {
   if (r.tagged > 0) rich.push({ f, read: r.read, tagged: r.tagged });
 }
 
+if (unmatched) console.log(`note: ${unmatched} log events matched no corpus file (other traffic)\n`);
 console.log(`photos                   ${files.length}`);
 console.log(`scans completed          ${done}`);
 console.log(`never completed          ${dead}`);

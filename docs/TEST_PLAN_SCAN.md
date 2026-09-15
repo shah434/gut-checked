@@ -446,6 +446,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 | # | Sev | Bug | Repro | Found |
 |---|---|---|---|---|
 | P1 | S1 | **PHOTO: a box made in a facility that processes tree nuts returned ✅ to a tree-nut-allergic user.** The panel was read almost perfectly (19/19 ingredients, brackets intact) and the legal "CONTAINS WHEAT AND SOY." line was captured — the model simply did not report the facility paragraph, in any field. Isolated to the photo path with a no-barcode crop. FIXED 2026-09-14, verified live; see P1-RC. | 3/3 | 2026-09-14 |
+| P6 | S1 | **The model does not reliably report the allergen line printed on a label, so the P1/P4 fixes rarely get to run.** 7 labels checked against the photo: 1 captured, 6 missed. Two of the misses name allergens absent from the ingredients — MAY CONTAIN TREE NUTS…SESAME on a granola, and a peanut-allergy warning on a sausage — so a tree-nut- or peanut-allergic user gets ✅. Same bottle photographed twice: captured in one shot, missed in the other. | 7 checked of 31 candidates | 2026-09-15 |
 | ~~P5~~ | — | **RETRACTED 2026-09-15 — this was my test harness, not the product.** The 40 `exceededCpu` scans were caused by the corpus runner sending photos 9s apart while a scan takes longer than that to finish, so scans overlapped and shared one CPU budget. Re-tested with 60s gaps: the photo that failed 5/5 under tight pacing passed 2/2, alongside a control photo that passed 2/2. No product bug. | — | 2026-09-14 |
 | B10 | S1 | **VERIFIED FIXED 2026-09-14** (by the B8 deletion cleanup — `deleteUser` now deletes `select_sessions`; re-ran the full six-step sequence, the pre-deletion token returns `410 expired` and the recreated account stays empty). ~~A /select link issued before deletion still WRITES to the account after deletion.~~ Token survives `deleteUser`, sets diet + tradition on the freshly created account, and sends that number a WhatsApp message about it. Bearer credential that outlives the account it belonged to. | 1/1 | 2026-09-14 |
 | P4 | S1 | **PHOTO: a sharp, fully-readable chocolate label → ✅ to a peanut+tree-nut allergy user**, on a label saying "Processed on equipment that also processes … peanuts, sesame and tree nuts". Same bar, different angle → ❌. Reproduced 3/3. ~~Engine correct; extraction loses it and nothing notices.~~ **DIAGNOSIS CORRECTED, see P4-RC below — extraction loses NOTHING. The sentence arrives intact in `contains_statement_text` and is then discarded, because the only parser reading that field accepts the legal "Contains:" form alone.** FIXED 2026-09-14, verified live. | 3/3 | 2026-09-14 |
@@ -1606,3 +1607,79 @@ missed, but wheat was already tagged from the ingredient list).
 The correction came from the user pushing back twice — first "it's your tests",
 then "maybe wait longer". Both were right, and neither was something the
 evidence-as-gathered would have produced on its own.
+
+---
+
+### CORPUS RUN 2 (clean), 2026-09-15 — the fixes work; the model's recall does not
+
+All 103 photos, sequential, 45s gaps, up to 3 attempts each. **95 of 103
+completed** (vs 63 in the runs without retries). Run against the version that
+already carries BOTH of the day's fixes, including the dedicated
+`allergy_advisory_text` field — so this measures the fixed app, not the old one.
+
+| | |
+|---|---|
+| scans completed | 95 |
+| with a readable ingredient list | 50 |
+| an allergen line captured | 19 |
+| no allergen line captured | 31 |
+
+Those 31 are candidates, not misses. **Seven have now been checked against the
+photo, and the result is bad.**
+
+#### P6 — The model does not reliably report the allergen line, so the P1/P4 fixes rarely get to run. (S1)
+
+| Photo | Printed on the label, verbatim | Captured? | Redundant? |
+|---|---|---|---|
+| `IMG_6042` | CONTAINS TREE NUT (COCONUT) INGREDIENTS. | **yes** | — |
+| `IMG_6041` | CONTAINS TREE NUT (COCONUT) INGREDIENTS. | no | yes |
+| `IMG_6031` | CONTAINS: WHEAT. | no | yes — wheat gluten is ingredient #3 |
+| `IMG_6060` | Contains milk and wheat. | no | yes — milk and wheat flour both listed |
+| `IMG_6018` | CONTAINS: ALMONDS, SESAME SEEDS | no | yes — almond flour, black sesame seed listed |
+| **`IMG_6030`** | **THIS PRODUCT CONTAINS PEA PROTEIN AND MAY NOT BE SUITABLE FOR PEOPLE WITH A PEANUT ALLERGY.** | **no** | **NO** |
+| **`IMG_6049`** | **MAY CONTAIN TREE NUTS, WHEAT, SOY AND SESAME.** | **no** | **NO** |
+
+**1 captured out of 7.** And `IMG_6041`/`IMG_6042` are the SAME BOTTLE — the
+same printed sentence, captured in one shot and dropped in the other. Which
+answer a user gets depends on how they held it.
+
+Correctly reporting nothing (no line printed): `IMG_5985`, `IMG_5987`,
+`IMG_6022` — so this is recall, not a broken field.
+
+#### Why the last two rows are the serious ones
+
+Four of the six misses are **redundant**: a legal `Contains:` line restating
+allergens already in the ingredient list, which the watchlist tags anyway. Miss
+them and the verdict is unchanged. That is luck, not design.
+
+The other two name allergens that appear **nowhere in the recipe**:
+
+- `IMG_6049` — a tree-nut- or sesame-allergic user scanning this granola gets
+  ✅ on a label that says MAY CONTAIN TREE NUTS … SESAME.
+- `IMG_6030` — a peanut-allergic user gets ✅ on a label that says in plain
+  English it may not be suitable for them.
+
+**This is the same failure P1 and P4 were fixed for, arriving through the one
+door neither fix can open.** Both fixes handle the sentence correctly once it is
+reported — verified live, and `splitCombinedAdvisory` would tag both sentences
+above. Neither can do anything about a sentence the model never returns.
+
+#### What this means for today's two fixes
+
+They are correct and they hold. They are also **worth less than they looked**:
+they convert a reported advisory into the right verdict, and the reporting step
+is now measured at roughly 1 in 7 on this sample.
+
+The honest statement of today's result is: *the app now handles allergen
+advisories correctly when it sees them, and it often does not see them.*
+
+#### Not yet known
+
+- **The true rate.** 7 of 31 candidates checked. The remaining 24 need the same
+  eyeball pass before any percentage is quoted as the recall figure.
+- **Whether a dedicated field helped at all.** `allergy_advisory_text` was added
+  today and this run is the first measurement WITH it; there is no clean
+  before-number on the same corpus to compare against.
+- **Whether a second, narrower ask would do better** — e.g. a follow-up call on
+  the panel region alone asking only "is an allergy sentence printed here?".
+  Untested, and the obvious next experiment.

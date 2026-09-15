@@ -446,6 +446,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 | # | Sev | Bug | Repro | Found |
 |---|---|---|---|---|
 | P1 | S1 | **PHOTO: a box made in a facility that processes tree nuts returned ✅ to a tree-nut-allergic user.** The panel was read almost perfectly (19/19 ingredients, brackets intact) and the legal "CONTAINS WHEAT AND SOY." line was captured — the model simply did not report the facility paragraph, in any field. Isolated to the photo path with a no-barcode crop. FIXED 2026-09-14, verified live; see P1-RC. | 3/3 | 2026-09-14 |
+| P7 | S1 | **The model INVENTS ingredients that are not printed on the label, and they drive the verdict.** `IMG_6074.JPG` (WFM Mini Marshmallows) prints 7 ingredients; three scans returned 11, 8 and a third list, none matching. Invented across runs: dextrose, gum arabic, citric acid, sodium bicarbonate, artificial flavor, **carmine**, **beeswax**, **carnauba wax**, Red 40, **confectioner's glaze**. Dropped: cane sugar, water, natural flavors, tetrasodium pyrophosphate. The ❌ reason shown to the user cited confectioner's glaze — an ingredient that is not on the packet. `ingredients_legible` was true every time. | 3/3, all different | 2026-09-15 |
 | B13 | S3 | **A vegan product returns "not sure" to a vegetarian AND a vegan, every run.** `IMG_6031`/`IMG_6030` (Field Roast sausage, labelled Vegan on the pack) returned `uncertain` for veg and vegan across all three matrix runs, while the same photo returned a clean ❌ for Jain. Not investigated — cause unknown. A permanent "not sure" on a clearly-labelled product is an answer-rate problem, not a safety one. | 3/3 runs | 2026-09-15 |
 | B12 | S2 | **Every plant-based dairy analogue is tagged as dairy, so a vegan is told a vegan product is animal-derived.** Live: Amy's *Vegan* Spinach & Cheeze Ravioli → "❌ Better skip this — Has Organic Vegan Ricotta-Style Cheese (animal-derived)" for a vegan. The ingredient carries the word "Vegan" in its own printed name and is tofu-based. Containment matching also tags "Vegan Cheese", "Plant-Based Cheddar Style Slices", "Dairy-Free Cream Cheese" and "Vegan Butter". False ❌, not a false ✅ — the failure direction is safe, the product is unusable for the people buying that aisle. | 6/6 by name, 1/1 live | 2026-09-15 |
 | B11 | S3 | **A bare diet word typed outside the picker is rejected, and the diet is silently not set.** "Vegan", "Vegetarian", "Jain" as a first message all return "I can only check ingredients from a real label". The sentence forms ("I am vegan", "im vegan", "I am Jain") all work. The app's own picker copy says "pick your diet below, **or just type it**" and lists exactly those bare words. Consequence: the user believes they set Vegan, every later scan judges them as the default Vegetarian, and milk or honey returns ✅. | 3/3 per word, isolated | 2026-09-15 |
@@ -1825,3 +1826,131 @@ its own tests, and a decision about the allergy case — not a quick patch.
 
 **Also open from this run:** `IMG_6031` (Field Roast, a vegan product) returns
 `uncertain` for veg AND vegan across runs. Unexplained, not yet investigated.
+
+---
+
+### BARCODE CHECK, 2026-09-15 — the lookups are sound, and the read underneath them is not
+
+§1 of this plan, finally run. 46 of the 95 completed corpus scans decoded a UPC.
+
+#### The good news, stated plainly
+
+**No wrong-product lookup was found in 46.** Where the same product was
+photographed several times, the barcode resolved to the same product every time.
+Three lookups were checked directly against the packet (`IMG_6074` marshmallows,
+`IMG_5985` tom yum cup, `IMG_6032` Bonne Maman) and all three were right.
+
+**The checksum guard works.** Two misreads were caught and never reached a
+lookup:
+
+```
+7777440001007   (IMG_6025; the same tofu box reads 0777744000107 elsewhere)  INVALID
+2867889985913   (IMG_6020, a shelf tag)                                      INVALID
+```
+
+**The barcode repeatedly rescued a bad vision read.** The name the model
+produced vs the name the lookup returned:
+
+| Photo | model read the name as | barcode resolved to |
+|---|---|---|
+| `IMG_5985` | "Organic Fried Rice" | Mild tom yum rice ramen noodle soup |
+| `IMG_6030` | "Crafted with artery feculent ca…" | Field Roast Classic pizzeria plant-based |
+| `IMG_6028` | "Certified Blend Cayenne Paprika" | Field Roast Classic pizzeria plant-based |
+| `IMG_6074` | "Nutrition Facts" | Mini Marsgmallows |
+
+`IMG_5985` is the sharpest case: the model read the name off a DIFFERENT PRODUCT
+on the shelf behind the one being held. The barcode overrode it.
+
+#### B14 — the same product can be two products to the cache (S3)
+
+Three of the 46 decoded without a leading zero, and the same physical product
+decoded both ways across photos:
+
+```
+IMG_5987  0708953651033      IMG_5986   708953651033     same tom yum cup
+IMG_6004  0865174000337      IMG_6005   865174000337     same date syrup
+```
+
+Both forms pass the checksum, and OpenFoodFacts resolves both to the same
+product (verified live against the API). But nothing in this codebase normalises
+the string:
+
+```js
+// verdict-cache.js
+const code = (upc || '').trim();
+if (code) return `upc:${code}`;          // upc:0708953651033 !== upc:708953651033
+
+// off-lookup.js
+const cacheKey = `off:${OFF_CACHE_VERSION}:${upc}`;
+```
+
+So one product gets two OFF cache entries, two API calls — and, the part that
+matters, **two verdict-cache identities**. `verdict-cache.js` exists to
+guarantee "a re-scan can never flip a verdict"; across the two forms that
+guarantee silently does not apply. Given P7 below, that guarantee is doing real
+work, and a split identity removes it exactly where it is needed.
+
+Low severity on its own, trivial to fix (pad to 13 before building either key),
+and worth doing because of what it protects.
+
+#### P7 — the model invents ingredients, and they reach the verdict (S1)
+
+`IMG_6074.JPG`, WFM Mini Marshmallows. What is printed on the packet — confirmed
+three ways: read off the photo, read off a zoomed crop, and matched against
+OpenFoodFacts' record for that exact barcode, which agrees word for word:
+
+> Corn syrup\*, cane sugar, modified cornstarch\*, gelatin, water, natural
+> flavors, tetrasodium pyrophosphate.
+
+**Seven ingredients.** What three scans of that photo actually extracted:
+
+| run | extracted |
+|---|---|
+| A | Corn Syrup, **Dextrose**, Gelatin, **Gum Arabic**, Cornstarch, **Citric Acid**, **Sodium Bicarbonate**, **Artificial Flavor**, **Carmine**, **Beeswax**, **Carnauba Wax** (11) |
+| B | Corn Syrup, **Dextrose**, Gelatin, **Gum Arabic**, Modified Corn Starch, **Carnauba Wax**, **Artificial Flavor**, **Red 40** (8) |
+| C | included **Confectioner's Glaze** and **Gum Arabic** |
+
+Three scans, three different lists, none matching the packet.
+
+**Invented:** dextrose, gum arabic, citric acid, sodium bicarbonate, artificial
+flavor, carmine, beeswax, carnauba wax, Red 40, confectioner's glaze.
+**Dropped:** cane sugar, water, natural flavors, tetrasodium pyrophosphate.
+
+These are not misreadings of the printed words. They are the ingredients a
+generic marshmallow or gummy sweet would have — the model is producing a
+plausible recipe instead of transcribing the one in frame, on a photo where the
+ingredient text is small, sideways and low-contrast. `ingredients_legible` was
+`true` on all three runs, and `panel_possibly_incomplete` did not fire.
+
+**It reached the user.** The ❌ shown for a vegetarian read:
+
+> ▶︎ _Why_: Has Gelatin — made from animal bones and skin **and Confectioner's
+> Glaze — a shine made by insects.**
+
+Gelatin is real and on the packet. Confectioner's glaze is not on this packet at
+all. The right answer was reached partly for an invented reason.
+
+**Why this is the most serious finding of the day.** Everything else found so far
+is the app mishandling something the label really says. This is the app acting on
+something the label does not say:
+
+1. **Invented ingredients can create a wrong ❌** — carmine, beeswax and
+   confectioner's glaze are all non-vegetarian, and none are in this product.
+2. **Dropped ingredients can create a wrong ✅** — four real ingredients vanished
+   here. Nothing protects a scan where the dropped one is the allergen.
+3. **It defeats the coverage signals.** Both `ingredients_legible` and
+   `panel_possibly_incomplete` answer honestly that the panel was readable and
+   complete — because from the model's point of view it produced a full,
+   complete-looking list. A count-based check would also pass: 11 items is more
+   than 7.
+
+P4-RC concluded that "the model under-reads" was the wrong diagnosis for the
+Vosges bar, and it was. This is a different product and a different failure:
+here it genuinely does not read, and fills the gap.
+
+**Not fixed.** Unlike P1/P4 there is no code-side door to open — the data
+arriving is fiction, and nothing downstream can tell fiction from a transcript.
+The only real defences are (a) cross-checking the extracted list against the
+OFF record when a UPC decoded, which for this product would have caught it
+outright, and (b) a second, independent read to compare against. Both are real
+work with real cost, and belong in the fix spec.

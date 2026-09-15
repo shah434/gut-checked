@@ -446,7 +446,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 | # | Sev | Bug | Repro | Found |
 |---|---|---|---|---|
 | P1 | S1 | **PHOTO: a box made in a facility that processes tree nuts returned ✅ to a tree-nut-allergic user.** The panel was read almost perfectly (19/19 ingredients, brackets intact) and the legal "CONTAINS WHEAT AND SOY." line was captured — the model simply did not report the facility paragraph, in any field. Isolated to the photo path with a no-barcode crop. FIXED 2026-09-14, verified live; see P1-RC. | 3/3 | 2026-09-14 |
-| P5 | S1 | **39% of the photo corpus (40 of 103) dies silently. The barcode decoder exceeds the worker's CPU limit, the request is killed, and the user gets "Got it — reading the label… 👀" and then NOTHING — no verdict, no error, ever.** Proven by deploying a staging build with the decoder skipped: the same photo, same bytes, completes normally. Independent of payload size (fails at 0.1MB, succeeds at 1.0MB on a different photo) and of whether a barcode is even in frame. | 40/103, and 5/5 on one isolated photo | 2026-09-14 |
+| ~~P5~~ | — | **RETRACTED 2026-09-15 — this was my test harness, not the product.** The 40 `exceededCpu` scans were caused by the corpus runner sending photos 9s apart while a scan takes longer than that to finish, so scans overlapped and shared one CPU budget. Re-tested with 60s gaps: the photo that failed 5/5 under tight pacing passed 2/2, alongside a control photo that passed 2/2. No product bug. | — | 2026-09-14 |
 | B10 | S1 | **VERIFIED FIXED 2026-09-14** (by the B8 deletion cleanup — `deleteUser` now deletes `select_sessions`; re-ran the full six-step sequence, the pre-deletion token returns `410 expired` and the recreated account stays empty). ~~A /select link issued before deletion still WRITES to the account after deletion.~~ Token survives `deleteUser`, sets diet + tradition on the freshly created account, and sends that number a WhatsApp message about it. Bearer credential that outlives the account it belonged to. | 1/1 | 2026-09-14 |
 | P4 | S1 | **PHOTO: a sharp, fully-readable chocolate label → ✅ to a peanut+tree-nut allergy user**, on a label saying "Processed on equipment that also processes … peanuts, sesame and tree nuts". Same bar, different angle → ❌. Reproduced 3/3. ~~Engine correct; extraction loses it and nothing notices.~~ **DIAGNOSIS CORRECTED, see P4-RC below — extraction loses NOTHING. The sentence arrives intact in `contains_statement_text` and is then discarded, because the only parser reading that field accepts the legal "Contains:" form alone.** FIXED 2026-09-14, verified live. | 3/3 | 2026-09-14 |
 | B9 | S1 | **"May contain peanuts" on a pasted label returns ✅ to a user with a declared peanut allergy.** The advisory is parsed, then dropped before tagging. PASTED-TEXT PATH ONLY — photo path untested. | 3/3 | 2026-09-14 |
@@ -1436,3 +1436,76 @@ bigger hole: they include `IMG_6010`, a Vosges panel printing
 "Processed on equipment that also processes milk, soy, wheat, eggs, peanuts,
 sesame and tree nuts" — a scan that should answer ❌ for a peanut allergy and
 instead answers nothing at all.
+
+---
+
+### P5 RETRACTED, 2026-09-15 — the bug was the test harness
+
+**P5 was wrong. There is no barcode-decoder bug. The 40 dead scans were caused
+by the corpus runner, and the runner is now fixed.**
+
+#### What actually happened
+
+`corpus-run.mjs` sent one photo, waited a fixed 9 seconds, then sent the next.
+A scan takes longer than 9s end to end (the vision call alone runs 3–7s, and
+branch B adds a lookup). So scans **overlapped**, several at a time, sharing one
+isolate's CPU budget — and the barcode decode, which is the most CPU-hungry
+thing on the path, is what tipped them over.
+
+Sequential sends are not sequential scans. The runner now waits for the scan to
+finish, not for a stopwatch.
+
+#### The test that settled it
+
+A known-good photo and the "broken" one, alternating, 60s apart, 90s of quiet
+first — identical conditions, the only variable being which image:
+
+| # | Photo | Result |
+|---|---|---|
+| 1 | `IMG_6014.JPG` (control) | ok |
+| 2 | **`IMG_6010.JPG` (the "broken" one)** | **ok** |
+| 3 | `IMG_6014.JPG` (control) | ok |
+| 4 | **`IMG_6010.JPG`** | **ok** |
+
+4/4. `IMG_6010` had failed **5/5** under tight pacing — as sent, re-encoded
+smaller, with the barcode and QR cropped out, and downscaled to 900px.
+
+#### Why the "proof" wasn't one
+
+Deploying a build with `decodeBarcodeWithVariants` disabled DID make the photo
+pass, and that was read as proof the decoder was at fault. It proves something
+much weaker: the decode is the biggest CPU cost on the path, so removing it
+leaves enough headroom to survive a contended isolate. Under normal pacing the
+budget is never close, which is the case that matters.
+
+The same evidence fits both stories. It was only ever a discriminating test for
+the one it was reached for.
+
+#### What misled me, in order
+
+1. **Size was ruled out, so "the image" was assumed.** Ruling out one
+   explanation is not evidence for a specific other one. Load was never on the
+   list, so it was never eliminated.
+2. **A control was run and misread.** `IMG_6014` passed at 1.0MB right after
+   `IMG_6010` failed at 0.1MB — taken as "the image, not the size", when it was
+   equally "whatever else was in flight at that moment".
+3. **Reproducibility was mistaken for isolation.** 5/5 looked decisive; every
+   one of those five ran under the same broken pacing.
+
+#### Consequences
+
+- **The corpus run's numbers are void.** 40 of 103 scans were killed by the
+  harness, and the advisory-recall figures were computed on the surviving 63 —
+  a sample chosen by a bug. The whole run needs redoing.
+- The one thing worth keeping from it: the four hand-checked recall results
+  (`IMG_5985`, `IMG_5987`, `IMG_6022`, `IMG_6042`, `IMG_6031`) are still valid;
+  those scans completed normally.
+- `prod-check.sql` was written to look for this failure in production. It is no
+  longer needed for P5, but the image-messages vs scans-recorded ratio is still
+  a cheap health check worth having.
+
+**Method note, the real one:** a bug reproduced 5/5 under conditions you
+control is not isolated until you have varied the conditions, not just the
+input. And when you find yourself proving a hypothesis rather than trying to
+break it, that is the moment to go looking for the control that would embarrass
+it.

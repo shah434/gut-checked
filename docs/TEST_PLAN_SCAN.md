@@ -446,7 +446,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 | # | Sev | Bug | Repro | Found |
 |---|---|---|---|---|
 | B10 | S1 | **A /select link issued before deletion still WRITES to the account after deletion.** Token survives `deleteUser`, sets diet + tradition on the freshly created account, and sends that number a WhatsApp message about it. Bearer credential that outlives the account it belonged to. | 1/1 | 2026-09-14 |
-| P4 | S1 | **PHOTO: a sharp, fully-readable chocolate label read as ONE ingredient → ✅ to a peanut+tree-nut allergy user**, on a label saying "Processed on equipment that also processes … peanuts, sesame and tree nuts". Same bar, different angle → ❌. Reproduced 3/3. Engine correct; extraction loses it and nothing notices. | 3/3 | 2026-09-14 |
+| P4 | S1 | **PHOTO: a sharp, fully-readable chocolate label → ✅ to a peanut+tree-nut allergy user**, on a label saying "Processed on equipment that also processes … peanuts, sesame and tree nuts". Same bar, different angle → ❌. Reproduced 3/3. ~~Engine correct; extraction loses it and nothing notices.~~ **DIAGNOSIS CORRECTED, see P4-RC below — extraction loses NOTHING. The sentence arrives intact in `contains_statement_text` and is then discarded, because the only parser reading that field accepts the legal "Contains:" form alone.** FIXED 2026-09-14, verified live. | 3/3 | 2026-09-14 |
 | B9 | S1 | **"May contain peanuts" on a pasted label returns ✅ to a user with a declared peanut allergy.** The advisory is parsed, then dropped before tagging. PASTED-TEXT PATH ONLY — photo path untested. | 3/3 | 2026-09-14 |
 | B8 | S1 | **Deleting the account does not delete the data.** THREE confirmed leaks after "You've been removed from the family": typed "why" returns the deleted scan (24h); the old /select link still loads with the deleted diet pre-ticked (7d); tapping the old Undo button RESURRECTS the rule onto the fresh account (15min). | 2/2, 1/1, 1/1 | 2026-09-14 |
 | B1 | S1 | A profile change is confirmed even when the write fails. "Got it — you're set as Vegan" → write 504s → "You haven't set a diet yet". | 1/1 (needs a slow DB) | 2026-09-14 |
@@ -1058,3 +1058,122 @@ not a clean bill of health, it is a failed read.
 **This is the most serious finding of the session.** It is a confident ✅, on a
 good photo, to a user with a declared allergy to two of the seven allergens the
 label names.
+
+---
+
+### PHOTO findings part 3, 2026-09-14 — P4 root-caused, and the first diagnosis was wrong
+
+**P4-RC — The label was read correctly. The warning reached us and we threw it
+away. (S1, root cause, FIXED and verified live.)**
+
+The part-2 write-up above concluded "the model under-reads this panel" and
+proposed a coverage floor — downgrade a verdict built from an implausibly short
+ingredient list. **That diagnosis was wrong, and the proposed fix would not have
+worked.** Both were disproven by measurement rather than argument, which is the
+only reason this entry exists.
+
+#### What the measurement was
+
+A read-only probe was added to `SCAN_TOOL` asking one extra question — *how many
+ingredients are PRINTED on the label* — and logged next to how many were
+actually transcribed. The theory under test: a model that under-reports will
+still COUNT correctly, because counting is the easier task, so `printed > read`
+is a cheap self-check.
+
+`IMG_6014.JPG`, three runs:
+
+```
+[coverage] printed=1 read=1 incomplete=false
+```
+
+**The count agrees with the short read, every time.** The self-check passes on
+exactly the scan it exists to catch. The probe was removed again rather than
+kept — it costs tokens on every scan for a signal that provably does not fire.
+
+#### What the probe found instead
+
+Logging the extracted fields verbatim showed what actually came back:
+
+```
+items = ["Bittersweet chocolate (unsweetened chocolate, cane sugar, cocoa butter,
+          vanilla bean seeds, dried banana pieces, natural flavors (coconut extract))"]
+
+contains = "Processed on equipment that also processes milk, soy, wheat, eggs,
+            peanuts, sesame and tree nuts."
+```
+
+Two things are now plain, and both contradict part 2:
+
+1. **Nothing was under-read.** All three printed ingredients are present —
+   `dried banana pieces` and `natural flavors (coconut extract)` are inside the
+   bracket rather than beside it. A bracket-boundary slip, not a reading
+   failure. `ingredients=1` was a misleading count of a complete transcription.
+2. **The allergen warning arrived intact**, word for word, on the scan that
+   answered ✅ to a peanut-and-tree-nut-allergic user.
+
+So the app was never blind. It was handed the sentence and dropped it.
+
+#### Why it dropped it
+
+`parseContainsStatement` (`src/contains-statement.js`) is the only reader of
+`visionContainsStatementText`, and it matches the LEGAL declaration only —
+`/(?<!may\s)\bcontains\s*:?\s*([^.;\n]+)/i`. That regex is correct and
+deliberate: "Contains: Peanuts" is an assertion of presence, "may contain
+peanuts" is not, and conflating them would make every shared-facility line a
+hard ❌.
+
+But "Processed on equipment that also processes…" carries no "contains" at all.
+No match, `found:false`, sentence discarded — silently, on the safety path.
+
+**The same sentence had a working door the whole time.** When the model puts it
+in the ingredients ARRAY instead (which is what `SCAN_TOOL` actually asks for,
+and what `IMG_6011.JPG` happened to do), `retagAgainstWatchlist` →
+`splitCombinedAdvisory` turns it into one `cross_contamination:*` entry per
+allergen named. One sentence, two doors, and the verdict depended on which door
+the model chose. That is the whole bug.
+
+#### The fix
+
+`tagsFromContainsField(raw)` in `src/contains-statement.js`, called from the
+vision-path block in `rebuild-food.js`. A legal `Contains:` line keeps its
+existing treatment exactly (`source:'dictionary'`, confidence 1, direct tag). A
+sentence that is NOT one is handed to `retagAgainstWatchlist` — the same tagger
+the ingredients-array door has always used, producing the weaker
+`cross_contamination:*` tags a precautionary sentence deserves.
+
+No prompt change, no extra tokens, no new model call, and no verdict downgraded
+on coverage grounds — the branch only ever ADDS tags the label printed.
+
+#### Verified live on staging, profile = peanut + tree nut allergy
+
+| Photo | Before | After | Note |
+|---|---|---|---|
+| `IMG_6014.JPG` (the failing angle) | ✅ Fits your rules | **❌ Better skip this** | `[allergens] vision_contains_field added=cross_contamination:tree_nut,peanut,sesame,wheat,egg,dairy,soy` — all seven |
+| `IMG_6011.JPG` (same bar, other angle) | ❌ | ❌ | unchanged; both doors now give the same words |
+| `IMG_5978.JPG` (cane sugar, 1 real ingredient) | ✅ | ✅ | unchanged — the counter-example that killed the coverage-floor idea |
+| `IMG_6044.JPG` (Amy's ravioli) | ✅ | ✅ | unchanged; goes down branch B (UPC→OFF), which this fix does not touch |
+
+`tests/vision-contains-field-advisory.test.js` — 8 tests. Verified by
+reintroducing the bug: 4 fail with it, all 8 pass with the fix. Full suite 2725
+pass.
+
+#### What this does NOT fix, and should not be read as fixing
+
+- **P2 (ravioli, 2 ingredients from a ~25-item panel) is untouched.** A panel
+  genuinely under-read with no advisory sentence on it has no warning to
+  recover, and nothing here notices a short read. The coverage question is still
+  open — it just needs a signal that works, and `printed_ingredient_count` is
+  now measured NOT to be one.
+- **Branch B is untouched.** Ingredients there come from OFF/USDA, not a photo.
+- **The bracket-boundary slip is untouched.** `ingredients=1` for a three-item
+  list is still wrong, and still makes `ingredients=N` useless as a coverage
+  proxy. It changed no verdict here only because containment matching reads
+  inside brackets.
+
+#### Method note, worth keeping
+
+Part 2's diagnosis was confidently written, internally consistent, and wrong. It
+survived because it was never tested — the failing count (`ingredients=1`) was
+read as evidence of the cause rather than as a symptom to explain. One log line
+printing the actual extracted fields overturned it in a single run. **Log what
+came back before theorising about what was lost.**

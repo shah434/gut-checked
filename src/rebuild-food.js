@@ -35,7 +35,7 @@ import { parseIngredientsJson, parseProductNameLine, retagAgainstWatchlist,
          verifySplitPreservesTags, rawLabelReason, buildExtractionInput, tagsFromOffAdditives,
          tagsFromClassLabeledAdditives, tagsFromAllergensTags } from './ingredient-tagging.js';
 import { splitIngredientText, toTaggableEntries, LEADING_LABEL } from './ingredient-split.js';
-import { parseContainsStatement } from './contains-statement.js';
+import { parseContainsStatement, tagsFromContainsField } from './contains-statement.js';
 import { findTagByExactAlias } from './watchlist.js';
 import { evaluateVerdict, currentUncertain } from './verdict-eval.js';
 import { takeFirstHit } from './profile-edit.js';
@@ -1694,12 +1694,16 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // regex — there is no "OFF said" to prefer it over.
   if (taggedIngredients && visionContainsStatementText) {
     const already = new Set(taggedIngredients.map((t) => t.tag).filter(Boolean));
-    const declared = parseContainsStatement(visionContainsStatementText).allergens
-      .filter((a) => !already.has(a.tag))
-      .map((a) => ({ name: a.name, tag: a.tag, confidence: 1, source: 'dictionary', conflict: false }));
-    if (declared.length) {
-      taggedIngredients.push(...declared);
-      console.log(`[allergens] vision_contains_statement added=${declared.map((a) => a.tag).join(',')}`);
+    // tagsFromContainsField handles BOTH forms this field turns out to carry —
+    // the legal "Contains:" declaration it was specified for, and the
+    // precautionary shared-equipment sentence the model also puts here. See
+    // that function's own comment (contains-statement.js) for the live miss
+    // that made the second case a safety bug rather than a tidiness one.
+    const fromField = tagsFromContainsField(visionContainsStatementText)
+      .filter((t) => !already.has(t.tag));
+    if (fromField.length) {
+      taggedIngredients.push(...fromField);
+      console.log(`[allergens] vision_contains_field added=${fromField.map((t) => t.tag).join(',')}`);
     }
   }
   if (taggedIngredients?.length) {

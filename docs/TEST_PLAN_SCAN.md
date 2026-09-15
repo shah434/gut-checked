@@ -446,6 +446,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 | # | Sev | Bug | Repro | Found |
 |---|---|---|---|---|
 | B10 | S1 | **A /select link issued before deletion still WRITES to the account after deletion.** Token survives `deleteUser`, sets diet + tradition on the freshly created account, and sends that number a WhatsApp message about it. Bearer credential that outlives the account it belonged to. | 1/1 | 2026-09-14 |
+| P4 | S1 | **PHOTO: a sharp, fully-readable chocolate label read as ONE ingredient → ✅ to a peanut+tree-nut allergy user**, on a label saying "Processed on equipment that also processes … peanuts, sesame and tree nuts". Same bar, different angle → ❌. Reproduced 3/3. Engine correct; extraction loses it and nothing notices. | 3/3 | 2026-09-14 |
 | B9 | S1 | **"May contain peanuts" on a pasted label returns ✅ to a user with a declared peanut allergy.** The advisory is parsed, then dropped before tagging. PASTED-TEXT PATH ONLY — photo path untested. | 3/3 | 2026-09-14 |
 | B8 | S1 | **Deleting the account does not delete the data.** THREE confirmed leaks after "You've been removed from the family": typed "why" returns the deleted scan (24h); the old /select link still loads with the deleted diet pre-ticked (7d); tapping the old Undo button RESURRECTS the rule onto the fresh account (15min). | 2/2, 1/1, 1/1 | 2026-09-14 |
 | B1 | S1 | A profile change is confirmed even when the write fails. "Got it — you're set as Vegan" → write 504s → "You haven't set a diet yet". | 1/1 (needs a slow DB) | 2026-09-14 |
@@ -986,3 +987,74 @@ the request body, so `req.text()` + `JSON.parse` run over the whole image.
 Production sends a tiny body and fetches the image separately, so it does not
 do this work. Do not read the 503s as a scan-path regression. (Worth
 remembering that MEMORY.md §7o records a real CPU ceiling on this path before.)
+
+---
+
+### PHOTO findings part 2, 2026-09-14 — the same label, two photos, opposite answers
+
+**P4 — A clean, sharp, fully-readable label was read as ONE ingredient, and
+returned ✅ to a user allergic to what the label warns about. (S1, reproduced 3/3)**
+
+`IMG_6014.JPG` — Vosges Banana Coconut 72%, back panel, sharp, well lit, the
+whole panel in frame. Printed on it, verbatim:
+
+> **Ingredients:** Bittersweet chocolate (unsweetened chocolate, cane sugar,
+> cocoa butter, vanilla bean seeds), dried banana pieces, natural flavors
+> (coconut extract).
+>
+> **Processed on equipment that also processes milk, soy, wheat, eggs,
+> peanuts, sesame and tree nuts.**
+
+User profile: **allergic to peanuts and tree nuts.**
+Result: **✅ Fits your rules.**
+
+Log, identical on all three runs:
+
+```
+[image] branch=A ingredients=1 upc=0810048013494
+```
+
+One ingredient, from a three-item list plus an advisory naming seven allergens.
+
+**The engine is not at fault.** Given that sentence it does the right thing:
+
+```
+findAllTagsByAlias(sentence) → ["egg","milk_solids","wheat","peanut","tree_nut","sesame","soy"]
+evaluateVerdict(..., peanut profile) → not_safe
+```
+
+**The same product, photographed from a different angle, gets the opposite
+answer.** `IMG_6011.JPG` of the same bar extracted 4 ingredients and returned:
+
+> ❌ Better skip this — May contain egg (animal-derived). May contain peanuts. And more.
+
+So the advisory IS readable, and the photo path CAN carry it. Whether it does is
+down to the shot — and the shot that fails is the clean, sharp, well-framed one.
+A user who takes the better photo gets the more dangerous answer.
+
+**Two distinct defects behind this, and the second is the more general one:**
+
+1. The model under-reads this panel, consistently (1 of 3 items + no advisory).
+2. **Nothing notices.** A 1-ingredient read produced a confident ✅ rather than
+   "I couldn't read that properly — try again". `panel_possibly_incomplete` did
+   not fire, and no coverage floor caught it. The same pattern produced the
+   ravioli ✅ (§P1: 2 ingredients from a ~25-item panel).
+
+Defect 2 is what makes defect 1 dangerous, and it is fixable in code today
+without touching the model: **a verdict computed from an implausibly short
+ingredient list should never be ✅.** A three-item read of a chocolate bar is
+not a clean bill of health, it is a failed read.
+
+**Fix direction (proposal, not yet built):**
+- A coverage floor: if branch A returns very few items — especially when a
+  NUTRITION panel was clearly visible, as here — treat it as
+  `coverageInsufficient` (the mechanism already exists and already caps the
+  verdict at ❓) rather than as a complete read.
+- A deterministic advisory backstop: re-scan the raw label text for "may
+  contain" / "processed on equipment" / "made in a facility" phrasings and
+  append anything the model omitted. The dictionary already resolves all three
+  phrasings correctly — only the extraction step loses them.
+
+**This is the most serious finding of the session.** It is a confident ✅, on a
+good photo, to a user with a declared allergy to two of the seven allergens the
+label names.

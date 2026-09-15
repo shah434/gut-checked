@@ -23,7 +23,7 @@ worst. Fixing P7's root cause would blunt P6 and part of B13 too. Read P7 first.
 | # | Sev | What a user hits | Fix size |
 |---|---|---|---|
 | **P7** | S1 | Ingredients that are not on the label appear in the verdict; real ones vanish | Large — needs a cross-check |
-| **P6** | S1 | The allergy warning line is missed ~6 times in 7 | Medium |
+| **P6** | S1 | The allergy warning line is missed **9 times in 10** | Medium |
 | **B12** | S2 | A vegan is told vegan food is animal-derived | Medium — has a safety trap |
 | **B13** | S3 | A vegan product answers "not sure" to vegans | Unknown — needs diagnosis first |
 | **B14** | S3 | One product becomes two in the cache | Small |
@@ -103,6 +103,21 @@ run A and run B above share only gum arabic and dextrose — whereas two
 transcripts of the same printed text agree almost exactly. Disagreement is the
 signal; it costs a second call and only on branch A.
 
+**Evidence that fix B is viable.** The same marshmallow product appears in three
+corpus photos of differing quality:
+
+| Photo | quality | read | correct? |
+|---|---|---|---|
+| `IMG_6071` | clear, flat, well lit | **7** | **exactly right** |
+| `IMG_6067` | clear | 8 | close |
+| `IMG_6074` | small, sideways, low contrast | 11, then 8, then a third list | all fabricated |
+
+The packet prints 7. **The fabrication is triggered by photo quality, not by the
+product** — a good photo of the same item reads exactly right. So two reads of a
+good photo should agree, and two reads of a bad one already demonstrably do not.
+Disagreement is a usable signal rather than noise. (Being confirmed by the §4
+consistency run — if two reads of a GOOD photo also disagree, fix B is dead.)
+
 **Explicitly rejected:** anything that asks the model to grade itself. Measured
 and disproven on 2026-09-14 (P4-RC): asked how many ingredients were printed,
 it answered `printed=1 read=1` on all three runs of a panel printing three.
@@ -132,25 +147,32 @@ Not a code bug. Both of today's shipped fixes handle these sentences correctly
 once they arrive — `splitCombinedAdvisory` tags both of the above. The model
 simply does not report the sentence.
 
-Seven labels that print an allergen line were checked against the photo:
+Twenty of the 31 candidate photos have now been checked against the packet.
+**Ten print an allergen line. One was captured.**
 
-| Photo | Printed | Captured? | Redundant? |
+| Photo | Printed | Captured | Redundant? |
 |---|---|---|---|
 | `IMG_6042` | CONTAINS TREE NUT (COCONUT) INGREDIENTS. | **yes** | — |
-| `IMG_6041` | *same sentence, same bottle, different shot* | no | yes |
+| `IMG_6041` | *same sentence, same bottle, other shot* | no | yes |
 | `IMG_6031` | CONTAINS: WHEAT. | no | yes |
-| `IMG_6060` | Contains milk and wheat. | no | yes |
+| `IMG_6036` | CONTAINS WHEAT INGREDIENTS. | no | yes |
+| `IMG_6060` | \*Organic. Contains milk and wheat. | no | yes |
+| `IMG_6061` | *same pastry box, other shot* | no | yes\* |
 | `IMG_6018` | CONTAINS: ALMONDS, SESAME SEEDS | no | yes |
-| **`IMG_6030`** | **…MAY NOT BE SUITABLE FOR PEOPLE WITH A PEANUT ALLERGY.** | **no** | **NO** |
-| **`IMG_6049`** | **MAY CONTAIN TREE NUTS, WHEAT, SOY AND SESAME.** | **no** | **NO** |
+| **`IMG_6030`** | **…MAY NOT BE SUITABLE FOR PEOPLE WITH A PEANUT ALLERGY.** | no | **NO** |
+| **`IMG_6049`** | **MAY CONTAIN TREE NUTS, WHEAT, SOY AND SESAME.** | no | **NO** |
+| **`IMG_6050`** | *same granola, other shot — same sentence* | no | **NO** |
 
-Four misses are harmless: a legal `Contains:` line restating allergens already
+\* `IMG_6061` read only 6 ingredients off a ~20-item panel, so "redundant" is not
+safe to assume there — if milk was not among the 6, nothing flagged it at all.
+
+Six misses are harmless: a legal `Contains:` line restating an allergen already
 in the ingredient list, which the watchlist tags anyway. That is luck, not
-design. The last two name allergens absent from the recipe — nothing else can
-catch those.
+design. Three name allergens absent from the recipe, and **two products missed
+their warning on BOTH shots** — so this is not just a bad-angle problem.
 
-`IMG_6041`/`IMG_6042` are the same bottle: captured in one shot, dropped in the
-other.
+The remaining ten checked photos print no allergen line and correctly reported
+none, so the field itself works. This is recall on the sentences that are there.
 
 ### Proposed fix
 
@@ -159,9 +181,9 @@ once for both. A read that asks ONLY "is an allergy sentence printed here, and
 what does it say, word for word?" is a much easier task than transcribing a
 whole panel, and is the natural place to also catch this.
 
-Before building: **24 of the 31 candidate photos are still unchecked.** The 1-in-7
-figure comes from 7. Finish the eyeball pass first — the fix's value depends on
-the real rate.
+The rate is now measured: **1 in 10**, on 20 photos. 11 candidates remain
+unchecked, all of them repeat shots of products already covered, so the figure
+is unlikely to move much.
 
 ### Tests
 
@@ -286,6 +308,5 @@ Untested areas, from `docs/TEST_PLAN_SCAN.md`: same photo scanned repeatedly
 (§5), partial panels (§3), weak/Brave-sourced answers (§7), front-of-pack claims,
 and the after-the-verdict actions on the photo path (§8).
 
-Also open and unmeasured: 24 of the 31 P6 candidate photos still need checking
-by eye before the recall figure is quoted as anything firmer than "roughly 1 in
-7 on a sample of 7".
+P6's recall is now measured at 1 in 10 across 20 photos; the 11 unchecked
+candidates are repeat shots of products already covered.

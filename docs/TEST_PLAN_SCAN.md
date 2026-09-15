@@ -446,6 +446,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 | # | Sev | Bug | Repro | Found |
 |---|---|---|---|---|
 | P1 | S1 | **PHOTO: a box made in a facility that processes tree nuts returned ✅ to a tree-nut-allergic user.** The panel was read almost perfectly (19/19 ingredients, brackets intact) and the legal "CONTAINS WHEAT AND SOY." line was captured — the model simply did not report the facility paragraph, in any field. Isolated to the photo path with a no-barcode crop. FIXED 2026-09-14, verified live; see P1-RC. | 3/3 | 2026-09-14 |
+| P7 (updated) | S1 | **Fabrication is widespread, and the ingredient COUNT stays stable while the content changes.** Consistency run: a clear photo read 18/18/18/18/18, but a granola read 10 every run with a different list each time — inventing "Almonds" (a tree nut not in the product) in 3 of 4 runs, plus "Evercrisp pressed cane juice" and "Wheat germ" every run. Two of three photos tested fabricate. Any count-based check passes all of them. | 5 runs x 3 photos | 2026-09-15 |
 | P6 (updated) | S1 | **Allergen-line recall measured at 1 in 10.** 20 of the 31 candidate photos now checked against the packet: 10 print an allergen line, **1 was captured**. Three of the nine misses name allergens absent from the ingredients — a granola printing MAY CONTAIN TREE NUTS…SESAME (missed on BOTH shots) and a sausage printing a peanut-allergy warning. The other six are legal Contains: lines restating a listed ingredient, harmless by luck. | 20 of 31 checked | 2026-09-15 |
 | P7 | S1 | **The model INVENTS ingredients that are not printed on the label, and they drive the verdict.** `IMG_6074.JPG` (WFM Mini Marshmallows) prints 7 ingredients; three scans returned 11, 8 and a third list, none matching. Invented across runs: dextrose, gum arabic, citric acid, sodium bicarbonate, artificial flavor, **carmine**, **beeswax**, **carnauba wax**, Red 40, **confectioner's glaze**. Dropped: cane sugar, water, natural flavors, tetrasodium pyrophosphate. The ❌ reason shown to the user cited confectioner's glaze — an ingredient that is not on the packet. `ingredients_legible` was true every time. | 3/3, all different | 2026-09-15 |
 | B13 | S3 | **A vegan product returns "not sure" to a vegetarian AND a vegan, every run.** `IMG_6031`/`IMG_6030` (Field Roast sausage, labelled Vegan on the pack) returned `uncertain` for veg and vegan across all three matrix runs, while the same photo returned a clean ❌ for Jain. Not investigated — cause unknown. A permanent "not sure" on a clearly-labelled product is an answer-rate problem, not a safety one. | 3/3 runs | 2026-09-15 |
@@ -2012,3 +2013,69 @@ That is good news for P7's fix B ("read it twice and compare"): two reads of a
 GOOD photo should agree, and two reads of a BAD one already demonstrably do not
 (11 vs 8 vs a third). Disagreement looks like a usable signal rather than noise.
 The consistency run (§4) is the measurement that confirms or kills it.
+
+---
+
+### CONSISTENCY RUN (§4), 2026-09-15 — open since 2026-08-19, now measured
+
+Three photos, five scans each, fresh phone per scan (a repeat on the same phone
+is served from the verdict cache and reports a consistency that isn't real).
+`LOG_EXTRACTION` on, so the ingredient LIST is captured, not just the count.
+
+| Photo | quality | ingredient counts across runs |
+|---|---|---|
+| `IMG_5987` Lotus cup | clear, flat, well lit | **18, 18, 18, 18, 18** |
+| `IMG_6074` marshmallows | small, sideways, low contrast | **10, 8, 10, 11, 10** |
+| `IMG_6049` granola | small, sideways | 10, 10, 10, 10 |
+
+**A good photo is perfectly stable.** Five scans, 18 every time. That is the
+result P7's fix B needed.
+
+#### But the count is the wrong thing to compare
+
+`IMG_6049` returned 10 every single run — and the CONTENT changed underneath:
+
+```
+run 1  [...Molasses, Canola oil,  Cinnamon, Sea salt, Vanilla extract, Wheat germ]
+run 2  [...Molasses, Cinnamon, ALMONDS, Salt, Vanilla extract, Wheat germ]
+run 3  [...Molasses, Cinnamon, ALMONDS, Salt, Vanilla extract, Wheat germ]
+run 4  [...Molasses, Cinnamon, ALMONDS, Salt, Vanilla extract, Sunflower oil]
+```
+
+What the packet actually prints:
+
+> WHOLE ROLLED OATS, CANE SUGAR, RICE CRISP (RICE FLOUR, EXPELLER PRESSED CANOLA
+> OIL, SALT), CANE SUGAR, BARLEY MALT EXTRACT, SALT, MOLASSES, OAT SYRUP SOLIDS,
+> CINNAMON, SALT, VANILLA EXTRACT, NATURAL FLAVOR, MIXED TOCOPHEROLS
+
+**Invented every run:** "Evercrisp pressed cane juice" (a garbling of "expeller
+pressed"), "Wheat germ". **Invented in 3 of 4 runs: "Almonds"** — a tree nut
+that is not in this product. **Dropped every run:** barley malt extract, oat
+syrup solids, natural flavor, mixed tocopherols.
+
+So **P7 is not confined to one bad photo.** Two of the three photos tested
+fabricate, and the granola holds a stable count while changing its content.
+Any coverage check built on counting would pass all four of these runs.
+
+#### The correction this forces on the spec
+
+1. **Fix B must compare the ITEM LISTS, not the count.** Counting is stable
+   through fabrication — measured, not assumed.
+2. **Fix B does NOT help P6.** `advisory=false` on all 14 logged runs, including
+   five of a photo whose packet prints MAY CONTAIN TREE NUTS, WHEAT, SOY AND
+   SESAME. The advisory miss is **deterministic, not flaky** — reading twice
+   returns the same blind spot twice. P6 needs a differently-shaped ask (a
+   narrow "is an allergy sentence printed here?" call), not a repeat of the
+   same one.
+
+That second point was an assumption in `SPEC_BUG_FIXES_2026-09-15.md` ("P7's fix
+B is the same mechanism and should be built once for both"). It is wrong, and
+this run is what disproves it.
+
+#### One more thing worth noticing
+
+The invented "Almonds" would produce a ❌ for a tree-nut-allergic user — which is
+the CORRECT verdict here, since the packet warns MAY CONTAIN TREE NUTS. The right
+answer, reached by inventing an ingredient, on a scan that missed the sentence
+that actually justifies it. Right outcome, no supporting evidence, and it flips
+run to run.

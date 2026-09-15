@@ -446,6 +446,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 | # | Sev | Bug | Repro | Found |
 |---|---|---|---|---|
 | P1 | S1 | **PHOTO: a box made in a facility that processes tree nuts returned ✅ to a tree-nut-allergic user.** The panel was read almost perfectly (19/19 ingredients, brackets intact) and the legal "CONTAINS WHEAT AND SOY." line was captured — the model simply did not report the facility paragraph, in any field. Isolated to the photo path with a no-barcode crop. FIXED 2026-09-14, verified live; see P1-RC. | 3/3 | 2026-09-14 |
+| P5 | S1 | **39% of the photo corpus (40 of 103) dies silently. The barcode decoder exceeds the worker's CPU limit, the request is killed, and the user gets "Got it — reading the label… 👀" and then NOTHING — no verdict, no error, ever.** Proven by deploying a staging build with the decoder skipped: the same photo, same bytes, completes normally. Independent of payload size (fails at 0.1MB, succeeds at 1.0MB on a different photo) and of whether a barcode is even in frame. | 40/103, and 5/5 on one isolated photo | 2026-09-14 |
 | B10 | S1 | **VERIFIED FIXED 2026-09-14** (by the B8 deletion cleanup — `deleteUser` now deletes `select_sessions`; re-ran the full six-step sequence, the pre-deletion token returns `410 expired` and the recreated account stays empty). ~~A /select link issued before deletion still WRITES to the account after deletion.~~ Token survives `deleteUser`, sets diet + tradition on the freshly created account, and sends that number a WhatsApp message about it. Bearer credential that outlives the account it belonged to. | 1/1 | 2026-09-14 |
 | P4 | S1 | **PHOTO: a sharp, fully-readable chocolate label → ✅ to a peanut+tree-nut allergy user**, on a label saying "Processed on equipment that also processes … peanuts, sesame and tree nuts". Same bar, different angle → ❌. Reproduced 3/3. ~~Engine correct; extraction loses it and nothing notices.~~ **DIAGNOSIS CORRECTED, see P4-RC below — extraction loses NOTHING. The sentence arrives intact in `contains_statement_text` and is then discarded, because the only parser reading that field accepts the legal "Contains:" form alone.** FIXED 2026-09-14, verified live. | 3/3 | 2026-09-14 |
 | B9 | S1 | **"May contain peanuts" on a pasted label returns ✅ to a user with a declared peanut allergy.** The advisory is parsed, then dropped before tagging. PASTED-TEXT PATH ONLY — photo path untested. | 3/3 | 2026-09-14 |
@@ -1324,3 +1325,114 @@ was the whole point — the second POST succeeds on the same token.
 `400 bad_payload` on BOTH posts, which read exactly like a regression in the
 fix. It was a malformed test, not a malformed server. Check the endpoint's own
 contract before filing a regression against it.
+
+---
+
+### CORPUS RUN 1, 2026-09-14 — 103 photos, and the biggest bug of the day
+
+All 103 corpus photos were replayed through staging, sequentially (one photo,
+one fresh phone, 9s apart — concurrency drops `wrangler tail` lines, and a
+dropped line reads as a silent bug).
+
+**Headline: 40 of the 103 never produced a verdict at all.**
+
+```
+"outcome": "ok"           63
+"outcome": "exceededCpu"  40
+```
+
+**P5 — The barcode decoder kills 39% of scans, silently. (S1)**
+
+What the user sees: *"Got it — reading the label… 👀"* — and then nothing.
+No verdict, no error, no retry prompt. Forever.
+
+The failure was first dismissed as a harness artifact (the test hook posts the
+photo inline as base64, which earlier notes recorded as CPU-hungry). That was
+wrong, and four experiments on `IMG_6010.JPG` say so:
+
+| Experiment | Payload | Result |
+|---|---|---|
+| As sent | 0.45 MB | `exceededCpu` |
+| Re-encoded smaller | 0.26 MB | `exceededCpu` |
+| Barcode + QR cropped out | 0.20 MB | `exceededCpu` |
+| Downscaled to 900px | 0.10 MB | `exceededCpu` |
+| **A different photo** (`IMG_6014.JPG`) | **1.0 MB** | **ok** |
+
+So it is not payload size, not the presence of a barcode in frame, and not the
+hook. It is **this image's pixels**, and a 1.0 MB photo passes where a 0.1 MB
+one fails.
+
+**Proven by removing the decoder.** A staging build with
+`decodeBarcodeWithVariants` returning `null` immediately:
+
+```
+[barcode] EXPERIMENT_SKIPPED
+[identify] kind=ingredient_panel legible=true ingredients=4
+"outcome": "ok"                          ← same photo, same bytes, HTTP 200
+```
+
+The build was reverted immediately; this was a diagnostic, not a fix.
+
+**Why it is invisible in the logs.** Failing requests die right after
+`[perf] claude_start`, with **no `[barcode]` line at all** and no exception —
+the very first `runDecode` never returns. Successful scans always log one
+(`decode_ok` / `decode_miss` / the ladder's `variant_miss=*`). The decode runs
+in parallel with the vision call, so the isolate is killed while waiting on
+I/O, and `cpuTime` is reported as ~20ms because that is the last flush before
+the kill. Nothing in the logs says "the barcode decoder ate the request".
+
+**Why this is a product bug and not a test bug.** The decoder runs on the same
+bytes in production; only their delivery differs (WhatsApp media fetch vs
+inline). A user photographing one of these products gets the reading-the-label
+message and silence.
+
+**Not yet known, and it matters:**
+- Whether the hook's base64 parse is enough extra CPU to push a marginal scan
+  over, i.e. whether the true production rate is 39% or lower. Needs a real
+  phone; every other variable has been eliminated.
+- What these 40 photos share. Size, barcode presence and pixel count are all
+  ruled out. The ladder re-decodes the JPEG per variant, so a clean primary
+  miss is the expensive path — but these die on the PRIMARY decode, before any
+  variant.
+- Also seen once, unexplained:
+  `[barcode] decode_error err=Cannot perform %TypedArray%.prototype...`
+
+**No fix attempted.** This wants a decision, not a patch: the honest options
+are a CPU/time budget around the decode, moving it off the request path, or
+gating the ladder — and each trades barcode hit-rate against answer rate.
+
+---
+
+### Advisory recall, measured on the 63 that completed
+
+The question the P1/P4 fixes rest on: when a label prints an allergen line,
+does the model report it?
+
+| | |
+|---|---|
+| Scans that completed | 63 |
+| …with a readable ingredient list | 33 |
+| …where an allergen line (legal or precautionary) was captured | 11 |
+| …where neither was captured | 22 |
+
+Those 22 are **candidates**, not misses — most labels genuinely carry no such
+sentence. Ground truth checked by eye so far:
+
+| Photo | Read | Printed on the label | Verdict |
+|---|---|---|---|
+| `IMG_5985` / `IMG_5987` (Lotus Foods cup) | 18 | nothing | correct |
+| `IMG_6022` (Big Mountain tofu) | 4 | nothing | correct — the label really is 4 items |
+| `IMG_6042` (WFM vegan ranch) | 20 | "CONTAINS TREE NUT (COCONUT) INGREDIENTS." | **captured** → `added=tree_nut` |
+| `IMG_6031` (Field Roast sausage) | 15 | "CONTAINS: WHEAT." | **missed** — but harmless: wheat is an ingredient and was already tagged |
+
+**5 of 22 hand-checked. One miss, and it was a redundant legal line.** The
+pattern worth noting: a `Contains:` line usually restates an allergen already
+in the ingredient list, so missing it rarely changes a verdict. A precautionary
+advisory names allergens that are NOT in the recipe — which is why it is the
+one that decides answers, and the one both of today's fixes target.
+
+**Recall is therefore still under-measured**, and the 40 dead scans are the
+bigger hole: they include `IMG_6010`, a Vosges panel printing
+"Processed on equipment that also processes milk, soy, wheat, eggs, peanuts,
+sesame and tree nuts" — a scan that should answer ❌ for a peanut allergy and
+instead answers nothing at all.

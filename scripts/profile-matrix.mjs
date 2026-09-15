@@ -40,7 +40,8 @@ const MAX_ATTEMPTS = Number(process.env.MATRIX_MAX_ATTEMPTS || 3);
 
 // Each profile is the exact text a real person would type. "none" is the
 // control: no rules at all, so any ❌ it produces is the app's own baseline.
-const PROFILES = [
+const ONLY = (process.env.MATRIX_PROFILES || '').split(',').filter(Boolean);
+const ALL_PROFILES = [
   { id: 'none',      setup: [] },
   // SENTENCES, not bare words. Run 1 used the bare words the picker itself
   // offers ("Vegetarian", "Vegan", "Jain") and all three were REJECTED with
@@ -55,6 +56,12 @@ const PROFILES = [
   { id: 'treenut',   setup: ['I am allergic to tree nuts'] },
   { id: 'sesame',    setup: ['I am allergic to sesame'] },
 ];
+
+// MATRIX_PROFILES lets a re-run cover just the columns that need redoing --
+// the diet columns after B11, without re-scanning the allergy ones that were
+// already valid. Fewer scans is not a nicety here: sustained load on one
+// staging worker is what makes scans die (see corpus-run.mjs's header).
+const PROFILES = ONLY.length ? ALL_PROFILES.filter((p) => ONLY.includes(p.id)) : ALL_PROFILES;
 
 const labels = JSON.parse(await readFile(labelsFile, 'utf8'));
 const present = new Set(await readdir(dir));

@@ -446,6 +446,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 | # | Sev | Bug | Repro | Found |
 |---|---|---|---|---|
 | P1 | S1 | **PHOTO: a box made in a facility that processes tree nuts returned ✅ to a tree-nut-allergic user.** The panel was read almost perfectly (19/19 ingredients, brackets intact) and the legal "CONTAINS WHEAT AND SOY." line was captured — the model simply did not report the facility paragraph, in any field. Isolated to the photo path with a no-barcode crop. FIXED 2026-09-14, verified live; see P1-RC. | 3/3 | 2026-09-14 |
+| B12 | S2 | **Every plant-based dairy analogue is tagged as dairy, so a vegan is told a vegan product is animal-derived.** Live: Amy's *Vegan* Spinach & Cheeze Ravioli → "❌ Better skip this — Has Organic Vegan Ricotta-Style Cheese (animal-derived)" for a vegan. The ingredient carries the word "Vegan" in its own printed name and is tofu-based. Containment matching also tags "Vegan Cheese", "Plant-Based Cheddar Style Slices", "Dairy-Free Cream Cheese" and "Vegan Butter". False ❌, not a false ✅ — the failure direction is safe, the product is unusable for the people buying that aisle. | 6/6 by name, 1/1 live | 2026-09-15 |
 | B11 | S3 | **A bare diet word typed outside the picker is rejected, and the diet is silently not set.** "Vegan", "Vegetarian", "Jain" as a first message all return "I can only check ingredients from a real label". The sentence forms ("I am vegan", "im vegan", "I am Jain") all work. The app's own picker copy says "pick your diet below, **or just type it**" and lists exactly those bare words. Consequence: the user believes they set Vegan, every later scan judges them as the default Vegetarian, and milk or honey returns ✅. | 3/3 per word, isolated | 2026-09-15 |
 | P6 | S1 | **The model does not reliably report the allergen line printed on a label, so the P1/P4 fixes rarely get to run.** 7 labels checked against the photo: 1 captured, 6 missed. Two of the misses name allergens absent from the ingredients — MAY CONTAIN TREE NUTS…SESAME on a granola, and a peanut-allergy warning on a sausage — so a tree-nut- or peanut-allergic user gets ✅. Same bottle photographed twice: captured in one shot, missed in the other. | 7 checked of 31 candidates | 2026-09-15 |
 | ~~P5~~ | — | **RETRACTED 2026-09-15 — this was my test harness, not the product.** The 40 `exceededCpu` scans were caused by the corpus runner sending photos 9s apart while a scan takes longer than that to finish, so scans overlapped and shared one CPU budget. Re-tested with 60s gaps: the photo that failed 5/5 under tight pacing passed 2/2, alongside a control photo that passed 2/2. No product bug. | — | 2026-09-14 |
@@ -1748,3 +1749,78 @@ becoming a fourth wrong bug report today.
 **Still to do:** re-run the diet columns with a phrasing that actually sets the
 diet. Until then, nothing is known about whether verdicts are correct for
 vegans, Jains or eggetarians — which was the original point of the matrix.
+
+---
+
+### PROFILE MATRIX run 3 (clean), 2026-09-15 — diets measured at last
+
+8 labels x 4 diet profiles, fresh phone base, diets set by sentence (B11).
+28 of 32 completed.
+
+| label | none | veg | vegan | jain |
+|---|---|---|---|---|
+| `IMG_5978` cane sugar | ok | ok | ok | ok |
+| `IMG_5985` tom yum cup | ok | ok | ok | **❌** |
+| `IMG_6044` Amy's ravioli | ok | ok | ok | **❌** |
+| `IMG_6045` Amy's ravioli (2nd shot) | ok | ok | **❌** | **❌** |
+| `IMG_6019` | ok | ❌ | dead | ❌ |
+| `IMG_6046` | uncertain | ❌ | ❌ | ❌ |
+| `IMG_6031` Field Roast | uncertain | uncertain | uncertain | ❌ |
+| `IMG_6047` | dead | dead | dead | ❌ |
+
+**Jain works.** The tom yum cup (onion powder, garlic powder) and the ravioli
+(organic yellow onions, organic garlic) both return ❌ for a Jain user and ✅ for
+everyone else. The earlier "Jain gets a pass on onion" reading was B11 — the
+diet had never been set.
+
+**The `none` column is not a control.** A user with no diet gets disclosure mode,
+which logs `verdict=safe` regardless. It cannot be compared against `veg`.
+
+#### B12 — a vegan is told a vegan product is animal-derived (S2)
+
+`IMG_6044` and `IMG_6045` are the SAME BOX, same decoded UPC 0042272012138, and
+they disagree for a vegan:
+
+```
+IMG_6045  ingredients=27  → ❌ "Has Organic Vegan Ricotta-Style Cheese (animal-derived)."
+IMG_6044  ingredients=1   → ✅  (the whole panel came back as one compound blob,
+                                 so the offending item was never a top-level entry)
+```
+
+The ingredient is printed on the box as **"Organic Vegan Ricotta-Style Cheese
+[Organic Tofu (filtered water, organic soybeans, magnesium chloride), …]"**. It
+says vegan in its own name and its sub-ingredients are tofu and coconut milk.
+
+`findTagByAlias` tags it `milk_solids` by containment on "cheese", and the same
+happens across the category:
+
+| printed name | tagged |
+|---|---|
+| Organic Vegan Ricotta-Style Cheese | `milk_solids` |
+| Vegan Cheese | `milk_solids` |
+| Vegan Mozzarella-Style Shreds | `milk_solids` |
+| Plant-Based Cheddar Style Slices | `milk_solids` |
+| Dairy-Free Cream Cheese | `milk_solids` |
+| Vegan Butter | `ghee_butter_cream` |
+
+(`Almond Milk` → `tree_nut` is correct and unrelated.)
+
+**Failure direction is the safe one** — a false ❌, never a false ✅. Nobody is
+endangered; the app is just unusable for a vegan shopping the plant-based aisle,
+which is most of what a vegan buys.
+
+**Not fixed, deliberately — this one has a real trap.** The obvious fix is to
+suppress a dairy tag when the printed name carries a vegan/plant-based/dairy-free
+qualifier. But `milk_solids` serves TWO different users: a vegan (diet) and a
+milk-ALLERGIC user (safety). Suppressing the tag outright would make a
+"vegan cheese" invisible to someone with a dairy allergy, turning a harmless
+false ❌ into a possible false ✅ — exactly the trade the Amy's exclusion clause
+nearly caused earlier today (P1-RC half two).
+
+The shape that avoids it: the compound's own `subIngredients` are already parsed
+(`ingredient-split.js`) and contain no dairy. A qualifier plus no dairy in the
+brackets is a much stronger signal than the qualifier alone. Needs its own pass,
+its own tests, and a decision about the allergy case — not a quick patch.
+
+**Also open from this run:** `IMG_6031` (Field Roast, a vegan product) returns
+`uncertain` for veg AND vegan across runs. Unexplained, not yet investigated.

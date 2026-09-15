@@ -26,6 +26,7 @@
 // to splice in as a side effect of adding a data-capture module.
 // ============================================
 import { findTagByAlias } from './watchlist.js';
+import { retagAgainstWatchlist } from './ingredient-tagging.js';
 
 // Matches "Contains: X, Y, Z" but never "may contain X" — the negative
 // lookbehind is deliberate and load-bearing: FDA convention uses "contains"
@@ -90,4 +91,56 @@ export function parseContainsStatement(raw) {
   }
 
   return { found: true, raw: m[1].trim(), allergens };
+}
+
+/**
+ * Tag the vision path's `contains_statement_text` field (identify.js's
+ * SCAN_TOOL), which in practice carries EITHER form of allergen sentence.
+ *
+ * SCAN_TOOL asks this field for the legal declaration only ("Contains: Milk,
+ * Soy") and tells the model to put a precautionary sentence in the ingredient
+ * list instead. The model does not always comply, and the consequence was a
+ * silent safety failure rather than a cosmetic one: parseContainsStatement is
+ * deliberately blind to the precautionary form (its regex excludes "may
+ * contain" by design, and "Processed on equipment that also processes..."
+ * contains no "contains" at all), so a precautionary sentence landing here was
+ * read off the label, carried through the whole scan, and then dropped.
+ *
+ * Live, reproduced 3/3 on staging (TEST_PLAN_SCAN.md P4, IMG_6014.JPG): a
+ * sharp, fully-legible Vosges panel put "Processed on equipment that also
+ * processes milk, soy, wheat, eggs, peanuts, sesame and tree nuts." in THIS
+ * field, and the scan returned a confident "fits your rules" to a user
+ * allergic to peanuts and tree nuts. The same bar shot from another angle
+ * returned a correct "not safe" — for no better reason than that the model put
+ * the identical sentence in the ingredients ARRAY that time, where
+ * retagAgainstWatchlist's splitCombinedAdvisory has always handled it.
+ *
+ * The two forms get DIFFERENT treatment, and that is the point:
+ *   - a legal "Contains:" declaration  -> source:'dictionary', confidence 1,
+ *     the direct tag. The label printer is asserting the allergen is present.
+ *   - a precautionary sentence         -> whatever retagAgainstWatchlist makes
+ *     of it, i.e. the cross_contamination:* tags. Weaker signal, weaker tag —
+ *     and identical to what the ingredients-array door already produces for
+ *     the same words, so which door a sentence arrives through stops changing
+ *     the answer.
+ *
+ * Pure: returns entries in retagAgainstWatchlist's shape. Deduping against
+ * tags the caller already holds is the caller's job.
+ */
+export function tagsFromContainsField(raw) {
+  if (!raw || typeof raw !== 'string') return [];
+
+  const parsed = parseContainsStatement(raw);
+  if (parsed.found) {
+    return parsed.allergens.map((a) => ({
+      name: a.name, tag: a.tag, confidence: 1, source: 'dictionary', conflict: false,
+    }));
+  }
+
+  // Not a legal declaration. Hand the sentence to the same tagger the
+  // ingredients array uses — splitCombinedAdvisory inside it is what turns one
+  // seven-allergen sentence into one cross_contamination entry per allergen,
+  // rather than containment-matching whichever allergen word happens to sit
+  // earliest in TAG_LIST.
+  return retagAgainstWatchlist([{ name: raw }]).filter((t) => t.tag);
 }

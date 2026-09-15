@@ -1675,10 +1675,65 @@ export const ALLERGEN_WORD_TO_ADVISORY = {
 // "nuts" entry can.
 const ALLERGEN_WORDS_BY_LENGTH = Object.keys(ALLERGEN_WORD_TO_ADVISORY).sort((a, b) => b.length - a.length);
 
+// An allergy paragraph often states BOTH what the line does touch and what it
+// explicitly does NOT. Amy's Kitchen prints both in consecutive sentences
+// (tests/fixtures/photos/IMG_6044.JPG, verbatim):
+//
+//   "This product is made in a facility that processes foods containing wheat,
+//    milk, soy, tree nuts, sesame and other seeds (including sunflower seeds).
+//    Amy's Kitchen does not use any peanuts, fish, shellfish or eggs."
+//
+// Scanning that whole paragraph for allergen WORDS tags peanut, shellfish and
+// egg off the sentence that exists to rule them out — turning a correct "fits
+// your rules" into a wrong "better skip this" for a peanut-allergic user, on a
+// label that says the opposite in plain English. Verified live before this
+// existed: retagAgainstWatchlist on the paragraph returned all eight tags.
+//
+// So clauses are dropped per SENTENCE, and only on an explicit exclusion with
+// no disclosure wording of its own. The asymmetry is deliberate and is the
+// whole safety argument: keeping a sentence we should have dropped costs a
+// false alarm, dropping one we should have kept costs a missed allergen. A
+// sentence that does both ("...processes tree nuts but does not use peanuts")
+// is therefore KEPT whole and over-tags, rather than being split further by
+// guesswork.
+const EXCLUSION_CLAUSE_RE = new RegExp(
+  '\\b(?:'
+  + "(?:does|do|did)\\s+n(?:o|')?t\\s+(?:use|contain|process|handle|add)"
+  + '|never\\s+(?:uses?|contains?|processes|handles)'
+  + '|free\\s+(?:from|of)'
+  + '|contains\\s+no'
+  + '|no\\s+(?:peanuts?|tree\\s+nuts?|nuts?|sesame|soy|soya|dairy|milk|eggs?|fish|shellfish|wheat|gluten)'
+  + ')\\b',
+  'i'
+);
+
+// Wording that makes a sentence a POSITIVE disclosure. Its presence vetoes the
+// exclusion test above, so a mixed sentence stays in.
+const DISCLOSURE_CLAUSE_RE = /\b(?:may\s+contain|facility|equipment|shared\s+line|also\s+processes|processed\s+(?:in|on)|manufactured\s+(?:in|on)|made\s+(?:in|on))\b/i;
+
+/**
+ * Drop sentences that exist to EXCLUDE an allergen, so their allergen names
+ * are not read as a warning. Returns the surviving text (possibly empty).
+ * Exported for testing — the tagging path reaches it via splitCombinedAdvisory.
+ */
+export function stripExclusionClauses(text) {
+  const raw = String(text || '');
+  if (!raw.trim()) return '';
+  return raw
+    .split(/(?<=[.;])\s+/)
+    .filter((sentence) => !(EXCLUSION_CLAUSE_RE.test(sentence) && !DISCLOSURE_CLAUSE_RE.test(sentence)))
+    .join(' ')
+    .trim();
+}
+
 export function splitCombinedAdvisory(name) {
   const text = String(name || '');
   if (!text.trim() || !ADVISORY_DISCLOSURE_RE.test(text)) return null;
-  const lower = text.toLowerCase();
+  // Exclusion sentences first — see stripExclusionClauses above for the
+  // Amy's Kitchen paragraph that made this necessary.
+  const kept = stripExclusionClauses(text);
+  if (!kept) return null;
+  const lower = kept.toLowerCase();
   const claimed = new Set(); // character positions already spoken for, so "tree nuts" blocks its own "nuts"
   const found = [];
   for (const word of ALLERGEN_WORDS_BY_LENGTH) {

@@ -926,6 +926,17 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         barcodePresent = !!scan.barcode;
         lookupSource = 'label';
         console.log(`[image] branch=A ingredients=${scan.ingredients.length} upc=${scannedUpc || 'none'} latency=${Date.now() - t0}ms`);
+        // Staging-only extraction log, same gate and same reason as
+        // LOG_REPLIES in whatsapp.js: the ingredient list the model returned is
+        // the ONLY way to tell a transcript from a fabrication after the fact,
+        // and P7 (docs/SPEC_BUG_FIXES_2026-09-15.md) was invisible until it was
+        // printed — three scans of one photo produced three different lists,
+        // none matching the packet, while every coverage signal reported the
+        // panel as legible and complete. Off in production: it puts raw label
+        // text in the logs, and a scan's ingredient list is user data.
+        if (env.LOG_EXTRACTION === 'true') {
+          console.log(`[extract] n=${scan.ingredients.length} items=${JSON.stringify(scan.ingredients.map((i) => i.name))}`);
+        }
 
         // Name-only cross-check (2026-08-14): the ingredient list above stays
         // photo-sourced no matter what — this only fills in the NAME. A decoded

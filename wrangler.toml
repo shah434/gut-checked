@@ -29,6 +29,7 @@ SELECT_FORM_WA_NUMBER = "19387770555"
 # real users' verdicts and profile details. Declared explicitly rather than
 # omitted so prod's state is readable, not inferred — same as SWAP_ENABLED.
 LOG_REPLIES = "false"
+LOG_EXTRACTION = "false"
 # Inline test images (worker.js Phase 1). MUST stay "false" here: with it on,
 # anyone who can POST to the webhook can have the worker spend a Claude vision
 # call on bytes they supply, and this webhook has no signature check.
@@ -72,6 +73,7 @@ SELECT_FORM_WA_NUMBER = "15551677091"
 # out of `wrangler tail --env staging` instead of off a phone. See the header
 # comment on logOutbound in src/whatsapp.js.
 LOG_REPLIES = "true"
+LOG_EXTRACTION = "true"
 # ON here, and only here — it is what lets the photo half of the test plan run
 # without a phone. See the comment in worker.js.
 TEST_IMAGE_HOOK = "true"

@@ -446,6 +446,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 | # | Sev | Bug | Repro | Found |
 |---|---|---|---|---|
 | P1 | S1 | **PHOTO: a box made in a facility that processes tree nuts returned ✅ to a tree-nut-allergic user.** The panel was read almost perfectly (19/19 ingredients, brackets intact) and the legal "CONTAINS WHEAT AND SOY." line was captured — the model simply did not report the facility paragraph, in any field. Isolated to the photo path with a no-barcode crop. FIXED 2026-09-14, verified live; see P1-RC. | 3/3 | 2026-09-14 |
+| P6 (updated) | S1 | **Allergen-line recall measured at 1 in 10.** 20 of the 31 candidate photos now checked against the packet: 10 print an allergen line, **1 was captured**. Three of the nine misses name allergens absent from the ingredients — a granola printing MAY CONTAIN TREE NUTS…SESAME (missed on BOTH shots) and a sausage printing a peanut-allergy warning. The other six are legal Contains: lines restating a listed ingredient, harmless by luck. | 20 of 31 checked | 2026-09-15 |
 | P7 | S1 | **The model INVENTS ingredients that are not printed on the label, and they drive the verdict.** `IMG_6074.JPG` (WFM Mini Marshmallows) prints 7 ingredients; three scans returned 11, 8 and a third list, none matching. Invented across runs: dextrose, gum arabic, citric acid, sodium bicarbonate, artificial flavor, **carmine**, **beeswax**, **carnauba wax**, Red 40, **confectioner's glaze**. Dropped: cane sugar, water, natural flavors, tetrasodium pyrophosphate. The ❌ reason shown to the user cited confectioner's glaze — an ingredient that is not on the packet. `ingredients_legible` was true every time. | 3/3, all different | 2026-09-15 |
 | B13 | S3 | **A vegan product returns "not sure" to a vegetarian AND a vegan, every run.** `IMG_6031`/`IMG_6030` (Field Roast sausage, labelled Vegan on the pack) returned `uncertain` for veg and vegan across all three matrix runs, while the same photo returned a clean ❌ for Jain. Not investigated — cause unknown. A permanent "not sure" on a clearly-labelled product is an answer-rate problem, not a safety one. | 3/3 runs | 2026-09-15 |
 | B12 | S2 | **Every plant-based dairy analogue is tagged as dairy, so a vegan is told a vegan product is animal-derived.** Live: Amy's *Vegan* Spinach & Cheeze Ravioli → "❌ Better skip this — Has Organic Vegan Ricotta-Style Cheese (animal-derived)" for a vegan. The ingredient carries the word "Vegan" in its own printed name and is tofu-based. Containment matching also tags "Vegan Cheese", "Plant-Based Cheddar Style Slices", "Dairy-Free Cream Cheese" and "Vegan Butter". False ❌, not a false ✅ — the failure direction is safe, the product is unusable for the people buying that aisle. | 6/6 by name, 1/1 live | 2026-09-15 |
@@ -1954,3 +1955,60 @@ The only real defences are (a) cross-checking the extracted list against the
 OFF record when a UPC decoded, which for this product would have caught it
 outright, and (b) a second, independent read to compare against. Both are real
 work with real cost, and belong in the fix spec.
+
+---
+
+### P6 recall, measured properly — 2026-09-15
+
+The 1-in-7 figure came from 7 photos. 20 of the 31 candidates have now been
+checked against the packet by eye.
+
+**Labels that DO print an allergen line: 10. Captured: 1.**
+
+| Photo | Printed on the packet | Captured | Redundant? |
+|---|---|---|---|
+| `IMG_6042` | CONTAINS TREE NUT (COCONUT) INGREDIENTS. | **yes** | — |
+| `IMG_6041` | *same sentence, same bottle, other shot* | no | yes |
+| `IMG_6031` | CONTAINS: WHEAT. | no | yes |
+| `IMG_6036` | CONTAINS WHEAT INGREDIENTS. | no | yes |
+| `IMG_6060` | \*Organic. Contains milk and wheat. | no | yes |
+| `IMG_6061` | *same pastry box, other shot* | no | yes\* |
+| `IMG_6018` | CONTAINS: ALMONDS, SESAME SEEDS | no | yes |
+| **`IMG_6030`** | **…MAY NOT BE SUITABLE FOR PEOPLE WITH A PEANUT ALLERGY.** | no | **NO** |
+| **`IMG_6049`** | **MAY CONTAIN TREE NUTS, WHEAT, SOY AND SESAME.** | no | **NO** |
+| **`IMG_6050`** | *same granola, other shot — same sentence* | no | **NO** |
+
+\* `IMG_6061` read only 6 ingredients off a ~20-item panel, so "redundant" is
+not safe to assume — if milk was not among the 6, nothing flagged it.
+
+**Labels that print NOTHING, correctly reported as nothing (10):** `IMG_5985`,
+`IMG_5987` (Lotus cup), `IMG_6022` (Big Mountain tofu), `IMG_6032` (Bonne Maman
+— prints "MAY CONTAIN PITS", a choking warning, correctly not treated as an
+allergen), `IMG_6067`, `IMG_6071`, `IMG_6074` (WFM marshmallows), `IMG_5998`,
+`IMG_5999`, `IMG_6001`, `IMG_6003` (corn syrup, 4 ingredients printed, 4 read).
+
+So the field is not broken — it reports nothing when there is nothing. **It is
+recall on the sentences that ARE there: 1 in 10.**
+
+**Two products missed their warning on BOTH shots** (the granola, the pastry
+box), so this is not simply a bad-angle problem. And `IMG_6041`/`IMG_6042`
+remain the clearest single case: one bottle, one printed sentence, captured in
+one photo and dropped in the other.
+
+#### A finding that changes P7's proposed fix
+
+The same marshmallow product appears in three photos of differing quality:
+
+| Photo | quality | ingredients read | correct? |
+|---|---|---|---|
+| `IMG_6071` | clear, flat, well lit | **7** | **exactly right** |
+| `IMG_6067` | clear | 8 | close |
+| `IMG_6074` | small, sideways, low contrast | **11, then 8, then a third list** | **all fabricated** |
+
+The packet prints 7. So the fabrication is **triggered by photo quality, not by
+the product** — and a good photo of the same item reads exactly right.
+
+That is good news for P7's fix B ("read it twice and compare"): two reads of a
+GOOD photo should agree, and two reads of a BAD one already demonstrably do not
+(11 vs 8 vs a third). Disagreement looks like a usable signal rather than noise.
+The consistency run (§4) is the measurement that confirms or kills it.

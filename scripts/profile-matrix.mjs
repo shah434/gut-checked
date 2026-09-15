@@ -65,15 +65,22 @@ const PROFILES = ONLY.length ? ALL_PROFILES.filter((p) => ONLY.includes(p.id)) :
 
 const labels = JSON.parse(await readFile(labelsFile, 'utf8'));
 const present = new Set(await readdir(dir));
+// PHONE BASE, derived from the clock so two runs can never share a number.
+// Run 2 restarted numbering at the same base as run 1, so every user inherited
+// the PROFILE the earlier run had given that number -- a "vegan" user came back
+// with "you flagged a tree nut allergy" and a ❌ on a certified-vegan box. The
+// table looked like a finding and was contamination. A fresh phone per pair is
+// only a fresh user if the number has never been used.
+const BASE = Number(process.env.MATRIX_BASE || (Math.floor(Date.now() / 1000) % 9000000));
 let seq = 0;
 
 console.log(`[matrix] ${labels.length} labels x ${PROFILES.length} profiles = ${labels.length * PROFILES.length} scans`);
-console.log(`[matrix] gap=${GAP_MS}ms`);
+console.log(`[matrix] gap=${GAP_MS}ms base=${BASE}  (phones 1555${BASE}...)`);
 
 for (const label of labels) {
   if (!present.has(label.file)) { console.log(`[matrix] MISSING ${label.file}`); continue; }
   for (const profile of PROFILES) {
-    const phone = `1555${String(4000000 + seq++).padStart(7, '0')}`;
+    const phone = `1555${String((BASE + seq++) % 10000000).padStart(7, '0')}`;
     for (const msg of profile.setup) {
       await run('node', ['scripts/send-msg.mjs', phone, msg]).catch(() => {});
       await sleep(SETUP_MS);

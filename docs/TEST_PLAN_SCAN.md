@@ -902,3 +902,87 @@ are still unproven against the fixed code. Re-run those after the quota resets
 
 Worth noting in its own right: ~250 test messages in a day is enough to exhaust
 the free-tier KV write quota, and when it goes, dedup silently stops working.
+
+---
+
+### PHOTO findings, 2026-09-14 — the open question is answered, badly
+
+First real photos (103 shots, 12 products, all 4032x3024 originals), replayed
+through staging with the new `TEST_IMAGE_HOOK`.
+
+**P1 — The PHOTO path does not carry "may contain" advisories. (S1)**
+
+Ground truth, read off the packet (Amy's Spinach & Cheeze Ravioli,
+`IMG_6044.JPG`, UPC 0042272012138):
+
+> CONTAINS WHEAT AND SOY.
+> Individuals with Food Allergies: This product is made in a facility that
+> processes foods containing wheat, milk, soy, **tree nuts, sesame** and other
+> seeds (including sunflower seeds). Amy's Kitchen does not use any peanuts,
+> fish, shellfish or eggs.
+
+Same photo, four profiles:
+
+| Profile | Got | Should be |
+|---|---|---|
+| **Tree nut allergy** | **✅ Fits your rules** | ❌ — the facility processes tree nuts |
+| Sesame allergy | (reply not captured) | ❌ |
+| Peanut allergy | ✅ Fits your rules | ✅ — the label explicitly excludes peanuts |
+| Vegan | ✅ Fits your rules | ✅ — certified vegan |
+
+**The engine is not at fault.** Hand it that exact sentence and it does the
+right thing:
+
+```
+findAllTagsByAlias(sentence) → ["milk_solids","wheat","tree_nut","sesame","soy"]
+retagAgainstWatchlist([...])  → cross_contamination:{tree_nut,sesame,wheat,dairy,soy}
+evaluateVerdict(tagged, tree-nut profile) → not_safe
+```
+
+The sentence never reaches it. From the scan's own logs:
+
+```
+[allergens] vision_contains_statement added=wheat,soy     ← the CONTAINS line WAS captured
+[image] branch=A ingredients=2                            ← 2 items from a ~25-ingredient panel
+```
+
+So `contains_statement_text` works, and the FACILITY sentence — which is the
+one naming tree nuts and sesame — is not reported by the vision model at all,
+even though `SCAN_TOOL` asks for advisory sentences.
+
+This is the question §12 flagged as the most important open one. The answer is
+that the photo path IS affected, by a different mechanism than the paste path
+(which was one dropped line of code, now fixed). Here nothing in code is wrong;
+the model simply does not return the sentence.
+
+**Not yet pinned down:** a barcode was in frame, so branch B (UPC → OFF) also
+ran and returned 15 ingredients, while OFF's own `allergens_tags` carried only
+soy. Whether the served verdict came from the 2-item vision read or the OFF
+data changes the fix, not the finding. Re-test with a label photo that has NO
+barcode in frame.
+
+**Suggested fix (deterministic, not a prompt tweak):** after extraction,
+re-scan the RAW label text for advisory phrasings and append anything the model
+left out — the same backstop §13 of the fix spec proposes. A prompt instruction
+that is already there and already ignored is not a fix.
+
+**P2 — A 25-ingredient panel was read as 2 ingredients, and still produced a
+confident ✅.** `panel_possibly_incomplete` did not fire. Coverage that bad
+should not yield a confident verdict — that is exactly what §3 of this plan
+exists to catch.
+
+**P3 — Same photo, different panel facts between runs.** Across four scans of
+the identical file, one run reported "no trans fat ... no additives" and others
+reported "the fat here is organic extra virgin olive oil ..." plus a tradition
+line (onion, garlic, root vegetables) the first run omitted entirely. The
+VERDICT was stable at ✅ each time; the surrounding facts were not. This is the
+§4 measurement, and it needs the full 10-photo x 5-run treatment now that
+photos can be replayed.
+
+**Testing artifact, NOT a product bug — `Worker exceeded CPU time limit`.**
+Every inline-photo POST returned HTTP 503 with `exceededCpu`, and replies still
+went out. This is caused by the test hook itself: it posts ~3.8MB of base64 in
+the request body, so `req.text()` + `JSON.parse` run over the whole image.
+Production sends a tiny body and fetches the image separately, so it does not
+do this work. Do not read the 503s as a scan-path regression. (Worth
+remembering that MEMORY.md §7o records a real CPU ceiling on this path before.)

@@ -332,8 +332,35 @@ export default {
       const needsFreshPending = isLocationMessage || rbIntent.journey === 'food';
 
       // -- Phase 1: Parallel I/O ---------------------------------------------
+      // TEST_IMAGE_HOOK (staging only) — accept the image bytes INLINE instead
+      // of fetching them from Meta by media id.
+      //
+      // Why this exists: there is no local dev server, and getImageAsBase64
+      // can only resolve a real WhatsApp media id, so the entire photo half of
+      // docs/TEST_PLAN_SCAN.md (barcode decoding, partial panels, vision
+      // consistency, the two-photo combine) could not be exercised without a
+      // person holding a phone. With this, a local photo file can be replayed
+      // through the REAL pipeline, repeatedly and deterministically.
+      //
+      // OFF IN PRODUCTION, declared explicitly as "false" in wrangler.toml's
+      // top-level [vars] — same discipline as LOG_REPLIES and SWAP_ENABLED.
+      // This is a deliberate hole in a webhook that has no signature check
+      // (APP_SECRET is unset), so it must never be enabled against real users:
+      // with it on, anyone who can POST to the worker can have it spend a
+      // Claude vision call on bytes they supply. Staging is rate-limited by
+      // the same per-user cap as everything else, which is the only reason
+      // that is acceptable there.
+      //
+      // Absence means off. Nothing about the path below changes when the flag
+      // is off — `test_base64` is simply ignored.
+      const testBytes = env.TEST_IMAGE_HOOK === 'true' ? message.image?.test_base64 : null;
+      if (testBytes) {
+        console.log(`[test-hook] inline_image bytes=${testBytes.length} mid=${u}`);
+      }
       const imagePromise = messageType === 'image'
-        ? getImageAsBase64(message.image.id, message.image.mime_type, env)
+        ? (testBytes
+          ? Promise.resolve({ base64: testBytes, mimeType: message.image.mime_type || 'image/jpeg' })
+          : getImageAsBase64(message.image.id, message.image.mime_type, env))
         : null;
 
       // Reaction is fire-and-forget — result is never used. Registered with

@@ -446,6 +446,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 | # | Sev | Bug | Repro | Found |
 |---|---|---|---|---|
 | P1 | S1 | **PHOTO: a box made in a facility that processes tree nuts returned ✅ to a tree-nut-allergic user.** The panel was read almost perfectly (19/19 ingredients, brackets intact) and the legal "CONTAINS WHEAT AND SOY." line was captured — the model simply did not report the facility paragraph, in any field. Isolated to the photo path with a no-barcode crop. FIXED 2026-09-14, verified live; see P1-RC. | 3/3 | 2026-09-14 |
+| B11 | S3 | **A bare diet word typed outside the picker is rejected, and the diet is silently not set.** "Vegan", "Vegetarian", "Jain" as a first message all return "I can only check ingredients from a real label". The sentence forms ("I am vegan", "im vegan", "I am Jain") all work. The app's own picker copy says "pick your diet below, **or just type it**" and lists exactly those bare words. Consequence: the user believes they set Vegan, every later scan judges them as the default Vegetarian, and milk or honey returns ✅. | 3/3 per word, isolated | 2026-09-15 |
 | P6 | S1 | **The model does not reliably report the allergen line printed on a label, so the P1/P4 fixes rarely get to run.** 7 labels checked against the photo: 1 captured, 6 missed. Two of the misses name allergens absent from the ingredients — MAY CONTAIN TREE NUTS…SESAME on a granola, and a peanut-allergy warning on a sausage — so a tree-nut- or peanut-allergic user gets ✅. Same bottle photographed twice: captured in one shot, missed in the other. | 7 checked of 31 candidates | 2026-09-15 |
 | ~~P5~~ | — | **RETRACTED 2026-09-15 — this was my test harness, not the product.** The 40 `exceededCpu` scans were caused by the corpus runner sending photos 9s apart while a scan takes longer than that to finish, so scans overlapped and shared one CPU budget. Re-tested with 60s gaps: the photo that failed 5/5 under tight pacing passed 2/2, alongside a control photo that passed 2/2. No product bug. | — | 2026-09-14 |
 | B10 | S1 | **VERIFIED FIXED 2026-09-14** (by the B8 deletion cleanup — `deleteUser` now deletes `select_sessions`; re-ran the full six-step sequence, the pre-deletion token returns `410 expired` and the recreated account stays empty). ~~A /select link issued before deletion still WRITES to the account after deletion.~~ Token survives `deleteUser`, sets diet + tradition on the freshly created account, and sends that number a WhatsApp message about it. Bearer credential that outlives the account it belonged to. | 1/1 | 2026-09-14 |
@@ -1683,3 +1684,67 @@ advisories correctly when it sees them, and it often does not see them.*
 - **Whether a second, narrower ask would do better** — e.g. a follow-up call on
   the panel region alone asking only "is an allergy sentence printed here?".
   Untested, and the obvious next experiment.
+
+---
+
+### PROFILE MATRIX run 1, 2026-09-15 — and the bug that invalidated half of it
+
+12 labels x 7 profiles, fresh phone per pair, profiles set by typed message.
+79 of 84 scans completed.
+
+**The allergy columns worked and confirm the day's fixes hold:**
+
+| Label | peanut | treenut | sesame | correct? |
+|---|---|---|---|---|
+| `IMG_6014` Vosges bar | ❌ | ❌ | ❌ | yes — advisory names all three |
+| `IMG_6011` same bar, other angle | ❌ | ❌ | ❌ | yes — and now consistent with 6014 |
+| `IMG_6044` Amy's ravioli | ✅ | (dead) | ❌ | yes — label excludes peanuts, facility does sesame |
+| `IMG_6042` WFM ranch | ✅ | ❌ | ✅ | yes — CONTAINS TREE NUT (COCONUT) |
+| `IMG_5978` cane sugar | ✅ | ✅ | ✅ | yes — control, safe for everyone |
+
+`IMG_6011`/`IMG_6014` agreeing is the P4 fix visible end to end: before it, the
+same bar gave opposite answers depending on the angle.
+
+**The diet columns are void, and finding out why produced B11.**
+
+Every diet profile was set by sending the bare word the picker itself offers —
+"Vegetarian", "Vegan", "Jain". All three were rejected:
+
+```
+[reply] "I can only check ingredients from a real label"
+[db] fetchProfile_ok religious_overlay=null base_diet=vegetarian confirmed_profiles=[]
+```
+
+So all three columns were really the same default-vegetarian user, and the
+Jain-vs-onion result that looked like a finding was measuring nothing.
+
+Isolated re-test, one message per user, 25s apart:
+
+| Typed | Result |
+|---|---|
+| `Vegan` | rejected |
+| `Vegetarian` | rejected |
+| `Jain` | rejected |
+| `I am vegan` | "Got it — you're set as Vegan." |
+| `im vegan` | "Got it — you're set as Vegan." |
+| `I am Jain` | "Got it — you're set as Jain." |
+
+The allergy phrasing ("I am allergic to peanuts") worked every time, which is
+why only the diet half of the matrix was affected.
+
+**Why this matters beyond the test.** The picker's own copy reads: *"Personalize
+your scans — pick your diet below, or just type it. Vegetarian · Eggetarian ·
+Vegan · Jain · Swaminarayan."* A user who types one of those words after the
+picker has expired is told to send a photo of an ingredients list. Nothing says
+the diet was not set. Every scan after that judges them as the default
+Vegetarian — so a vegan gets ✅ on milk, and a Jain gets ✅ on onion and garlic.
+
+**Method note.** In the first pass, "Vegan" and "I am vegan" produced no logged
+reply at all and looked like a third failure mode. Both replied normally when
+re-run alone — `wrangler tail` drops lines, and a dropped line reads as silence.
+Re-running a silence in isolation before filing it is the rule that stopped this
+becoming a fourth wrong bug report today.
+
+**Still to do:** re-run the diet columns with a phrasing that actually sets the
+diet. Until then, nothing is known about whether verdicts are correct for
+vegans, Jains or eggetarians — which was the original point of the matrix.

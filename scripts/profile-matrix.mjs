@@ -42,9 +42,15 @@ const MAX_ATTEMPTS = Number(process.env.MATRIX_MAX_ATTEMPTS || 3);
 // control: no rules at all, so any ❌ it produces is the app's own baseline.
 const PROFILES = [
   { id: 'none',      setup: [] },
-  { id: 'veg',       setup: ['Vegetarian'] },
-  { id: 'vegan',     setup: ['Vegan'] },
-  { id: 'jain',      setup: ['Jain'] },
+  // SENTENCES, not bare words. Run 1 used the bare words the picker itself
+  // offers ("Vegetarian", "Vegan", "Jain") and all three were REJECTED with
+  // "I can only check ingredients from a real label" -- the diet was never set,
+  // so all three columns silently measured the same default-vegetarian user
+  // (B11, TEST_PLAN_SCAN.md). Do not "simplify" these back to bare words until
+  // B11 is fixed; the test would keep passing and keep measuring nothing.
+  { id: 'veg',       setup: ['I am vegetarian'] },
+  { id: 'vegan',     setup: ['I am vegan'] },
+  { id: 'jain',      setup: ['I am Jain'] },
   { id: 'peanut',    setup: ['I am allergic to peanuts'] },
   { id: 'treenut',   setup: ['I am allergic to tree nuts'] },
   { id: 'sesame',    setup: ['I am allergic to sesame'] },

@@ -446,7 +446,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 | # | Sev | Bug | Repro | Found |
 |---|---|---|---|---|
 | P1 | S1 | **PHOTO: a box made in a facility that processes tree nuts returned ✅ to a tree-nut-allergic user.** The panel was read almost perfectly (19/19 ingredients, brackets intact) and the legal "CONTAINS WHEAT AND SOY." line was captured — the model simply did not report the facility paragraph, in any field. Isolated to the photo path with a no-barcode crop. FIXED 2026-09-14, verified live; see P1-RC. | 3/3 | 2026-09-14 |
-| B10 | S1 | **A /select link issued before deletion still WRITES to the account after deletion.** Token survives `deleteUser`, sets diet + tradition on the freshly created account, and sends that number a WhatsApp message about it. Bearer credential that outlives the account it belonged to. | 1/1 | 2026-09-14 |
+| B10 | S1 | **VERIFIED FIXED 2026-09-14** (by the B8 deletion cleanup — `deleteUser` now deletes `select_sessions`; re-ran the full six-step sequence, the pre-deletion token returns `410 expired` and the recreated account stays empty). ~~A /select link issued before deletion still WRITES to the account after deletion.~~ Token survives `deleteUser`, sets diet + tradition on the freshly created account, and sends that number a WhatsApp message about it. Bearer credential that outlives the account it belonged to. | 1/1 | 2026-09-14 |
 | P4 | S1 | **PHOTO: a sharp, fully-readable chocolate label → ✅ to a peanut+tree-nut allergy user**, on a label saying "Processed on equipment that also processes … peanuts, sesame and tree nuts". Same bar, different angle → ❌. Reproduced 3/3. ~~Engine correct; extraction loses it and nothing notices.~~ **DIAGNOSIS CORRECTED, see P4-RC below — extraction loses NOTHING. The sentence arrives intact in `contains_statement_text` and is then discarded, because the only parser reading that field accepts the legal "Contains:" form alone.** FIXED 2026-09-14, verified live. | 3/3 | 2026-09-14 |
 | B9 | S1 | **"May contain peanuts" on a pasted label returns ✅ to a user with a declared peanut allergy.** The advisory is parsed, then dropped before tagging. PASTED-TEXT PATH ONLY — photo path untested. | 3/3 | 2026-09-14 |
 | B8 | S1 | **Deleting the account does not delete the data.** THREE confirmed leaks after "You've been removed from the family": typed "why" returns the deleted scan (24h); the old /select link still loads with the deleted diet pre-ticked (7d); tapping the old Undo button RESURRECTS the rule onto the fresh account (15min). | 2/2, 1/1, 1/1 | 2026-09-14 |
@@ -1290,3 +1290,37 @@ guard: 3 fail without it. Full suite 2736 pass.
 - **Advisory recall across the corpus is measured on ONE label.** Whether
   `allergy_advisory_text` is reported reliably on the other 100 photos is
   unmeasured, and is the obvious next run.
+
+---
+
+### B10 re-test, 2026-09-14 — already fixed, and the sub-bug with it
+
+Re-ran the exact six-step sequence on staging against current `main`:
+
+| # | Action | Result |
+|---|---|---|
+| 1 | "I am vegan" | token `daa9f14d…` issued |
+| 2 | "delete me" → YES | removed |
+| 3 | "hello" | fresh empty account |
+| 4 | POST `/api/select` with the **step-1 token** | **`{"ok":false,"reason":"expired"}` HTTP 410** |
+| 5 | "my profile" | no diet set — the stale write did not land |
+
+Fixed as a side effect of the B8 deletion cleanup: `deleteUser` deletes
+`select_sessions` alongside `why_snapshots`, `rule_undos` and `pending_photos`.
+B10 was written up before that shipped.
+
+The S3 sub-bug ("✅ Saved." for a submission that saved nothing) is fixed too:
+
+```
+POST {"token":…,"payload":{"screen2":"Jain"}}                  → 400 bad_payload
+POST {"token":…,"payload":{"diet":"Jain",…}}  (same token)     → 200 ✅ Saved.
+```
+
+The malformed submission is rejected **and leaves the session usable**, which
+was the whole point — the second POST succeeds on the same token.
+
+**Method note:** the first re-test sent the payload keys flat
+(`{token, diet, …}`) instead of nested (`{token, payload:{diet, …}}`) and got
+`400 bad_payload` on BOTH posts, which read exactly like a regression in the
+fix. It was a malformed test, not a malformed server. Check the endpoint's own
+contract before filing a regression against it.

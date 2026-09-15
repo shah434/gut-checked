@@ -19,3 +19,10 @@ dist/
 # Mockup — original GIFs replaced by compressed MP4s
 mockup/*.gif
 .gstack/
+
+# Test label photos — real packaging shots for docs/TEST_PLAN_SCAN.md.
+# Binaries, dozens of MB, and photos of real products; the MANIFEST that
+# describes them IS committed, the images are not.
+tests/fixtures/photos/*
+!tests/fixtures/photos/README.md
+!tests/fixtures/photos/manifest.json

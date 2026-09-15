@@ -1509,3 +1509,100 @@ control is not isolated until you have varied the conditions, not just the
 input. And when you find yourself proving a hypothesis rather than trying to
 break it, that is the moment to go looking for the control that would embarrass
 it.
+
+---
+
+### P5, third and final reading, 2026-09-15 — not CPU, and still not a product bug
+
+The retraction above blamed test pacing. That was closer but still wrong, and
+the numbers say so. Recording the full arc because the reasoning errors are more
+useful than the conclusion.
+
+#### Re-run with 45s gaps: 37 of 103 still failed
+
+But **the failing photos were mostly different ones**:
+
+| | |
+|---|---|
+| failed in both runs | 21 |
+| failed only at 9s gaps | 19 |
+| failed only at 45s gaps | 16 |
+
+`IMG_6044.JPG` — scanned successfully six times earlier the same day — failed in
+this run. Definitively not image-specific.
+
+#### Failures cluster in the second half of the run
+
+| | failures |
+|---|---|
+| first 51 photos | **4** |
+| last 52 photos | **33** |
+
+Payload size does not correlate: failing scans had a slightly SMALLER median
+byte count than passing ones (607KB vs 637KB).
+
+#### And it is not CPU exhaustion at all
+
+| | cpuTime | wallTime |
+|---|---|---|
+| ok (n=66) | median **225ms**, max 494ms | median 5471ms |
+| failed (n=37) | median **20ms**, max 292ms | median **464ms** |
+
+Failing requests use an ORDER OF MAGNITUDE LESS CPU than successful ones and
+die after ~460ms — right at `[perf] claude_start`, before the vision call
+returns. A genuine CPU-limit breach would sit at the ceiling; 20ms is nothing,
+and even the healthiest scans peak at half a second against a limit measured in
+seconds.
+
+So `exceededCpu` here is the label Cloudflare puts on an isolate that was torn
+down, not a description of what our code did. The likeliest remaining cause is
+memory/isolate eviction under sustained image load — the wasm heap
+(`prepareOnce`, zxing) is long-lived and never shrinks, and a 2-minute
+cool-down did NOT clear it (2 of 3 re-sends still failed), which rules out a
+short warm-up effect.
+
+#### Status: open harness question, NOT a product bug
+
+Three readings of the same evidence in one day — image-specific, then pacing,
+then isolate state — is itself the finding. What is actually established:
+
+- **Established:** not image-specific; not payload size; not CPU consumed by
+  our code; worsens with sustained load on one worker; survives a short
+  cool-down.
+- **Not established:** that any real user is affected. The harness posts photos
+  inline as base64 (production never does) and drives ~100 scans through one
+  staging worker in 80 minutes, which no real traffic pattern resembles.
+
+**This is not fixable from staging, and no more staging experiments are
+warranted.** The discriminating measurement is production data:
+`scripts/prod-check.sql` compares photo messages RECEIVED (logged by
+worker.js's `track()`, before any scan work) against scans that produced a
+verdict (`scan_history`, written only after one). A large gap means real users
+lose scans; a small gap means every failure above belongs to the harness.
+
+#### Consequence for the corpus run
+
+**Advisory recall remains unmeasured.** Both runs lost roughly a third of the
+corpus to this, and a recall figure computed on the survivors is a figure
+computed on a sample the bug selected. No number is quoted here on purpose.
+
+The five hand-checked labels from run 1 stand, since those scans completed
+normally: `IMG_5985`, `IMG_5987`, `IMG_6022` (nothing printed — correct),
+`IMG_6042` ("CONTAINS TREE NUT" — captured), `IMG_6031` ("CONTAINS: WHEAT." —
+missed, but wheat was already tagged from the ingredient list).
+
+#### Three reasoning errors, in the order they happened
+
+1. **Ruling out one cause was treated as evidence for another.** Size was
+   eliminated, so "the image" was assumed — but load was never on the list of
+   candidates, so it was never eliminated either.
+2. **The disabling experiment was not discriminating.** Turning the decoder off
+   made the photo pass, and that was read as proof it was at fault. It only
+   showed the decode is the biggest cost on the path; removing it leaves enough
+   headroom to survive a degraded isolate. The evidence fit both stories.
+3. **Reproducibility was mistaken for isolation.** 5/5 looked decisive. All five
+   ran inside the same degraded window.
+
+The correction came from the user pushing back twice — first "it's your tests",
+then "maybe wait longer". Both were right, and neither was something the
+evidence-as-gathered would have produced on its own.

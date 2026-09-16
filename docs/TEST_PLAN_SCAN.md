@@ -2079,3 +2079,50 @@ the CORRECT verdict here, since the packet warns MAY CONTAIN TREE NUTS. The righ
 answer, reached by inventing an ingredient, on a scan that missed the sentence
 that actually justifies it. Right outcome, no supporting evidence, and it flips
 run to run.
+
+---
+
+### FRONT-OF-PACK CLAIMS, 2026-09-15 — the one area that passes cleanly
+
+Four front-of-pack photos with **no ingredient panel in frame**, each chosen so
+the front is misleading or the product is known to be risky. 4 profiles each,
+16 scans, 0 dead.
+
+| Photo | Front says | Profile | Result | Correct? |
+|---|---|---|---|---|
+| `IMG_6070` Large Marshmallows | nothing relevant | vegetarian | **❌** "Has pork gelatin (animal-derived) and E428" | **yes** |
+| `IMG_6015` Hot Honey Crackers | "HOT HONEY" | vegan | **❌** "Has Hot Honey Seasoning (animal-derived)" | **yes** |
+| `IMG_6015` | | vegetarian | ✅ | **yes** — honey is fine for vegetarians |
+| `IMG_6040` Organic **Vegan** Ranch | "VEGAN" | vegan | refused to answer | **yes** |
+| `IMG_6008` Vosges **Vegan** bar | "VEGAN" | peanut | refused to answer | **yes** |
+
+**The app does not trust a claim printed on the front.** Both "Vegan"-branded
+products were refused rather than passed:
+
+> *"I found the product online but no label with the ingredient list for me to
+> read. Send a photo of the ingredients list or barcode and I'll confirm."*
+
+`IMG_6040` is the sharper case: a Brave search DID return 14 ingredients, and the
+app still declined to give a verdict on them. That is the `weakSource` cap doing
+exactly what it was built for.
+
+**And the name lookup catches what the front hides.** Neither marshmallow nor
+cracker photo showed an ingredient, yet gelatin and honey were both found via
+`off_name` and produced the right ❌ for the right profile — and, importantly,
+the honey did NOT fire for a vegetarian, where honey is allowed.
+
+After a day of finding fabrication, missed warnings and mis-tagged vegan
+products, this is the area that behaves correctly in every cell tested.
+
+#### One observation, not yet a bug
+
+`IMG_6070` produced a **confident ❌ from a name-based lookup** on the generic
+product name "Large Marshmallows" (`source=off_name`), with no caveat about how
+the product was identified. A barcode is a certain identity; a generic name is
+not — "Large Marshmallows" could match a different brand entirely, and the
+verdict would be just as confident.
+
+Here the answer is almost certainly right (marshmallows contain gelatin), so
+this is not a bug as observed. It belongs to §2/§7 — how confident a verdict
+should be when the product identity came from a name match rather than a
+barcode — and those sections are still untested.

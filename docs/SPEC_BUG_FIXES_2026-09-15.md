@@ -32,6 +32,28 @@ worst. Fixing P7's root cause would blunt P6 and part of B13 too. Read P7 first.
 
 ## P7 — the model invents ingredients (S1)
 
+> **ESCALATED AGAIN 2026-09-16 — the first measured FALSE ✅, and the band is
+> located.** `IMG_6071` degraded one axis at a time, vegetarian user, gelatin
+> deciding the verdict. Correct at 100%, 50%, 20° rotation, blur 2.5, low
+> contrast. Refuses safely at 25%, 18%, blur 5, 180°. **At 35% scale it replaced
+> GELATIN with GUM ARABIC and answered "✅ Fits your rules".** At 90° it invented
+> a different product carrying seven may-contain allergens, none of them printed.
+>
+> Three consequences for the fix:
+>
+> 1. **A legibility gate cannot fix this.** The app already refuses everything
+>    below the band. The false ✅ came from inside its confident range, one step
+>    above its own floor — and raising the floor to cover 35% discards 50%, which
+>    reads correctly.
+> 2. **Fix B (two reads, compare) is the right shape**, and must compare the
+>    ITEM LISTS: 35% and 50% both returned 8 items and disagreed on the one that
+>    decides the verdict.
+> 3. **Rotation is part of the problem** — 20° is fine, 90° fabricates. The app
+>    is not orientation-invariant.
+>
+> Full ladder and the verbatim extraction in `docs/TEST_PLAN_SCAN.md`,
+> "where reading stops and inventing starts".
+
 ### What a user sees
 
 A vegetarian scans Whole Foods Mini Marshmallows and is told:

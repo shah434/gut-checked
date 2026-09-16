@@ -460,7 +460,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 | B19 | S3 | **"I am not allergic to peanuts anymore" ADDS a peanut allergy instead of removing it.** The negation is dropped: the sentence matches "allergic to peanuts" and is processed as a flag request. Both negation forms fail, 2/2. Four other removal phrasings all work perfectly ("remove peanut", "unflag peanut", "stop flagging peanuts", "I can eat peanuts now" — each removes exactly the named rule, leaves the control allergy, offers Undo). Root cause is the dictionary-first shortcut at `src/edit-parser.js:288`, whose own comment states the false assumption: "Allergic to X is unambiguously a flag". It returns before Claude is called, and the unflag branch sits in the `else`, so it cannot run. The reply is worse than silence — "Already flagging Peanut allergy for you — nothing to change" reads, to someone who just said they are NOT allergic, like confirmation. Over-restriction, so the harm direction is safe. | 2/2 fail, 4/4 pass | 2026-09-16 |
 | B18 | S4 | **Adding allergies one message at a time loses the date on at least one of them.** Brand-new user, same day, same "I am allergic to X" path: three allergies in ONE message render "Peanut allergy (Sep 16) / Sesame allergy (Sep 16) / Dairy-free (Sep 16)"; the same three sent as THREE messages render all three bare. Dates are all-or-nothing by design (`src/profile-view.js:150` — a mixed list reads as a date bug, so one undated rule suppresses the column), so this means at least one of the three rules was written without `rule_added_at`. Which write path skips it is not diagnosed. Cosmetic — the rules themselves are set and enforced identically in both cases (verified: same verdict) — but the date exists so a user can see when they set a safety rule. | 1/1 | 2026-09-16 |
 | B17 | S3 | **A user with three allergies is told about one of them.** The Why line names at most two violations, then says "And more." A declared allergy is also REMOVED from the "Worth knowing" advisory list once it becomes a hard violation — so with vegetarian (the default for a user who never set a diet) eating the first slot, two of the user's three allergies appear NOWHERE in the message. Live: user allergic to peanut + sesame + milk scans the Vosges bar → "May contain egg (animal-derived). May contain peanuts. And more." Sesame and milk are invisible. The ❌ is correct, so nobody eats the wrong thing — but the user cannot tell which of their allergies fired. | 2/2 (3-allergy cases) | 2026-09-16 |
-| B16 | S3 | **The two-photo combine never fires.** Same product front then back, 20s apart, inside the 2-minute window: two SEPARATE scans and two separate verdicts, never one combined read. Tested 2x. Not dangerous — and the safety case passes, two DIFFERENT products also stay separate — but a documented feature appears to be inert. | 2/2 | 2026-09-16 |
+| B16 (REWRITTEN 2026-09-16) | S2 | **The two-photo combine is dead because its arming write is rejected: `[coverage] pending_photo_write_error status=400`.** `writePendingPhoto` posts `product_name` and `barcode` (`src/pending-photo.js:47`), columns added by **migration 030**, which has not been applied to staging. PostgREST rejects the WHOLE row for an unknown column, so arming always fails, so nothing can ever combine. Migration 030's own header predicts exactly this: *"a worker writing a column that doesn't exist yet gets the WHOLE row rejected by PostgREST"*. `writePendingPhoto` returns false on failure by design ("a failed write means the next photo is simply scanned fresh, never a crash"), so the feature dies silently. **Check prod before assuming this is staging-only** — 030 carries the same "run in BOTH SQL editors" warning as 027. ~~Earlier claim: "a documented feature appears to be inert."~~ That test never armed the combine — see the correction below. | 1/1 arming attempt failed | 2026-09-16 |
 | §3 crops | PASS | **A clipped panel hiding a real allergen does NOT produce a false ✅.** Sesame (10th of 12) and the CONTAINS line cropped out: sesame-allergic user got "⚠️ Your call — I couldn't read the whole label", not a pass. Control: a tree-nut user still got a hard ❌ on the visible almond flour, so it is not a blanket cap. Missing text is handled correctly; only ILLEGIBLE text (P7) is not. | 4/4 | 2026-09-16 |
 | P7 (ESCALATED) | S1 | **An unreadable photo produces an entirely invented recipe, and confident ALLERGY verdicts on it.** `IMG_6060.JPG` (upside-down pastry box) — 8 scans, **8 completely different fabricated lists**, none containing wheat flour (the label's FIRST ingredient) and only 2 of 8 containing whey, on a packet that states "Contains milk and wheat". One read listed "Homeopathic" as an ingredient. Two false ❌ traced to invented allergens: **carmine** (shellfish user) and **sulfur dioxide** (sulfite user, Field Roast). `legible=true` every time. Now seen on 4 photos, not 1. | 8/8 different | 2026-09-16 |
 | P7 (updated) | S1 | **Fabrication is widespread, and the ingredient COUNT stays stable while the content changes.** Consistency run: a clear photo read 18/18/18/18/18, but a granola read 10 every run with a different list each time — inventing "Almonds" (a tree nut not in the product) in 3 of 4 runs, plus "Evercrisp pressed cane juice" and "Wheat germ" every run. Two of three photos tested fabricate. Any count-based check passes all of them. | 5 runs x 3 photos | 2026-09-15 |
@@ -3285,3 +3285,72 @@ away as `checksum_failed` purely for being 8 digits long.
 (At 150px the refusal ends "Or type the product name and I'll look it up" —
 B20. The app offers that escape hatch precisely where the scan has failed, and
 it does not work.)
+
+
+## 2026-09-16 — section 5: B16 was my test's fault, and the real bug is worse
+
+### The correction first
+
+B16 said the two-photo combine "never fires", from a front-then-back test run
+twice. That test could not have worked. The combine is only ARMED on three
+conditions, all meaning the app could not answer:
+
+```
+rebuild-food.js:907    if (panelIncomplete)
+rebuild-food.js:1925   weak_source_unresolved
+rebuild-food.js:1975   the disclosure / unresolved ask
+```
+
+B16 used the Vosges front, which resolves cleanly to a verdict via UPC. Nothing
+was armed, so nothing could combine. Same error as P5: reading my own setup as
+the product's behaviour. Checking what arms a feature before testing whether it
+fires would have caught it in a minute.
+
+### Re-tested from photos that genuinely arm it
+
+| case | photo 1 | armed? | photo 2 | outcome |
+|---|---|---|---|---|
+| A | Amy's ravioli front | no — resolved to ✅ this run | its own panel | two separate verdicts |
+| **B** | the cut panel (⚠️ Your call) | **yes — `panelIncomplete`** | the full panel | **arming write FAILED, 400** |
+| C | Amy's ravioli front | no — resolved to ✅ | Vosges label | two separate verdicts, no merge |
+
+Only case B reached the arming path, and it produced:
+
+```
+[coverage] pending_photo_write_error status=400 phone=9ca46da7
+```
+
+### Root cause
+
+`writePendingPhoto` (`src/pending-photo.js:47`) posts `product_name` and
+`barcode`. Those columns come from **migration 030**, which has not been run on
+staging. PostgREST rejects the entire row when a column is unknown — so every
+arming attempt fails, and the combine can never fire for anyone.
+
+Migration 030's own header calls this shot exactly:
+
+> a worker writing a column that doesn't exist yet gets the WHOLE row rejected
+> by PostgREST
+
+And the failure is silent by design — `writePendingPhoto` returns false so the
+next photo is "simply scanned fresh, never a crash". Correct engineering, and it
+is why this looked like a missing feature rather than a broken one.
+
+**The prod question is open and matters more than the staging one.** 030 carries
+the same "run this in BOTH SQL editors" warning as 027. If prod is also missing
+it, the combine is dead in production too, silently, and the only visible
+symptom is the one I originally mis-filed.
+
+### A side observation worth recording
+
+`IMG_6048` took the weak-source-unresolved path in corpus run 3 ("I found the
+product online but no label with the ingredient list") and resolved to a full
+✅ verdict in this run. Same photo, same profile. Branch B lookups are not
+stable run to run, which is why cases A and C failed to arm here even though
+the photo was chosen precisely because it had armed before.
+
+### 5.3 — the safety half is untested, not passed
+
+Case C was meant to prove two different products never merge. It proves nothing:
+nothing was armed, so there was no held photo to merge with. It stays untested
+until arming works.

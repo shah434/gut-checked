@@ -69,7 +69,10 @@ const ALL_PROFILES = [
   { id: 'shellfish', setup: ['I am allergic to shellfish'] },
   { id: 'sulfites',  setup: ['I am allergic to sulfites'] },
   { id: 'eggetarian',   setup: ['I am eggetarian'] },
-  { id: 'swaminarayan', setup: ['I am Swaminarayan'] },
+  // Swaminarayan removed 2026-09-16 at the owner's direction — allergies are
+  // where the testing effort goes. The overlay still exists in the app; it is
+  // simply not in the default sweep. Add it back with MATRIX_PROFILES if it
+  // ever needs covering.
 ];
 
 // MATRIX_PROFILES lets a re-run cover just the columns that need redoing --

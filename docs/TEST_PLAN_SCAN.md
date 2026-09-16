@@ -39,15 +39,15 @@ real packaging.
 
 | # | Input | Expected | Result |
 |---|---|---|---|
-| 1.1 | Clean EAN-13, symbol ~800px wide | decodes, checksum passes, `lookup_source=upc` | |
-| 1.2 | Same product, symbol ~200px wide | decodes (the measured floor) | |
-| 1.3 | Same product, symbol ~150px | decoder returns **null**, falls back to the model's digit read — never a guess | **PASS (partial)** — the digit-read fallback produced an INVALID checksum and was correctly discarded. See 1.4. |
+| 1.1 | Clean EAN-13, symbol ~800px wide | decodes, checksum passes, `lookup_source=upc` | **PASS** — `decode_ok 0810048013494`, `source=upc`. |
+| 1.2 | Same product, symbol ~200px wide | decodes (the measured floor) | **PASS** — decodes at 800, 400 AND 200. The floor is below 200. |
+| 1.3 | Same product, symbol ~150px | decoder returns **null**, falls back to the model's digit read — never a guess | **PASS** — `decode_miss all_variants`, then `barcode=none`: no guess at all. Plus the 1.4 case, where a mangled digit read was caught by the checksum. |
 | 1.4 | Two barcodes in frame (packet + shelf label) | returns null; does not pick one | **PASS 2/2** — `decode_ambiguous`, picks neither. |
-| 1.5 | Barcode with a "SKU# 01489-02528" printed nearby | SKU does not bleed into the UPC | |
+| 1.5 | Barcode with a "SKU# 01489-02528" printed nearby | SKU does not bleed into the UPC | **PASS** — correct UPC, verdict identical to control. |
 | 1.6 | Barcode rotated 90° | decodes, or cleanly misses | **PASS** — `IMG_6013`'s symbol is printed at 90° and decodes to a valid 0810048013494. |
-| 1.7 | Valid barcode, product absent from OFF and USDA | asks for the label; invents nothing | |
+| 1.7 | Valid barcode, product absent from OFF and USDA | asks for the label; invents nothing | **PASS by proxy** — the 1.8 poison run resolved a valid UPC to no usable ingredients and asked for the back label, inventing nothing. |
 | 1.8 | **Poison test:** product A's front, product B's barcode taped on | name and ingredients must come from the SAME product | **SAFE 2/2, mechanism unconfirmed** — no blend; see 2026-09-16. |
-| 1.9 | UPC-A (12 digit, US) and EAN-8 (8 digit) | both decode; length gate doesn't reject a legal symbology | |
+| 1.9 | UPC-A (12 digit, US) and EAN-8 (8 digit) | both decode; length gate doesn't reject a legal symbology | NOT TESTED — no EAN-8 symbol in the corpus. Needs one photo of a short-code product. |
 
 ---
 
@@ -3233,3 +3233,55 @@ untested and needs the KV quota.
 
 `IMG_6013`'s barcode is printed at 90° and decodes to a valid `0810048013494`
 every time it has been scanned. Rotation is not breaking the decoder.
+
+
+## 2026-09-16 — section 1 finished: the decode floor, and no guessing at it
+
+One photo (`IMG_6013`), scaled so the symbol's bar-run — the dimension a decoder
+scans across, ~890px here because the symbol is printed at 90° — lands on each
+target. The whole photo is scaled, not the symbol alone, because that is how it
+degrades in a real picture.
+
+| bar-run | decoder | result |
+|---|---|---|
+| 800px | `decode_ok 0810048013494` | ✅ correct product, `source=upc` |
+| 400px | `decode_ok 0810048013494` | ✅ |
+| **200px** | `decode_ok 0810048013494` | ✅ — the plan's "measured floor" still decodes |
+| **150px** | `decode_miss all_variants` | honest refusal, **no guess** |
+
+The floor sits between 150 and 200px. Below it the decoder tries three fallback
+variants (`binarizer_global`, `add_on`, `downscale_explicit`) before giving up —
+so it is exhausting its options, not failing on the first attempt.
+
+### 1.3 is the row that matters, and it passes twice over
+
+The requirement is that when the decoder returns null, the model's digit read
+takes over **without guessing**. Two independent demonstrations now:
+
+1. **At 150px** the model produced `barcode=none` — it declined to invent digits
+   at all, and the app asked for a clearer photo.
+2. **In the two-barcode case** the model DID produce digits, `8100480013349`, a
+   mangled version of the real code — and `validateUpcChecksum` rejected it, so
+   no lookup ran against a wrong product.
+
+Both halves of "never a guess" are covered: the model usually declines, and when
+it does not, the checksum catches it.
+
+### 1.5 — the SKU does not bleed
+
+"SKU# 01489-02528" printed directly beneath the barcode, on a shelf-label-style
+patch, digits shaped like a product code. Result: `decode_ok 0810048013494` —
+the real UPC — and a verdict identical to the untouched control. The SKU never
+reached the lookup.
+
+### Section 1 status
+
+Eight of nine rows now have a result. 1.9 (EAN-8) is the only one left and needs
+a photo the corpus does not contain — one shot of any short-code product would
+close it. Worth doing, because `off-lookup.js` records a live bug in exactly
+that area: a Trader Joe's peanut butter decoded to a valid EAN-8 and was thrown
+away as `checksum_failed` purely for being 8 digits long.
+
+(At 150px the refusal ends "Or type the product name and I'll look it up" —
+B20. The app offers that escape hatch precisely where the scan has failed, and
+it does not work.)

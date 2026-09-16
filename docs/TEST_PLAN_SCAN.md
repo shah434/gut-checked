@@ -226,7 +226,7 @@ the app says "Done — shellfish unflagged" and every later scan still fails.
 | 10.3.4 | Remove a documented variance point | allowed, and the scan changes | |
 | 10.3.5 | Remove something that was never set | honest "that isn't on" | **PASS** — "sesame isn't on your list — nothing is flagging that right now." |
 | 10.3.6 | "change my allergies" / "edit my rules" | the removal picker, showing real rules | |
-| 10.3.7 | Pick from that list by TAPPING, and by TYPING the same name | same result both ways | |
+| 10.3.7 | Pick from that list by TAPPING, and by TYPING the same name | same result both ways | **PASS on typing** — "potato", "garlic", "brinjal figs" all resolved by name, including two-word ids. Tapping covered separately by the `rule_undo:` id tests. |
 | 10.3.8 | Undo within 15 min | rule comes back | |
 | 10.3.9 | Undo after 16 min | expired, says so clearly | |
 
@@ -329,7 +329,7 @@ rules than that is the case nobody has tried.
 | # | Profile | Expected | Result |
 |---|---|---|---|
 | 11.4.1 | 6 allergies + a diet | profile view readable, nothing cut off | |
-| 11.4.2 | **11+ removable rules, then "change my rules"** | every rule reachable — if the list silently drops #11, you cannot remove it | |
+| 11.4.2 | **11+ removable rules, then "change my rules"** | every rule reachable — if the list silently drops #11, you cannot remove it | **PASS** — paginates honestly ("Showing 9 of 13") and rotates hidden rules into view as others go. One entry is unremovable, but it is opt-in and not enforced — B35. |
 | 11.4.3 | Long profile → scan a product | verdict message stays under WhatsApp's length limit | |
 | 11.4.4 | Long rule names in the picker | 24-char cap doesn't make two rows read identically | |
 | 11.4.5 | Profile with many rules, ask "my profile" | one message or a clean split — never truncated mid-list | |
@@ -455,6 +455,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 | P1 | S1 | **PHOTO: a box made in a facility that processes tree nuts returned ✅ to a tree-nut-allergic user.** The panel was read almost perfectly (19/19 ingredients, brackets intact) and the legal "CONTAINS WHEAT AND SOY." line was captured — the model simply did not report the facility paragraph, in any field. Isolated to the photo path with a no-barcode crop. FIXED 2026-09-14, verified live; see P1-RC. | 3/3 | 2026-09-14 |
 | B15 | S4 | **The product name shown to the user can be a panel heading, a database typo, or nothing.** Live examples: "*Nutrition Facts*" as the product name (IMG_6060, IMG_6074), "Mini Marsgmallows" (an OpenFoodFacts typo rendered verbatim), "Berry Schambering Frosted" (garbled from "Berry Schnapps Frosted"), and a bare "*This*" when nothing is readable. Cosmetic — the verdict is unaffected — but it reads as broken and undermines trust in a correct answer. | many | 2026-09-16 |
 | G1 | GAP | **Every allergen number so far is one-sided: the 19 scans that DID capture an allergen line were never checked against the packet.** The P6 sweep eyeballed only the 31 that captured nothing, because it was hunting misses. A FABRICATED advisory — an allergen reported that the label does not print — is therefore invisible to every figure quoted. Not hypothetical: the P7 ladder showed a 90° rotation inventing a product with seven may-contain allergens, none printed. The same mechanism could sit inside those 19 and would have been scored as a success. | 0 of 19 checked | 2026-09-16 |
+| B35 | S4 | **The removal picker offers opt-in rules that were never on, and "removing" one reports success while it stays in the list.** Jain user, live: the picker lists **Leafy veg** under *"Which allergy or ingredient should I stop flagging for you?"*. Typing "leafy veg" → *"Done — leafy veg unflagged. ✏️"* — but the next picker shows the **same count (8 of 11)** and **Leafy veg still listed**, and it is still there two pickers later. By contrast "potato", "garlic" and "brinjal figs" each removed cleanly and dropped the count. Cause: `leafy_veg` is `category: [], optIn: ['jain']` (`src/watchlist.js:269`) — a variance point that is NOT flagged by default. `profile-view.js:217` builds the picker from `personal ∪ variancePoints` and filters only tags already overridden to `allow`, so a never-flagged opt-in tag is offered anyway. The code comment one line above states the intent it misses: *"Currently-flagged only — a tag already overridden to 'allow' isn't a rule anymore, so offering to 'remove' it would be a no-op that reads like a bug."* Three sibling tags share `category: []` and are likely the same — `multi_seeded`, `ginger_turmeric_dried`, `ginger_turmeric_fresh` — all seen in the picker, none tested. | 1/1 verified, 3 likely | 2026-09-16 |
 | B34 | S2 | **A Jain user can switch off onion, and scans then pass it — a regression from 2026-08-13.** Live: "I am Jain" → "onion is fine for me" → *"Done — onion unflagged"* → `Ingredients: Water, Onion, Salt` → **✅ Fits your rules**. Control (Jain, no exemption, same paste) → ❌ "Has Onion". So the override reaches the verdict. Cause: `jain.variancePoints` (`src/watchlist.js:1296`) now begins `'onion', 'garlic'`. Commit **78a4a3b** ("Expand the Jain option set to 12, three of them opt-in", 2026-08-13) replaced the previous list AND deleted the comment that sat above it: *"Onion/garlic are deliberately NOT variance points here — non-negotiable for Jain, unlike BAPS below."* Two comments elsewhere still assert the old intent — `watchlist.js:1318` ("the one difference from Jain, where they're non-negotiable") and `src/profiles.js:239` ("switches to Jain — where onion is deliberately NOT a variance point"). **Second-order effect:** this silently disables the 2026-07-27 read-time fix in `effectiveRestrictions`. That fix strips an override the user is not entitled to hold — its worked example being a BAPS user's onion exemption surviving a switch to Jain. Because Jain now entitles onion, the override is legitimate and survives, so the guard no longer covers the case it was written for. | 1/1 + control | 2026-09-16 |
 | B32 | S3 | **"I am gluten free" does not set Gluten-free; it returns a message about labels.** Isolated on a clean user: *"I am gluten free"* → *"I can only check ingredients from a real label"*, profile empty. The same intent phrased *"I am allergic to gluten"* → *"Done — I'll flag Gluten-free for you now. ✏️"*, stored as the category. So the rule exists and is reachable — just not by the phrasing that matches the label the app itself prints ("Gluten-free"). Same family as **B30** (`shouldTryProfileEdit` misses "I do not eat…" and "we don't eat…"): an ordinary statement of a dietary restriction becomes a silent no-op, and the user has no way to tell the rule was never created. Dairy-free is worth checking for the same gap ("I am dairy free"). | 1/1, control 1/1 | 2026-09-16 |
 | B33 | S4 | **Asking to flag something the DIET already covers says "Already flagging … nothing to change", then the profile shows nothing set.** Vegetarian user, no picker armed: *"flag gelatin for me"* → *"Already flagging gelatin for you — nothing to change"*; "my profile" then shows *"Allergy & ingredients flagged: none set"*. Both are true — gelatin is covered by the Vegetarian diet, not by a personal rule — but together they read as a contradiction, and the message implies the user had already set it themselves. The removal side of this is handled well and shows the wording that works: *"I'll keep flagging shellfish — that's a core rule for your Vegetarian profile, not something I can turn off by chat"* (10.3.2). The ADD side has no equivalent. Note the same string appears in **B19**, where it is actively wrong rather than merely confusing. | 1/1 | 2026-09-16 |
@@ -3798,3 +3799,41 @@ message — the unparseable-rule path just does not reach it.
 
 (It also means personal rules are limited to those ten allergens, so 11.6.2 can
 only ever pair a diet rule with one of them — which 10.6.3 already covered.)
+
+
+## 2026-09-16 — 11.4.2: every rule IS reachable, and one that never was
+
+A Jain profile carries 13 removable entries against WhatsApp's 10-row list cap.
+The picker handles it honestly and rotates:
+
+```
+(Showing 9 of 13)  Onion Garlic Potato Leafy-veg Brinjal-figs Other-root-veg …
+  -> potato        (Showing 8 of 12)   potato gone
+  -> garlic        (Showing 8 of 11)   garlic gone, Ginger-turmeric-dried appears
+  -> brinjal figs  (Showing 8 of 10)   Ginger-turmeric-fresh appears
+                   (Showing 9 of 10)   Mushroom appears
+```
+
+So the row's fear — a rule silently stranded past the cap — does not happen.
+Hidden rules surface as earlier ones are removed, and the count is stated every
+time rather than the list quietly truncating.
+
+Typing the name works too, including two-word ids ("brinjal figs"), which is
+10.3.7's typed half.
+
+### B35 — except Leafy veg, which cannot be removed because it was never on
+
+"leafy veg" → *"Done — leafy veg unflagged"* → count unchanged at 11, and it is
+still in the list two pickers later. potato, garlic and brinjal figs all removed
+properly in the same run, so this is not timing.
+
+`leafy_veg` is `category: [], optIn: ['jain']` — offered by the Jain form but not
+flagged unless the user ticks it. The picker is built from
+`personal ∪ variancePoints` and filters only tags already set to `allow`, so a
+never-flagged opt-in tag is listed under a heading that says it is being
+flagged, and then cannot be cleared.
+
+Nothing unsafe follows — the tag is not enforced, so there is no verdict
+consequence either way. But it is another instance of the session's biggest
+pattern: **the app reports an action it did not take**. The same words appear in
+B19, B33 and now here.

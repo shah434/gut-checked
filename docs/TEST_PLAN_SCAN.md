@@ -161,7 +161,7 @@ Where the known stale-read bugs live (`docs/PLAN_KV_STALE_READ_FIXES_2026-08-17.
 | 8.2 | Two scans <60s apart, then "why" | the 60s edge-cache bug this was meant to fix stays fixed | |
 | 8.3 | "Explain more" on a ❌ | reason matches the verdict (the "fits your rules" under ❌ bug) | **PASS 2/2** — "Why this is ❌: may contain egg." |
 | 8.4 | Scan, add peanut allergy, re-scan same product | verdict flips; cache doesn't serve the old one | |
-| 8.5 | Undo after a rule change | both audit bugs (timing + timing-independent) | |
+| 8.5 | Undo after a rule change | both audit bugs (timing + timing-independent) | **PASS** — both verified fixed, see 2026-09-16 below. |
 | 8.6 | Same product scanned twice in a row | identical answer | **PASS 3/3**, and with the verdict cache DEAD — so the consistency came from the read, not from a stored answer. |
 
 ---
@@ -449,6 +449,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 | P1 | S1 | **PHOTO: a box made in a facility that processes tree nuts returned ✅ to a tree-nut-allergic user.** The panel was read almost perfectly (19/19 ingredients, brackets intact) and the legal "CONTAINS WHEAT AND SOY." line was captured — the model simply did not report the facility paragraph, in any field. Isolated to the photo path with a no-barcode crop. FIXED 2026-09-14, verified live; see P1-RC. | 3/3 | 2026-09-14 |
 | B15 | S4 | **The product name shown to the user can be a panel heading, a database typo, or nothing.** Live examples: "*Nutrition Facts*" as the product name (IMG_6060, IMG_6074), "Mini Marsgmallows" (an OpenFoodFacts typo rendered verbatim), "Berry Schambering Frosted" (garbled from "Berry Schnapps Frosted"), and a bare "*This*" when nothing is readable. Cosmetic — the verdict is unaffected — but it reads as broken and undermines trust in a correct answer. | many | 2026-09-16 |
 | G1 | GAP | **Every allergen number so far is one-sided: the 19 scans that DID capture an allergen line were never checked against the packet.** The P6 sweep eyeballed only the 31 that captured nothing, because it was hunting misses. A FABRICATED advisory — an allergen reported that the label does not print — is therefore invisible to every figure quoted. Not hypothetical: the P7 ladder showed a 90° rotation inventing a product with seven may-contain allergens, none printed. The same mechanism could sit inside those 19 and would have been scored as a success. | 0 of 19 checked | 2026-09-16 |
+| B23 | S4 | **Typing a button's own label back is refused, where the plain word works.** The removal follow-up sends `{ id: 'YES', title: 'Yes' }` / `{ id: 'NO', title: "No, I'm done" }` (`src/pending-registry.js:834-836`). Typing **"No, I'm done"** — the label the user is looking at — falls through to "I can only check ingredients from a real label". Typing **"no"** resolves correctly ("Okay, done — nothing else changed"), because the resolver uses `classifyYesNo`, which knows the word but not the button's wording. Directly contrary to the stated convention that "row/button ids ARE the option's own name … so a tap and a typed name resolve through one path" (CLAUDE.md); here the id is `NO` and the title is something else. **Fourth instance of the same family** — typed "explain more", typed "undo", B20's "type the product name", and now this. | 1/1 refused, 1/1 plain word works | 2026-09-16 |
 | B22 | S2 | **Photographing the front of a packet overwrites a correct ❌ with ✅.** Same product, same vegetarian profile, same session, ~50s apart. Label (`IMG_6014`) → "❌ Better skip this — May contain egg (animal-derived)". Then the front (`IMG_6013`) → "✅ Fits your rules". 2/2 in both passes; the reverse order (front then label) correctly ends on ❌, also 2/2. The front is answered from a database record by barcode, which does not carry the packet's printed advisory; the label is read off the packet, which does. So the answer depends on which side the user photographs, and the unsafe direction is the one a user reaches by taking a second, "better" photo of the front. **Whether the verdict cache would prevent this is NOT established** — the run recorded 0 cache hits (36 KV put errors), so the cache may simply have been unable to write. Both sides do report the same UPC (0810048013494), so the key ought to match; re-test when `cache=hit` is confirmed live. | **4/4 each order** | 2026-09-16 |
 | B21 | S3 | **A "may contain" / "made in a facility that processes" advisory is reported to the user as "contains".** `src/verdict.js:503` hardcodes the verb: `🚩 _Allergy_: contains ${namedPhrase(catLabels)}.` — it never asks whether the tag came from an ingredient or from a cross-contamination advisory. Cleanest case, live: Just Date Organic Date Syrup, whose entire ingredient list is "ORGANIC DATES" and whose label reads "ALLERGEN ADVISORY: MANUFACTURED IN A FACILITY THAT PROCESSES PEANUTS AND TREE NUTS" → the user is told **"contains tree nuts and peanut."** Same on the Vosges bar ("Processed on equipment that also processes milk, soy…" → "contains dairy, soy, and more"). Only affects DISCLOSURE mode — a user with no declared allergy. A user who HAS the allergy gets the correct "may contain X" from the verdict path. Overstates, so the direction is safe, but it is false on its face and pushes people off food they can eat. | 5+ products in one run | 2026-09-16 |
 | B20 | S3 | **The app tells the user to type the product name; typing it is refused.** Five refusal messages in `src/rebuild-food.js` (lines 67, 1314, 1323, 1325, 1327) end with "or type the product name and I'll look it up". Doing so returns "I can only check ingredients from a real label — send a photo of the ingredients list". Reproduced 3/3 in the exact states that offer it: after "too blurry to read", after "I couldn't make out the product", and on a fresh user. Seven real product names (Vosges, 365 granola, Field Roast, Bonne Maman, Just Panela, Lotus, plus a marketing-copy probe) were all refused. **Third instance of a known family** — typed "explain more" and typed "undo" were the same dead end, both fixed (see the comment at `src/commands.js:1128`). Worst part is the timing: the user has already failed once, follows the instruction, and gets a message contradicting the one before it. | 3/3 states, 7/7 names | 2026-09-16 |
@@ -2971,3 +2972,60 @@ scanned".
 off the single `why:<phone>` KV key — done because a 60s edge-cache floor was
 returning the wrong PRODUCT — holds under the orderings that produced the
 original bug.
+
+
+## 2026-09-16 — 8.5, undo after a rule change: both documented bugs are fixed
+
+`docs/PLAN_KV_STALE_READ_FIXES_2026-08-17.md` §2 records two bugs and says the
+fix was built on 2026-08-18. Verified rather than taken on trust.
+
+**Bug 2 — the shared slot (the nastier one).** `undo:<phone>` used to be ONE
+slot per phone, last-write-wins, so tapping Undo on an older message undid the
+NEWER, unrelated removal.
+
+Set up a user with peanut + sesame + milk, then removed peanut, then removed
+sesame — producing two Undo buttons with two different ids:
+
+```
+rule_undo:ce07ae83-…   (the peanut removal, older)
+rule_undo:c92995fc-…   (the sesame removal, newer)
+```
+
+Tapped the OLDER one:
+
+> Put back — I'll keep flagging peanut for you.
+
+Profile afterwards: **Dairy-free + Peanut allergy**. Peanut restored, sesame
+stayed removed, and the milk rule — the control — was untouched throughout. The
+per-id `rule_undos` rows (migration 026) do what they were built for: a button
+can only undo its own removal.
+
+**Bug 1 — the timing one.** The old `undo:<phone>` KV key had a 60s edge-cache
+floor, so an undo tapped immediately read back nothing and answered "Nothing
+recent to undo" — failing exactly when a user would use it. Tested by polling
+for the button id and tapping it **~6 seconds** after the removal:
+
+> Put back — I'll keep flagging peanut for you.
+
+Both allergies back on the profile. Fixed.
+
+### B23 — found on the way past
+
+The setup used a typed "no, I am done" to dismiss the removal follow-up and got
+the generic "I can only check ingredients from a real label". That was my
+paraphrase, not the app's wording, so it proved nothing — retested with the
+EXACT label:
+
+| typed | result |
+|---|---|
+| **"No, I'm done"** (the button's own label) | refused |
+| **"no"** | works — "Okay, done — nothing else changed" |
+
+`src/pending-registry.js:834-836` sends `{ id: 'NO', title: "No, I'm done" }`.
+The resolver reads `classifyYesNo`, which knows "no" but not the label printed
+on the button. CLAUDE.md states the opposite convention: "row/button ids ARE the
+option's own name … so a tap and a typed name resolve through one path".
+
+Fourth instance of this family, after typed "explain more", typed "undo" and
+B20. Each has been fixed one at a time as it was found; nobody has swept the
+button and copy surfaces for the rest.

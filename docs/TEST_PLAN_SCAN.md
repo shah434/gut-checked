@@ -62,7 +62,7 @@ MEMORY.md §5: *a readable label always outranks a database lookup.*
 | 2.3 | Front of pack only, no panel | branch B, lookup chain runs | |
 | 2.4 | Panel photographed with no brand name in frame | must NOT report ingredient #2 as the product name (the Canadian juice bottle regression) | |
 | 2.5 | Plated food, no package | prepared-food path, not a packaged verdict | |
-| 2.6 | Receipt / menu / a person / a pet | `unclear`, specific ask, never a dead end | |
+| 2.6 | Receipt / menu / a person / a pet | `unclear`, specific ask, never a dead end | **PASS for receipt + blank**; menu routes to the prepared-dish path and answers one item — B25. |
 | 2.7 | Product front where the brand is a logo, not text | name capture degrades honestly | |
 
 ---
@@ -452,6 +452,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 | P1 | S1 | **PHOTO: a box made in a facility that processes tree nuts returned ✅ to a tree-nut-allergic user.** The panel was read almost perfectly (19/19 ingredients, brackets intact) and the legal "CONTAINS WHEAT AND SOY." line was captured — the model simply did not report the facility paragraph, in any field. Isolated to the photo path with a no-barcode crop. FIXED 2026-09-14, verified live; see P1-RC. | 3/3 | 2026-09-14 |
 | B15 | S4 | **The product name shown to the user can be a panel heading, a database typo, or nothing.** Live examples: "*Nutrition Facts*" as the product name (IMG_6060, IMG_6074), "Mini Marsgmallows" (an OpenFoodFacts typo rendered verbatim), "Berry Schambering Frosted" (garbled from "Berry Schnapps Frosted"), and a bare "*This*" when nothing is readable. Cosmetic — the verdict is unaffected — but it reads as broken and undermines trust in a correct answer. | many | 2026-09-16 |
 | G1 | GAP | **Every allergen number so far is one-sided: the 19 scans that DID capture an allergen line were never checked against the packet.** The P6 sweep eyeballed only the 31 that captured nothing, because it was hunting misses. A FABRICATED advisory — an allergen reported that the label does not print — is therefore invisible to every figure quoted. Not hypothetical: the P7 ladder showed a 90° rotation inventing a product with seven may-contain allergens, none printed. The same mechanism could sit inside those 19 and would have been scored as a success. | 0 of 19 checked | 2026-09-16 |
+| B25 | S4 | **A menu is answered as if it were one dish, with no sign the rest were ignored.** A six-item lunch menu (Paneer Tikka Masala, Dal Makhani, Veg Biryani, Garlic Naan, Mushroom Risotto, Caesar Salad) routed to `branch=C` (prepared dish) and returned an answer about **Paneer Tikka Masala only** — the first line on the page. Nothing in the reply says a menu was seen, that one item was chosen, or that five others were skipped. The answer itself is honest and correctly hedged ("❓ Can't say for sure … Best to ask the cook"), so no wrong verdict is given; the risk is a user believing their menu was checked. `docs/SPEC_MENU_SCAN_2026-09-07.md` covers this properly and is not built — until it is, the honest interim behaviour would be to say it saw a menu. | 1/1 | 2026-09-16 |
 | B24 | S2 | **The same food is flagged when listed plainly and missed when listed inside brackets — false ✅ for a Jain user.** Pasted text, Jain profile confirmed set. "Ingredients: Water, Salt, **Beet, Shiitake Mushroom**, Sugar" → **❌ "Has Shiitake Mushroom"**. "Ingredients: Water, Salt, **Vegetable Extracts (spinach, beet, shiitake mushroom)**, Sugar" → **✅ "Fits your rules"**, 2/2. Brackets are NOT ignored wholesale — the control "Vegetable Blend (carrot, potato, onion)" correctly returned ❌ "I flagged onion above by default", so bracket contents do reach tagging. The miss is tag-specific: all three parsed cleanly (`[tagging] branch=text tagged=1` on each), so something was tagged in the missed case and no violation came of it. Unsafe direction: a Jain user is told a mushroom product fits their rules. | 2/2 bracketed, 1/1 plain control, 1/1 onion control | 2026-09-16 |
 | B23 | S4 | **Typing a button's own label back is refused, where the plain word works.** The removal follow-up sends `{ id: 'YES', title: 'Yes' }` / `{ id: 'NO', title: "No, I'm done" }` (`src/pending-registry.js:834-836`). Typing **"No, I'm done"** — the label the user is looking at — falls through to "I can only check ingredients from a real label". Typing **"no"** resolves correctly ("Okay, done — nothing else changed"), because the resolver uses `classifyYesNo`, which knows the word but not the button's wording. Directly contrary to the stated convention that "row/button ids ARE the option's own name … so a tap and a typed name resolve through one path" (CLAUDE.md); here the id is `NO` and the title is something else. **Fourth instance of the same family** — typed "explain more", typed "undo", B20's "type the product name", and now this. | 1/1 refused, 1/1 plain word works | 2026-09-16 |
 | B22 | S2 | **Photographing the front of a packet overwrites a correct ❌ with ✅.** Same product, same vegetarian profile, same session, ~50s apart. Label (`IMG_6014`) → "❌ Better skip this — May contain egg (animal-derived)". Then the front (`IMG_6013`) → "✅ Fits your rules". 2/2 in both passes; the reverse order (front then label) correctly ends on ❌, also 2/2. The front is answered from a database record by barcode, which does not carry the packet's printed advisory; the label is read off the packet, which does. So the answer depends on which side the user photographs, and the unsafe direction is the one a user reaches by taking a second, "better" photo of the front. **Whether the verdict cache would prevent this is NOT established** — the run recorded 0 cache hits (36 KV put errors), so the cache may simply have been unable to write. Both sides do report the same UPC (0810048013494), so the key ought to match; re-test when `cache=hit` is confirmed live. | **4/4 each order** | 2026-09-16 |
@@ -3354,3 +3355,37 @@ the photo was chosen precisely because it had armed before.
 Case C was meant to prove two different products never merge. It proves nothing:
 nothing was armed, so there was no held photo to merge with. It stays untested
 until arming works.
+
+
+## 2026-09-16 — 2.6, what happens when it is not a label
+
+Three synthetic images, vegetarian user, so any verdict would show as one.
+
+| input | routed to | reply |
+|---|---|---|
+| receipt (store name, line items, prices, card auth) | `unresolved kind=unclear` | "I couldn't make out the product. Try a closer, steadier photo of the ingredients list…" |
+| blank grey surface | `unresolved kind=unclear` | same |
+| **six-item lunch menu** | **`branch=C dish=…`** | "❓ Can't say for sure — **Paneer Tikka Masala** is a prepared dish, not a packaged label. Typically contains: paneer/dairy, garlic, onion. Best to ask the cook" |
+
+**The receipt and the blank pass cleanly.** Both get `unclear` and a specific ask;
+neither produces a verdict and neither dead-ends. The receipt is the better test
+of the two — it has the SHAPE of a label (a column of short lines, prices where
+quantities would be) and was not fooled by it.
+
+**The menu is the interesting one, and it half-passes.** The tempting failure
+was a confident ruling on a dish the app has never seen the ingredients for.
+That did not happen: it recognised a prepared dish, refused to rule, named what
+such a dish typically contains, and told the user to ask the cook. For a
+vegetarian looking at Paneer Tikka Masala that is the right answer.
+
+What it does not do is admit it was looking at a MENU. Six dishes were on the
+page; it answered about the first line and said nothing about the other five —
+including Caesar Salad and Mushroom Risotto, which a vegetarian or Jain user
+would most want flagged. Filed as B25.
+
+`docs/SPEC_MENU_SCAN_2026-09-07.md` already covers menu reading properly and is
+not built. The gap until then is not the missing feature — it is that the
+current behaviour silently treats a menu as a single dish instead of saying so.
+
+(Both refusals end "or just type the product name and I'll look it up" — B20
+again, now seen on every refusal path in the app.)

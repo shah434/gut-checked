@@ -448,6 +448,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 |---|---|---|---|---|
 | P1 | S1 | **PHOTO: a box made in a facility that processes tree nuts returned ✅ to a tree-nut-allergic user.** The panel was read almost perfectly (19/19 ingredients, brackets intact) and the legal "CONTAINS WHEAT AND SOY." line was captured — the model simply did not report the facility paragraph, in any field. Isolated to the photo path with a no-barcode crop. FIXED 2026-09-14, verified live; see P1-RC. | 3/3 | 2026-09-14 |
 | B15 | S4 | **The product name shown to the user can be a panel heading, a database typo, or nothing.** Live examples: "*Nutrition Facts*" as the product name (IMG_6060, IMG_6074), "Mini Marsgmallows" (an OpenFoodFacts typo rendered verbatim), "Berry Schambering Frosted" (garbled from "Berry Schnapps Frosted"), and a bare "*This*" when nothing is readable. Cosmetic — the verdict is unaffected — but it reads as broken and undermines trust in a correct answer. | many | 2026-09-16 |
+| G1 | GAP | **Every allergen number so far is one-sided: the 19 scans that DID capture an allergen line were never checked against the packet.** The P6 sweep eyeballed only the 31 that captured nothing, because it was hunting misses. A FABRICATED advisory — an allergen reported that the label does not print — is therefore invisible to every figure quoted. Not hypothetical: the P7 ladder showed a 90° rotation inventing a product with seven may-contain allergens, none printed. The same mechanism could sit inside those 19 and would have been scored as a success. | 0 of 19 checked | 2026-09-16 |
 | B20 | S3 | **The app tells the user to type the product name; typing it is refused.** Five refusal messages in `src/rebuild-food.js` (lines 67, 1314, 1323, 1325, 1327) end with "or type the product name and I'll look it up". Doing so returns "I can only check ingredients from a real label — send a photo of the ingredients list". Reproduced 3/3 in the exact states that offer it: after "too blurry to read", after "I couldn't make out the product", and on a fresh user. Seven real product names (Vosges, 365 granola, Field Roast, Bonne Maman, Just Panela, Lotus, plus a marketing-copy probe) were all refused. **Third instance of a known family** — typed "explain more" and typed "undo" were the same dead end, both fixed (see the comment at `src/commands.js:1128`). Worst part is the timing: the user has already failed once, follows the instruction, and gets a message contradicting the one before it. | 3/3 states, 7/7 names | 2026-09-16 |
 | B19 | S3 | **"I am not allergic to peanuts anymore" ADDS a peanut allergy instead of removing it.** The negation is dropped: the sentence matches "allergic to peanuts" and is processed as a flag request. Both negation forms fail, 2/2. Four other removal phrasings all work perfectly ("remove peanut", "unflag peanut", "stop flagging peanuts", "I can eat peanuts now" — each removes exactly the named rule, leaves the control allergy, offers Undo). Root cause is the dictionary-first shortcut at `src/edit-parser.js:288`, whose own comment states the false assumption: "Allergic to X is unambiguously a flag". It returns before Claude is called, and the unflag branch sits in the `else`, so it cannot run. The reply is worse than silence — "Already flagging Peanut allergy for you — nothing to change" reads, to someone who just said they are NOT allergic, like confirmation. Over-restriction, so the harm direction is safe. | 2/2 fail, 4/4 pass | 2026-09-16 |
 | B18 | S4 | **Adding allergies one message at a time loses the date on at least one of them.** Brand-new user, same day, same "I am allergic to X" path: three allergies in ONE message render "Peanut allergy (Sep 16) / Sesame allergy (Sep 16) / Dairy-free (Sep 16)"; the same three sent as THREE messages render all three bare. Dates are all-or-nothing by design (`src/profile-view.js:150` — a mixed list reads as a date bug, so one undated rule suppresses the column), so this means at least one of the three rules was written without `rule_added_at`. Which write path skips it is not diagnosed. Cosmetic — the rules themselves are set and enforced identically in both cases (verified: same verdict) — but the date exists so a user can see when they set a safety rule. | 1/1 | 2026-09-16 |
@@ -2707,3 +2708,57 @@ Cloudflare's KV write limit is daily and resets at UTC midnight. It is worth
 checking the tail for this exception BEFORE trusting any cache-related result,
 because the app is deliberately silent about it. That silence is the right
 product behaviour and a trap for testing.
+
+
+## 2026-09-16 — what the 103 photos have and have not been used for
+
+Asked directly whether the whole corpus is being used. Counted rather than
+estimated, because the answer is no.
+
+| | photos |
+|---|---|
+| sent through the app at least once (corpus run 2) | 103 attempted, **95 completed** |
+| produced a readable ingredient list | **50** |
+| checked by eye against the packet | **31** (the P6 candidates) |
+| used in every targeted test since | **10** |
+| used for the P7 degradation ladder | **1**, in 11 variants |
+
+So the corpus supplied one broad sweep, and every finding since has come from
+ten photos.
+
+### G1 — the measurement only ever looked one way
+
+Of the 50 readable scans, **19 captured an allergen line and not one was
+verified.** The sweep checked the 31 that captured nothing, because it was
+looking for misses. Consequence: a FALSE advisory — an allergen reported on a
+label that does not print one — could not have been detected by any of it, and
+would have been counted as a success.
+
+That is not a theoretical failure mode. The P7 ladder produced exactly it: a 90°
+rotation returned a product carrying may-contain shellfish, tree nuts, soy,
+peanuts, sesame, wheat and milk, on a bag of marshmallows printing none of them.
+
+### Also thin, recorded so nobody assumes otherwise
+
+- **The 8 photos that never completed are not identified.** `fails.txt` is run 1's
+  list, not run 2's.
+- **45 readable-but-no-ingredient-list scans were never diagnosed.**
+- **Fronts are barely covered** — 8 tested. No count exists of how many of the
+  103 are fronts rather than panels.
+
+### The re-run
+
+Full 103 again, against the current build (both allergen fixes live, which run 2
+already had, plus `LOG_EXTRACTION`). Two reasons to re-run rather than re-read
+the old log: the old log cannot be mapped photo-to-result except positionally,
+and `wrangler tail` drops events, which shifts every row while still looking
+plausible. The runner logs `file → phone` per attempt, so this one maps exactly.
+
+`scripts/corpus-run.mjs` was patched first: it derived phone numbers from a
+FIXED base, so every run reused the previous run's users along with their
+profiles and history. That is the same defect that gave the profile matrix a
+"vegan" user with an inherited tree-nut allergy. Now clock-derived per run.
+
+Note on the KV blocker: it does not affect this run and slightly helps it —
+with caching off, every scan is a genuine fresh read rather than a possible
+cache hit.

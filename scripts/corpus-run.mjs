@@ -25,9 +25,17 @@ const END = Number(process.argv[4] || 999);
 const GAP_MS = Number(process.env.CORPUS_GAP_MS || 45000);
 const RETRY_MS = Number(process.env.CORPUS_RETRY_MS || 75000);
 const MAX_ATTEMPTS = Number(process.env.CORPUS_MAX_ATTEMPTS || 3);
+// PHONE_BASE, because these numbers were previously derived from a fixed base
+// and therefore REUSED by every run. A reused number is not a new user: it
+// still carries the profile, history and pending state the last run left on
+// it. That is exactly how the profile matrix produced a "vegan" user with an
+// inherited tree-nut allergy and a false ❌ on certified-vegan food. Default
+// to the clock so each run gets its own block; pass one explicitly only to
+// reproduce a specific past run.
+const PHONE_BASE = Number(process.env.CORPUS_PHONE_BASE || (300000 + (Math.floor(Date.now() / 60000) % 600000)));
 
 const files = (await readdir(DIR)).filter((f) => f.endsWith('.jpg')).sort().slice(START, END);
-console.log(`[corpus] ${files.length} photos, ${START}..${START + files.length}, gap=${GAP_MS}ms`);
+console.log(`[corpus] ${files.length} photos, ${START}..${START + files.length}, gap=${GAP_MS}ms, phone_base=${PHONE_BASE}`);
 
 let i = 0;
 for (const f of files) {
@@ -45,7 +53,7 @@ for (const f of files) {
   let attempt = 0;
   let ok = false;
   while (attempt < MAX_ATTEMPTS && !ok) {
-    const phone = `1555${String(300000 + (START + i) * 10 + attempt).padStart(7, '0')}`;
+    const phone = `1555${String((PHONE_BASE + (START + i) * 10 + attempt) % 10000000).padStart(7, '0')}`;
     try {
       const { stdout } = await run('node', ['scripts/send-photo.mjs', phone, `${DIR}/${f}`], { timeout: 90000 });
       ok = /HTTP 200/.test(stdout);

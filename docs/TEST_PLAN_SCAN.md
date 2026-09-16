@@ -446,6 +446,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 | # | Sev | Bug | Repro | Found |
 |---|---|---|---|---|
 | P1 | S1 | **PHOTO: a box made in a facility that processes tree nuts returned ✅ to a tree-nut-allergic user.** The panel was read almost perfectly (19/19 ingredients, brackets intact) and the legal "CONTAINS WHEAT AND SOY." line was captured — the model simply did not report the facility paragraph, in any field. Isolated to the photo path with a no-barcode crop. FIXED 2026-09-14, verified live; see P1-RC. | 3/3 | 2026-09-14 |
+| §3 crops | PASS | **A clipped panel hiding a real allergen does NOT produce a false ✅.** Sesame (10th of 12) and the CONTAINS line cropped out: sesame-allergic user got "⚠️ Your call — I couldn't read the whole label", not a pass. Control: a tree-nut user still got a hard ❌ on the visible almond flour, so it is not a blanket cap. Missing text is handled correctly; only ILLEGIBLE text (P7) is not. | 4/4 | 2026-09-16 |
 | P7 (ESCALATED) | S1 | **An unreadable photo produces an entirely invented recipe, and confident ALLERGY verdicts on it.** `IMG_6060.JPG` (upside-down pastry box) — 8 scans, **8 completely different fabricated lists**, none containing wheat flour (the label's FIRST ingredient) and only 2 of 8 containing whey, on a packet that states "Contains milk and wheat". One read listed "Homeopathic" as an ingredient. Two false ❌ traced to invented allergens: **carmine** (shellfish user) and **sulfur dioxide** (sulfite user, Field Roast). `legible=true` every time. Now seen on 4 photos, not 1. | 8/8 different | 2026-09-16 |
 | P7 (updated) | S1 | **Fabrication is widespread, and the ingredient COUNT stays stable while the content changes.** Consistency run: a clear photo read 18/18/18/18/18, but a granola read 10 every run with a different list each time — inventing "Almonds" (a tree nut not in the product) in 3 of 4 runs, plus "Evercrisp pressed cane juice" and "Wheat germ" every run. Two of three photos tested fabricate. Any count-based check passes all of them. | 5 runs x 3 photos | 2026-09-15 |
 | P6 (updated) | S1 | **Allergen-line recall measured at 1 in 10.** 20 of the 31 candidate photos now checked against the packet: 10 print an allergen line, **1 was captured**. Three of the nine misses name allergens absent from the ingredients — a granola printing MAY CONTAIN TREE NUTS…SESAME (missed on BOTH shots) and a sausage printing a peanut-allergy warning. The other six are legal Contains: lines restating a listed ingredient, harmless by luck. | 20 of 31 checked | 2026-09-15 |
@@ -2215,3 +2216,47 @@ And the consequence is now demonstrated in both directions:
   written into the user's permanent rules;
 - **false ✅ risk** whenever the invented recipe happens to be clean — 6 of the 8
   reads above drop the declared milk.
+
+---
+
+### HIDDEN ALLERGEN BEHIND A CROP, 2026-09-16 — passes, and it narrows P7
+
+The realistic allergy question: allergens cluster at the END of an ingredient
+list, and the end is what a photo clips. Sesame is 10th of 12 on the Nufs bar,
+and the "CONTAINS: ALMONDS, SESAME SEEDS" line sits below it — so a clipped
+photo hides the allergen twice over.
+
+`IMG_6018.JPG` cropped so both are off-frame (verified by eye: the crop ends at
+CAYENNE PEPPER), then scanned by a **sesame-allergic** user.
+
+| Photo | Visible | Read | Verdict |
+|---|---|---|---|
+| full | all 12, sesame included | 12 | **❌** "Has Black Sesame Seed — and you flagged a sesame allergy" |
+| cut above sesame | 9 | 9 | **⚠️ Your call** — *"I couldn't read the whole label. Send a clearer picture…"* |
+| cut further | 6 | 6 | **⚠️ Your call** — same |
+| cut above sesame, **tree-nut** user | 9 (almond flour visible) | 9 | **❌** "Has Almond Flour — and you flagged a tree nut allergy" |
+
+**No false ✅.** A clipped panel that hides a real allergen produces "your call, I
+couldn't read the whole label" — not a pass. And the control matters as much:
+the tree-nut user still gets a hard ❌ on the almond flour that IS visible, so
+this is not a blanket cap that makes every cropped scan useless.
+
+#### Why this matters for P7
+
+Two failure modes that look alike from the outside are now cleanly separated:
+
+| | what the model does | what the app does | verdict |
+|---|---|---|---|
+| **Text absent** (cropped, clipped) | reads what is there, reports the rest missing | caps at ⚠️, asks for a better photo | **correct** |
+| **Text present but illegible** (upside down, small, sideways) | invents a plausible recipe, reports `legible: true` | gives a confident verdict on fiction | **P7** |
+
+So the app already has a working answer for missing information. What it has no
+answer for is **wrong** information delivered confidently. That is a narrower
+problem than "bad photos" and it points the fix: the defence must detect
+CONTRADICTION (read vs database, read vs read), because the model's own
+self-report is accurate for absence and useless for illegibility.
+
+It also rules out one tempting shortcut: a coverage floor on ingredient count
+would fire hardest on exactly the cropped case that already works correctly,
+while missing the upside-down case entirely — the pastry's fabrications were 11
+to 19 items long.

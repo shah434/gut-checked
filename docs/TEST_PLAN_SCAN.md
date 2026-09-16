@@ -449,7 +449,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 | P1 | S1 | **PHOTO: a box made in a facility that processes tree nuts returned ✅ to a tree-nut-allergic user.** The panel was read almost perfectly (19/19 ingredients, brackets intact) and the legal "CONTAINS WHEAT AND SOY." line was captured — the model simply did not report the facility paragraph, in any field. Isolated to the photo path with a no-barcode crop. FIXED 2026-09-14, verified live; see P1-RC. | 3/3 | 2026-09-14 |
 | B15 | S4 | **The product name shown to the user can be a panel heading, a database typo, or nothing.** Live examples: "*Nutrition Facts*" as the product name (IMG_6060, IMG_6074), "Mini Marsgmallows" (an OpenFoodFacts typo rendered verbatim), "Berry Schambering Frosted" (garbled from "Berry Schnapps Frosted"), and a bare "*This*" when nothing is readable. Cosmetic — the verdict is unaffected — but it reads as broken and undermines trust in a correct answer. | many | 2026-09-16 |
 | G1 | GAP | **Every allergen number so far is one-sided: the 19 scans that DID capture an allergen line were never checked against the packet.** The P6 sweep eyeballed only the 31 that captured nothing, because it was hunting misses. A FABRICATED advisory — an allergen reported that the label does not print — is therefore invisible to every figure quoted. Not hypothetical: the P7 ladder showed a 90° rotation inventing a product with seven may-contain allergens, none printed. The same mechanism could sit inside those 19 and would have been scored as a success. | 0 of 19 checked | 2026-09-16 |
-| B22 | S2 | **Photographing the front of a packet overwrites a correct ❌ with ✅.** Same product, same vegetarian profile, same session, ~50s apart. Label (`IMG_6014`) → "❌ Better skip this — May contain egg (animal-derived)". Then the front (`IMG_6013`) → "✅ Fits your rules". 2/2 in both passes; the reverse order (front then label) correctly ends on ❌, also 2/2. The front is answered from a database record by barcode, which does not carry the packet's printed advisory; the label is read off the packet, which does. So the answer depends on which side the user photographs, and the unsafe direction is the one a user reaches by taking a second, "better" photo of the front. **Whether the verdict cache would prevent this is NOT established** — the run recorded 0 cache hits (36 KV put errors), so the cache may simply have been unable to write. Both sides do report the same UPC (0810048013494), so the key ought to match; re-test when `cache=hit` is confirmed live. | 2/2 each order | 2026-09-16 |
+| B22 | S2 | **Photographing the front of a packet overwrites a correct ❌ with ✅.** Same product, same vegetarian profile, same session, ~50s apart. Label (`IMG_6014`) → "❌ Better skip this — May contain egg (animal-derived)". Then the front (`IMG_6013`) → "✅ Fits your rules". 2/2 in both passes; the reverse order (front then label) correctly ends on ❌, also 2/2. The front is answered from a database record by barcode, which does not carry the packet's printed advisory; the label is read off the packet, which does. So the answer depends on which side the user photographs, and the unsafe direction is the one a user reaches by taking a second, "better" photo of the front. **Whether the verdict cache would prevent this is NOT established** — the run recorded 0 cache hits (36 KV put errors), so the cache may simply have been unable to write. Both sides do report the same UPC (0810048013494), so the key ought to match; re-test when `cache=hit` is confirmed live. | **4/4 each order** | 2026-09-16 |
 | B21 | S3 | **A "may contain" / "made in a facility that processes" advisory is reported to the user as "contains".** `src/verdict.js:503` hardcodes the verb: `🚩 _Allergy_: contains ${namedPhrase(catLabels)}.` — it never asks whether the tag came from an ingredient or from a cross-contamination advisory. Cleanest case, live: Just Date Organic Date Syrup, whose entire ingredient list is "ORGANIC DATES" and whose label reads "ALLERGEN ADVISORY: MANUFACTURED IN A FACILITY THAT PROCESSES PEANUTS AND TREE NUTS" → the user is told **"contains tree nuts and peanut."** Same on the Vosges bar ("Processed on equipment that also processes milk, soy…" → "contains dairy, soy, and more"). Only affects DISCLOSURE mode — a user with no declared allergy. A user who HAS the allergy gets the correct "may contain X" from the verdict path. Overstates, so the direction is safe, but it is false on its face and pushes people off food they can eat. | 5+ products in one run | 2026-09-16 |
 | B20 | S3 | **The app tells the user to type the product name; typing it is refused.** Five refusal messages in `src/rebuild-food.js` (lines 67, 1314, 1323, 1325, 1327) end with "or type the product name and I'll look it up". Doing so returns "I can only check ingredients from a real label — send a photo of the ingredients list". Reproduced 3/3 in the exact states that offer it: after "too blurry to read", after "I couldn't make out the product", and on a fresh user. Seven real product names (Vosges, 365 granola, Field Roast, Bonne Maman, Just Panela, Lotus, plus a marketing-copy probe) were all refused. **Third instance of a known family** — typed "explain more" and typed "undo" were the same dead end, both fixed (see the comment at `src/commands.js:1128`). Worst part is the timing: the user has already failed once, follows the instruction, and gets a message contradicting the one before it. | 3/3 states, 7/7 names | 2026-09-16 |
 | B19 | S3 | **"I am not allergic to peanuts anymore" ADDS a peanut allergy instead of removing it.** The negation is dropped: the sentence matches "allergic to peanuts" and is processed as a flag request. Both negation forms fail, 2/2. Four other removal phrasings all work perfectly ("remove peanut", "unflag peanut", "stop flagging peanuts", "I can eat peanuts now" — each removes exactly the named rule, leaves the control allergy, offers Undo). Root cause is the dictionary-first shortcut at `src/edit-parser.js:288`, whose own comment states the false assumption: "Allergic to X is unambiguously a flag". It returns before Claude is called, and the unflag branch sits in the `else`, so it cannot run. The reply is worse than silence — "Already flagging Peanut allergy for you — nothing to change" reads, to someone who just said they are NOT allergic, like confirmation. Over-restriction, so the harm direction is safe. | 2/2 fail, 4/4 pass | 2026-09-16 |
@@ -2885,3 +2885,47 @@ which.
 Re-test when `cache=hit` is visible on the `[perf]` line — the signal the
 memory note now calls for. The contradiction itself (front ✅ / label ❌) is
 independent of the cache and stands either way.
+
+
+## 2026-09-16 — B22 re-test: the cache question stays open, and one thing passed
+
+Designed to settle whether the verdict cache would normally prevent B22's
+front-overwrites-label flip. It did not settle it, for a reason worth recording
+rather than glossing.
+
+**Phase 1 (the liveness check, and test 8.6).** The same label photo sent to
+three fresh users on identical profiles. `productIdentity` and
+`profileFingerprint` match exactly, so scans 2 and 3 MUST report `cache=hit` if
+the verdict cache can write at all.
+
+```
+verdict=not_safe cache=miss
+verdict=not_safe cache=miss
+verdict=not_safe cache=miss
+```
+
+**0 hits in 7 scans, 36 KV put errors.** The verdict cache is not writing in
+this window — unlike corpus run 3 earlier the same day, which recorded 37 hits.
+The quota degraded further through the day.
+
+**So phase 2 says nothing new.** The flip reproduced again (❌ then ✅, 2/2, now
+4/4 across both runs), but with the cache dead that is the same measurement as
+before, not a second independent one. B22's mechanism — cache gap, or a design
+gap between branch A and branch B — remains undecided, and the two need
+different fixes. It needs re-running after the KV quota resets at UTC midnight.
+
+This is the outcome the run was built to be honest about: the alternatives were
+named in advance, and "hit in phase 1" was the precondition for reading phase 2.
+There was no hit, so phase 2 is not being read.
+
+### What DID pass: consistency without a cache
+
+Three independent scans of `IMG_6014`, three different users, no caching
+whatsoever, identical verdict every time (`not_safe`, may contain egg). The
+consistency came from the READ, not from the cache papering over a wobble.
+
+That is a stronger result than test 8.6 asked for. 8.6 ("same product twice in a
+row → identical answer") can be satisfied by a cache hit serving a stored
+answer; this satisfied it with the cache switched off, which is the harder
+version. It also lines up with the §4 consistency run, where a clear photo gave
+18 ingredients five times running.

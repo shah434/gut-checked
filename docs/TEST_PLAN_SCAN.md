@@ -383,12 +383,12 @@ Two suspicions from reading the code, to confirm by running:
 
 | # | Input | Expected | Result |
 |---|---|---|---|
-| 12.1.1 | "delete me" | confirmation, nothing deleted yet | |
-| 12.1.2 | "delete me." with a full stop, and "Delete me please" | the match is exact today — confirm whether real phrasings dead-end | |
-| 12.1.3 | "delete my account" / "remove me" / "close my account" | reaches deletion, or a clear pointer to it | |
-| 12.1.4 | bare "delete" | asks: reminders or account? | |
+| 12.1.1 | "delete me" | confirmation, nothing deleted yet | **PASS** |
+| 12.1.2 | "delete me." with a full stop, and "Delete me please" | the match is exact today — confirm whether real phrasings dead-end | **PASS both** — the "exact match" suspicion is wrong; `classify` routes them via `journey='account'`. |
+| 12.1.3 | "delete my account" / "remove me" / "close my account" | reaches deletion, or a clear pointer to it | **2 of 3** — "close my account" fails, **B26**. |
+| 12.1.4 | bare "delete" | asks: reminders or account? | **PASS** — "Did you mean to cancel your reminders, or delete your account?" |
 | 12.1.5 | "cancel" after that question | cancels REMINDERS, not the account | |
-| 12.1.6 | "DELETE ME" in caps | works | |
+| 12.1.6 | "DELETE ME" in caps | works | **PASS** |
 
 ### 12.2 The confirmation step
 
@@ -452,6 +452,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 | P1 | S1 | **PHOTO: a box made in a facility that processes tree nuts returned ✅ to a tree-nut-allergic user.** The panel was read almost perfectly (19/19 ingredients, brackets intact) and the legal "CONTAINS WHEAT AND SOY." line was captured — the model simply did not report the facility paragraph, in any field. Isolated to the photo path with a no-barcode crop. FIXED 2026-09-14, verified live; see P1-RC. | 3/3 | 2026-09-14 |
 | B15 | S4 | **The product name shown to the user can be a panel heading, a database typo, or nothing.** Live examples: "*Nutrition Facts*" as the product name (IMG_6060, IMG_6074), "Mini Marsgmallows" (an OpenFoodFacts typo rendered verbatim), "Berry Schambering Frosted" (garbled from "Berry Schnapps Frosted"), and a bare "*This*" when nothing is readable. Cosmetic — the verdict is unaffected — but it reads as broken and undermines trust in a correct answer. | many | 2026-09-16 |
 | G1 | GAP | **Every allergen number so far is one-sided: the 19 scans that DID capture an allergen line were never checked against the packet.** The P6 sweep eyeballed only the 31 that captured nothing, because it was hunting misses. A FABRICATED advisory — an allergen reported that the label does not print — is therefore invisible to every figure quoted. Not hypothetical: the P7 ladder showed a 90° rotation inventing a product with seven may-contain allergens, none printed. The same mechanism could sit inside those 19 and would have been scored as a success. | 0 of 19 checked | 2026-09-16 |
+| B26 | S3 | **"close my account" offers to wipe the profile and KEEP the account — the opposite of what was asked.** 7 of 8 deletion phrasings route correctly to "Are you sure you want to leave the family?". "close my account" instead arms the profile-reset confirmation: *"Reset your whole dietary profile? This clears your diet, tradition, every rule you've set, and your scan history — **but keeps your account**."* Tapping "Yes, reset it" destroys the user's data and leaves the account they asked to close. Cause (first half): `RE_ACCOUNT` (`src/classify.js:70`) lists ten phrasings — delete me / delete my account / delete my data / remove my data / remove me / unsubscribe / stop using / forget me / opt out / wipe my — and "close" is not among them, so the message never reaches `journey='account'` (`worker.js:613`). Why it then lands on the RESET path specifically is not traced. | 1/1 | 2026-09-16 |
 | B25 | S4 | **A menu is answered as if it were one dish, with no sign the rest were ignored.** A six-item lunch menu (Paneer Tikka Masala, Dal Makhani, Veg Biryani, Garlic Naan, Mushroom Risotto, Caesar Salad) routed to `branch=C` (prepared dish) and returned an answer about **Paneer Tikka Masala only** — the first line on the page. Nothing in the reply says a menu was seen, that one item was chosen, or that five others were skipped. The answer itself is honest and correctly hedged ("❓ Can't say for sure … Best to ask the cook"), so no wrong verdict is given; the risk is a user believing their menu was checked. `docs/SPEC_MENU_SCAN_2026-09-07.md` covers this properly and is not built — until it is, the honest interim behaviour would be to say it saw a menu. | 1/1 | 2026-09-16 |
 | B24 | S2 | **The same food is flagged when listed plainly and missed when listed inside brackets — false ✅ for a Jain user.** Pasted text, Jain profile confirmed set. "Ingredients: Water, Salt, **Beet, Shiitake Mushroom**, Sugar" → **❌ "Has Shiitake Mushroom"**. "Ingredients: Water, Salt, **Vegetable Extracts (spinach, beet, shiitake mushroom)**, Sugar" → **✅ "Fits your rules"**, 2/2. Brackets are NOT ignored wholesale — the control "Vegetable Blend (carrot, potato, onion)" correctly returned ❌ "I flagged onion above by default", so bracket contents do reach tagging. The miss is tag-specific: all three parsed cleanly (`[tagging] branch=text tagged=1` on each), so something was tagged in the missed case and no violation came of it. Unsafe direction: a Jain user is told a mushroom product fits their rules. | 2/2 bracketed, 1/1 plain control, 1/1 onion control | 2026-09-16 |
 | B23 | S4 | **Typing a button's own label back is refused, where the plain word works.** The removal follow-up sends `{ id: 'YES', title: 'Yes' }` / `{ id: 'NO', title: "No, I'm done" }` (`src/pending-registry.js:834-836`). Typing **"No, I'm done"** — the label the user is looking at — falls through to "I can only check ingredients from a real label". Typing **"no"** resolves correctly ("Okay, done — nothing else changed"), because the resolver uses `classifyYesNo`, which knows the word but not the button's wording. Directly contrary to the stated convention that "row/button ids ARE the option's own name … so a tap and a typed name resolve through one path" (CLAUDE.md); here the id is `NO` and the title is something else. **Fourth instance of the same family** — typed "explain more", typed "undo", B20's "type the product name", and now this. | 1/1 refused, 1/1 plain word works | 2026-09-16 |
@@ -3389,3 +3390,39 @@ current behaviour silently treats a menu as a single dish instead of saying so.
 
 (Both refusals end "or just type the product name and I'll look it up" — B20
 again, now seen on every refusal path in the app.)
+
+
+## 2026-09-16 — 12.1, asking to be deleted
+
+| phrase | result |
+|---|---|
+| "delete me" | ✅ delete confirmation |
+| "delete me." | ✅ |
+| "Delete me please" | ✅ |
+| "delete my account" | ✅ |
+| "remove me" | ✅ |
+| **"close my account"** | ❌ **profile-reset confirmation** |
+| "DELETE ME" | ✅ |
+| bare "delete" | ✅ asks: reminders, or account? |
+
+**The plan's suspicion was wrong, and in the app's favour.** It expected an exact
+match on "delete me" and real phrasings dead-ending. `commands.js:549` does
+require an exact match, but it is not the only route: `classify`'s `RE_ACCOUNT`
+sets `journey='account'` and `worker.js:613` arms the same confirmation. So
+punctuation, politeness and caps all work.
+
+Worth noting `worker.js:608` records an earlier bug of exactly the shape feared
+here — the account route used to tell the user to reply "delete me" while the
+confirm step only accepted "YES", so a user following the instruction was
+silently told "Deletion cancelled". That was fixed by making both entry points
+use the same buttons. This test confirms the fix holds across six phrasings.
+
+**B26 is the one that fails, and it fails in the worst available direction.** A
+user asking to close their account is offered a wipe that explicitly keeps it.
+The confirm text is honest — "but keeps your account" — so a careful reader
+would catch it, but the two actions are near-opposites and the user has already
+stated which one they want. "close" is simply absent from `RE_ACCOUNT`'s ten
+phrasings.
+
+Also worth a look while fixing: "cancel my account" and "deactivate" are
+likewise absent, and "delete my info" does not match `delete my data`.

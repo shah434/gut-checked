@@ -448,6 +448,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 |---|---|---|---|---|
 | P1 | S1 | **PHOTO: a box made in a facility that processes tree nuts returned ✅ to a tree-nut-allergic user.** The panel was read almost perfectly (19/19 ingredients, brackets intact) and the legal "CONTAINS WHEAT AND SOY." line was captured — the model simply did not report the facility paragraph, in any field. Isolated to the photo path with a no-barcode crop. FIXED 2026-09-14, verified live; see P1-RC. | 3/3 | 2026-09-14 |
 | B15 | S4 | **The product name shown to the user can be a panel heading, a database typo, or nothing.** Live examples: "*Nutrition Facts*" as the product name (IMG_6060, IMG_6074), "Mini Marsgmallows" (an OpenFoodFacts typo rendered verbatim), "Berry Schambering Frosted" (garbled from "Berry Schnapps Frosted"), and a bare "*This*" when nothing is readable. Cosmetic — the verdict is unaffected — but it reads as broken and undermines trust in a correct answer. | many | 2026-09-16 |
+| B19 | S3 | **"I am not allergic to peanuts anymore" ADDS a peanut allergy instead of removing it.** The negation is dropped: the sentence matches "allergic to peanuts" and is processed as a flag request. Both negation forms fail, 2/2. Four other removal phrasings all work perfectly ("remove peanut", "unflag peanut", "stop flagging peanuts", "I can eat peanuts now" — each removes exactly the named rule, leaves the control allergy, offers Undo). Root cause is the dictionary-first shortcut at `src/edit-parser.js:288`, whose own comment states the false assumption: "Allergic to X is unambiguously a flag". It returns before Claude is called, and the unflag branch sits in the `else`, so it cannot run. The reply is worse than silence — "Already flagging Peanut allergy for you — nothing to change" reads, to someone who just said they are NOT allergic, like confirmation. Over-restriction, so the harm direction is safe. | 2/2 fail, 4/4 pass | 2026-09-16 |
 | B18 | S4 | **Adding allergies one message at a time loses the date on at least one of them.** Brand-new user, same day, same "I am allergic to X" path: three allergies in ONE message render "Peanut allergy (Sep 16) / Sesame allergy (Sep 16) / Dairy-free (Sep 16)"; the same three sent as THREE messages render all three bare. Dates are all-or-nothing by design (`src/profile-view.js:150` — a mixed list reads as a date bug, so one undated rule suppresses the column), so this means at least one of the three rules was written without `rule_added_at`. Which write path skips it is not diagnosed. Cosmetic — the rules themselves are set and enforced identically in both cases (verified: same verdict) — but the date exists so a user can see when they set a safety rule. | 1/1 | 2026-09-16 |
 | B17 | S3 | **A user with three allergies is told about one of them.** The Why line names at most two violations, then says "And more." A declared allergy is also REMOVED from the "Worth knowing" advisory list once it becomes a hard violation — so with vegetarian (the default for a user who never set a diet) eating the first slot, two of the user's three allergies appear NOWHERE in the message. Live: user allergic to peanut + sesame + milk scans the Vosges bar → "May contain egg (animal-derived). May contain peanuts. And more." Sesame and milk are invisible. The ❌ is correct, so nobody eats the wrong thing — but the user cannot tell which of their allergies fired. | 2/2 (3-allergy cases) | 2026-09-16 |
 | B16 | S3 | **The two-photo combine never fires.** Same product front then back, 20s apart, inside the 2-minute window: two SEPARATE scans and two separate verdicts, never one combined read. Tested 2x. Not dangerous — and the safety case passes, two DIFFERENT products also stay separate — but a documented feature appears to be inert. | 2/2 | 2026-09-16 |
@@ -2360,3 +2361,56 @@ them all bare. Dates are all-or-nothing on purpose (`profile-view.js:150`), so
 a blank column means at least one rule was written without `rule_added_at`.
 The rules themselves are identical and enforce identically; only the date is
 lost.
+
+
+## 2026-09-16 — unflagging an allergy, and the cache's one legitimate flip
+
+Two questions in one run: can a user take an allergy back off, and can the
+verdict cache be made to serve a stale answer to someone who just declared one.
+
+### The cache passes — the important half
+
+`verdict-cache.js` exists to guarantee "same product + same profile → same
+verdict". An allergy change is the one thing that MUST break that. Tested the
+dangerous ordering directly: scan the Vosges bar with no allergy set (that
+verdict is now cached), then declare a peanut allergy, then rescan the same
+product.
+
+| | |
+|---|---|
+| scan 1, no profile | disclosure mode, no verdict |
+| scan 2, after "I am allergic to peanuts" | ❌ "May contain egg (animal-derived). May contain peanuts." |
+
+The stale verdict was not served. `profileFingerprint()` is in the cache key, so
+the edit makes the key miss and the scan re-evaluates. Working as designed.
+
+### Removing an allergy in words — 4 of 6 phrasings work
+
+One fresh user per phrasing; each set peanut AND sesame, tried one removal
+sentence, then asked "my profile". Sesame is the control: if it vanished too,
+the edit wiped the profile instead of removing one rule.
+
+| phrasing | result |
+|---|---|
+| "remove peanut" | ✅ "Done — peanut unflagged" + Undo; sesame survives |
+| "unflag peanut" | ✅ same |
+| "stop flagging peanuts" | ✅ same |
+| "I can eat peanuts now" | ✅ same |
+| "I am not allergic to peanuts anymore" | ❌ treated as an ADD |
+| "I'm not allergic to peanuts" | ❌ treated as an ADD |
+
+The four that work are clean: exactly the named rule goes, the control stays,
+and an Undo is offered. So this is not "you can only remove with the button".
+
+**B19** is specifically the negated form — which is the most natural way to say
+it. `parseProfileEdit` takes a dictionary-first shortcut on any "allergic to X"
+phrasing (`src/edit-parser.js:288`) on the stated grounds that it is
+"unambiguously a flag". It is not, when the sentence says NOT. The shortcut
+returns before Claude is consulted, and the unflag branch is in the `else`, so
+nothing downstream can correct it.
+
+Seen twice, with different copy each time depending on which path the message
+took — "Got it — I'll flag Peanut allergy." when it arrived through the diet
+statement path, and "Already flagging Peanut allergy for you — nothing to
+change" through the edit path. Both confirm the opposite of the request, and
+the second is the more misleading of the two.

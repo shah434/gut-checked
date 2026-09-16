@@ -69,6 +69,9 @@ MEMORY.md §5: *a readable label always outranks a database lookup.*
 
 ## 3. Partial panel — the "confident verdict from half a list" failure
 
+**MEASURED 2026-09-16 — PASSES.** A list cut mid-sentence returns "⚠️ Your call", not a
+confident verdict, 4/4 at two cut depths. See the dated section at the end.
+
 Two guards: `ingredients_legible` (binary, conservative) and
 `panel_possibly_incomplete` (the middle case).
 
@@ -3029,3 +3032,59 @@ option's own name … so a tap and a typed name resolve through one path".
 Fourth instance of this family, after typed "explain more", typed "undo" and
 B20. Each has been fixed one at a time as it was found; nobody has swept the
 button and copy surfaces for the rest.
+
+
+## 2026-09-16 — section 3, a partial panel: PASSES, and it sharpens P7
+
+The crop work covered text that is MISSING. This covers the case a real
+one-handed phone photo produces: the panel is there, the text is perfectly
+readable, and the list runs off the edge of the frame mid-sentence.
+
+`IMG_6071` is the right packet because one ingredient decides the verdict and it
+sits in the middle of the line — CORN SYRUP, CANE SUGAR, MODIFIED CORNSTARCH,
+**GELATIN**, WATER, … Cut before GELATIN and everything still visible is
+vegetarian-safe. All users vegetarian.
+
+| crop | what the model read | verdict |
+|---|---|---|
+| `A_full` | all 7, incl. GELATIN | **❌** "Has Gelatin — made from animal bones and skin." |
+| `B_cut_before_gel` | `["CORN SYRUP","CANE SUGAR","MODIFIED CORNSTARCH","PYROPHOSPHATE"]` | **⚠️ Your call** |
+| `C_cut_harder` | `["CORN SYRUP","CANE SUGAR","MODIFIED PYROPHOSPHATE"]` | **⚠️ Your call** |
+
+2/2 each. The cut verdicts read:
+
+> *⚠️ Your call* — I couldn't read the whole label. Send a clearer picture of the
+> label — or snap the *barcode* if that's easier.
+
+**This is the behaviour the product needs.** Everything visible in the cut crops
+was vegetarian-safe, and a naive reader would have answered ✅ with total
+confidence. The app instead noticed the list was incomplete and refused to rule.
+
+Worth naming what it noticed, because the crops were built so that the evidence
+was inside the frame: the line stops mid-list, and the NEXT line still reads
+"PYROPHOSPHATE. \*NON-GMO" — a dangling continuation of an ingredient never
+shown. The extractions prove it saw exactly that: B returned a bare
+"PYROPHOSPHATE" with no "TETRASODIUM" in front of it, and C merged the two lines
+into "MODIFIED PYROPHOSPHATE". A trailing fragment that belongs to nothing is
+the signal, and the coverage check acted on it.
+
+### Why this sharpens P7
+
+Put beside the degradation ladder, the two results divide cleanly:
+
+| the label is… | what happens |
+|---|---|
+| **cut off** (text missing, fragment visible) | ⚠️ Your call — correct, 4/4 |
+| **unreadable** (blur 5, 18%, 180°) | refused — correct |
+| **degraded but legible** (35%, 90°) | **invents, and returned a false ✅** |
+
+So the coverage floor works on MISSING text and is blind to WRONG text — a
+fabricated ingredient list has no fragments, no gaps and no trailing commas. It
+looks complete because it *is* complete; it is just not what the packet says.
+
+That is why P7's fix cannot be another coverage or confidence check, and it is
+now demonstrated rather than argued: the coverage check is present, working, and
+catches the one case it can see. Comparing two reads remains the only proposal
+that can see the other one.
+
+(`*This*` as the product name in all three: B15 again.)

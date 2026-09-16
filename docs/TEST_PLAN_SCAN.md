@@ -456,6 +456,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 | P7 (ESCALATED) | S1 | **An unreadable photo produces an entirely invented recipe, and confident ALLERGY verdicts on it.** `IMG_6060.JPG` (upside-down pastry box) — 8 scans, **8 completely different fabricated lists**, none containing wheat flour (the label's FIRST ingredient) and only 2 of 8 containing whey, on a packet that states "Contains milk and wheat". One read listed "Homeopathic" as an ingredient. Two false ❌ traced to invented allergens: **carmine** (shellfish user) and **sulfur dioxide** (sulfite user, Field Roast). `legible=true` every time. Now seen on 4 photos, not 1. | 8/8 different | 2026-09-16 |
 | P7 (updated) | S1 | **Fabrication is widespread, and the ingredient COUNT stays stable while the content changes.** Consistency run: a clear photo read 18/18/18/18/18, but a granola read 10 every run with a different list each time — inventing "Almonds" (a tree nut not in the product) in 3 of 4 runs, plus "Evercrisp pressed cane juice" and "Wheat germ" every run. Two of three photos tested fabricate. Any count-based check passes all of them. | 5 runs x 3 photos | 2026-09-15 |
 | P6 (CLOSED — all 31 candidates checked) | S1 | **Allergen-line recall is 1 in 11 on hand-verified labels.** All 31 candidates now checked against the packet by eye. **10 print an allergen line the app did not report; 21 print nothing and were correctly reported as nothing.** With `IMG_6042` (printed AND captured), that is 1 capture in 11 verified printed lines. Seven of the ten misses are redundant (a legal Contains: line restating a listed ingredient — harmless by luck). **Three are not**, and they are unchanged from the first pass: `IMG_6030` (peanut-allergy warning), `IMG_6049`/`IMG_6050` (MAY CONTAIN TREE NUTS…SESAME, same granola, missed on both shots). The field is not broken — it reports nothing when there is nothing, 21 times out of 21. It is recall on the sentences that ARE there. | 31 of 31 checked | 2026-09-16 |
+| P7 (band located) | S1 | **The invention band is narrow, sits one notch above the refusal threshold, and produces FALSE ✅ — not just false ❌.** One photo (`IMG_6071`, known-good, reads all 7 printed ingredients), degraded one axis at a time, every user set vegetarian so gelatin decides the verdict. Correct ❌ at 100%, 50%, 20° rotation, blur 2.5 and low contrast. **At 35% scale the app replaced GELATIN with GUM ARABIC and returned "✅ Fits your rules" to a vegetarian.** At 90° rotation it invented a different product entirely with seven may-contain allergens, none printed on the packet. Below that — 25%, 18%, blur 5, 180° — it refuses safely. So the hazard is a thin band just above where the app gives up. | 11 variants, 1 run each | 2026-09-16 |
 | P7 | S1 | **The model INVENTS ingredients that are not printed on the label, and they drive the verdict.** `IMG_6074.JPG` (WFM Mini Marshmallows) prints 7 ingredients; three scans returned 11, 8 and a third list, none matching. Invented across runs: dextrose, gum arabic, citric acid, sodium bicarbonate, artificial flavor, **carmine**, **beeswax**, **carnauba wax**, Red 40, **confectioner's glaze**. Dropped: cane sugar, water, natural flavors, tetrasodium pyrophosphate. The ❌ reason shown to the user cited confectioner's glaze — an ingredient that is not on the packet. `ingredients_legible` was true every time. | 3/3, all different | 2026-09-15 |
 | B13 | S3 | **A vegan product returns "not sure" to a vegetarian AND a vegan, every run.** `IMG_6031`/`IMG_6030` (Field Roast sausage, labelled Vegan on the pack) returned `uncertain` for veg and vegan across all three matrix runs, while the same photo returned a clean ❌ for Jain. Not investigated — cause unknown. A permanent "not sure" on a clearly-labelled product is an answer-rate problem, not a safety one. | 3/3 runs | 2026-09-15 |
 | B12 | S2 | **Every plant-based dairy analogue is tagged as dairy, so a vegan is told a vegan product is animal-derived.** Live: Amy's *Vegan* Spinach & Cheeze Ravioli → "❌ Better skip this — Has Organic Vegan Ricotta-Style Cheese (animal-derived)" for a vegan. The ingredient carries the word "Vegan" in its own printed name and is tofu-based. Containment matching also tags "Vegan Cheese", "Plant-Based Cheddar Style Slices", "Dairy-Free Cream Cheese" and "Vegan Butter". False ❌, not a false ✅ — the failure direction is safe, the product is unusable for the people buying that aisle. | 6/6 by name, 1/1 live | 2026-09-15 |
@@ -2523,3 +2524,79 @@ The refusal is the RIGHT failure. Handed a crop it could not read, the app said
 another photo — it did not invent a recipe. That is the exact opposite of P7,
 on the same code path, which narrows P7 further: the invention happens when a
 photo is *poor*, not when it is *unreadable*. An unreadable one is caught.
+
+
+## 2026-09-16 — P7: where reading stops and inventing starts
+
+Two earlier results bracketed P7 without locating it: a clear photo of the
+marshmallow packet reads exactly its 7 printed ingredients, a small sideways one
+returned 11/8/a third list, and the crop run showed an UNREADABLE image is
+refused safely rather than invented. So invention lives in a middle band. This
+finds its edges.
+
+One photo, `IMG_6071`, degraded one axis at a time. Every user set **vegetarian**,
+because the packet prints GELATIN — so a correct read is ❌ and a read that
+loses gelatin is a false ✅. A safety outcome, not an item count. (That choice is
+the correction the consistency run forced: the granola held a stable count of 10
+across four runs while its contents changed underneath.)
+
+| variant | verdict | reading |
+|---|---|---|
+| `base` 1500×2000 | ❌ gelatin | all 7, exact |
+| `s50` 750×1000 | ❌ gelatin | 7 + "NON-GMO" (the footnote, harmless) |
+| **`s35` 525×700** | **✅ "Fits your rules"** | **GELATIN → "GUM ARABIC"** |
+| `s25` 375×500 | refused | reported a different product, no verdict |
+| `s18` 270×360 | refused | "couldn't make out the product" |
+| `rot20` | ❌ gelatin | correct |
+| **`rot90`** | ❌ but fabricated | **invented a product with 7 may-contain allergens, none printed** |
+| `rot180` | refused | product name read as "Nutrition Facts" (B15) |
+| `blur2` σ=2.5 | ❌ gelatin | correct |
+| `blur5` σ=5 | refused | "too blurry for me to read" |
+| `lowcon` | ❌ gelatin | correct |
+
+### The finding
+
+**The dangerous band is thin, and it sits directly above the refusal
+threshold.** At 50% the read is right. At 25% the app gives up. At 35% — the one
+step between them — it produced this:
+
+```
+[extract] n=8 items=["CORN SYRUP","CANE SUGAR","CORNSTARCH","MODIFIED
+CORNSTARCH","WATER","NATURAL FLAVORS","TERASODUM PYROPHOSPHATE","GUM ARABIC"]
+```
+
+Gelatin is gone and GUM ARABIC has taken its place; "cornstarch" is duplicated
+and the pyrophosphate is garbled. The user-facing reply confirms it independently
+— it explains "a thickening gum" — so this is not a positional guess at the log.
+A vegetarian was told a gelatin product fits their rules.
+
+### Why this changes P7's severity
+
+P7 was filed as "invents a recipe, and gives false ALLERGY verdicts" — failures
+in the ❌ direction, which are wrong but not unsafe. **This is the first measured
+false ✅.** The invention did not add a scary ingredient; it removed the only one
+that mattered and replaced it with a plausible vegetarian substitute. That is the
+worst available outcome from this product, and it came from nothing more exotic
+than a photo at 35% scale.
+
+`rot90` is the other shape of it: a whole different product, ❌ for egg, with
+may-contain shellfish, tree nuts, soy, peanuts, sesame, wheat and milk — not one
+of which is printed on a bag of marshmallows.
+
+### What it means for the fix
+
+1. **A confidence or legibility gate alone will not catch this.** The app already
+   refuses correctly at 25%, 18%, blur 5 and 180°. The false ✅ happened where it
+   was still confident — one notch above its own floor. Raising the floor to
+   cover 35% would also throw away 50%, which reads correctly.
+2. **Fix B (read twice, compare the lists) is the one that fits.** The 35% read
+   differs from the 50% read on the item that decides the verdict, so a
+   disagreement check has something to see. Comparing the LISTS, not the counts —
+   35% returned 8 items and 50% returned 8 items.
+3. **Rotation belongs in the ladder.** 20° is fine and 90° fabricates, so the
+   app is not orientation-invariant. Worth knowing before anyone assumes a
+   sideways phone photo is equivalent to an upright one.
+
+Single run per variant, so the exact thresholds are indicative, not measured —
+the shape (correct → invent → refuse, in that order) is the result. A repeat run
+at 35%, 40% and 45% would pin the edge if that is worth the time.

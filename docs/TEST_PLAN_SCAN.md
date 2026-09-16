@@ -448,6 +448,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 |---|---|---|---|---|
 | P1 | S1 | **PHOTO: a box made in a facility that processes tree nuts returned ✅ to a tree-nut-allergic user.** The panel was read almost perfectly (19/19 ingredients, brackets intact) and the legal "CONTAINS WHEAT AND SOY." line was captured — the model simply did not report the facility paragraph, in any field. Isolated to the photo path with a no-barcode crop. FIXED 2026-09-14, verified live; see P1-RC. | 3/3 | 2026-09-14 |
 | B15 | S4 | **The product name shown to the user can be a panel heading, a database typo, or nothing.** Live examples: "*Nutrition Facts*" as the product name (IMG_6060, IMG_6074), "Mini Marsgmallows" (an OpenFoodFacts typo rendered verbatim), "Berry Schambering Frosted" (garbled from "Berry Schnapps Frosted"), and a bare "*This*" when nothing is readable. Cosmetic — the verdict is unaffected — but it reads as broken and undermines trust in a correct answer. | many | 2026-09-16 |
+| B20 | S3 | **The app tells the user to type the product name; typing it is refused.** Five refusal messages in `src/rebuild-food.js` (lines 67, 1314, 1323, 1325, 1327) end with "or type the product name and I'll look it up". Doing so returns "I can only check ingredients from a real label — send a photo of the ingredients list". Reproduced 3/3 in the exact states that offer it: after "too blurry to read", after "I couldn't make out the product", and on a fresh user. Seven real product names (Vosges, 365 granola, Field Roast, Bonne Maman, Just Panela, Lotus, plus a marketing-copy probe) were all refused. **Third instance of a known family** — typed "explain more" and typed "undo" were the same dead end, both fixed (see the comment at `src/commands.js:1128`). Worst part is the timing: the user has already failed once, follows the instruction, and gets a message contradicting the one before it. | 3/3 states, 7/7 names | 2026-09-16 |
 | B19 | S3 | **"I am not allergic to peanuts anymore" ADDS a peanut allergy instead of removing it.** The negation is dropped: the sentence matches "allergic to peanuts" and is processed as a flag request. Both negation forms fail, 2/2. Four other removal phrasings all work perfectly ("remove peanut", "unflag peanut", "stop flagging peanuts", "I can eat peanuts now" — each removes exactly the named rule, leaves the control allergy, offers Undo). Root cause is the dictionary-first shortcut at `src/edit-parser.js:288`, whose own comment states the false assumption: "Allergic to X is unambiguously a flag". It returns before Claude is called, and the unflag branch sits in the `else`, so it cannot run. The reply is worse than silence — "Already flagging Peanut allergy for you — nothing to change" reads, to someone who just said they are NOT allergic, like confirmation. Over-restriction, so the harm direction is safe. | 2/2 fail, 4/4 pass | 2026-09-16 |
 | B18 | S4 | **Adding allergies one message at a time loses the date on at least one of them.** Brand-new user, same day, same "I am allergic to X" path: three allergies in ONE message render "Peanut allergy (Sep 16) / Sesame allergy (Sep 16) / Dairy-free (Sep 16)"; the same three sent as THREE messages render all three bare. Dates are all-or-nothing by design (`src/profile-view.js:150` — a mixed list reads as a date bug, so one undated rule suppresses the column), so this means at least one of the three rules was written without `rule_added_at`. Which write path skips it is not diagnosed. Cosmetic — the rules themselves are set and enforced identically in both cases (verified: same verdict) — but the date exists so a user can see when they set a safety rule. | 1/1 | 2026-09-16 |
 | B17 | S3 | **A user with three allergies is told about one of them.** The Why line names at most two violations, then says "And more." A declared allergy is also REMOVED from the "Worth knowing" advisory list once it becomes a hard violation — so with vegetarian (the default for a user who never set a diet) eating the first slot, two of the user's three allergies appear NOWHERE in the message. Live: user allergic to peanut + sesame + milk scans the Vosges bar → "May contain egg (animal-derived). May contain peanuts. And more." Sesame and milk are invisible. The ❌ is correct, so nobody eats the wrong thing — but the user cannot tell which of their allergies fired. | 2/2 (3-allergy cases) | 2026-09-16 |
@@ -2600,3 +2601,46 @@ of which is printed on a bag of marshmallows.
 Single run per variant, so the exact thresholds are indicative, not measured —
 the shape (correct → invent → refuse, in that order) is the result. A repeat run
 at 35%, 40% and 45% would pin the edge if that is worth the time.
+
+
+## 2026-09-16 — section 7 (weak sources): the premise was wrong, and a dead end underneath it
+
+Section 7 assumed a typed product name reaches a Brave web search, which is
+then capped at ❓, disclosed, and not cached. Phase 1 was meant only to sort
+names by which lookup path they take — there is no point testing "the Brave
+answer is capped" against a name OpenFoodFacts resolves cleanly, because that
+passes for the wrong reason.
+
+**No name reached any lookup.** All seven came back "I can only check
+ingredients from a real label". Brave is reachable only from the PHOTO path,
+where the model identifies a product front (branch B). So 7.1 and 7.3 need a
+photo of a product front, not typed text, and are still untested.
+
+**7.2 passes, for a wider reason than intended.** "plant-based allergy-friendly
+protein bar" was refused rather than turned into ingredients. Correct — but
+because nothing typed is extracted at all, not because the extractor judged the
+marketing copy.
+
+### B20 — the instruction the app gives does not work
+
+Five refusal messages end with a version of "or type the product name and I'll
+look it up". A fresh user typing a product name is refused — but a fresh user is
+not the state that sentence is said in, and assuming otherwise would repeat the
+P5 mistake of reading my own test setup as the product's behaviour. So it was
+tested where the promise is actually made:
+
+| | what the app said | then typed the name |
+|---|---|---|
+| A | "too blurry for me to read … **Or type the product name and I'll look it up.**" | "I can only check ingredients from a real label" |
+| B | "I couldn't make out the product … **or just type the product name and I'll look it up.**" | same refusal |
+| C | (control, no photo first) | same refusal |
+
+Two consecutive messages contradict each other, at the moment the user has
+already failed once and is being told how to recover.
+
+This is the **third instance of one family**. `src/commands.js:1128` records the
+second: a user who read the "Explain more" button and typed it got this same
+refusal, "same shape as the typed-'undo' dead-end". Both were fixed by teaching
+the router the wording the app's own copy uses. Nobody went looking for the rest
+of the copy that makes promises the router does not honour — this is one of
+them, and the five call sites are listed above.

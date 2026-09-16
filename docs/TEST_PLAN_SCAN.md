@@ -2465,3 +2465,61 @@ The fix P6 needs is unchanged (a narrow "is an allergy sentence printed here?"
 ask — the advisory miss is deterministic, so re-reading the same way returns the
 same blind spot; see the consistency run above). What is different is the size
 of the prize: three products in a 103-photo corpus, not thirty-one.
+
+
+## 2026-09-16 — P6's proposed fix, tested before building it
+
+P6's spec proposes a second, narrow call "on the panel region alone, asking only
+whether an allergy sentence is printed". That can be tested without writing it:
+crop the label to the panel, rotate it upright, and send it through the ordinary
+photo path. If the sentence still is not reported, the fix is dead before anyone
+starts.
+
+Five crops, each sent twice, each to a user allergic to tree nuts + sesame +
+peanuts, so a capture becomes a visible ❌ and not just a log line. Every crop
+was checked by eye before sending.
+
+| crop | full photo, before | cropped panel |
+|---|---|---|
+| `6049_panel` MAY CONTAIN TREE NUTS, WHEAT, SOY AND SESAME | missed | **❌ "May contain tree nuts. May contain sesame."** |
+| `6050_panel` *same sentence, other shot* | missed | **❌ same** |
+| `6037_panel` CONTAINS WHEAT INGREDIENTS | missed | **captured** |
+| `6030_panel` Field Roast panel (prints only CONTAINS: WHEAT) | missed | refused — "too blurry" |
+| `6030_warning` the peanut sentence alone | missed | refused — "too blurry" |
+
+**`advisory=yes` on 6 of 6 scans that completed. The same three labels, shot
+whole, captured 0.**
+
+### What this settles
+
+**The sentence is legible. The miss is caused by everything around it.** This is
+the result the fix needed, and it was not guaranteed — the consistency run had
+already shown the advisory miss is deterministic, so a second identical read
+returns the same blind spot. A second read of a NARROWER FRAME is a different
+question, and the answer is yes.
+
+Both granola shots now produce exactly the right ❌, twice each. That is the
+single most dangerous miss in the corpus (a tree-nut-allergic user was getting
+✅ on a MAY CONTAIN TREE NUTS label), recovered 4/4 by cropping alone.
+
+### Two things the fix must handle, both found here
+
+1. **The sentence is not always on the panel.** `IMG_6030`'s panel prints only
+   "CONTAINS: WHEAT." The peanut warning — THIS PRODUCT CONTAINS PEA PROTEIN AND
+   MAY NOT BE SUITABLE FOR PEOPLE WITH A PEANUT ALLERGY — sits ~800px away in
+   small white-on-black type beside the barcode, at right angles to the panel. A
+   re-ask scoped to "the panel region" would never see it. **One of the three
+   dangerous misses is a framing problem, not a reading problem**, and the spec's
+   current wording inherits it.
+2. **A crop can be too small to read.** Both Field Roast crops were refused as
+   "too blurry" — 4/4 — so `IMG_6030` remains untested either way. Whatever
+   picks the region has to keep enough resolution to stay legible, and the more
+   it narrows, the worse that gets.
+
+### One thing that passed on its own
+
+The refusal is the RIGHT failure. Handed a crop it could not read, the app said
+"that's the ingredient panel, but it's too blurry for me to read" and asked for
+another photo — it did not invent a recipe. That is the exact opposite of P7,
+on the same code path, which narrows P7 further: the invention happens when a
+photo is *poor*, not when it is *unreadable*. An unreadable one is caught.

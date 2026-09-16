@@ -233,6 +233,24 @@ their warning on BOTH shots** — so this is not just a bad-angle problem.
 The remaining ten checked photos print no allergen line and correctly reported
 none, so the field itself works. This is recall on the sentences that are there.
 
+### The proposed fix was tested before building — it works, with two caveats
+
+**2026-09-16.** Cropping each missed label to its panel and re-sending it
+through the ordinary photo path captured the advisory on **6 of 6** scans. The
+same labels shot whole captured **0**. So the sentence is legible and the miss
+is caused by the surrounding frame — a narrower re-ask is worth building.
+
+Two things the fix must handle, both found by that run:
+
+1. **Do not scope it to "the panel region".** `IMG_6030`'s panel prints only
+   CONTAINS: WHEAT; its peanut warning is ~800px away beside the barcode, in
+   small white-on-black type at right angles to the panel. One of the three
+   dangerous misses would survive a panel-only re-ask untouched.
+2. **Watch the resolution floor.** Both Field Roast crops came back "too blurry
+   to read" (4/4). Narrowing the frame is what makes the advisory readable, and
+   past some point it is what makes it unreadable. Whatever selects the region
+   has to hold both.
+
 ### Proposed fix
 
 **Not P7's fix B.** An earlier draft of this spec said the two were the same

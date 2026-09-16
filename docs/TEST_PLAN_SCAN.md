@@ -157,12 +157,12 @@ Where the known stale-read bugs live (`docs/PLAN_KV_STALE_READ_FIXES_2026-08-17.
 
 | # | Input | Expected | Result |
 |---|---|---|---|
-| 8.1 | Scan A, scan B, then "Explain more" | explains **B** | |
+| 8.1 | Scan A, scan B, then "Explain more" | explains **B** | **PASS 4/4** — both orders, typed and tapped. See 2026-09-16 below. |
 | 8.2 | Two scans <60s apart, then "why" | the 60s edge-cache bug this was meant to fix stays fixed | |
-| 8.3 | "Explain more" on a ❌ | reason matches the verdict (the "fits your rules" under ❌ bug) | |
+| 8.3 | "Explain more" on a ❌ | reason matches the verdict (the "fits your rules" under ❌ bug) | **PASS 2/2** — "Why this is ❌: may contain egg." |
 | 8.4 | Scan, add peanut allergy, re-scan same product | verdict flips; cache doesn't serve the old one | |
 | 8.5 | Undo after a rule change | both audit bugs (timing + timing-independent) | |
-| 8.6 | Same product scanned twice in a row | identical answer | |
+| 8.6 | Same product scanned twice in a row | identical answer | **PASS 3/3**, and with the verdict cache DEAD — so the consistency came from the read, not from a stored answer. |
 
 ---
 
@@ -2929,3 +2929,45 @@ row → identical answer") can be satisfied by a cache hit serving a stored
 answer; this satisfied it with the cache switched off, which is the harder
 version. It also lines up with the §4 consistency run, where a clear photo gave
 18 ingredients five times running.
+
+
+## 2026-09-16 — "Explain more" (8.1, 8.3): passes on both routes
+
+Chosen because the why-snapshot moved off KV onto per-scan Supabase rows, so it
+is testable while the KV quota has the cache tests blocked.
+
+Two products with OPPOSITE verdicts for a vegetarian, so a stale answer is
+unmistakable rather than a wording difference: `IMG_6014` Vosges (❌ may contain
+egg) and `IMG_6035` Bonne Maman (✅).
+
+| case | scans, in order | asked | explained | correct? |
+|---|---|---|---|---|
+| 8.1a | Vosges ❌ → jam ✅ | typed "explain more" | **jam** | yes — newest |
+| 8.1b | jam ✅ → Vosges ❌ | typed "explain more" | **Vosges**, "Why this is ❌: may contain egg." | yes — and this is the dangerous direction |
+| 8.3 | Vosges ❌ | typed "why" | Vosges, reason matches the verdict | yes |
+| 8.1c | Vosges ❌, no gap | typed "explain" | Vosges | yes |
+
+### The half that needed a different route
+
+The four above all use the TYPED phrase, which resolves to "newest scan for this
+phone". The TAPPED button is a different path — the button sends its own id back
+as text (`why:<scanId>`, the id-IS-the-text convention) and resolves to the EXACT
+scan it was attached to. Only the typed path had been exercised.
+
+Tested on 8.1a's user, whose newest scan is the jam, by sending the OLDER Vosges
+scan's id:
+
+| sent | explained |
+|---|---|
+| `why:ff193f9c-…` (the older Vosges scan) | **Vosges** |
+| "explain more" (typed, immediately after) | **Bonne Maman** |
+
+Two different, correct answers to two different questions, back to back on one
+phone. That is the per-scan snapshot design working as intended: the button
+answers "explain THAT scan", the typed phrase answers "explain the last thing I
+scanned".
+
+**Section 8.1 and 8.3 pass, 6/6 across both routes.** The 2026-08-17 migration
+off the single `why:<phone>` KV key — done because a 60s edge-cache floor was
+returning the wrong PRODUCT — holds under the orderings that produced the
+original bug.

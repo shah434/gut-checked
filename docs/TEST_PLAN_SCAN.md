@@ -338,8 +338,8 @@ rules than that is the case nobody has tried.
 
 | # | Input | Expected | Result |
 |---|---|---|---|
-| 11.5.1 | 3 allergies, remove 1 | only that one goes; other 2 still ❌ on a scan | |
-| 11.5.2 | Remove 2 in one message | both go, both reported | |
+| 11.5.1 | 3 allergies, remove 1 | only that one goes; other 2 still ❌ on a scan | **PASS** — removed sesame; `Peanut Oil, Sesame Seeds, Soy Lecithin` → ❌ "Has Peanut Oil and Soy Lecithin", sesame demoted to Worth-knowing. |
+| 11.5.2 | Remove 2 in one message | both go, both reported | **PASS** — "Done — peanut, sesame unflagged"; Soy survives. |
 | 11.5.3 | Remove all 3 one at a time | each step correct; diet untouched | |
 | 11.5.4 | "clear all my allergies" with a diet set | allergies gone, diet survives | |
 | 11.5.5 | Undo after removing one of three | only that one comes back | |
@@ -349,7 +349,7 @@ rules than that is the case nobody has tried.
 | # | Input | Expected | Result |
 |---|---|---|---|
 | 11.6.1 | Product violating 3 rules at once | all three named, not just the first | |
-| 11.6.2 | Product violating a diet rule AND a personal rule | says which is which | |
+| 11.6.2 | Product violating a diet rule AND a personal rule | says which is which | **NOT MET — by design.** Attribution fires only on a SINGLE violation (`verdict.js:1288`). With two, both are named but neither is attributed. See below. |
 | 11.6.3 | Product violating one rule, passing others | only the real one named | |
 | 11.6.4 | "Explain more" on a 3-rule ❌ | explains all three | |
 | 11.6.5 | Same product, two different multi-rule users | different answers, each correct for that user | |
@@ -3745,3 +3745,56 @@ Deciding whether onion should be a Jain variance point is a dietary-rules call,
 not a testing one — the same kind as the hing question in 6.7. What testing can
 say is that the code currently disagrees with itself, and the behaviour follows
 the data rather than the comments.
+
+
+## 2026-09-16 — 11.5 / 11.6.2: targeted removal works; attribution stops at one rule
+
+### 11.5 passes, on verdicts rather than confirmations
+
+Three allergies, remove one, then a product carrying **all three**:
+
+> ❌ Has **Peanut Oil and Soy Lecithin**.
+> *Worth knowing* — 🚩 _Allergy_: has sesame. • Flag Sesame allergy
+
+Exactly right. The removed rule no longer rejects, the other two still do, and
+sesame is demoted to an offer rather than vanishing — so the user can put it
+back. Two removals in one message also work ("Done — peanut, sesame unflagged",
+Soy surviving), which is the shape `tryUnflagClause` exists for, unlike the
+add+remove mix that 10.7.2 showed is honestly refused.
+
+### 11.6.2 is not met, and it is deliberate
+
+The row wants a ❌ from a diet rule AND a personal rule to say which is which.
+It does not, and `verdict.js:1288` says why:
+
+> Scoped to the single-violation case on purpose — grafting a second clause onto
+> ONE of several named things would make it look like this one mattered more
+> than the others.
+
+So with one violation the attribution is excellent — *"Has Peanuts — **and you
+flagged a peanut allergy**, so I'll flag it from now on"*, *"Has Milk
+(animal-derived) — **and you said no dairy**"* — and with two it drops to
+*"Has Gelatin — made from animal bones and skin and Peanut Oil"*: both named,
+neither attributed.
+
+Recorded as a design gap rather than a bug, because the reasoning is sound and
+written down. It is worth revisiting alongside **B17** though, since both are
+the same trade-off — the multi-violation message sacrifices per-rule detail —
+and B17 is the version where it actually costs the user something.
+
+### The paprika refusal is the model B29 should copy
+
+Building this test needed a personal rule on an ingredient no diet covers, so I
+tried "flag paprika for me":
+
+> I can't track "paprika" yet — so I don't want to promise I'll catch it.
+> Right now I can flag peanut, tree nut, sesame, soy, shellfish, egg, gluten,
+> dairy, fish and sulfites. Tell me any of those and I'll watch for them on
+> every scan.
+
+That is the honest refusal **B29** is missing: it says what failed, why, and
+exactly what would work instead. The app already knows how to write this
+message — the unparseable-rule path just does not reach it.
+
+(It also means personal rules are limited to those ten allergens, so 11.6.2 can
+only ever pair a diet rule with one of them — which 10.6.3 already covered.)

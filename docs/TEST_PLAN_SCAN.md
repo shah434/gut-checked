@@ -135,12 +135,12 @@ peanut allergy + Jain
 |---|---|---|---|
 | 6.1 | "May contain peanuts" advisory, user has declared peanut allergy | hard ❌ (category promotion) | |
 | 6.2 | Same product, no allergy declared | not ❌ | |
-| 6.3 | Mono- and diglycerides | disclosure mode and verdict mode must AGREE (these diverged before) | |
-| 6.4 | E-numbers only (E471, E120), no plain names | decoded, not ignored | |
-| 6.5 | "Vegetable Extracts (spinach, beet, shiitake mushroom)", Jain user | caught inside the brackets | |
+| 6.3 | Mono- and diglycerides | disclosure mode and verdict mode must AGREE (these diverged before) | **PASS** — both hedge, same judgement. |
+| 6.4 | E-numbers only (E471, E120), no plain names | decoded, not ignored | **PASS** — ❌ "Has E120 — a red colour made from crushed insects." |
+| 6.5 | "Vegetable Extracts (spinach, beet, shiitake mushroom)", Jain user | caught inside the brackets | **FAIL — B24.** ✅ for a Jain user, 2/2. |
 | 6.6 | Hindi / Gujarati panel; bilingual panel | read or honestly refused | |
 | 6.7 | maida, sooji, kaju, khoya, **hing** | correct tags; hing's wheat carrier is the interesting one | |
-| 6.8 | Product clean on every axis | ✅ for every profile — no phantom violations | |
+| 6.8 | Product clean on every axis | ✅ for every profile — no phantom violations | **PASS** — vegetarian, Jain, vegan all ✅. |
 
 ---
 
@@ -452,6 +452,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 | P1 | S1 | **PHOTO: a box made in a facility that processes tree nuts returned ✅ to a tree-nut-allergic user.** The panel was read almost perfectly (19/19 ingredients, brackets intact) and the legal "CONTAINS WHEAT AND SOY." line was captured — the model simply did not report the facility paragraph, in any field. Isolated to the photo path with a no-barcode crop. FIXED 2026-09-14, verified live; see P1-RC. | 3/3 | 2026-09-14 |
 | B15 | S4 | **The product name shown to the user can be a panel heading, a database typo, or nothing.** Live examples: "*Nutrition Facts*" as the product name (IMG_6060, IMG_6074), "Mini Marsgmallows" (an OpenFoodFacts typo rendered verbatim), "Berry Schambering Frosted" (garbled from "Berry Schnapps Frosted"), and a bare "*This*" when nothing is readable. Cosmetic — the verdict is unaffected — but it reads as broken and undermines trust in a correct answer. | many | 2026-09-16 |
 | G1 | GAP | **Every allergen number so far is one-sided: the 19 scans that DID capture an allergen line were never checked against the packet.** The P6 sweep eyeballed only the 31 that captured nothing, because it was hunting misses. A FABRICATED advisory — an allergen reported that the label does not print — is therefore invisible to every figure quoted. Not hypothetical: the P7 ladder showed a 90° rotation inventing a product with seven may-contain allergens, none printed. The same mechanism could sit inside those 19 and would have been scored as a success. | 0 of 19 checked | 2026-09-16 |
+| B24 | S2 | **The same food is flagged when listed plainly and missed when listed inside brackets — false ✅ for a Jain user.** Pasted text, Jain profile confirmed set. "Ingredients: Water, Salt, **Beet, Shiitake Mushroom**, Sugar" → **❌ "Has Shiitake Mushroom"**. "Ingredients: Water, Salt, **Vegetable Extracts (spinach, beet, shiitake mushroom)**, Sugar" → **✅ "Fits your rules"**, 2/2. Brackets are NOT ignored wholesale — the control "Vegetable Blend (carrot, potato, onion)" correctly returned ❌ "I flagged onion above by default", so bracket contents do reach tagging. The miss is tag-specific: all three parsed cleanly (`[tagging] branch=text tagged=1` on each), so something was tagged in the missed case and no violation came of it. Unsafe direction: a Jain user is told a mushroom product fits their rules. | 2/2 bracketed, 1/1 plain control, 1/1 onion control | 2026-09-16 |
 | B23 | S4 | **Typing a button's own label back is refused, where the plain word works.** The removal follow-up sends `{ id: 'YES', title: 'Yes' }` / `{ id: 'NO', title: "No, I'm done" }` (`src/pending-registry.js:834-836`). Typing **"No, I'm done"** — the label the user is looking at — falls through to "I can only check ingredients from a real label". Typing **"no"** resolves correctly ("Okay, done — nothing else changed"), because the resolver uses `classifyYesNo`, which knows the word but not the button's wording. Directly contrary to the stated convention that "row/button ids ARE the option's own name … so a tap and a typed name resolve through one path" (CLAUDE.md); here the id is `NO` and the title is something else. **Fourth instance of the same family** — typed "explain more", typed "undo", B20's "type the product name", and now this. | 1/1 refused, 1/1 plain word works | 2026-09-16 |
 | B22 | S2 | **Photographing the front of a packet overwrites a correct ❌ with ✅.** Same product, same vegetarian profile, same session, ~50s apart. Label (`IMG_6014`) → "❌ Better skip this — May contain egg (animal-derived)". Then the front (`IMG_6013`) → "✅ Fits your rules". 2/2 in both passes; the reverse order (front then label) correctly ends on ❌, also 2/2. The front is answered from a database record by barcode, which does not carry the packet's printed advisory; the label is read off the packet, which does. So the answer depends on which side the user photographs, and the unsafe direction is the one a user reaches by taking a second, "better" photo of the front. **Whether the verdict cache would prevent this is NOT established** — the run recorded 0 cache hits (36 KV put errors), so the cache may simply have been unable to write. Both sides do report the same UPC (0810048013494), so the key ought to match; re-test when `cache=hit` is confirmed live. | **4/4 each order** | 2026-09-16 |
 | B21 | S3 | **A "may contain" / "made in a facility that processes" advisory is reported to the user as "contains".** `src/verdict.js:503` hardcodes the verb: `🚩 _Allergy_: contains ${namedPhrase(catLabels)}.` — it never asks whether the tag came from an ingredient or from a cross-contamination advisory. Cleanest case, live: Just Date Organic Date Syrup, whose entire ingredient list is "ORGANIC DATES" and whose label reads "ALLERGEN ADVISORY: MANUFACTURED IN A FACILITY THAT PROCESSES PEANUTS AND TREE NUTS" → the user is told **"contains tree nuts and peanut."** Same on the Vosges bar ("Processed on equipment that also processes milk, soy…" → "contains dairy, soy, and more"). Only affects DISCLOSURE mode — a user with no declared allergy. A user who HAS the allergy gets the correct "may contain X" from the verdict path. Overstates, so the direction is safe, but it is false on its face and pushes people off food they can eat. | 5+ products in one run | 2026-09-16 |
@@ -3088,3 +3089,57 @@ catches the one case it can see. Comparing two reads remains the only proposal
 that can see the other one.
 
 (`*This*` as the product name in all three: B15 again.)
+
+
+## 2026-09-16 — section 6, the safety axis, on pasted text
+
+Run on PASTED ingredient text rather than photos. The app offers that input in
+its own words, and it removes the vision layer: a wrong answer here can only
+come from tagging or the verdict. Diets set with sentences, never bare words
+(B11).
+
+| # | input | profile | result |
+|---|---|---|---|
+| 6.3a | Mono- and Diglycerides | vegetarian | ⚠️ Your call — "a fat that's sometimes from animals" |
+| 6.3b | *same* | **none** | "Might not be vegetarian. Mono- and Diglycerides could come from plants or animals" |
+| 6.4 | E471, E120 | vegetarian | ❌ "Has E120 — a red colour made from crushed insects" |
+| 6.5 | Vegetable Extracts (spinach, beet, shiitake mushroom) | Jain | **✅ Fits your rules** |
+| 6.7 | Maida, Sooji, Kaju, Khoya, Hing | Jain | ❌ "Has Hing", plus wheat / tree nut / khoya noted |
+| 6.8 | Rolled Oats, Water, Salt | veg · Jain · vegan | ✅ · ✅ · ✅ |
+
+**6.3 passes** — the divergence the row exists to catch is gone. Two different
+code paths, same judgement, same hedge.
+
+**6.4 passes, and it is the one that would have hurt.** A label that says only
+"E120" and never "carmine" is exactly how a vegetarian ends up eating an insect
+dye. It is decoded.
+
+**6.8 passes** — no phantom violations on an obviously clean list, across three
+profiles.
+
+### 6.5 fails — B24, and not for the reason the row assumed
+
+The row is written as "caught inside the brackets", implying bracket contents are
+skipped. That is not what happens, and filing it that way would have sent a fix
+in the wrong direction. Three controls:
+
+| input | verdict |
+|---|---|
+| `Beet, Shiitake Mushroom` — plain, no brackets | **❌ "Has Shiitake Mushroom"** |
+| `Vegetable Extracts (spinach, beet, shiitake mushroom)` | **✅** (repeat of 6.5 — 2/2) |
+| `Vegetable Blend (carrot, potato, onion)` | **❌ "I flagged onion above by default"** |
+
+The third control is the one that matters: **bracket contents DO reach tagging**,
+because onion inside brackets was caught. So the bug is tag-specific, not
+structural. All three parsed cleanly and each reported `[tagging] branch=text
+tagged=1`, so in the missed case something was tagged and no violation came of
+it.
+
+Unsafe direction: a Jain user is told a mushroom product fits their rules.
+
+### One open question, not filed as a bug
+
+6.7 returns ❌ "Has Hing" for a Jain user. Hing (asafoetida) is widely used in
+Jain cooking precisely as an onion/garlic substitute, so flagging it may be
+wrong — but that is a dietary-rules question for someone who owns the rules in
+`src/prompts.js`, not something testing can settle. Recorded so it is asked.

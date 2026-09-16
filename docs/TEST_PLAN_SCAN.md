@@ -446,6 +446,8 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 | # | Sev | Bug | Repro | Found |
 |---|---|---|---|---|
 | P1 | S1 | **PHOTO: a box made in a facility that processes tree nuts returned ✅ to a tree-nut-allergic user.** The panel was read almost perfectly (19/19 ingredients, brackets intact) and the legal "CONTAINS WHEAT AND SOY." line was captured — the model simply did not report the facility paragraph, in any field. Isolated to the photo path with a no-barcode crop. FIXED 2026-09-14, verified live; see P1-RC. | 3/3 | 2026-09-14 |
+| B15 | S4 | **The product name shown to the user can be a panel heading, a database typo, or nothing.** Live examples: "*Nutrition Facts*" as the product name (IMG_6060, IMG_6074), "Mini Marsgmallows" (an OpenFoodFacts typo rendered verbatim), "Berry Schambering Frosted" (garbled from "Berry Schnapps Frosted"), and a bare "*This*" when nothing is readable. Cosmetic — the verdict is unaffected — but it reads as broken and undermines trust in a correct answer. | many | 2026-09-16 |
+| B16 | S3 | **The two-photo combine never fires.** Same product front then back, 20s apart, inside the 2-minute window: two SEPARATE scans and two separate verdicts, never one combined read. Tested 2x. Not dangerous — and the safety case passes, two DIFFERENT products also stay separate — but a documented feature appears to be inert. | 2/2 | 2026-09-16 |
 | §3 crops | PASS | **A clipped panel hiding a real allergen does NOT produce a false ✅.** Sesame (10th of 12) and the CONTAINS line cropped out: sesame-allergic user got "⚠️ Your call — I couldn't read the whole label", not a pass. Control: a tree-nut user still got a hard ❌ on the visible almond flour, so it is not a blanket cap. Missing text is handled correctly; only ILLEGIBLE text (P7) is not. | 4/4 | 2026-09-16 |
 | P7 (ESCALATED) | S1 | **An unreadable photo produces an entirely invented recipe, and confident ALLERGY verdicts on it.** `IMG_6060.JPG` (upside-down pastry box) — 8 scans, **8 completely different fabricated lists**, none containing wheat flour (the label's FIRST ingredient) and only 2 of 8 containing whey, on a packet that states "Contains milk and wheat". One read listed "Homeopathic" as an ingredient. Two false ❌ traced to invented allergens: **carmine** (shellfish user) and **sulfur dioxide** (sulfite user, Field Roast). `legible=true` every time. Now seen on 4 photos, not 1. | 8/8 different | 2026-09-16 |
 | P7 (updated) | S1 | **Fabrication is widespread, and the ingredient COUNT stays stable while the content changes.** Consistency run: a clear photo read 18/18/18/18/18, but a granola read 10 every run with a different list each time — inventing "Almonds" (a tree nut not in the product) in 3 of 4 runs, plus "Evercrisp pressed cane juice" and "Wheat germ" every run. Two of three photos tested fabricate. Any count-based check passes all of them. | 5 runs x 3 photos | 2026-09-15 |
@@ -2166,8 +2168,13 @@ for the vegan AND the milk-allergic user.
 crushed insects."* Carmine is not on that packet.
 
 `IMG_6031` sulfites ❌ — reason: *"Has Sulfur Dioxide — and you said no sulfites,
-so I'll flag it from now on."* Sulfur dioxide is not on that packet either, and
-the app has now written that invented allergen into the user's standing rules.
+so I'll flag it from now on."* Sulfur dioxide is not on that packet either.
+
+**Correction:** this was first written up as the app WRITING the invented
+allergen into the user's rules. It does not. The "from now on" clause is
+`verdict.js` copy explaining the rule the user already set — its own comment
+calls it "a one-time teaching note". Verified in code before the claim stood.
+The bug is the invented ingredient and the false ❌.
 
 #### P7-ESCALATED — eight scans, eight different fabricated recipes
 
@@ -2260,3 +2267,40 @@ It also rules out one tempting shortcut: a coverage floor on ingredient count
 would fire hardest on exactly the cropped case that already works correctly,
 while missing the upside-down case entirely — the pastry's fabrications were 11
 to 19 items long.
+
+---
+
+### B15 / B16, 2026-09-16 — two things seen in passing, now filed
+
+**B15 — the product name is often not the product's name. (S4)**
+
+Collected across the week's runs, all shown to a user as the scan's headline:
+
+| Shown | Should have been |
+|---|---|
+| `*Nutrition Facts*` | Nature's Path toaster pastries (`IMG_6060`), WFM marshmallows (`IMG_6074`) |
+| `Mini Marsgmallows` | Mini Marshmallows — an OpenFoodFacts typo rendered verbatim |
+| `Berry Schambering Frosted` | Berry Schnapps Frosted (`IMG_6062`) |
+| `*This*` | any label photo with no name in frame |
+
+`identify.js`'s `product_name` field is heavily hardened against exactly this
+(three documented live misses in its comments, plus a code-level net for
+ingredient-derived names), and "Nutrition Facts" still gets through — it is a
+heading on the panel, not an ingredient, so the existing net does not see it.
+
+Cosmetic: the verdict is computed from tags and is unaffected. But it is the
+first line the user reads, and a correct ❌ under a headline of "Nutrition Facts"
+reads as a broken app.
+
+**B16 — the two-photo combine does not fire. (S3)**
+
+`IMG_6013` (Vosges front) then `IMG_6014` (Vosges back), same phone, 20 seconds
+apart — well inside the 2-minute window (commit d04d0cd). Result: two separate
+scans, two separate verdicts. Tested twice, same both times.
+
+The safety half passes: two DIFFERENT products sent the same way also stayed
+separate, so nothing invents a combined product that does not exist.
+
+So this is a feature that appears inert rather than a hazard. Worth confirming
+whether it is switched off deliberately — `SWAP_ENABLED` sets a precedent for a
+parked feature — before anyone treats it as a defect.

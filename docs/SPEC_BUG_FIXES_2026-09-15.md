@@ -96,10 +96,14 @@ So on a packet that declares milk in bold, a milk-allergic user is warned about
 | user | told | reality |
 |---|---|---|
 | shellfish allergy | ❌ "Has Carmine — a red colour made from crushed insects" | carmine is not on that packet |
-| sulfite allergy | ❌ "Has Sulfur Dioxide — and you said no sulfites, so I'll flag it from now on" | not on that packet — **and the app wrote the invented allergen into the user's standing rules** |
+| sulfite allergy | ❌ "Has Sulfur Dioxide — and you said no sulfites, so I'll flag it from now on" | not on that packet |
 
-That second row is the worst single behaviour found in the whole test effort: a
-fabricated ingredient became a permanent rule on a real account.
+**Correction, 2026-09-16:** an earlier version of this entry said the invented
+allergen was written into the user's standing rules. That was wrong. The "so
+I'll flag it from now on" clause is `verdict.js`'s copy explaining the rule the
+user ALREADY set ("you said no sulfites") — its own comment calls it "a one-time
+teaching note". No rule is written. The bug is the invented ingredient and the
+false ❌, which is bad enough without the embellishment.
 
 **Scope:** four photos now, not one (marshmallows, granola, Field Roast,
 pastry). The pattern is dose-dependent — **the worse the photo, the more

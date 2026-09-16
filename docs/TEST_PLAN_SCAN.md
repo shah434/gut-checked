@@ -368,7 +368,10 @@ rules than that is the case nobody has tried.
 
 ## 12. "Delete me" and starting fresh
 
-Two suspicions from reading the code, to confirm by running:
+**BOTH SUSPICIONS BELOW ARE STALE — fixed 2026-09-14, verified 2026-09-16.**
+They are left as written because they explain what the section is for; see the
+dated result at the end. Two suspicions from reading the code, to confirm by
+running:
 
 - `resolveDeleteConfirm` sends "You've been removed from the family."
   unconditionally, but `deleteUser` returns quietly when the Supabase DELETE
@@ -394,7 +397,7 @@ Two suspicions from reading the code, to confirm by running:
 
 | # | Input | Expected | Result |
 |---|---|---|---|
-| 12.2.1 | "YES" / "yes" / "Yes" | deletes | |
+| 12.2.1 | "YES" / "yes" / "Yes" | deletes | **PASS** — "You've been removed from the family." then a clean empty account. |
 | 12.2.2 | Tap the confirm button rather than typing | same as typing | |
 | 12.2.3 | "no", or anything else | cancelled, clearly said | |
 | 12.2.4 | Send a PHOTO while the confirmation is waiting | cancels safely, and says so — never silently eats the photo | |
@@ -3426,3 +3429,55 @@ phrasings.
 
 Also worth a look while fixing: "cancel my account" and "deactivate" are
 likewise absent, and "delete my info" does not match `delete my data`.
+
+
+## 2026-09-16 — 12.3, does the data actually go? Both suspicions are stale
+
+The section opens with two suspicions drawn from reading the code. Both were
+real, both were fixed on 2026-09-14, and neither had been re-checked.
+
+### Suspicion 1 — "a failed deletion still says you were deleted"
+
+Fixed. `resolveDeleteConfirm` (`src/pending-registry.js:726`) now checks the
+return value:
+
+```js
+const deleted = await deleteUser(phone, env);
+if (!deleted) {
+  await sendMessage(phone, "Something went wrong on my end — your account has
+  NOT been deleted. Please try again in a moment.", env);
+```
+
+The comment names the stakes exactly right: the goodbye "used to go out
+regardless, so a failed Supabase DELETE told the user their account and all
+their data were gone while the row was still there — the worst possible thing
+to be wrong about on this particular message". Not reproduced live (it needs a
+forced Supabase failure), but the code path is unambiguous.
+
+### Suspicion 2 — "only scan_history cascades, the other four outlive the account"
+
+Fixed, and verified live. `deleteUser` (`src/database.js:307`) now deletes all
+four explicitly, under `Promise.allSettled` so one failure cannot abort the
+others, with each failure logged because "a row that survives a deletion is a
+privacy problem and should be visible".
+
+Tested the sharpest case — a credential issued BEFORE deletion, replayed after,
+which is the shape B10 was:
+
+1. created an account, set peanut + sesame, removed peanut → captured the Undo
+   button id `rule_undo:7d7188f3-…`
+2. scanned a label (writes a why-snapshot)
+3. "delete me" → "YES" → *"You've been removed from the family."*
+4. sent the **pre-deletion** undo id
+
+> Nothing recent to undo
+
+and "my profile" returned a clean empty account. The old button did not put a
+deleted rule back onto the recreated account.
+
+### The one gap left, and it is blocked by B16
+
+`database.js:298` marks `pending_photos` cleanup "(same shape; untested — needs
+a photo)". It still cannot be tested on staging: arming a pending photo fails
+with the 400 from **B16** (migration 030 not applied), so no row is ever written
+to be cleaned up. Fixing the migration unblocks both.

@@ -2370,6 +2370,17 @@ lost.
 Two questions in one run: can a user take an allergy back off, and can the
 verdict cache be made to serve a stale answer to someone who just declared one.
 
+### The cache result is RETRACTED — see the 2026-09-16 KV note below
+
+**This section's cache conclusion does not hold.** Staging's KV daily write
+limit was exhausted for the whole of 2026-09-16 ("KV put() limit exceeded for
+the day", present in every event of every run that day). `setCachedVerdict`
+swallows its write error (`src/verdict-cache.js:212`, bare `catch {}`), so NO
+verdict was cached at any point. "The stale verdict was not served" is therefore
+not evidence about the cache — there was nothing in it to serve. The test has to
+be re-run after the limit resets. The text below is kept as written, wrong
+conclusion included, rather than quietly edited.
+
 ### The cache passes — the important half
 
 `verdict-cache.js` exists to guarantee "same product + same profile → same
@@ -2644,3 +2655,55 @@ refusal, "same shape as the typed-'undo' dead-end". Both were fixed by teaching
 the router the wording the app's own copy uses. Nobody went looking for the rest
 of the copy that makes promises the router does not honour — this is one of
 them, and the five call sites are listed above.
+
+
+---
+
+## 2026-09-16 — TESTING BLOCKER: staging KV writes were exhausted all day
+
+Found while parsing the front-photo probe: every event in every run today
+carries an exception —
+
+```
+"message": "KV put() limit exceeded for the day."
+```
+
+Counted per run: multi 17, unflag 17, words 54, p6crop 60, degrade 64, weak 42,
+typename 24, front 52. It was present from the first run of the day, not
+something a later bulk run caused. `[cache] kv_write_error` appears alongside it
+for the user-record cache in `database.js`.
+
+### What it invalidates
+
+`setCachedVerdict` (`src/verdict-cache.js:204`) ends in a bare `catch {}`. A
+failed put is silent by design — correct for production, where a cache miss is
+only a lost optimisation. Here it means **nothing was cached all day**, and any
+test whose pass depends on a cache being populated passed for the wrong reason.
+
+Retracted:
+
+- **"The verdict cache didn't serve a stale answer when an allergy was added."**
+  The cache was empty. Re-run required.
+
+Still at risk, and NOT yet run — do not attempt these until the limit resets:
+
+- 7.1 "a weak Brave answer is not cached" — would pass trivially today
+- 8.2 the 60s edge-cache bug
+- 8.4 re-scan after a rule change
+- 8.6 same product twice in a row
+- B14 (barcode leading zero) — its whole claim is about two cache keys
+
+### What it does NOT invalidate
+
+Everything measured today that reads from the photo or writes to Supabase:
+the P6 candidate sweep and crop run, the P7 degradation ladder, B17, B18, B19,
+B20, and the multi-allergy matrix. Profiles were set and read correctly
+throughout — `updateUser` writes Supabase first and treats KV as a cache — which
+is why none of the runs looked broken.
+
+### Note for whoever runs the next batch
+
+Cloudflare's KV write limit is daily and resets at UTC midnight. It is worth
+checking the tail for this exception BEFORE trusting any cache-related result,
+because the app is deliberately silent about it. That silence is the right
+product behaviour and a trap for testing.

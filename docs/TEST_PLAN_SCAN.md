@@ -293,6 +293,7 @@ Every test here starts from a clean profile and builds up.
 |---|---|---|---|
 | 11.1.1 | Vegan + peanut allergy | both enforced; both shown | |
 | 11.1.2 | Jain + peanut + sesame | all three enforced | |
+| 11.1.6 | peanut / peanut+sesame / peanut+sesame+milk, vs a control with none of the label's allergens | each declared allergy promoted to a hard ❌; control not flagged | **PASS 5/5** — mechanism holds for all three; see 2026-09-16 below. Message copy fails (B17). |
 | 11.1.3 | Vegetarian + tradition (Jain/BAPS) + 2 allergies | all four layers hold at once | |
 | 11.1.4 | Non-vegetarian + shellfish allergy | shellfish still ❌ even though the diet allows meat | |
 | 11.1.5 | Same rules added in the OPPOSITE order (allergy first, then diet) | identical end state to 11.1.1 | |
@@ -447,6 +448,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 |---|---|---|---|---|
 | P1 | S1 | **PHOTO: a box made in a facility that processes tree nuts returned ✅ to a tree-nut-allergic user.** The panel was read almost perfectly (19/19 ingredients, brackets intact) and the legal "CONTAINS WHEAT AND SOY." line was captured — the model simply did not report the facility paragraph, in any field. Isolated to the photo path with a no-barcode crop. FIXED 2026-09-14, verified live; see P1-RC. | 3/3 | 2026-09-14 |
 | B15 | S4 | **The product name shown to the user can be a panel heading, a database typo, or nothing.** Live examples: "*Nutrition Facts*" as the product name (IMG_6060, IMG_6074), "Mini Marsgmallows" (an OpenFoodFacts typo rendered verbatim), "Berry Schambering Frosted" (garbled from "Berry Schnapps Frosted"), and a bare "*This*" when nothing is readable. Cosmetic — the verdict is unaffected — but it reads as broken and undermines trust in a correct answer. | many | 2026-09-16 |
+| B17 | S3 | **A user with three allergies is told about one of them.** The Why line names at most two violations, then says "And more." A declared allergy is also REMOVED from the "Worth knowing" advisory list once it becomes a hard violation — so with vegetarian (the default for a user who never set a diet) eating the first slot, two of the user's three allergies appear NOWHERE in the message. Live: user allergic to peanut + sesame + milk scans the Vosges bar → "May contain egg (animal-derived). May contain peanuts. And more." Sesame and milk are invisible. The ❌ is correct, so nobody eats the wrong thing — but the user cannot tell which of their allergies fired. | 2/2 (3-allergy cases) | 2026-09-16 |
 | B16 | S3 | **The two-photo combine never fires.** Same product front then back, 20s apart, inside the 2-minute window: two SEPARATE scans and two separate verdicts, never one combined read. Tested 2x. Not dangerous — and the safety case passes, two DIFFERENT products also stay separate — but a documented feature appears to be inert. | 2/2 | 2026-09-16 |
 | §3 crops | PASS | **A clipped panel hiding a real allergen does NOT produce a false ✅.** Sesame (10th of 12) and the CONTAINS line cropped out: sesame-allergic user got "⚠️ Your call — I couldn't read the whole label", not a pass. Control: a tree-nut user still got a hard ❌ on the visible almond flour, so it is not a blanket cap. Missing text is handled correctly; only ILLEGIBLE text (P7) is not. | 4/4 | 2026-09-16 |
 | P7 (ESCALATED) | S1 | **An unreadable photo produces an entirely invented recipe, and confident ALLERGY verdicts on it.** `IMG_6060.JPG` (upside-down pastry box) — 8 scans, **8 completely different fabricated lists**, none containing wheat flour (the label's FIRST ingredient) and only 2 of 8 containing whey, on a packet that states "Contains milk and wheat". One read listed "Homeopathic" as an ingredient. Two false ❌ traced to invented allergens: **carmine** (shellfish user) and **sulfur dioxide** (sulfite user, Field Roast). `legible=true` every time. Now seen on 4 photos, not 1. | 8/8 different | 2026-09-16 |
@@ -2304,3 +2306,53 @@ separate, so nothing invents a combined product that does not exist.
 So this is a feature that appears inert rather than a hazard. Worth confirming
 whether it is switched off deliberately — `SWAP_ENABLED` sets a precedent for a
 parked feature — before anyone treats it as a defect.
+
+
+---
+
+## 2026-09-16 — several allergies at once, through a photo
+
+Five users, one label: the Vosges bar, whose warning names seven allergens in a
+single printed sentence ("Processed on equipment that also processes milk, soy,
+wheat, eggs, peanuts, sesame and tree nuts"). Each user was asked "my profile"
+before scanning, so the run records what was actually SET, not what was asked
+for — the step that separates a parsing bug from a verdict bug.
+
+| user | allergies, set how | profile actually set | result |
+|---|---|---|---|
+| 1 | peanut | peanut | ❌, peanut named |
+| 2 | peanut + sesame, one message | both | ❌, both promoted |
+| 3 | peanut + sesame + milk, ONE message | all three | ❌, all three promoted |
+| 4 | the same three, THREE messages | all three | ❌, identical to user 3 |
+| 5 | shellfish + sulfites + fish (control — none on this label) | all three | ❌ from the vegetarian default only; none of the three flagged |
+
+**The mechanism passes.** `promoteToCategoryRule` holds for every declared
+allergy, not just the first. The proof is in what MOVES: an allergen the user
+holds leaves the "Worth knowing" advisory list and becomes a hard violation, and
+exactly the right ones move each time. User 1 still sees sesame, milk, soy,
+wheat and tree nuts listed as advisories; user 3 sees only tree nuts, wheat and
+soy, because peanut, sesame and milk have been promoted out of that list.
+
+Three allergies in one message parse identically to three separate messages
+(users 3 and 4 produced the same profile and the same verdict), so the
+multi-allergy sentence is read correctly.
+
+The control is clean: a user allergic to shellfish, sulfites and fish gets none
+of the label's seven allergens flagged, and its ❌ comes only from the
+vegetarian default reacting to "may contain egg".
+
+**What fails is the message, not the verdict — B17.** `verdict.js` names at most
+two violations and closes with "And more." For a user with three allergies, the
+vegetarian default (which they never set) takes the first slot, one allergy
+takes the second, and the rest are hidden. They are not recoverable from "Worth
+knowing" either, because promotion removed them from it. So a user allergic to
+peanut, sesame and milk is shown a correct ❌ whose stated reasons are egg and
+peanuts — sesame and milk are named nowhere in the message.
+
+Not a safety hazard in the ❌ direction: the answer is right and it is a reject.
+It is a trust and comprehension problem, and it gets worse the more allergies a
+user has — which is exactly the user who most needs to know.
+
+Minor, unexplained, not filed: users 1-3 and 5 show "(Sep 16)" dates against
+each rule in "my profile"; user 4 (rules added one message at a time) shows the
+same rules with no dates. Cosmetic; noted in case it points at two write paths.

@@ -376,3 +376,63 @@ and the after-the-verdict actions on the photo path (§8).
 
 P6's recall is now measured at 1 in 10 across 20 photos; the 11 unchecked
 candidates are repeat shots of products already covered.
+
+---
+
+## B17 — a user with three allergies is told about one of them
+
+**Severity S3.** The verdict is correct; the explanation is not.
+
+### What happens
+
+A user allergic to peanut, sesame and milk scans the Vosges bar:
+
+```
+*Vosges Coconut ash banana superdark…*
+*❌ Better skip this*
+
+▶︎ _Why_: May contain egg (animal-derived). May contain peanuts. And more.
+
+*Worth knowing*
+🚩 _Allergy_: may contain tree nuts, may contain wheat and may contain soy.
+```
+
+Sesame and milk appear nowhere. The user cannot tell that the app knows about
+them.
+
+### Why
+
+Two rules that are each reasonable alone, and bad together:
+
+1. `src/verdict.js:1299` names at most two violations, then "And more." This is
+   deliberate (§3.4 — a multi-violation ❌ should not become a list).
+2. A declared allergy is promoted to a hard violation, which removes it from
+   the "Worth knowing" advisory list. Correct: it is no longer merely worth
+   knowing.
+
+Together, an allergy past the second slot is deleted from the message. And the
+first slot is often not even an allergy — a user who never picked a diet is
+treated as vegetarian, so "may contain egg" outranks everything the user
+actually declared.
+
+### The shape of a fix (not decided)
+
+Options, cheapest first:
+
+- **Rank the user's declared allergies above diet-derived violations** when
+  choosing which two to name. Does not fix three allergies, fixes the common
+  two.
+- **Count the hidden ones**: "And 2 more." Honest, tiny, tells the user there is
+  something to ask about.
+- **Keep promoted allergens visible somewhere** — a separate line listing every
+  declared rule that fired, with the two-item cap applying only to the prose.
+
+The last is the only one that fully solves it, and it is the one that risks
+turning the ❌ into the list §3.4 exists to prevent. Worth a copy decision
+before any code.
+
+### How it was found
+
+2026-09-16, five-user live run on staging; see `docs/TEST_PLAN_SCAN.md`,
+"several allergies at once, through a photo". The underlying mechanism passed
+5/5 — this is purely what the user is shown.

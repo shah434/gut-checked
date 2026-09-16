@@ -199,17 +199,17 @@ without the corpus. Groups 10.5 and 10.6 need one scan photo each.
 | 10.1.2 | "I'm vegetarian" / "I am vegan" / "I'm Jain" | diet set, confirmed back | |
 | 10.1.3 | "I have a peanut allergy" | stored as the CATEGORY, not the plain tag (that's what makes "may contain" a hard ❌) | |
 | 10.1.4 | "I'm allergic to peanuts and sesame" in one message | both added, both named back | |
-| 10.1.5 | "add an allergy" (bare) | asks which one; doesn't list what already exists | |
-| 10.1.6 | Diet said twice, differently ("I'm vegan" then "I'm vegetarian") | switch confirmation, not a silent overwrite | |
-| 10.1.7 | Something it can't parse ("I don't eat cold things") | honest "I couldn't turn that into a rule", never silent | |
+| 10.1.5 | "add an allergy" (bare) | asks which one; doesn't list what already exists | **PASS** — "Tell me what you're allergic to…"; does not recite existing rules. |
+| 10.1.6 | Diet said twice, differently ("I'm vegan" then "I'm vegetarian") | switch confirmation, not a silent overwrite | **PASS** — "You're currently set as Vegan — want to switch to Vegetarian instead?" |
+| 10.1.7 | Something it can't parse ("I don't eat cold things") | honest "I couldn't turn that into a rule", never silent | **FAIL — B29.** Gets the generic label refusal. |
 
 ### 10.2 Seeing what it knows
 
 | # | Input | Expected | Result |
 |---|---|---|---|
-| 10.2.1 | "my profile" / "what do I avoid" / "show me what you flag" | same view from every phrasing | |
+| 10.2.1 | "my profile" / "what do I avoid" / "show me what you flag" | same view from every phrasing | **PASS 3/3** — identical view from all three. |
 | 10.2.2 | **The view matches reality** — every rule shown is actually enforced, and nothing enforced is missing from the view | no gap between the two | |
-| 10.2.3 | Profile view with no profile set | sensible empty state, offers to set one | |
+| 10.2.3 | Profile view with no profile set | sensible empty state, offers to set one | **PASS** — "You haven't set a diet yet 📋 … say \"change my diet\" to pick one". |
 | 10.2.4 | Profile with many rules | message doesn't get cut off by WhatsApp's length limit | |
 
 ### 10.3 Removing a rule — the dangerous one
@@ -455,6 +455,8 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 | P1 | S1 | **PHOTO: a box made in a facility that processes tree nuts returned ✅ to a tree-nut-allergic user.** The panel was read almost perfectly (19/19 ingredients, brackets intact) and the legal "CONTAINS WHEAT AND SOY." line was captured — the model simply did not report the facility paragraph, in any field. Isolated to the photo path with a no-barcode crop. FIXED 2026-09-14, verified live; see P1-RC. | 3/3 | 2026-09-14 |
 | B15 | S4 | **The product name shown to the user can be a panel heading, a database typo, or nothing.** Live examples: "*Nutrition Facts*" as the product name (IMG_6060, IMG_6074), "Mini Marsgmallows" (an OpenFoodFacts typo rendered verbatim), "Berry Schambering Frosted" (garbled from "Berry Schnapps Frosted"), and a bare "*This*" when nothing is readable. Cosmetic — the verdict is unaffected — but it reads as broken and undermines trust in a correct answer. | many | 2026-09-16 |
 | G1 | GAP | **Every allergen number so far is one-sided: the 19 scans that DID capture an allergen line were never checked against the packet.** The P6 sweep eyeballed only the 31 that captured nothing, because it was hunting misses. A FABRICATED advisory — an allergen reported that the label does not print — is therefore invisible to every figure quoted. Not hypothetical: the P7 ladder showed a 90° rotation inventing a product with seven may-contain allergens, none printed. The same mechanism could sit inside those 19 and would have been scored as a success. | 0 of 19 checked | 2026-09-16 |
+| B29 | S3 | **A dietary statement the app cannot place gets a message about labels, not an honest "I couldn't make that a rule".** "I don't eat cold things" (vegetarian user) → *"I can only check ingredients from a real label. Send a photo of the ingredients list."* The pre-filter DOES fire (`shouldTryProfileEdit` returns true, verified directly), so the app tried and failed to place it — but `isActionableEdit()` gates the reply off when nothing resolves, and the message falls through to the food journey's generic refusal. The honest wording already exists for the diet-statement path (*"I didn't recognize X — if that's something to avoid, just tell me again"*), it simply is not reached here. User is left unable to tell a rule was never created. | 1/1 | 2026-09-16 |
+| B30 | S3 | **`shouldTryProfileEdit` misses two very common phrasings, so those are silent no-ops.** Checked directly against the function: `"I do not eat onion"` → **false**, `"we don't eat garlic"` → **false**, while `"I don't eat onion"`, `"I can't eat onion"` and `"I avoid onion"` all return true. `RE_AVOIDANCE_SIGNAL` (`src/edit-parser.js:402`) covers can't / cannot / couldn't / won't + eat, but not the expanded `do not`, and the first-person-plural subject is only accepted on the `avoid` branch. CLAUDE.md states the rule this breaks: *"bias it toward firing, since a miss is a silent no-op on a safety-critical message."* "We don't eat…" is the ordinary way a household states a restriction, which is exactly this product's audience. | 3/3 phrasings checked | 2026-09-16 |
 | B27 | S4 | **A self-contradicting edit is resolved silently to the removal.** "add peanut, remove peanut" (vegetarian user) returns only *"peanut isn't on your list — nothing is flagging that right now."* The add half is never mentioned. The app HAS the machinery to say so and uses it elsewhere: "add sesame, remove dairy" returns *"That looked like two changes in one message and I can only do one at a time — I haven't done the one to add."* So a two-part edit warns when the halves name DIFFERENT things and stays quiet when they name the same thing — the case where the user is most likely to have mistyped. | 1/1 | 2026-09-16 |
 | B28 | S4 | **"I'm not vegan anymore" is answered as an unsupported diet, and the reply contradicts itself.** A vegan user saying this gets *"That diet isn't one I support right now — I'm built for Vegetarian, Eggetarian, and Vegan eating"* — the sentence was read as naming a diet ("not vegan"), and the refusal then lists **Vegan** among what it supports. The diet is left as Vegan and a picker is offered, so the row's bar ("removes the diet, or asks — doesn't ignore it") is technically met and nothing unsafe happens. Related to **B19**, where the same negation blindness on ALLERGIES actively adds the allergy; on diets it merely confuses. | 1/1 | 2026-09-16 |
 | B26 | S3 | **"close my account" offers to wipe the profile and KEEP the account — the opposite of what was asked.** 7 of 8 deletion phrasings route correctly to "Are you sure you want to leave the family?". "close my account" instead arms the profile-reset confirmation: *"Reset your whole dietary profile? This clears your diet, tradition, every rule you've set, and your scan history — **but keeps your account**."* Tapping "Yes, reset it" destroys the user's data and leaves the account they asked to close. Cause (first half): `RE_ACCOUNT` (`src/classify.js:70`) lists ten phrasings — delete me / delete my account / delete my data / remove my data / remove me / unsubscribe / stop using / forget me / opt out / wipe my — and "close" is not among them, so the message never reaches `journey='account'` (`worker.js:613`). Why it then lands on the RESET path specifically is not traced. | 1/1 | 2026-09-16 |
@@ -3525,3 +3527,54 @@ The refusal lists Vegan while refusing what the user said about being vegan.
 The diet stays Vegan and a picker is offered, so nothing unsafe happens and the
 row's bar is met. Worth noting against B19 though: the same negation blindness
 that ADDS an allergy when the user disclaims one merely confuses on diets.
+
+
+## 2026-09-16 — 10.1 / 10.2: four passes and a silent no-op
+
+| row | result |
+|---|---|
+| 10.1.5 bare "add an allergy" | ✅ asks which; does not recite what is already set |
+| 10.1.6 diet stated twice | ✅ "You're currently set as Vegan — want to switch to Vegetarian instead?" |
+| 10.2.1 three phrasings of the same question | ✅ identical view from all three |
+| 10.2.3 empty state | ✅ "You haven't set a diet yet 📋" and offers to pick |
+| **10.1.7 unparseable statement** | ❌ **B29** |
+
+10.2.1 is worth calling out against the run of phrasing bugs found today (B20,
+B23, B26): "my profile", "what do I avoid" and "show me what you flag" all reach
+the same view. The profile-view surface does NOT have the gap the others do.
+
+10.1.6 also confirms a fix holds — `resolveDietSwitchConfirm` carries a history
+note about a "swallow-the-next-message" bug where any non-"YES" reply was taken
+as an implicit decline and the user's unrelated next message was discarded. The
+confirmation now arms cleanly.
+
+### B29 / B30 — the quiet half of the profile layer
+
+10.1.7's requirement is an honest "I couldn't turn that into a rule". What comes
+back is *"I can only check ingredients from a real label"* — a message about
+photos, in response to a sentence about eating.
+
+Tracing it: `shouldTryProfileEdit("I don't eat cold things")` returns **true**,
+so the app did try. Nothing resolved, `isActionableEdit()` suppressed the reply,
+and the message fell through to the food journey. The honest wording exists —
+the diet-statement path says *"I didn't recognize X — if that's something to
+avoid, just tell me again"* — it is simply never reached from here.
+
+Probing the pre-filter directly then turned up something worse than the row
+being tested (**B30**):
+
+```
+true    "I don't eat onion"
+false   "I do not eat onion"
+true    "I can't eat onion"
+true    "I avoid onion"
+false   "we don't eat garlic"
+```
+
+`RE_AVOIDANCE_SIGNAL` handles can't / cannot / couldn't / won't but not the
+expanded "do not", and only the `avoid` branch accepts a plural subject. Both
+misses are ordinary English, and "**we** don't eat garlic" is how a household
+states a restriction — the exact phrasing this product's users would reach for.
+
+CLAUDE.md names the stake precisely: *"bias it toward firing, since a miss is a
+silent no-op on a safety-critical message."* These two are silent no-ops.

@@ -234,13 +234,13 @@ the app says "Done — shellfish unflagged" and every later scan still fails.
 
 | # | Input | Expected | Result |
 |---|---|---|---|
-| 10.4.1 | "reset" / "start over" / "clear everything" | asks to confirm; nothing deleted yet | |
+| 10.4.1 | "reset" / "start over" / "clear everything" | asks to confirm; nothing deleted yet | **PASS 2/2** — both phrasings arm the confirmation, nothing acted. |
 | 10.4.2 | Confirm it | diet, tradition, rules, history all gone | |
-| 10.4.3 | Cancel it | nothing changed | |
-| 10.4.4 | "clear all my allergies" | clears allergy rules ONLY — diet survives | |
-| 10.4.5 | "reset my allergies" | goes to the picker, not the full wipe | |
+| 10.4.3 | Cancel it | nothing changed | **PASS** — "Reset cancelled — your profile is unchanged"; diet and rule both intact. |
+| 10.4.4 | "clear all my allergies" | clears allergy rules ONLY — diet survives | **PASS** — confirms first ("Your diet stays as it is"), then clears; Vegan survives. |
+| 10.4.5 | "reset my allergies" | goes to the picker, not the full wipe | **PASS on the important half** — no full wipe; with one rule set it unflagged it directly (with Undo) rather than showing a one-item picker. |
 | 10.4.6 | Say yes to a confirmation twice | second yes does nothing bad | |
-| 10.4.7 | Arm a confirmation, then send an unrelated message, then "yes" | the stale yes must not fire the wipe | |
+| 10.4.7 | Arm a confirmation, then send an unrelated message, then "yes" | the stale yes must not fire the wipe | **PASS on the wipe, FAIL on the message — B31.** The stale YES does not wipe; the unrelated message is swallowed. |
 
 ### 10.5 Does the change actually change the answer?
 
@@ -455,6 +455,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 | P1 | S1 | **PHOTO: a box made in a facility that processes tree nuts returned ✅ to a tree-nut-allergic user.** The panel was read almost perfectly (19/19 ingredients, brackets intact) and the legal "CONTAINS WHEAT AND SOY." line was captured — the model simply did not report the facility paragraph, in any field. Isolated to the photo path with a no-barcode crop. FIXED 2026-09-14, verified live; see P1-RC. | 3/3 | 2026-09-14 |
 | B15 | S4 | **The product name shown to the user can be a panel heading, a database typo, or nothing.** Live examples: "*Nutrition Facts*" as the product name (IMG_6060, IMG_6074), "Mini Marsgmallows" (an OpenFoodFacts typo rendered verbatim), "Berry Schambering Frosted" (garbled from "Berry Schnapps Frosted"), and a bare "*This*" when nothing is readable. Cosmetic — the verdict is unaffected — but it reads as broken and undermines trust in a correct answer. | many | 2026-09-16 |
 | G1 | GAP | **Every allergen number so far is one-sided: the 19 scans that DID capture an allergen line were never checked against the packet.** The P6 sweep eyeballed only the 31 that captured nothing, because it was hunting misses. A FABRICATED advisory — an allergen reported that the label does not print — is therefore invisible to every figure quoted. Not hypothetical: the P7 ladder showed a 90° rotation inventing a product with seven may-contain allergens, none printed. The same mechanism could sit inside those 19 and would have been scored as a success. | 0 of 19 checked | 2026-09-16 |
+| B31 | S2 | **A declared allergy sent while a reset confirmation is armed is silently swallowed.** Sequence: "reset" (arms the confirm) → **"I am allergic to sesame"** → "YES" → "my profile". The reset correctly does NOT fire — the unrelated message is treated as a decline, *"Reset cancelled — your profile is unchanged."* But the sesame allergy is **never added and never acknowledged**: the profile afterwards shows only the pre-existing Peanut allergy. The user has declared an allergy, received no confirmation of it, and has no way to know it was dropped. This is the exact bug `resolveDietSwitchConfirm` already fixed on the diet-switch path — its comment: *"their VERY NEXT message could still be something unrelated (\"add peanut allergy\") — treating any non-'YES' text as an implicit decline discarded it silently. Only a clear yes/no claims the reply now; anything else falls through to normal dispatch."* `reset_confirm` never got the same treatment. | 1/1 | 2026-09-16 |
 | B29 | S3 | **A dietary statement the app cannot place gets a message about labels, not an honest "I couldn't make that a rule".** "I don't eat cold things" (vegetarian user) → *"I can only check ingredients from a real label. Send a photo of the ingredients list."* The pre-filter DOES fire (`shouldTryProfileEdit` returns true, verified directly), so the app tried and failed to place it — but `isActionableEdit()` gates the reply off when nothing resolves, and the message falls through to the food journey's generic refusal. The honest wording already exists for the diet-statement path (*"I didn't recognize X — if that's something to avoid, just tell me again"*), it simply is not reached here. User is left unable to tell a rule was never created. | 1/1 | 2026-09-16 |
 | B30 | S3 | **`shouldTryProfileEdit` misses two very common phrasings, so those are silent no-ops.** Checked directly against the function: `"I do not eat onion"` → **false**, `"we don't eat garlic"` → **false**, while `"I don't eat onion"`, `"I can't eat onion"` and `"I avoid onion"` all return true. `RE_AVOIDANCE_SIGNAL` (`src/edit-parser.js:402`) covers can't / cannot / couldn't / won't + eat, but not the expanded `do not`, and the first-person-plural subject is only accepted on the `avoid` branch. CLAUDE.md states the rule this breaks: *"bias it toward firing, since a miss is a silent no-op on a safety-critical message."* "We don't eat…" is the ordinary way a household states a restriction, which is exactly this product's audience. | 3/3 phrasings checked | 2026-09-16 |
 | B27 | S4 | **A self-contradicting edit is resolved silently to the removal.** "add peanut, remove peanut" (vegetarian user) returns only *"peanut isn't on your list — nothing is flagging that right now."* The add half is never mentioned. The app HAS the machinery to say so and uses it elsewhere: "add sesame, remove dairy" returns *"That looked like two changes in one message and I can only do one at a time — I haven't done the one to add."* So a two-part edit warns when the halves name DIFFERENT things and stays quiet when they name the same thing — the case where the user is most likely to have mistyped. | 1/1 | 2026-09-16 |
@@ -3578,3 +3579,47 @@ states a restriction — the exact phrasing this product's users would reach for
 
 CLAUDE.md names the stake precisely: *"bias it toward firing, since a miss is a
 silent no-op on a safety-critical message."* These two are silent no-ops.
+
+
+## 2026-09-16 — 10.4, wiping: the destructive half is safe, the conversational half is not
+
+| row | result |
+|---|---|
+| 10.4.1 "start over" / "clear everything" | ✅ both arm a confirmation; nothing acted |
+| 10.4.3 cancel | ✅ "Reset cancelled — your profile is unchanged"; diet and rule intact |
+| 10.4.4 "clear all my allergies" | ✅ confirms ("Your diet stays as it is"), clears rules, **Vegan survives** |
+| 10.4.5 "reset my allergies" | ✅ no full wipe |
+| **10.4.7 the stale yes** | ✅ no wipe — ❌ **B31** |
+
+**Nothing destructive fires by accident.** Every wipe path asks first, cancel
+restores nothing because nothing was taken, and the deliberate asymmetry at
+`commands.js:445` ("Widening a destructive verb is the one place to be stingy")
+holds: "clear all my allergies" leaves the diet standing, and "reset my
+allergies" does not reach the full wipe.
+
+### B31 — the stale confirmation eats an allergy
+
+10.4.7's stated bar is "the stale yes must not fire the wipe". It does not. But
+the sequence exposes the other half:
+
+```
+reset                      -> "Reset your whole dietary profile?"  [armed]
+I am allergic to sesame    -> "Reset cancelled — your profile is unchanged."
+YES                        -> "What can I help you with?"
+my profile                 -> Diet: Vegan / • Peanut allergy      <- no sesame
+```
+
+The allergy declaration was consumed as a decline. It is not added, and it is
+not acknowledged — there is no "I didn't catch that" and no confirmation. From
+the user's side the message simply vanished, and they now believe sesame is
+flagged when it is not. That is the failure direction that matters: an allergy
+the user thinks they declared.
+
+The fix already exists one path over. `resolveDietSwitchConfirm` was rewritten
+for exactly this: *"Only a clear yes/no claims the reply now; anything else
+falls through to normal dispatch, leaving the switch offer armed."* `reset_confirm`
+still uses the old shape.
+
+Worth checking the other confirmations in `CANCEL_EXCLUDED_NEEDS`
+(`pending-registry.js:2025`) — `delete_confirm`, `rule_clear_confirm` — for the
+same pattern while fixing it.

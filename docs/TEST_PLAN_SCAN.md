@@ -455,7 +455,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 | §3 crops | PASS | **A clipped panel hiding a real allergen does NOT produce a false ✅.** Sesame (10th of 12) and the CONTAINS line cropped out: sesame-allergic user got "⚠️ Your call — I couldn't read the whole label", not a pass. Control: a tree-nut user still got a hard ❌ on the visible almond flour, so it is not a blanket cap. Missing text is handled correctly; only ILLEGIBLE text (P7) is not. | 4/4 | 2026-09-16 |
 | P7 (ESCALATED) | S1 | **An unreadable photo produces an entirely invented recipe, and confident ALLERGY verdicts on it.** `IMG_6060.JPG` (upside-down pastry box) — 8 scans, **8 completely different fabricated lists**, none containing wheat flour (the label's FIRST ingredient) and only 2 of 8 containing whey, on a packet that states "Contains milk and wheat". One read listed "Homeopathic" as an ingredient. Two false ❌ traced to invented allergens: **carmine** (shellfish user) and **sulfur dioxide** (sulfite user, Field Roast). `legible=true` every time. Now seen on 4 photos, not 1. | 8/8 different | 2026-09-16 |
 | P7 (updated) | S1 | **Fabrication is widespread, and the ingredient COUNT stays stable while the content changes.** Consistency run: a clear photo read 18/18/18/18/18, but a granola read 10 every run with a different list each time — inventing "Almonds" (a tree nut not in the product) in 3 of 4 runs, plus "Evercrisp pressed cane juice" and "Wheat germ" every run. Two of three photos tested fabricate. Any count-based check passes all of them. | 5 runs x 3 photos | 2026-09-15 |
-| P6 (updated) | S1 | **Allergen-line recall measured at 1 in 10.** 20 of the 31 candidate photos now checked against the packet: 10 print an allergen line, **1 was captured**. Three of the nine misses name allergens absent from the ingredients — a granola printing MAY CONTAIN TREE NUTS…SESAME (missed on BOTH shots) and a sausage printing a peanut-allergy warning. The other six are legal Contains: lines restating a listed ingredient, harmless by luck. | 20 of 31 checked | 2026-09-15 |
+| P6 (CLOSED — all 31 candidates checked) | S1 | **Allergen-line recall is 1 in 11 on hand-verified labels.** All 31 candidates now checked against the packet by eye. **10 print an allergen line the app did not report; 21 print nothing and were correctly reported as nothing.** With `IMG_6042` (printed AND captured), that is 1 capture in 11 verified printed lines. Seven of the ten misses are redundant (a legal Contains: line restating a listed ingredient — harmless by luck). **Three are not**, and they are unchanged from the first pass: `IMG_6030` (peanut-allergy warning), `IMG_6049`/`IMG_6050` (MAY CONTAIN TREE NUTS…SESAME, same granola, missed on both shots). The field is not broken — it reports nothing when there is nothing, 21 times out of 21. It is recall on the sentences that ARE there. | 31 of 31 checked | 2026-09-16 |
 | P7 | S1 | **The model INVENTS ingredients that are not printed on the label, and they drive the verdict.** `IMG_6074.JPG` (WFM Mini Marshmallows) prints 7 ingredients; three scans returned 11, 8 and a third list, none matching. Invented across runs: dextrose, gum arabic, citric acid, sodium bicarbonate, artificial flavor, **carmine**, **beeswax**, **carnauba wax**, Red 40, **confectioner's glaze**. Dropped: cane sugar, water, natural flavors, tetrasodium pyrophosphate. The ❌ reason shown to the user cited confectioner's glaze — an ingredient that is not on the packet. `ingredients_legible` was true every time. | 3/3, all different | 2026-09-15 |
 | B13 | S3 | **A vegan product returns "not sure" to a vegetarian AND a vegan, every run.** `IMG_6031`/`IMG_6030` (Field Roast sausage, labelled Vegan on the pack) returned `uncertain` for veg and vegan across all three matrix runs, while the same photo returned a clean ❌ for Jain. Not investigated — cause unknown. A permanent "not sure" on a clearly-labelled product is an answer-rate problem, not a safety one. | 3/3 runs | 2026-09-15 |
 | B12 | S2 | **Every plant-based dairy analogue is tagged as dairy, so a vegan is told a vegan product is animal-derived.** Live: Amy's *Vegan* Spinach & Cheeze Ravioli → "❌ Better skip this — Has Organic Vegan Ricotta-Style Cheese (animal-derived)" for a vegan. The ingredient carries the word "Vegan" in its own printed name and is tofu-based. Containment matching also tags "Vegan Cheese", "Plant-Based Cheddar Style Slices", "Dairy-Free Cream Cheese" and "Vegan Butter". False ❌, not a false ✅ — the failure direction is safe, the product is unusable for the people buying that aisle. | 6/6 by name, 1/1 live | 2026-09-15 |
@@ -2414,3 +2414,54 @@ took — "Got it — I'll flag Peanut allergy." when it arrived through the diet
 statement path, and "Already flagging Peanut allergy for you — nothing to
 change" through the edit path. Both confirm the opposite of the request, and
 the second is the more misleading of the two.
+
+
+## 2026-09-16 — the P6 candidate sweep, finished
+
+The last 11 of the 31 candidates, checked against the packet by eye.
+
+| Photo | Product | Printed allergen line? |
+|---|---|---|
+| `IMG_5980` | Just Panela cane sugar (partial panel) | none |
+| `IMG_5981` | *same pack, whole back* | none |
+| `IMG_5988` | Lotus Foods Tom Yum cup | none |
+| `IMG_5990` | Polenghi lemon juice | none |
+| `IMG_6023` | Big Mountain fava tofu | none |
+| `IMG_6024` | *same box, other shot* | none |
+| `IMG_6033` | Bonne Maman 4 Fruits | none — "MAY CONTAIN PITS" only |
+| `IMG_6034` | *same jar, other shot* | none — confirms the pits line verbatim |
+| **`IMG_6037`** | **WFM white bread** | **CONTAINS WHEAT INGREDIENTS. — MISSED** |
+| `IMG_6064` | Knox gelatine | none |
+| `IMG_6065` | *same box, other shot* | none |
+
+**One new miss, and it is a redundant one.** `IMG_6037` prints CONTAINS WHEAT
+INGREDIENTS. on a loaf whose first ingredient is unbleached enriched wheat
+flour, so the watchlist tags wheat regardless and the verdict is unchanged.
+
+**Ten of the eleven print nothing, and the app said nothing.** Including the
+Bonne Maman jar, whose only "MAY CONTAIN" sentence is about fruit pits — a
+choking warning, correctly not treated as an allergen. That is the second jar of
+this product to pass the same trap.
+
+### What closing the sweep changes
+
+Nothing about the headline, and that is the point — the rate held as the
+denominator filled in. Final: **10 printed allergen lines missed, 21 labels
+correctly reported as carrying none, 1 captured** (`IMG_6042`) out of 11
+verified printed lines.
+
+Two things are now settled that were open:
+
+1. **The dangerous-miss count is final at three**, not a sample. `IMG_6030` and
+   `IMG_6049`/`IMG_6050` remain the only misses naming an allergen that is
+   absent from the recipe. The last 11 added none. So the population of scans
+   where a missed advisory can flip a ❌ to a ✅ is small and known.
+2. **The "31 candidates" framing overstated the problem by 2x.** Two thirds of
+   them (21) were never misses — the label prints nothing and the app said so.
+   A candidate was only ever "the app returned no advisory", which is the
+   correct answer most of the time.
+
+The fix P6 needs is unchanged (a narrow "is an allergy sentence printed here?"
+ask — the advisory miss is deterministic, so re-reading the same way returns the
+same blind spot; see the consistency run above). What is different is the size
+of the prize: three products in a 103-photo corpus, not thirty-one.

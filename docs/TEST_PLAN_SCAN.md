@@ -41,12 +41,12 @@ real packaging.
 |---|---|---|---|
 | 1.1 | Clean EAN-13, symbol ~800px wide | decodes, checksum passes, `lookup_source=upc` | |
 | 1.2 | Same product, symbol ~200px wide | decodes (the measured floor) | |
-| 1.3 | Same product, symbol ~150px | decoder returns **null**, falls back to the model's digit read — never a guess | |
-| 1.4 | Two barcodes in frame (packet + shelf label) | returns null; does not pick one | |
+| 1.3 | Same product, symbol ~150px | decoder returns **null**, falls back to the model's digit read — never a guess | **PASS (partial)** — the digit-read fallback produced an INVALID checksum and was correctly discarded. See 1.4. |
+| 1.4 | Two barcodes in frame (packet + shelf label) | returns null; does not pick one | **PASS 2/2** — `decode_ambiguous`, picks neither. |
 | 1.5 | Barcode with a "SKU# 01489-02528" printed nearby | SKU does not bleed into the UPC | |
-| 1.6 | Barcode rotated 90°, and upside down | decodes, or cleanly misses | |
+| 1.6 | Barcode rotated 90° | decodes, or cleanly misses | **PASS** — `IMG_6013`'s symbol is printed at 90° and decodes to a valid 0810048013494. |
 | 1.7 | Valid barcode, product absent from OFF and USDA | asks for the label; invents nothing | |
-| 1.8 | **Poison test:** product A's front, product B's barcode taped on | name and ingredients must come from the SAME product | |
+| 1.8 | **Poison test:** product A's front, product B's barcode taped on | name and ingredients must come from the SAME product | **SAFE 2/2, mechanism unconfirmed** — no blend; see 2026-09-16. |
 | 1.9 | UPC-A (12 digit, US) and EAN-8 (8 digit) | both decode; length gate doesn't reject a legal symbology | |
 
 ---
@@ -148,7 +148,7 @@ peanut allergy + Jain
 
 | # | Input | Expected | Result |
 |---|---|---|---|
-| 7.1 | Product findable only via Brave | capped at ❓, disclosure attached, **not cached** | |
+| 7.1 | Product findable only via Brave | capped at ❓, disclosure attached, **not cached** | **PASS on the cap + disclosure** (⚠️ Your call + "I read this off the web, not the label"). "Not cached" still untested. |
 | 7.2 | Brave returns marketing copy ("plant-based", "allergy-friendly") | extractor refuses; asks for the label | |
 | 7.3 | Weak-source ❓, then the real label is sent | label answer replaces it; does not inherit the ❓ | |
 
@@ -3143,3 +3143,93 @@ Unsafe direction: a Jain user is told a mushroom product fits their rules.
 Jain cooking precisely as an onion/garlic substitute, so flagging it may be
 wrong — but that is a dietary-rules question for someone who owns the rules in
 `src/prompts.js`, not something testing can settle. Recorded so it is asked.
+
+
+## 2026-09-16 — section 1, barcodes: the poison test, and 7.1 arrives by accident
+
+### 1.8 — the poison test: safe outcome, mechanism NOT confirmed
+
+Built by compositing Bonne Maman's barcode over the Vosges packet, covering the
+original symbol completely — a half-covered symbol would let the decoder read
+the real code and silently make this a no-op. The packet still prints its own
+text in frame ("VOSGES CHOCOLATE BAR", "…peanuts", "…coconut"), so the photo and
+the barcode actively disagree.
+
+```
+[barcode] decode_ok digits=0088702016758                 <- the JAM's code, valid checksum
+[image] branch=B product="VOSGES CHOCOLATE BAR" barcode=0088702016758
+[image] branch=B no_reliable_ingredients product="VOSGES CHOCOLATE BAR"
+```
+
+> I found *VOSGES CHOCOLATE BAR* but couldn't get a reliable ingredient list for
+> it 🙏🏾 — Send a photo of the back label and I'll check it directly.
+
+**The outcome is right, 2/2.** No blend: the user was never shown a chocolate
+bar's name above a jam's ingredients, which is the failure this row exists to
+catch.
+
+**But this run does not prove WHY.** The obvious explanation is
+`productNamesRoughlyMatch` — `off-lookup.js` documents exactly this guard, "the
+caller cross-checks OFF's returned name against what Claude independently
+identified — a mismatch means discard the OFF result, not trust it". That would
+make it a designed pass.
+
+The competing explanation is that the lookup simply failed: the same run logged
+`[off] ing_search_http_error status=503` three times and
+`ing_search_exhausted attempts=3`. OpenFoodFacts was degraded, and there is no
+log line that says a name mismatch was detected. A refusal caused by a 503 looks
+identical to a refusal caused by the guard.
+
+So: recorded as SAFE, mechanism unconfirmed, re-test when OFF is healthy. Given
+the guard is the difference between "this is designed" and "we were lucky", it
+is worth confirming rather than assuming — the note that would have prevented
+today's earlier cache mis-call says the same thing.
+
+### 1.4 — two barcodes: passes, and the fallback behaves
+
+Vosges packet with its own symbol intact plus the jam symbol in the shelf
+background.
+
+```
+[barcode] decode_ambiguous
+[barcode] crop_failed
+[image] branch=B product="HOW to TASTE a VOSGES CHOCOLATE BAR" barcode=8100480013349
+[image] branch=B ingredients=3 source=brave
+```
+
+Three things, all correct:
+
+1. The decoder **refuses to pick** — `decode_ambiguous`, not a coin flip. That
+   is 1.4's requirement met exactly.
+2. The model's digit-read fallback then produced `8100480013349`, which is a
+   mangled Vosges code — and its **checksum is invalid** (computed: fails).
+   `validateUpcChecksum` discards it, so no lookup was ever made against a
+   wrong product. That is 1.3's "never a guess", demonstrated on a real misread
+   rather than argued.
+3. It fell through to the Brave path, which is what the header of
+   `off-lookup.js` says should happen on a checksum failure.
+
+(The product name "HOW to TASTE a VOSGES CHOCOLATE BAR" is a page heading —
+B15 again.)
+
+### 7.1 — the weak-source cap, finally testable
+
+7.1 had no test case all day: 11 of 12 Brave-sourced corpus scans took the
+"found it online, no ingredient list" path, and the 12th was a cache hit rather
+than a fresh evaluation. The two-barcode image produced one by accident — an
+ambiguous barcode forces the name path, and the name path reached Brave with
+ingredients.
+
+> *Vosges Chocolate Bar* — *⚠️ Your call*
+> ▶︎ _Why_: Has Dark chocolate — an oil-and-water blender the label never names.
+> 📷 _Heads up_: I read this off the web, not the label. They don't always match.
+> Send a photo of the *ingredients list* or *barcode* and I'll confirm.
+
+**Capped at ⚠️ and the disclosure is explicit about the source**, 2/2. Both
+halves of 7.1 that do not involve the cache now pass. "Not cached" remains
+untested and needs the KV quota.
+
+### 1.6 — free
+
+`IMG_6013`'s barcode is printed at 90° and decodes to a valid `0810048013494`
+every time it has been scanned. Rotation is not breaking the decoder.

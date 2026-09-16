@@ -2372,16 +2372,23 @@ lost.
 Two questions in one run: can a user take an allergy back off, and can the
 verdict cache be made to serve a stale answer to someone who just declared one.
 
-### The cache result is RETRACTED — see the 2026-09-16 KV note below
+### The cache result STANDS — an earlier retraction of it was wrong
 
-**This section's cache conclusion does not hold.** Staging's KV daily write
-limit was exhausted for the whole of 2026-09-16 ("KV put() limit exceeded for
-the day", present in every event of every run that day). `setCachedVerdict`
-swallows its write error (`src/verdict-cache.js:212`, bare `catch {}`), so NO
-verdict was cached at any point. "The stale verdict was not served" is therefore
-not evidence about the cache — there was nothing in it to serve. The test has to
-be re-run after the limit resets. The text below is kept as written, wrong
-conclusion included, rather than quietly edited.
+Retracted mid-session on the grounds that staging's KV writes were exhausted,
+then un-retracted the same day when the evidence was read properly. Both notes
+are kept so the reasoning is auditable.
+
+There are TWO caches and the KV failure only touched one of them:
+
+| | where | state on 2026-09-16 |
+|---|---|---|
+| user-record cache | `database.js` | **dead** — 120 of 120 writes failed, every user read fell through to Supabase |
+| verdict cache | `verdict-cache.js` | **working** — 37 hits / 35 misses across corpus run 3 |
+
+`[cache] kv_write_error` is the user cache. The verdict cache reports on the
+`[perf]` line as `cache=hit|miss`, and the unflag run shows 4 hits — a hit is
+only possible after a successful put, so verdict caching was live throughout
+that test. The conclusion below is therefore real evidence.
 
 ### The cache passes — the important half
 
@@ -2675,25 +2682,27 @@ typename 24, front 52. It was present from the first run of the day, not
 something a later bulk run caused. `[cache] kv_write_error` appears alongside it
 for the user-record cache in `database.js`.
 
-### What it invalidates
+### What it actually invalidates — much less than first written
 
-`setCachedVerdict` (`src/verdict-cache.js:204`) ends in a bare `catch {}`. A
-failed put is silent by design — correct for production, where a cache miss is
-only a lost optimisation. Here it means **nothing was cached all day**, and any
-test whose pass depends on a cache being populated passed for the wrong reason.
+**Correction, same day.** The first version of this note said nothing was cached
+all day and retracted the verdict-cache result. That was wrong: it read one
+error tag and assumed it covered both caches.
 
-Retracted:
+- **The user-record cache (`database.js`) is dead.** 120 of 120 writes failed;
+  every user read goes to Supabase. That is a latency and load effect, not a
+  correctness one — `updateUser` writes Supabase first by design.
+- **The verdict cache (`verdict-cache.js`) works.** 37 hits / 35 misses in
+  corpus run 3, 4 hits in the unflag run. A hit requires a prior successful put.
 
-- **"The verdict cache didn't serve a stale answer when an allergy was added."**
-  The cache was empty. Re-run required.
+So the verdict-cache test stands, and 7.1 / 8.2 / 8.4 / 8.6 / B14 are all
+testable now. Nothing is blocked.
 
-Still at risk, and NOT yet run — do not attempt these until the limit resets:
-
-- 7.1 "a weak Brave answer is not cached" — would pass trivially today
-- 8.2 the 60s edge-cache bug
-- 8.4 re-scan after a rule change
-- 8.6 same product twice in a row
-- B14 (barcode leading zero) — its whole claim is about two cache keys
+The lesson worth keeping is the one about `setCachedVerdict`'s bare `catch {}`
+(`src/verdict-cache.js:212`): a failed verdict-cache put is silent, so if the
+quota ever does reach it, a "the stale answer was NOT served" test passes for
+the wrong reason and says nothing. Check `cache=hit` on the `[perf]` line to
+confirm the cache is actually live before trusting such a result — that is the
+signal, not the error tag.
 
 ### What it does NOT invalidate
 

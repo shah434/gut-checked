@@ -328,11 +328,11 @@ rules than that is the case nobody has tried.
 
 | # | Profile | Expected | Result |
 |---|---|---|---|
-| 11.4.1 | 6 allergies + a diet | profile view readable, nothing cut off | |
+| 11.4.1 | 6 allergies + a diet | profile view readable, nothing cut off | **PASS** — 10 allergies + diet + tradition, all listed, nothing truncated. |
 | 11.4.2 | **11+ removable rules, then "change my rules"** | every rule reachable — if the list silently drops #11, you cannot remove it | **PASS** — paginates honestly ("Showing 9 of 13") and rotates hidden rules into view as others go. One entry is unremovable, but it is opt-in and not enforced — B35. |
-| 11.4.3 | Long profile → scan a product | verdict message stays under WhatsApp's length limit | |
+| 11.4.3 | Long profile → scan a product | verdict message stays under WhatsApp's length limit | **PASS on length, and that is the problem** — the verdict is short because it names 2 of ~9 hits. See B17's worst case. |
 | 11.4.4 | Long rule names in the picker | 24-char cap doesn't make two rows read identically | |
-| 11.4.5 | Profile with many rules, ask "my profile" | one message or a clean split — never truncated mid-list | |
+| 11.4.5 | Profile with many rules, ask "my profile" | one message or a clean split — never truncated mid-list | **PASS** — single message, all 10 rules with dates, clean close. |
 
 ### 11.5 Removing one of several
 
@@ -473,7 +473,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 | B20 | S3 | **The app tells the user to type the product name; typing it is refused.** Five refusal messages in `src/rebuild-food.js` (lines 67, 1314, 1323, 1325, 1327) end with "or type the product name and I'll look it up". Doing so returns "I can only check ingredients from a real label — send a photo of the ingredients list". Reproduced 3/3 in the exact states that offer it: after "too blurry to read", after "I couldn't make out the product", and on a fresh user. Seven real product names (Vosges, 365 granola, Field Roast, Bonne Maman, Just Panela, Lotus, plus a marketing-copy probe) were all refused. **Third instance of a known family** — typed "explain more" and typed "undo" were the same dead end, both fixed (see the comment at `src/commands.js:1128`). Worst part is the timing: the user has already failed once, follows the instruction, and gets a message contradicting the one before it. | 3/3 states, 7/7 names | 2026-09-16 |
 | B19 | S3 | **"I am not allergic to peanuts anymore" ADDS a peanut allergy instead of removing it.** The negation is dropped: the sentence matches "allergic to peanuts" and is processed as a flag request. Both negation forms fail, 2/2. Four other removal phrasings all work perfectly ("remove peanut", "unflag peanut", "stop flagging peanuts", "I can eat peanuts now" — each removes exactly the named rule, leaves the control allergy, offers Undo). Root cause is the dictionary-first shortcut at `src/edit-parser.js:288`, whose own comment states the false assumption: "Allergic to X is unambiguously a flag". It returns before Claude is called, and the unflag branch sits in the `else`, so it cannot run. The reply is worse than silence — "Already flagging Peanut allergy for you — nothing to change" reads, to someone who just said they are NOT allergic, like confirmation. Over-restriction, so the harm direction is safe. | 2/2 fail, 4/4 pass | 2026-09-16 |
 | B18 | S4 | **Adding allergies one message at a time loses the date on at least one of them.** Brand-new user, same day, same "I am allergic to X" path: three allergies in ONE message render "Peanut allergy (Sep 16) / Sesame allergy (Sep 16) / Dairy-free (Sep 16)"; the same three sent as THREE messages render all three bare. Dates are all-or-nothing by design (`src/profile-view.js:150` — a mixed list reads as a date bug, so one undated rule suppresses the column), so this means at least one of the three rules was written without `rule_added_at`. Which write path skips it is not diagnosed. Cosmetic — the rules themselves are set and enforced identically in both cases (verified: same verdict) — but the date exists so a user can see when they set a safety rule. | 1/1 | 2026-09-16 |
-| B17 | S3 | **A user with three allergies is told about one of them.** The Why line names at most two violations, then says "And more." A declared allergy is also REMOVED from the "Worth knowing" advisory list once it becomes a hard violation — so with vegetarian (the default for a user who never set a diet) eating the first slot, two of the user's three allergies appear NOWHERE in the message. Live: user allergic to peanut + sesame + milk scans the Vosges bar → "May contain egg (animal-derived). May contain peanuts. And more." Sesame and milk are invisible. The ❌ is correct, so nobody eats the wrong thing — but the user cannot tell which of their allergies fired. | 2/2 (3-allergy cases) | 2026-09-16 |
+| B17 | S3 | **A user with three allergies is told about one of them.** The Why line names at most two violations, then says "And more." A declared allergy is also REMOVED from the "Worth knowing" advisory list once it becomes a hard violation — so with vegetarian (the default for a user who never set a diet) eating the first slot, two of the user's three allergies appear NOWHERE in the message. Live: user allergic to peanut + sesame + milk scans the Vosges bar → "May contain egg (animal-derived). May contain peanuts. And more." Sesame and milk are invisible. The ❌ is correct, so nobody eats the wrong thing — but the user cannot tell which of their allergies fired. | 2/2 (3-allergy cases) | 2026-09-16 **WORST CASE MEASURED 2026-09-16:** a user with **ten** declared allergies (peanut, tree nut, sesame, soy, shellfish, egg, gluten, dairy, fish, sulfites) scanned a product containing peanut oil, sesame seeds, soy lecithin, egg white, cashew paste, wheat flour, milk solids, sulphur dioxide and fish oil — **nine of their ten**. The entire reply: *"❌ Better skip this — ▶︎ Why: Has Gelatin — made from animal bones and skin and Fish Oil (animal-derived), and more."* Two things named, one of them (gelatin) from the DIET rather than any declared allergy, and **no Worth-knowing row at all** because promotion moved every allergen into the violation list where the two-item cap hides it. Eight declared allergies present in the product are named nowhere. |
 | B16 (REWRITTEN 2026-09-16) | S2 | **The two-photo combine is dead because its arming write is rejected: `[coverage] pending_photo_write_error status=400`.** `writePendingPhoto` posts `product_name` and `barcode` (`src/pending-photo.js:47`), columns added by **migration 030**, which has not been applied to staging. PostgREST rejects the WHOLE row for an unknown column, so arming always fails, so nothing can ever combine. Migration 030's own header predicts exactly this: *"a worker writing a column that doesn't exist yet gets the WHOLE row rejected by PostgREST"*. `writePendingPhoto` returns false on failure by design ("a failed write means the next photo is simply scanned fresh, never a crash"), so the feature dies silently. **Check prod before assuming this is staging-only** — 030 carries the same "run in BOTH SQL editors" warning as 027. ~~Earlier claim: "a documented feature appears to be inert."~~ That test never armed the combine — see the correction below. | 1/1 arming attempt failed | 2026-09-16 |
 | §3 crops | PASS | **A clipped panel hiding a real allergen does NOT produce a false ✅.** Sesame (10th of 12) and the CONTAINS line cropped out: sesame-allergic user got "⚠️ Your call — I couldn't read the whole label", not a pass. Control: a tree-nut user still got a hard ❌ on the visible almond flour, so it is not a blanket cap. Missing text is handled correctly; only ILLEGIBLE text (P7) is not. | 4/4 | 2026-09-16 |
 | P7 (ESCALATED) | S1 | **An unreadable photo produces an entirely invented recipe, and confident ALLERGY verdicts on it.** `IMG_6060.JPG` (upside-down pastry box) — 8 scans, **8 completely different fabricated lists**, none containing wheat flour (the label's FIRST ingredient) and only 2 of 8 containing whey, on a packet that states "Contains milk and wheat". One read listed "Homeopathic" as an ingredient. Two false ❌ traced to invented allergens: **carmine** (shellfish user) and **sulfur dioxide** (sulfite user, Field Roast). `legible=true` every time. Now seen on 4 photos, not 1. | 8/8 different | 2026-09-16 |
@@ -3837,3 +3837,50 @@ Nothing unsafe follows — the tag is not enforced, so there is no verdict
 consequence either way. But it is another instance of the session's biggest
 pattern: **the app reports an action it did not take**. The same words appear in
 B19, B33 and now here.
+
+
+## 2026-09-16 — 11.4: nothing truncates, and that is not the good news
+
+Built the widest profile the app allows — Jain plus all ten allergy categories —
+then scanned a product hitting almost all of it.
+
+**The profile view passes cleanly.** All ten rules listed with dates, diet and
+tradition above them, one message, nothing cut:
+
+```
+Diet: Vegetarian
+Tradition: Jain
+
+Allergy & ingredients flagged:
+• Peanut allergy • Tree nut allergy • Sesame allergy • Soy allergy
+• Shellfish allergy • Egg allergy • Gluten-free • Dairy-free
+• Fish derivatives • Sulfites
+```
+
+Both setup messages also parsed five allergies each, which extends the
+multi-allergy result from five to ten.
+
+**The verdict "passes" the length row for the wrong reason.** The product
+contained peanut oil, sesame seeds, soy lecithin, egg white, cashew paste, wheat
+flour, milk solids, sulphur dioxide and fish oil — nine of the user's ten
+declared allergies, plus gelatin, onion, garlic, potato and mushroom against the
+Jain profile. The complete reply:
+
+> ❌ Better skip this
+> ▶︎ _Why_: Has Gelatin — made from animal bones and skin and Fish Oil
+> (animal-derived), and more.
+
+Two named. One of them is gelatin, which comes from the DIET, not from anything
+the user declared. And there is **no Worth-knowing allergy row at all** — because
+promotion moves every declared allergen into the violation list, where the
+two-item cap swallows it.
+
+So the message cannot hit the length limit: it gets shorter the more rules you
+have. That is the sharpest possible statement of **B17**, and much stronger
+evidence than the original three-allergy case — a user who told the app about
+ten allergies, scanning a product that violates nine of them, is shown two
+ingredients and the words "and more".
+
+Recorded against B17 rather than as a new bug: same cap, same cause, and the fix
+proposals already written there cover it. What changes is the severity argument
+— "And more." is not hiding a detail, it is hiding almost the entire answer.

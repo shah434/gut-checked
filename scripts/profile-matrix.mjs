@@ -55,6 +55,21 @@ const ALL_PROFILES = [
   { id: 'peanut',    setup: ['I am allergic to peanuts'] },
   { id: 'treenut',   setup: ['I am allergic to tree nuts'] },
   { id: 'sesame',    setup: ['I am allergic to sesame'] },
+  // The rest of what the app actually supports. Testing stopped at
+  // peanut/treenut/sesame for a while because those were the categories the
+  // day's bugs happened to land in — but watchlist.js carries eleven allergy
+  // categories and prompts.js five diets, and a category with no test is a
+  // category with no evidence. dairy and egg matter most of the three ways:
+  // they are the commonest real allergies, they overlap the vegan diet, and
+  // B12 (plant-based analogues tagged as dairy) sits directly on top of them.
+  { id: 'dairy',     setup: ['I am allergic to milk'] },
+  { id: 'egg',       setup: ['I am allergic to eggs'] },
+  { id: 'gluten',    setup: ['I am allergic to gluten'] },
+  { id: 'soy',       setup: ['I am allergic to soy'] },
+  { id: 'shellfish', setup: ['I am allergic to shellfish'] },
+  { id: 'sulfites',  setup: ['I am allergic to sulfites'] },
+  { id: 'eggetarian',   setup: ['I am eggetarian'] },
+  { id: 'swaminarayan', setup: ['I am Swaminarayan'] },
 ];
 
 // MATRIX_PROFILES lets a re-run cover just the columns that need redoing --

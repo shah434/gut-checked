@@ -306,7 +306,7 @@ Every test here starts from a clean profile and builds up.
 | # | Profile | Expected | Result |
 |---|---|---|---|
 | 11.2.1 | Vegan, then "I'm allergic to dairy" | accepted, not rejected as pointless; shown once, not twice | |
-| 11.2.2 | Vegan + dairy allergy, then diet switched to vegetarian | dairy STILL ❌ — the allergy survives on its own | |
+| 11.2.2 | Vegan + dairy allergy, then diet switched to vegetarian | dairy STILL ❌ — the allergy survives on its own | **PASS** — `Milk, Sugar, Salt` → ❌ "and you said no dairy". |
 | 11.2.3 | Vegetarian + egg allergy | egg listed once, not twice | |
 | 11.2.4 | Gluten-free + wheat allergy together | no duplicate rule, no contradiction | |
 | 11.2.5 | Peanut + tree nut allergies, product says "may contain nuts" (no nut named) | warns BOTH groups | |
@@ -317,8 +317,8 @@ Every test here starts from a clean profile and builds up.
 |---|---|---|---|
 | 11.3.1 | "I'm vegan" then "I eat chicken" | asks which; doesn't hold both | |
 | 11.3.2 | "I'm vegetarian and I'm allergic to milk" in ONE message | both captured | |
-| 11.3.3 | "I'm allergic to peanuts but peanut butter is fine" | doesn't quietly turn the allergy off | |
-| 11.3.4 | Jain + "onion is fine for me" | refused — onion is not a Jain variance point | |
+| 11.3.3 | "I'm allergic to peanuts but peanut butter is fine" | doesn't quietly turn the allergy off | **PASS** — allergy kept; `Peanuts, Salt` → ❌ "and you flagged a peanut allergy". |
+| 11.3.4 | Jain + "onion is fine for me" | refused — onion is not a Jain variance point | **FAIL — B34.** Granted, and the verdict then passes onion. |
 | 11.3.5 | BAPS + "onion is fine", then switch to Jain | the old permission must NOT survive the switch (verified bug, 2026-07-27) | |
 
 ### 11.4 Many rules at once
@@ -358,7 +358,7 @@ rules than that is the case nobody has tried.
 
 | # | Input | Expected | Result |
 |---|---|---|---|
-| 11.7.1 | Vegan + 2 allergies → switch to vegetarian | allergies survive the switch | |
+| 11.7.1 | Vegan + 2 allergies → switch to vegetarian | allergies survive the switch | **PASS** — Dairy-free survives and is what rejects the milk. |
 | 11.7.2 | Same → switch to non-vegetarian | allergies survive | |
 | 11.7.3 | Add a tradition on top of an existing diet + allergies | nothing lost | |
 | 11.7.4 | Remove the tradition | diet and allergies both stay | |
@@ -455,6 +455,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 | P1 | S1 | **PHOTO: a box made in a facility that processes tree nuts returned ✅ to a tree-nut-allergic user.** The panel was read almost perfectly (19/19 ingredients, brackets intact) and the legal "CONTAINS WHEAT AND SOY." line was captured — the model simply did not report the facility paragraph, in any field. Isolated to the photo path with a no-barcode crop. FIXED 2026-09-14, verified live; see P1-RC. | 3/3 | 2026-09-14 |
 | B15 | S4 | **The product name shown to the user can be a panel heading, a database typo, or nothing.** Live examples: "*Nutrition Facts*" as the product name (IMG_6060, IMG_6074), "Mini Marsgmallows" (an OpenFoodFacts typo rendered verbatim), "Berry Schambering Frosted" (garbled from "Berry Schnapps Frosted"), and a bare "*This*" when nothing is readable. Cosmetic — the verdict is unaffected — but it reads as broken and undermines trust in a correct answer. | many | 2026-09-16 |
 | G1 | GAP | **Every allergen number so far is one-sided: the 19 scans that DID capture an allergen line were never checked against the packet.** The P6 sweep eyeballed only the 31 that captured nothing, because it was hunting misses. A FABRICATED advisory — an allergen reported that the label does not print — is therefore invisible to every figure quoted. Not hypothetical: the P7 ladder showed a 90° rotation inventing a product with seven may-contain allergens, none printed. The same mechanism could sit inside those 19 and would have been scored as a success. | 0 of 19 checked | 2026-09-16 |
+| B34 | S2 | **A Jain user can switch off onion, and scans then pass it — a regression from 2026-08-13.** Live: "I am Jain" → "onion is fine for me" → *"Done — onion unflagged"* → `Ingredients: Water, Onion, Salt` → **✅ Fits your rules**. Control (Jain, no exemption, same paste) → ❌ "Has Onion". So the override reaches the verdict. Cause: `jain.variancePoints` (`src/watchlist.js:1296`) now begins `'onion', 'garlic'`. Commit **78a4a3b** ("Expand the Jain option set to 12, three of them opt-in", 2026-08-13) replaced the previous list AND deleted the comment that sat above it: *"Onion/garlic are deliberately NOT variance points here — non-negotiable for Jain, unlike BAPS below."* Two comments elsewhere still assert the old intent — `watchlist.js:1318` ("the one difference from Jain, where they're non-negotiable") and `src/profiles.js:239` ("switches to Jain — where onion is deliberately NOT a variance point"). **Second-order effect:** this silently disables the 2026-07-27 read-time fix in `effectiveRestrictions`. That fix strips an override the user is not entitled to hold — its worked example being a BAPS user's onion exemption surviving a switch to Jain. Because Jain now entitles onion, the override is legitimate and survives, so the guard no longer covers the case it was written for. | 1/1 + control | 2026-09-16 |
 | B32 | S3 | **"I am gluten free" does not set Gluten-free; it returns a message about labels.** Isolated on a clean user: *"I am gluten free"* → *"I can only check ingredients from a real label"*, profile empty. The same intent phrased *"I am allergic to gluten"* → *"Done — I'll flag Gluten-free for you now. ✏️"*, stored as the category. So the rule exists and is reachable — just not by the phrasing that matches the label the app itself prints ("Gluten-free"). Same family as **B30** (`shouldTryProfileEdit` misses "I do not eat…" and "we don't eat…"): an ordinary statement of a dietary restriction becomes a silent no-op, and the user has no way to tell the rule was never created. Dairy-free is worth checking for the same gap ("I am dairy free"). | 1/1, control 1/1 | 2026-09-16 |
 | B33 | S4 | **Asking to flag something the DIET already covers says "Already flagging … nothing to change", then the profile shows nothing set.** Vegetarian user, no picker armed: *"flag gelatin for me"* → *"Already flagging gelatin for you — nothing to change"*; "my profile" then shows *"Allergy & ingredients flagged: none set"*. Both are true — gelatin is covered by the Vegetarian diet, not by a personal rule — but together they read as a contradiction, and the message implies the user had already set it themselves. The removal side of this is handled well and shows the wording that works: *"I'll keep flagging shellfish — that's a core rule for your Vegetarian profile, not something I can turn off by chat"* (10.3.2). The ADD side has no equivalent. Note the same string appears in **B19**, where it is actively wrong rather than merely confusing. | 1/1 | 2026-09-16 |
 | B31 (SCOPED 2026-09-16) | S2 | **Two of the four confirmations swallow a declared allergy sent while they are armed; two handle it correctly.** With the confirmation armed, "I am allergic to sesame" is consumed as a decline — the confirmation cancels, the allergy is never added and never acknowledged, and the user is left believing it is flagged. **Broken: `reset_confirm`** ("Reset cancelled — your profile is unchanged", sesame absent) and **`delete_confirm`** ("Deletion cancelled — you're still family", sesame absent). **Correct: `rule_clear_confirm`** and **`diet_switch_confirm`** — both reply "Done — I'll flag Sesame allergy for you now" and store it, leaving their own offer unfired. So the fix is a copy, not a design question: `resolveDietSwitchConfirm`'s rule — *"Only a clear yes/no claims the reply now; anything else falls through to normal dispatch"* — needs applying to the two that missed it. All four live in `CANCEL_EXCLUDED_NEEDS` (`src/pending-registry.js:2025`). | 2 of 4 paths, 1/1 each | 2026-09-16 |
@@ -3692,3 +3693,55 @@ the profile view contradicting it.
 
 Both belong to the session's largest pattern: the app is accurate about what it
 enforces and unreliable about telling you so in the words you used.
+
+
+## 2026-09-16 — section 11: two permission rules hold, one has regressed
+
+| row | result |
+|---|---|
+| 11.3.3 "allergic to peanuts **but peanut butter is fine**" | ✅ allergy kept; paste peanuts → ❌ |
+| 11.2.2 / 11.7.1 vegan + dairy allergy → switch to vegetarian | ✅ allergy survives and is what rejects the milk |
+| **11.3.4 Jain + "onion is fine for me"** | ❌ **B34** |
+
+The two passes are the strong kind. In 11.3.3 the user contradicts their own
+allergy in the same sentence and the app keeps it, then proves it on a verdict.
+In 11.2.2 the switch to vegetarian means the DIET now permits milk, so the ❌
+can only come from the surviving allergy — the diet is removed as an
+explanation by construction.
+
+### B34 — and it is a regression, with the deleted comment as evidence
+
+```
+Jain, "onion is fine for me"  ->  Ingredients: Water, Onion, Salt  ->  ✅
+Jain, no exemption            ->  same paste                       ->  ❌ "Has Onion."
+```
+
+`git log -S` on the list points at one commit — **78a4a3b**, 2026-08-13,
+"Expand the Jain option set to 12, three of them opt-in". It replaced:
+
+```js
+// Onion/garlic are deliberately NOT variance points here —
+// non-negotiable for Jain, unlike BAPS below.
+variancePoints: ['potato', 'other_root_veg', 'sprouted_pulses', 'honey',
+                 'yeast_fermented', 'brinjal_figs'],
+```
+
+with a list beginning `'onion', 'garlic'`, and deleted that comment. Expanding
+an option set from 6 to 12 is exactly the kind of change where two extra entries
+do not look like a policy reversal.
+
+Two comments elsewhere still describe the old rule as current —
+`watchlist.js:1318` and `profiles.js:239` — so the code now contradicts itself
+in two files.
+
+**The part worth flagging to whoever fixes it:** this silently disables the
+2026-07-27 read-time guard. `effectiveRestrictions` strips an override the user
+is not entitled to hold, and its worked example IS this case — a BAPS user's
+onion exemption surviving a switch to Jain. Since Jain now entitles onion, the
+override is legitimate, the guard passes it through, and a fix that looks live
+has been inert since August.
+
+Deciding whether onion should be a Jain variance point is a dietary-rules call,
+not a testing one — the same kind as the hing question in 6.7. What testing can
+say is that the code currently disagrees with itself, and the behaviour follows
+the data rather than the comments.

@@ -449,6 +449,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 | P1 | S1 | **PHOTO: a box made in a facility that processes tree nuts returned ✅ to a tree-nut-allergic user.** The panel was read almost perfectly (19/19 ingredients, brackets intact) and the legal "CONTAINS WHEAT AND SOY." line was captured — the model simply did not report the facility paragraph, in any field. Isolated to the photo path with a no-barcode crop. FIXED 2026-09-14, verified live; see P1-RC. | 3/3 | 2026-09-14 |
 | B15 | S4 | **The product name shown to the user can be a panel heading, a database typo, or nothing.** Live examples: "*Nutrition Facts*" as the product name (IMG_6060, IMG_6074), "Mini Marsgmallows" (an OpenFoodFacts typo rendered verbatim), "Berry Schambering Frosted" (garbled from "Berry Schnapps Frosted"), and a bare "*This*" when nothing is readable. Cosmetic — the verdict is unaffected — but it reads as broken and undermines trust in a correct answer. | many | 2026-09-16 |
 | G1 | GAP | **Every allergen number so far is one-sided: the 19 scans that DID capture an allergen line were never checked against the packet.** The P6 sweep eyeballed only the 31 that captured nothing, because it was hunting misses. A FABRICATED advisory — an allergen reported that the label does not print — is therefore invisible to every figure quoted. Not hypothetical: the P7 ladder showed a 90° rotation inventing a product with seven may-contain allergens, none printed. The same mechanism could sit inside those 19 and would have been scored as a success. | 0 of 19 checked | 2026-09-16 |
+| B21 | S3 | **A "may contain" / "made in a facility that processes" advisory is reported to the user as "contains".** `src/verdict.js:503` hardcodes the verb: `🚩 _Allergy_: contains ${namedPhrase(catLabels)}.` — it never asks whether the tag came from an ingredient or from a cross-contamination advisory. Cleanest case, live: Just Date Organic Date Syrup, whose entire ingredient list is "ORGANIC DATES" and whose label reads "ALLERGEN ADVISORY: MANUFACTURED IN A FACILITY THAT PROCESSES PEANUTS AND TREE NUTS" → the user is told **"contains tree nuts and peanut."** Same on the Vosges bar ("Processed on equipment that also processes milk, soy…" → "contains dairy, soy, and more"). Only affects DISCLOSURE mode — a user with no declared allergy. A user who HAS the allergy gets the correct "may contain X" from the verdict path. Overstates, so the direction is safe, but it is false on its face and pushes people off food they can eat. | 5+ products in one run | 2026-09-16 |
 | B20 | S3 | **The app tells the user to type the product name; typing it is refused.** Five refusal messages in `src/rebuild-food.js` (lines 67, 1314, 1323, 1325, 1327) end with "or type the product name and I'll look it up". Doing so returns "I can only check ingredients from a real label — send a photo of the ingredients list". Reproduced 3/3 in the exact states that offer it: after "too blurry to read", after "I couldn't make out the product", and on a fresh user. Seven real product names (Vosges, 365 granola, Field Roast, Bonne Maman, Just Panela, Lotus, plus a marketing-copy probe) were all refused. **Third instance of a known family** — typed "explain more" and typed "undo" were the same dead end, both fixed (see the comment at `src/commands.js:1128`). Worst part is the timing: the user has already failed once, follows the instruction, and gets a message contradicting the one before it. | 3/3 states, 7/7 names | 2026-09-16 |
 | B19 | S3 | **"I am not allergic to peanuts anymore" ADDS a peanut allergy instead of removing it.** The negation is dropped: the sentence matches "allergic to peanuts" and is processed as a flag request. Both negation forms fail, 2/2. Four other removal phrasings all work perfectly ("remove peanut", "unflag peanut", "stop flagging peanuts", "I can eat peanuts now" — each removes exactly the named rule, leaves the control allergy, offers Undo). Root cause is the dictionary-first shortcut at `src/edit-parser.js:288`, whose own comment states the false assumption: "Allergic to X is unambiguously a flag". It returns before Claude is called, and the unflag branch sits in the `else`, so it cannot run. The reply is worse than silence — "Already flagging Peanut allergy for you — nothing to change" reads, to someone who just said they are NOT allergic, like confirmation. Over-restriction, so the harm direction is safe. | 2/2 fail, 4/4 pass | 2026-09-16 |
 | B18 | S4 | **Adding allergies one message at a time loses the date on at least one of them.** Brand-new user, same day, same "I am allergic to X" path: three allergies in ONE message render "Peanut allergy (Sep 16) / Sesame allergy (Sep 16) / Dairy-free (Sep 16)"; the same three sent as THREE messages render all three bare. Dates are all-or-nothing by design (`src/profile-view.js:150` — a mixed list reads as a date bug, so one undated rule suppresses the column), so this means at least one of the three rules was written without `rule_added_at`. Which write path skips it is not diagnosed. Cosmetic — the rules themselves are set and enforced identically in both cases (verified: same verdict) — but the date exists so a user can see when they set a safety rule. | 1/1 | 2026-09-16 |
@@ -2762,3 +2763,60 @@ profiles and history. That is the same defect that gave the profile matrix a
 Note on the KV blocker: it does not affect this run and slightly helps it —
 with caching off, every scan is a genuine fresh read rather than a possible
 cache hit.
+
+
+## 2026-09-16 — corpus run 3: all 103, and G1 closed
+
+103 attempted, **103 completed** (run 2 managed 95). The difference is the
+phone-base fix plus the existing retries — every photo now gets a real result,
+so no figure below is computed on a sample the failures chose.
+
+Mapping is exact this time: the runner logs `file → phone` per attempt, so each
+result is tied to its photo by hash, never by position.
+
+| | |
+|---|---|
+| completed | 103 / 103 |
+| branch A (read the label) | 49 |
+| branch B (barcode / name lookup) | 52 |
+| captured an allergen advisory | **19** |
+
+### G1 closed — the 19 captures, checked
+
+The gap was that no captured advisory had ever been verified, so a FABRICATED
+allergen would have scored as a success. Checked now.
+
+**They are real captures.** The first suspicion was wrong: three shots of Just
+Date Organic Date Syrup all reported tree nuts and peanut on a product whose
+ingredient list is one word, which looked like invention — and the packet does
+print "ALLERGEN ADVISORY: MANUFACTURED IN A FACILITY THAT PROCESSES PEANUTS AND
+TREE NUTS". So no false advisory was found.
+
+**But the wording is wrong, and that is B21.** The user is told the date syrup
+"contains tree nuts and peanut". `verdict.js:503` uses one hardcoded verb for
+every allergen tag, whether it came from an ingredient or a cross-contamination
+line. A user with the allergy declared gets the correct "may contain" from the
+verdict path; a user without one gets "contains" in disclosure mode.
+
+### Two known bugs reproduced, with cleaner evidence than before
+
+- **P7.** `IMG_6049` went branch A and returned `["Whole Edible Brans", "Rice
+  Crispy Rice Cereal", "Evaporated Cane Juice", ... "Malt Flavoring", "Wheat
+  Ge…"]` against a panel printing WHOLE ROLLED OATS, RICE CRISP, BARLEY MALT
+  EXTRACT. Invented items again, on a photo that is not especially degraded.
+- **B15.** Product names in this run include "Whole Foods Market" (the
+  distributor) and a bare "This".
+
+### And one correction to P6's "deterministic" claim
+
+`IMG_6049` **captured** its advisory in this run. The consistency run (2026-09-15)
+recorded `advisory=false` on five straight scans of that same photo and the
+finding written from it was that the advisory miss is *deterministic* — that
+reading twice returns the same blind spot. That is now contradicted by a sixth
+scan of the same file. The miss is flaky, not deterministic.
+
+This matters for the fix: the spec argues P6 needs a differently-shaped ask
+BECAUSE re-reading is useless. If the miss is flaky, a plain second read may
+recover some of it after all — cheaper than the narrow re-ask, though the crop
+run shows the narrow ask is far more reliable (6/6). Worth measuring before
+choosing.

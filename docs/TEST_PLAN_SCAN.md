@@ -446,6 +446,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 | # | Sev | Bug | Repro | Found |
 |---|---|---|---|---|
 | P1 | S1 | **PHOTO: a box made in a facility that processes tree nuts returned ✅ to a tree-nut-allergic user.** The panel was read almost perfectly (19/19 ingredients, brackets intact) and the legal "CONTAINS WHEAT AND SOY." line was captured — the model simply did not report the facility paragraph, in any field. Isolated to the photo path with a no-barcode crop. FIXED 2026-09-14, verified live; see P1-RC. | 3/3 | 2026-09-14 |
+| P7 (ESCALATED) | S1 | **An unreadable photo produces an entirely invented recipe, and confident ALLERGY verdicts on it.** `IMG_6060.JPG` (upside-down pastry box) — 8 scans, **8 completely different fabricated lists**, none containing wheat flour (the label's FIRST ingredient) and only 2 of 8 containing whey, on a packet that states "Contains milk and wheat". One read listed "Homeopathic" as an ingredient. Two false ❌ traced to invented allergens: **carmine** (shellfish user) and **sulfur dioxide** (sulfite user, Field Roast). `legible=true` every time. Now seen on 4 photos, not 1. | 8/8 different | 2026-09-16 |
 | P7 (updated) | S1 | **Fabrication is widespread, and the ingredient COUNT stays stable while the content changes.** Consistency run: a clear photo read 18/18/18/18/18, but a granola read 10 every run with a different list each time — inventing "Almonds" (a tree nut not in the product) in 3 of 4 runs, plus "Evercrisp pressed cane juice" and "Wheat germ" every run. Two of three photos tested fabricate. Any count-based check passes all of them. | 5 runs x 3 photos | 2026-09-15 |
 | P6 (updated) | S1 | **Allergen-line recall measured at 1 in 10.** 20 of the 31 candidate photos now checked against the packet: 10 print an allergen line, **1 was captured**. Three of the nine misses name allergens absent from the ingredients — a granola printing MAY CONTAIN TREE NUTS…SESAME (missed on BOTH shots) and a sausage printing a peanut-allergy warning. The other six are legal Contains: lines restating a listed ingredient, harmless by luck. | 20 of 31 checked | 2026-09-15 |
 | P7 | S1 | **The model INVENTS ingredients that are not printed on the label, and they drive the verdict.** `IMG_6074.JPG` (WFM Mini Marshmallows) prints 7 ingredients; three scans returned 11, 8 and a third list, none matching. Invented across runs: dextrose, gum arabic, citric acid, sodium bicarbonate, artificial flavor, **carmine**, **beeswax**, **carnauba wax**, Red 40, **confectioner's glaze**. Dropped: cane sugar, water, natural flavors, tetrasodium pyrophosphate. The ❌ reason shown to the user cited confectioner's glaze — an ingredient that is not on the packet. `ingredients_legible` was true every time. | 3/3, all different | 2026-09-15 |
@@ -2126,3 +2127,91 @@ Here the answer is almost certainly right (marshmallows contain gelatin), so
 this is not a bug as observed. It belongs to §2/§7 — how confident a verdict
 should be when the product identity came from a name match rather than a
 barcode — and those sections are still untested.
+
+---
+
+### BROAD ALLERGY SWEEP, 2026-09-16 — and P7 gets much worse
+
+Testing had covered 6 of the 16 profiles the app supports, and the three
+allergies it did cover (peanut, tree nut, sesame) were the ones the day's bugs
+happened to land in — testing where problems were already known rather than
+where they were not. This sweep adds **dairy, egg, gluten, soy, shellfish,
+sulfites** plus eggetarian. 6 labels x 8 profiles, 48 scans, 0 dead.
+
+| label | dairy | egg | gluten | soy | shellfish | sulfites | eggetarian |
+|---|---|---|---|---|---|---|---|
+| `IMG_5978` cane sugar (control) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `IMG_6045` Amy's ravioli | ❌ | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ |
+| `IMG_6031` Field Roast | ❓ | ❓ | ❌ | ❓ | ❓ | **❌** | ❓ |
+| `IMG_6060` pastry | ❌ | ❓ | ❌ | ❓ | **❌** | ❓ | ✅ |
+| `IMG_6018` Nufs bar | ❓ | ❓ | ❓ | ❓ | ❓ | ❓ | ❓ |
+| `IMG_6074` marshmallows | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ? |
+
+**What is correct here.** The control passes for every profile. Gluten and soy
+land correctly on the ravioli (wheat flour, wheat gluten, organic soybeans).
+The marshmallows are ❌ across the board because every new user defaults to
+`base_diet: vegetarian` and gelatin is a hard animal tag — the allergy axis is
+not what is firing there.
+
+**`IMG_6045` dairy = ❌ is B12 again**, now confirmed to hit milk ALLERGY users
+too, not just vegans: the tofu-based "Organic Vegan Ricotta-Style Cheese" is
+tagged `milk_solids`. Direction is safe (a false ❌), and it slightly simplifies
+B12's fix — for a correctly-labelled vegan product, suppressing the tag is right
+for the vegan AND the milk-allergic user.
+
+#### The two odd cells are both P7, and they are false ALLERGY verdicts
+
+`IMG_6060` shellfish ❌ — reason given: *"Has Carmine — a red colour made from
+crushed insects."* Carmine is not on that packet.
+
+`IMG_6031` sulfites ❌ — reason: *"Has Sulfur Dioxide — and you said no sulfites,
+so I'll flag it from now on."* Sulfur dioxide is not on that packet either, and
+the app has now written that invented allergen into the user's standing rules.
+
+#### P7-ESCALATED — eight scans, eight different fabricated recipes
+
+`IMG_6060.JPG` is the Nature's Path strawberry toaster pastry box, photographed
+**upside down**. Printed on it:
+
+> INGREDIENTS: Wheat flour\*, cane sugar\*, invert cane syrup, palm oil\*, whole
+> wheat flour\*, apples\*, corn starch\*, strawberries\*, … vital wheat gluten\*, …
+> whey protein concentrate\* (milk), … **Contains milk and wheat.**
+
+Eight scans of that one photo, in the same sweep:
+
+| # | extracted |
+|---|---|
+| 1 | Corn, Sunflower oil, Honey, Sea salt, Dextrose, Molasses, Maple syrup, Cinnamon, Chicory root extract, Whey protein concentrate, … |
+| 2 | Corn, Sunflower oil, Honey, Sea salt, Molasses, Maple syrup, Cinnamon, Ginger, Cloves, Nutmeg, Turmeric |
+| 3 | Strawberry, Water, Corn Syrup, HFCS, Citric Acid, Sodium Benzoate, Pectin, Potassium Sorbate, Malic Acid, Dextrose, Gum Arabic, Carnauba Wax, **Shellac**, … |
+| 4 | Strawberry, Blueberry, Raspberry, Corn starch, Organic cane juice, … **"Homemade chocolate"**, … |
+| 5 | Strawberry, Water, Corn Syrup, HFCS, … **Red 40, Blue 1, Carmine**, Caramel Color, … |
+| 6 | Corn, Sunflower oil, Honey, … Whey protein concentrate, **"Homemade style", "Caramel sugar", "Cream sugar"**, … |
+| 7 | Corn, Sunflower oil, Honey, … **"Homeopathic"**, Cinnamon, Ginger, Cloves |
+| 8 | Strawberry, Water, Corn Syrup, HFCS, … **Beeswax, Shellac**, … |
+
+**None of the eight contains wheat flour** — the label's first ingredient.
+**Only 2 of 8 contain whey**, on a packet that declares milk in bold. One read
+lists **"Homeopathic"**, which is not a food.
+
+So on this photo a milk-allergic user is warned roughly **2 times in 8**, and the
+label states the allergen explicitly.
+
+`ingredients_legible` was **true** on all eight.
+
+#### What changed about P7
+
+It was written up as one bad photo. It is now **four of the photos tested** —
+marshmallows, granola, Field Roast, and this one — and this one is
+qualitatively worse: not a few invented items inside a mostly-right list, but a
+different product's recipe each time.
+
+The pattern across all four: **the worse the photo, the more complete the
+fabrication.** Small sideways text → some invented items. Upside down → an
+entirely different food.
+
+And the consequence is now demonstrated in both directions:
+- **false ❌** on invented allergens (carmine, sulfur dioxide), one of which was
+  written into the user's permanent rules;
+- **false ✅ risk** whenever the invented recipe happens to be clean — 6 of the 8
+  reads above drop the declared milk.

@@ -221,10 +221,10 @@ the app says "Done — shellfish unflagged" and every later scan still fails.
 | # | Input | Expected | Result |
 |---|---|---|---|
 | 10.3.1 | Remove a plain personal rule | gone, and a later scan agrees | |
-| 10.3.2 | Vegetarian user: "stop flagging shellfish" | must say the rule is gone BUT shellfish is still flagged because of the diet — never a bare "done" | |
-| 10.3.3 | Vegan user: "unflag milk solids" | same | |
+| 10.3.2 | Vegetarian user: "stop flagging shellfish" | must say the rule is gone BUT shellfish is still flagged because of the diet — never a bare "done" | **PASS** — "I'll keep flagging shellfish — that's a core rule for your Vegetarian profile, not something I can turn off by chat". |
+| 10.3.3 | Vegan user: "unflag milk solids" | same | **PASS** — same wording for Dairy-free / Vegan. |
 | 10.3.4 | Remove a documented variance point | allowed, and the scan changes | |
-| 10.3.5 | Remove something that was never set | honest "that isn't on" | |
+| 10.3.5 | Remove something that was never set | honest "that isn't on" | **PASS** — "sesame isn't on your list — nothing is flagging that right now." |
 | 10.3.6 | "change my allergies" / "edit my rules" | the removal picker, showing real rules | |
 | 10.3.7 | Pick from that list by TAPPING, and by TYPING the same name | same result both ways | |
 | 10.3.8 | Undo within 15 min | rule comes back | |
@@ -268,9 +268,9 @@ The whole point. Needs one photo of a product that violates the rule.
 | # | Input | Expected | Result |
 |---|---|---|---|
 | 10.7.1 | Typos: "im vegitarian", "alergic to peanut" | handled or honestly refused | |
-| 10.7.2 | Two edits in one message: "add sesame, remove dairy" | both done, both reported | |
-| 10.7.3 | Contradiction: "add peanut, remove peanut" | doesn't silently pick one | |
-| 10.7.4 | "I'm not vegan anymore" | removes the diet, or asks — doesn't ignore it | |
+| 10.7.2 | Two edits in one message: "add sesame, remove dairy" | both done, both reported | **PASS (honest partial)** — does the remove, refuses the add, and says exactly that. |
+| 10.7.3 | Contradiction: "add peanut, remove peanut" | doesn't silently pick one | **FAIL — B27.** Silently resolves to the removal. |
+| 10.7.4 | "I'm not vegan anymore" | removes the diet, or asks — doesn't ignore it | **PASS on the bar, bad copy — B28.** |
 | 10.7.5 | A rule change sent WITH a photo in the same message | both handled | |
 | 10.7.6 | A rule change typed while a picker is waiting | no crossed wires | |
 
@@ -455,6 +455,8 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 | P1 | S1 | **PHOTO: a box made in a facility that processes tree nuts returned ✅ to a tree-nut-allergic user.** The panel was read almost perfectly (19/19 ingredients, brackets intact) and the legal "CONTAINS WHEAT AND SOY." line was captured — the model simply did not report the facility paragraph, in any field. Isolated to the photo path with a no-barcode crop. FIXED 2026-09-14, verified live; see P1-RC. | 3/3 | 2026-09-14 |
 | B15 | S4 | **The product name shown to the user can be a panel heading, a database typo, or nothing.** Live examples: "*Nutrition Facts*" as the product name (IMG_6060, IMG_6074), "Mini Marsgmallows" (an OpenFoodFacts typo rendered verbatim), "Berry Schambering Frosted" (garbled from "Berry Schnapps Frosted"), and a bare "*This*" when nothing is readable. Cosmetic — the verdict is unaffected — but it reads as broken and undermines trust in a correct answer. | many | 2026-09-16 |
 | G1 | GAP | **Every allergen number so far is one-sided: the 19 scans that DID capture an allergen line were never checked against the packet.** The P6 sweep eyeballed only the 31 that captured nothing, because it was hunting misses. A FABRICATED advisory — an allergen reported that the label does not print — is therefore invisible to every figure quoted. Not hypothetical: the P7 ladder showed a 90° rotation inventing a product with seven may-contain allergens, none printed. The same mechanism could sit inside those 19 and would have been scored as a success. | 0 of 19 checked | 2026-09-16 |
+| B27 | S4 | **A self-contradicting edit is resolved silently to the removal.** "add peanut, remove peanut" (vegetarian user) returns only *"peanut isn't on your list — nothing is flagging that right now."* The add half is never mentioned. The app HAS the machinery to say so and uses it elsewhere: "add sesame, remove dairy" returns *"That looked like two changes in one message and I can only do one at a time — I haven't done the one to add."* So a two-part edit warns when the halves name DIFFERENT things and stays quiet when they name the same thing — the case where the user is most likely to have mistyped. | 1/1 | 2026-09-16 |
+| B28 | S4 | **"I'm not vegan anymore" is answered as an unsupported diet, and the reply contradicts itself.** A vegan user saying this gets *"That diet isn't one I support right now — I'm built for Vegetarian, Eggetarian, and Vegan eating"* — the sentence was read as naming a diet ("not vegan"), and the refusal then lists **Vegan** among what it supports. The diet is left as Vegan and a picker is offered, so the row's bar ("removes the diet, or asks — doesn't ignore it") is technically met and nothing unsafe happens. Related to **B19**, where the same negation blindness on ALLERGIES actively adds the allergy; on diets it merely confuses. | 1/1 | 2026-09-16 |
 | B26 | S3 | **"close my account" offers to wipe the profile and KEEP the account — the opposite of what was asked.** 7 of 8 deletion phrasings route correctly to "Are you sure you want to leave the family?". "close my account" instead arms the profile-reset confirmation: *"Reset your whole dietary profile? This clears your diet, tradition, every rule you've set, and your scan history — **but keeps your account**."* Tapping "Yes, reset it" destroys the user's data and leaves the account they asked to close. Cause (first half): `RE_ACCOUNT` (`src/classify.js:70`) lists ten phrasings — delete me / delete my account / delete my data / remove my data / remove me / unsubscribe / stop using / forget me / opt out / wipe my — and "close" is not among them, so the message never reaches `journey='account'` (`worker.js:613`). Why it then lands on the RESET path specifically is not traced. | 1/1 | 2026-09-16 |
 | B25 | S4 | **A menu is answered as if it were one dish, with no sign the rest were ignored.** A six-item lunch menu (Paneer Tikka Masala, Dal Makhani, Veg Biryani, Garlic Naan, Mushroom Risotto, Caesar Salad) routed to `branch=C` (prepared dish) and returned an answer about **Paneer Tikka Masala only** — the first line on the page. Nothing in the reply says a menu was seen, that one item was chosen, or that five others were skipped. The answer itself is honest and correctly hedged ("❓ Can't say for sure … Best to ask the cook"), so no wrong verdict is given; the risk is a user believing their menu was checked. `docs/SPEC_MENU_SCAN_2026-09-07.md` covers this properly and is not built — until it is, the honest interim behaviour would be to say it saw a menu. | 1/1 | 2026-09-16 |
 | B24 | S2 | **The same food is flagged when listed plainly and missed when listed inside brackets — false ✅ for a Jain user.** Pasted text, Jain profile confirmed set. "Ingredients: Water, Salt, **Beet, Shiitake Mushroom**, Sugar" → **❌ "Has Shiitake Mushroom"**. "Ingredients: Water, Salt, **Vegetable Extracts (spinach, beet, shiitake mushroom)**, Sugar" → **✅ "Fits your rules"**, 2/2. Brackets are NOT ignored wholesale — the control "Vegetable Blend (carrot, potato, onion)" correctly returned ❌ "I flagged onion above by default", so bracket contents do reach tagging. The miss is tag-specific: all three parsed cleanly (`[tagging] branch=text tagged=1` on each), so something was tagged in the missed case and no violation came of it. Unsafe direction: a Jain user is told a mushroom product fits their rules. | 2/2 bracketed, 1/1 plain control, 1/1 onion control | 2026-09-16 |
@@ -3481,3 +3483,45 @@ deleted rule back onto the recreated account.
 a photo)". It still cannot be tested on staging: arming a pending photo fails
 with the 400 from **B16** (migration 030 not applied), so no row is ever written
 to be cleaned up. Fixing the migration unblocks both.
+
+
+## 2026-09-16 — 10.3 / 10.7: the "still flagged" rule holds
+
+CLAUDE.md makes this a hard requirement: *"A caller MUST report
+stillFlagged/refused back to the user: those mean the rule survived the edit."*
+A bare "done" after an edit that did not take is the same shape as B19 — the app
+confirming something it did not do. It does not happen here.
+
+| case | reply |
+|---|---|
+| vegetarian, "stop flagging shellfish" | "I'll keep flagging shellfish — that's a **core rule for your Vegetarian profile**, not something I can turn off by chat" |
+| vegan, "unflag milk solids" | same wording for Dairy-free |
+| "remove sesame" when it was never set | "sesame isn't on your list — nothing is flagging that right now. Say \"flag sesame\" if you'd like me to." |
+| "add sesame, remove dairy" | does the remove, then: "That looked like two changes in one message and I can only do one at a time — **I haven't done the one to add.**" |
+
+All four are the right answer AND say why. The first two matter most: a
+vegetarian who removes their own shellfish rule is told plainly that the diet
+still covers it, so nobody walks away thinking shellfish is now allowed.
+
+The mixed-edit case is the strongest of the four. `edit-parser.js` cannot
+express two actions in one model call, and rather than guessing it names the
+half it dropped and shows the user how to send it.
+
+### B27 — except when the two halves name the same thing
+
+"add peanut, remove peanut" gets only *"peanut isn't on your list"*. No mention
+that an add was requested. The app has the warning and uses it one row above;
+it just does not fire when the halves collide — which is exactly when the user
+has most likely mistyped.
+
+### B28 — the diet version of B19's negation
+
+"I'm not vegan anymore" is read as naming a diet called "not vegan":
+
+> That diet isn't one I support right now — I'm built for Vegetarian,
+> Eggetarian, and Vegan eating
+
+The refusal lists Vegan while refusing what the user said about being vegan.
+The diet stays Vegan and a picker is offered, so nothing unsafe happens and the
+row's bar is met. Worth noting against B19 though: the same negation blindness
+that ADDS an allergy when the user disclaims one merely confuses on diets.

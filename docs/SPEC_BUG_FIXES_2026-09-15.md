@@ -176,7 +176,22 @@ it answered `printed=1 read=1` on all three runs of a panel printing three.
 
 ---
 
-## P6 — the allergen line is missed about 6 times in 7 (S1)
+## P6 — the allergen line is missed about 10 times in 11 (S1)
+
+> **MEASURED IN FULL 2026-09-16.** The heading's old "6 in 7" came from 7
+> photos. All 31 candidates have since been checked by eye. Final numbers:
+> **10 printed allergen lines missed, 1 captured, and 21 labels that print
+> nothing correctly reported as nothing.** The rate barely moved; what changed
+> is the SIZE of the problem. Seven of the ten misses are redundant — a legal
+> Contains: line restating an ingredient already in the list, which the
+> watchlist tags anyway. **Only three misses can actually change a verdict:**
+> `IMG_6030` (peanut-allergy warning) and `IMG_6049`/`IMG_6050` (the same
+> granola's MAY CONTAIN TREE NUTS…SESAME, missed on both shots).
+>
+> So the fix is still worth building — a ✅ on a label that says MAY CONTAIN
+> TREE NUTS is exactly the failure this product exists to prevent — but it
+> should be scoped as "three products in 103", not "thirty-one". Anyone sizing
+> this work off the old candidate count will over-build it.
 
 ### What a user sees
 

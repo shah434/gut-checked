@@ -22,7 +22,7 @@ worst. Fixing P7's root cause would blunt P6 and part of B13 too. Read P7 first.
 
 | # | Sev | What a user hits | Fix size |
 |---|---|---|---|
-| **P7** | S1 | Ingredients that are not on the label appear in the verdict; real ones vanish | Large — needs a cross-check |
+| **P7** | S1 | An unreadable photo produces a whole **invented recipe**, and confident allergy verdicts on it | Large — needs a cross-check |
 | **P6** | S1 | The allergy warning line is missed **9 times in 10** | Medium |
 | **B12** | S2 | A vegan is told vegan food is animal-derived | Medium — has a safety trap |
 | **B13** | S3 | A vegan product answers "not sure" to vegans | Unknown — needs diagnosis first |
@@ -77,6 +77,38 @@ low-contrast, so the model produced a plausible recipe instead of a transcript.
 All three are honest answers to the questions they ask. The model believes it
 read the label. There is no signal anywhere in the current pipeline that
 separates a transcript from a fabrication.
+
+### ESCALATED 2026-09-16 — it is not a few invented items, it is a different food
+
+`IMG_6060.JPG`, the Nature's Path pastry box photographed **upside down**. The
+packet's first ingredient is wheat flour and it states **"Contains milk and
+wheat."** Eight scans in one sweep produced **eight completely different
+fabricated recipes** — a granola bar, a spice mix, a jam glaze, a berry
+compote, an artificial-colour list. **None contained wheat flour. Only 2 of 8
+contained whey.** One listed **"Homeopathic"** as an ingredient.
+
+So on a packet that declares milk in bold, a milk-allergic user is warned about
+**2 times in 8**.
+
+**And it now produces false ALLERGY verdicts in the wild**, both found in the
+2026-09-16 sweep:
+
+| user | told | reality |
+|---|---|---|
+| shellfish allergy | ❌ "Has Carmine — a red colour made from crushed insects" | carmine is not on that packet |
+| sulfite allergy | ❌ "Has Sulfur Dioxide — and you said no sulfites, so I'll flag it from now on" | not on that packet — **and the app wrote the invented allergen into the user's standing rules** |
+
+That second row is the worst single behaviour found in the whole test effort: a
+fabricated ingredient became a permanent rule on a real account.
+
+**Scope:** four photos now, not one (marshmallows, granola, Field Roast,
+pastry). The pattern is dose-dependent — **the worse the photo, the more
+complete the fabrication.** Small sideways text yields some invented items
+inside a mostly-right list; upside down yields a different product entirely.
+
+**This changes the fix priority.** Fix A (cross-check against the OFF record
+when a UPC decoded) catches the pastry outright — it has a barcode and OFF holds
+the real list. Fix A is now clearly first, not merely first-listed.
 
 ### Why it is the most serious open bug
 
@@ -257,9 +289,16 @@ Use the qualifier **plus** the compound's own contents, which
 those are tofu, filtered water, coconut milk — no dairy. "Says vegan AND nothing
 dairy inside the brackets" is a far stronger signal than the qualifier alone.
 
-Decide explicitly what happens for a declared milk allergy. Recommended: the
-diet tag is suppressed, the allergy tag is not — a vegan sees ✅, a
-milk-allergic user still sees the flag.
+**Measured 2026-09-16:** a milk-ALLERGY user also gets ❌ on the ravioli, so the
+mis-tag hits both axes. For a correctly-labelled vegan product, suppressing the
+tag is the right answer for the vegan AND the milk-allergic user — the ingredient
+genuinely contains no dairy, and its own bracket contents (tofu, coconut milk)
+say so.
+
+The residual risk is narrower than first written: only a MISLABELLED product —
+one calling itself "vegan cheese" while containing casein — would be hidden, and
+the sub-ingredient check would have to be fooled too. Decide explicitly, but the
+sub-ingredient evidence makes suppressing both defensible.
 
 ### Tests
 

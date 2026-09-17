@@ -51,6 +51,7 @@ import { logAsk } from './ask-events.js';
 import { buildCacheKey, getCachedVerdict, setCachedVerdict, newHardTags, mergeIngredients } from './verdict-cache.js';
 import { writeWhySnapshot, generateWhySnapshotId } from './why-snapshot.js';
 import { looksLikeAvoidanceStatement } from './edit-parser.js';
+import { classifyYesNo } from './yes-no.js';
 
 
 const TITHI_CLAIM_PATTERNS = [
@@ -1560,13 +1561,23 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // it has been routed to food and has no label to read, which is exactly the
     // dead end where a name lookup is the right last try. A miss costs one
     // lookup and falls through to the same refusal as before.
-    const bareNameQuery = (!intent.params.food_text
-      && trimmedText.length >= 3
+    //
+    // TIGHTENED the same day, after a live regression: with only a
+    // length/"?" check, **"No, I'm done"** was sent to the product lookup and
+    // came back with a picker of "Milk lactose free / Soya drink / organic oat
+    // drink". A stray conversational line is not a product name. So the text
+    // must actually LOOK like one: at most six words, no comma, no apostrophe,
+    // and not a yes/no phrase. Real names pass ("Bonne Maman Four Fruits
+    // Preserve", "Lotus Biscoff", "365 granola"); conversation does not.
+    const looksLikeAName = trimmedText.length >= 3
       && !trimmedText.includes('?')
+      && !trimmedText.includes(',')
+      && !/['’]/.test(trimmedText)
+      && trimmedText.split(/\s+/).length <= 6
       && /[a-z]/i.test(trimmedText)
-      && !LEADING_LABEL.test(trimmedText))
-      ? trimmedText
-      : null;
+      && !LEADING_LABEL.test(trimmedText)
+      && classifyYesNo(trimmedText) === null;
+    const bareNameQuery = (!intent.params.food_text && looksLikeAName) ? trimmedText : null;
     const lookupQuery = intent.params.food_text || bareNameQuery;
     let productLookupDone = false;
     if (!labeledListDone && looksBareProduct && lookupQuery) {

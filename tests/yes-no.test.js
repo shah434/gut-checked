@@ -52,3 +52,30 @@ describe('classifyYesNo — genuinely ambiguous or empty input', () => {
     expect(classifyYesNo(undefined)).toBeNull();
   });
 });
+
+
+// B23 (2026-09-17) — a button's own LABEL must resolve when typed back. The
+// removal follow-up sends { id: 'NO', title: "No, I'm done" }; tapping worked,
+// typing those exact words fell through to "I can only check ingredients from
+// a real label", while a bare "no" resolved fine. CLAUDE.md: "row/button ids
+// ARE the option's own name ... so a tap and a typed name resolve through one
+// path."
+describe('button labels typed back (B23)', () => {
+  it.each(["No, I'm done", 'no, im done', "I'm done", 'thats all', "that's all", 'nothing else'])(
+    '%j reads as no', (t) => {
+      expect(classifyYesNo(t), t).toBe('no');
+    });
+
+  // Bare "done" is what someone types to mean "I've finished sending photos",
+  // which is not an answer to a yes/no question.
+  it('bare "done" is still not an answer', () => {
+    expect(classifyYesNo('done')).toBe(null);
+  });
+
+  // The anchoring guarantee still holds: a longer sentence that merely starts
+  // with one of these phrases is left to the interpreter.
+  it('a longer sentence is still left alone', () => {
+    expect(classifyYesNo('I am done sending photos')).toBe(null);
+    expect(classifyYesNo("no, I'm done with the peanut one but flag sesame")).toBe(null);
+  });
+});

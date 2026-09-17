@@ -26,7 +26,23 @@
 
 const AFFIRMATIVE = /^(?:yes|yeah|yea|yep|yup|ya|sure|ok|okay|kk|fine|thats fine|that'?s fine|it'?s fine|its fine|sounds good|go ahead|please do|do it|yes please|no problem|no worries|absolutely|definitely|for sure|we eat (?:that|it|those|them)|i eat (?:that|it|those|them)|thats ok(?:ay)?|that'?s ok(?:ay)?|all good)$/i;
 
-const NEGATIVE = /^(?:no|nope|nah|naw|never|avoid(?: it)?(?: always)?|don'?t|do ?not|not really|no thanks?|no thank you|we (?:don'?t|do ?not) eat (?:that|it|those|them)|i (?:don'?t|do ?not) eat (?:that|it|those|them)|keep (?:flagging|avoiding)(?: it)?|leave it|skip (?:it|that))$/i;
+// B23 (2026-09-17) — a button's own LABEL must resolve when typed back.
+//
+// The removal follow-up sends { id: 'NO', title: "No, I'm done" }. Tapping
+// works; typing the words the user is looking at fell through to "I can only
+// check ingredients from a real label", while a bare "no" resolved fine.
+// CLAUDE.md states the convention this breaks: "row/button ids ARE the
+// option's own name ... so a tap and a typed name resolve through one path."
+//
+// Fixed HERE rather than at the button, for two reasons. Changing the id from
+// 'NO' to the label would strand every confirmation already armed on someone's
+// phone until it expires — the same reason the 2026-07-27 de-numbering kept
+// accepting digits. And this recognizer is shared, so every button that uses
+// this wording is covered at once instead of one site at a time.
+//
+// Bare "done" is deliberately NOT included: it is what someone types to mean
+// "I've finished sending photos", which is not an answer to a yes/no question.
+const NEGATIVE = /^(?:no|nope|nah|naw|never|avoid(?: it)?(?: always)?|don'?t|do ?not|not really|no thanks?|no thank you|we (?:don'?t|do ?not) eat (?:that|it|those|them)|i (?:don'?t|do ?not) eat (?:that|it|those|them)|keep (?:flagging|avoiding)(?: it)?|leave it|skip (?:it|that)|(?:no,? )?i'?m done|no,? i'?m done|that'?s all|thats all|nothing else)$/i;
 
 // Returns 'yes' | 'no' | null. Only claims a reply short enough to
 // plausibly BE a bare answer and nothing more — anything longer, or that

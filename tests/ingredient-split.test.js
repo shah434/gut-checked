@@ -7,7 +7,7 @@
 // in ingredient-split.js traces to one of them.
 // ============================================
 import { describe, it, expect } from 'vitest';
-import { splitIngredientText, bucketFor, ingredientCounts, ingredientCountLine, POSITION_BUCKET } from '../src/ingredient-split.js';
+import { splitIngredientText, toTaggableEntries, bucketFor, ingredientCounts, ingredientCountLine, POSITION_BUCKET } from '../src/ingredient-split.js';
 import { BENCHMARK_PRODUCTS } from './fixtures/benchmark-products.js';
 
 const names = (s) => splitIngredientText(s).ingredients.map((i) => i.name);
@@ -401,5 +401,27 @@ describe('ingredientCounts / ingredientCountLine (§2.3)', () => {
     expect(ingredientCountLine({ topLevel: 23, subIngredients: 12 })).toBe('23 ingredients, plus 10+ inside them');
     expect(ingredientCountLine({ topLevel: 23, subIngredients: 10 })).toBe('23 ingredients, plus 10+ inside them');
     expect(ingredientCountLine({ topLevel: 23, subIngredients: 9 })).toBe('23 ingredients, plus 5+ inside them');
+  });
+});
+
+// B24 (2026-09-17) — toTaggableEntries dropped subIngredients, so every caller
+// that assembles entries through it (pasted text, the labeled-list branch)
+// handed the tagger the whole bracketed string and none of its parts. The
+// breakdown was computed correctly and discarded one step before its only
+// consumer. Reintroduce the bug (drop the field from the map) and this fails.
+describe('toTaggableEntries carries the bracket breakdown (B24)', () => {
+  it('passes subIngredients through to the tagger', () => {
+    const split = splitIngredientText(
+      'Ingredients: Water, Salt, Vegetable Extracts (spinach, beet, shiitake mushroom), Sugar'
+    );
+    const entries = toTaggableEntries(split);
+    const compound = entries.find((e) => e.name.startsWith('Vegetable Extracts'));
+    expect(compound.subIngredients.map((s) => s.name))
+      .toEqual(['spinach', 'beet', 'shiitake mushroom']);
+  });
+
+  it('gives a plain item an empty list rather than undefined', () => {
+    const entries = toTaggableEntries(splitIngredientText('Ingredients: Water, Salt'));
+    expect(entries.every((e) => Array.isArray(e.subIngredients))).toBe(true);
   });
 });

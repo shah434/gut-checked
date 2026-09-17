@@ -837,3 +837,27 @@ describe('watchlist — new footnote tags (build step 7)', () => {
     expect(TAGS.natural_gums.category).toEqual([]); // stays footnote-only
   });
 });
+
+
+// B41 (2026-09-17) — "beet" was absent from the watchlist; only "beetroot" was
+// there, and US labels overwhelmingly write "beet". The bare word tagged as
+// nothing, so a Jain user avoiding root vegetables was not warned.
+//
+// "Beet sugar" is deliberately excluded (owner's decision, 2026-09-17): it is
+// refined sucrose with none of the root left in it, and it appears in a large
+// share of US packaged food, so tagging it would flag most of the shelf.
+describe('beet (B41)', () => {
+  it.each(['beet', 'beetroot', 'red beet', 'beet juice', 'beet powder'])(
+    '%j is a root vegetable', (name) => {
+      expect(findTagByAlias(name)?.id, name).toBe('other_root_veg');
+    });
+
+  it('"beet sugar" does NOT flag', () => {
+    expect(findTagByAlias('beet sugar')).toBe(null);
+  });
+
+  it('the guard does not accidentally silence plain sugar or other roots', () => {
+    expect(findTagByAlias('sugar')).toBe(null);
+    expect(findTagByAlias('carrot')?.id).toBe('other_root_veg');
+  });
+});

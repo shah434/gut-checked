@@ -233,7 +233,11 @@ export const TAG_LIST = [
   // just recreate the wheat/whole-wheat problem that pattern exists to
   // avoid.
   { id: 'other_root_veg', phrase: "root vegetables",
-    aliases: ['carrot', 'beetroot', 'radish', 'mooli', 'turnip', 'yam', 'suran', 'sweet potato', 'taro', 'arbi', 'lotus root', 'water chestnut',
+    // 'beet' added 2026-09-17 (B41): US labels overwhelmingly write "beet",
+    // not "beetroot", and the bare word tagged as nothing. Guarded below so
+    // "beet sugar" does NOT flag — owner's decision, 2026-09-17: refined sugar
+    // from beet is not the root vegetable for this purpose.
+    aliases: ['carrot', 'beet', 'beetroot', 'radish', 'mooli', 'turnip', 'yam', 'suran', 'sweet potato', 'taro', 'arbi', 'lotus root', 'water chestnut',
               'cassava', 'tapioca', 'tapioca starch', 'sabudana', 'sago'],
     attributes: ['whole_food'],
     aliasAttributes: { 'tapioca starch': ['refined_starch'], 'sabudana': ['refined_starch'], 'sago': ['refined_starch'] },
@@ -1572,6 +1576,13 @@ const WORD_GUARDS = {
   // for now rather than pointed at a trans-fat tag — that tag doesn't exist
   // yet (INGREDIENT_ENGINE_SPEC.md build step 7).
   ghee: { before: ['vegetable'], afterOf: [] },
+  // "Beet sugar" is refined sucrose — chemically identical to cane sugar and
+  // with none of the root left in it. It appears in a large share of US
+  // packaged food, so tagging it as a root vegetable would flag most of the
+  // shelf for Jain users. Owner's decision, 2026-09-17: beet sugar does not
+  // flag. Beet JUICE and beet POWDER are not excluded — those are the
+  // vegetable itself.
+  beet: { before: [], after: ['sugar'], afterOf: [] },
   // "Sunflower lecithin" is unambiguously plant, no soy in it at all.
   // lecithin_unspecified carries category ['vegetarian','vegan','soy'] —
   // built for the genuinely-ambiguous bare "lecithin" case (soy or egg,
@@ -1618,6 +1629,7 @@ function aliasPresent(alias, text) {
     const before = (m[1] || '').trim().replace(/[-\s]+$/, '').toLowerCase();
     const after = (m[2] || '').toLowerCase();
     if (NEGATING_SUFFIX.has(after)) continue;                 // "milk-free"
+    if (guard.after?.includes(after)) continue;               // "beet sugar"
     if (guard.before.includes(before)) continue;              // "coconut milk"
     if (NEGATING_PREFIX.has(before)) continue;                // "no milk"
     if (after === 'of' && guard.afterOf.length) {

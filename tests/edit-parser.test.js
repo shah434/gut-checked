@@ -142,10 +142,7 @@ describe('parseProfileEdit — multi-target flag (2026-07-25 fix)', () => {
   // "I don't eat eggs" apart from "I eat eggs now". The shared
   // `terms.length < 2` guard is what keeps that true.
   it('a single-term avoid still goes to Claude, unchanged', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ({
-      ok: true,
-      json: async () => ({ content: [{ text: '{"action":"flag","tag":"mushroom"}' }] }),
-    })));
+    mockClaudeReply('{"action":"flag","tag":"mushroom"}');
     await parseProfileEdit('I avoid mushroom', {}, {});
     expect(fetch).toHaveBeenCalled();
   });
@@ -594,6 +591,46 @@ describe('shouldTryProfileEdit — phrasings that were silently ignored (B30/B32
 // STATE an avoidance? Used by rebuild-food.js to decide whether a message that
 // produced no rule gets the honest "I couldn't turn that into a rule" or the
 // generic label ask.
+// B19 (2026-09-17) — a negated allergy sentence must not take the FLAG
+// shortcut. Live, 2/2: "I am not allergic to peanuts anymore" ADDED a peanut
+// allergy, because ALLERGY_CLAUSE_RE matches "allergic to <rest>" with no view
+// of what came before it and the shortcut returns before Claude is called.
+describe('negated allergy sentences (B19)', () => {
+  it.each([
+    'I am not allergic to peanuts anymore',
+    "I'm no longer allergic to peanuts",
+    'I do not have a peanut allergy',
+    "I don't have a peanut allergy anymore",
+  ])('%j does not flag anything via the shortcut', async (t) => {
+    // The shortcut is what returns without a network call. A negated sentence
+    // must reach Claude instead, so fetch IS called.
+    mockClaudeReply('{"action":"unflag","tag":"peanut"}');
+    const out = await parseProfileEdit(t, {}, { restricted_ingredients: ['peanut'] });
+    expect(out.flag, t).toEqual([]);
+    expect(fetch).toHaveBeenCalled();
+  });
+
+  // The guard must be narrow: here "not" governs a listed TERM, not the
+  // allergy word, and the sentence really is a flag request.
+  it('"allergic to peanuts, not almonds" is still a flag request', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    const out = await parseProfileEdit('allergic to peanuts, not almonds', {}, {});
+    expect(out.flag).toContain('peanut');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'I am allergic to peanuts',
+    'allergic to peanuts and sesame',
+    'I am allergic to gluten',
+  ])('%j still takes the shortcut unchanged', async (t) => {
+    vi.stubGlobal('fetch', vi.fn());
+    const out = await parseProfileEdit(t, {}, {});
+    expect(out.flag.length, t).toBeGreaterThan(0);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
 describe('looksLikeAvoidanceStatement (B29)', () => {
   it.each([
     "I don't eat cold things",

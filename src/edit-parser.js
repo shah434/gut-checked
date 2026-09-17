@@ -307,10 +307,35 @@ export async function parseProfileEdit(text, env, user) {
   // call entirely: free, instant, zero hallucination risk. Handles the
   // leading form ("allergic to X and Y") and the trailing one ("add X and Y
   // allergy"); leading wins on the rare input matching both.
-  const allergyTerms = extractAllergyClauseTerms(text).length
+  // B19 (2026-09-17) — a NEGATED allergy sentence must never take the flag
+  // shortcut below.
+  //
+  // Live, 2/2: "I am not allergic to peanuts anymore" and "I'm no longer
+  // allergic to peanuts" both ADDED a peanut allergy. ALLERGY_CLAUSE_RE
+  // (diet-allergy-parser.js) matches "allergic to <rest>" with no view of what
+  // came before it, and the shortcut then treats every resolved term as a flag
+  // and returns BEFORE Claude is ever called. So the app did the exact
+  // opposite of what was asked, and said "Done" doing it.
+  //
+  // This does not try to decide flag-vs-unflag itself — it just declines the
+  // shortcut, so the sentence reaches Claude, which already distinguishes the
+  // two and has "I don't have peanut allergy anymore" in its unflag examples.
+  // Deciding here would mean re-implementing that judgement in a regex.
+  //
+  // Written to catch the negation ONLY where it governs the allergy word:
+  // "not/never/no longer allergic", "isn't allergic", or a trailing
+  // "anymore"/"no more" on the clause. It must NOT fire on
+  // "allergic to peanuts, not almonds", where "not" governs a listed term and
+  // the sentence really is a flag request — that case is covered by a test.
+  const NEGATED_ALLERGY_RE =
+    /\b(?:not|never|no longer|isn'?t|aren'?t|ain'?t|don'?t have|do not have|doesn'?t have|dont have)\b[^.!?]{0,20}?\ballerg/i;
+  const TRAILING_NO_MORE_RE = /\ballerg[\w]*\b[^.!?]*\b(?:anymore|any more|no more|no longer)\b/i;
+  const negatedAllergy = NEGATED_ALLERGY_RE.test(text || '') || TRAILING_NO_MORE_RE.test(text || '');
+
+  const allergyTerms = negatedAllergy ? [] : extractAllergyClauseTerms(text).length
     ? extractAllergyClauseTerms(text)
     : extractTrailingAllergyClauseTerms(text);
-  if (allergyTerms.length) {
+  if (!negatedAllergy && allergyTerms.length) {
     const edit = emptyEdit();
     for (const term of allergyTerms) {
       // resolveRestrictionTerm, not resolveAllergyTerm: a term naming a whole

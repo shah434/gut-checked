@@ -115,11 +115,27 @@ const ALLERGY_CLAUSE_RE = /\ballerg(?:ic|y|ies)\w*\b\s*(?:to|:)?\s*(.+)/i;
 
 // Splits the captured allergy clause into candidate terms. ","/"and"/"&"/"+"
 // all commonly join a list in this shape of sentence.
+// B42 (2026-09-17) — a term whose leading word NEGATES it is an exclusion, not
+// an allergy.
+//
+// Live: "I am also allergic to sesame, not almonds" answered "Done — I'll flag
+// Sesame allergy, Tree nut allergy for you now." The split returned
+// ["sesame", "not almonds"] and the resolver found the food inside the second
+// while ignoring the word in front of it.
+//
+// Dropped here, in the splitter, rather than at the resolver: this is the one
+// place that decides what counts as a term, and it already trims punctuation
+// for the same reason. Over-flagging is the safe direction and the user can
+// remove it, which is why this was S4 — but telling someone you have flagged
+// the exact thing they just ruled out is its own small betrayal.
+const NEGATED_TERM_RE = /^(?:not|no|never|except|apart from|other than|besides)\b/i;
+
 function splitAllergyClause(clause) {
   return clause
     .split(/,|\band\b|&|\+/i)
     .map((s) => s.trim().replace(/[.!?]+$/, ''))
-    .filter(Boolean);
+    .filter(Boolean)
+    .filter((s) => !NEGATED_TERM_RE.test(s));
 }
 
 // Given free text, returns the candidate allergy terms following an

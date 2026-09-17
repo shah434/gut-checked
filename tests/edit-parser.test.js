@@ -10,7 +10,7 @@
 // assertion states all five buckets, and a term appearing in the wrong one
 // fails loudly.
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { parseProfileEdit, shouldTryProfileEdit, isActionableEdit, looksLikeAvoidanceStatement } from '../src/edit-parser.js';
+import { parseProfileEdit, shouldTryProfileEdit, isActionableEdit, looksLikeAvoidanceStatement, looksMixedEdit } from '../src/edit-parser.js';
 
 const env = { ANTHROPIC_KEY: 'test' };
 
@@ -595,6 +595,50 @@ describe('shouldTryProfileEdit — phrasings that were silently ignored (B30/B32
 // shortcut. Live, 2/2: "I am not allergic to peanuts anymore" ADDED a peanut
 // allergy, because ALLERGY_CLAUSE_RE matches "allergic to <rest>" with no view
 // of what came before it and the shortcut returns before Claude is called.
+// B43 (2026-09-17) — "stop flagging X" is the wording the app SUGGESTS in its
+// own reply, and its own two-change detector could not see it, so that half of
+// the message vanished silently.
+describe('looksMixedEdit sees the flag/stop-flagging pair (B43)', () => {
+  it.each([
+    'flag sesame, stop flagging peanut',
+    'add peanut, remove peanut',
+    'add sesame and remove peanut',
+    'allergic to peanuts, remove sesame',
+  ])('%j is two changes', (t) => {
+    expect(looksMixedEdit(t), t).toBe(true);
+  });
+
+  // The guard that matters: a PLAIN removal contains the word "flag"
+  // ("don't flag peanut"), so a bare add-verb check would call every removal a
+  // mixed edit. The removal clause is stripped before the add half is sought.
+  it.each([
+    "don't flag peanut",
+    'stop flagging peanut',
+    'remove peanut',
+    'flag sesame',
+    'unflag onion',
+  ])('%j is one change', (t) => {
+    expect(looksMixedEdit(t), t).toBe(false);
+  });
+});
+
+// B42 (2026-09-17) — "allergic to sesame, not almonds" also flagged almonds.
+describe('a negated term in an allergy list (B42)', () => {
+  it('drops the excluded food and keeps the real one', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    const out = await parseProfileEdit('I am also allergic to sesame, not almonds', {}, {});
+    expect(out.flag).toContain('sesame');
+    expect(out.flag).not.toContain('tree_nut');
+    expect(out.flag).not.toContain('category:tree_nut');
+  });
+
+  it('an ordinary two-allergy sentence is untouched', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    const out = await parseProfileEdit('allergic to peanuts and sesame', {}, {});
+    expect(out.flag).toEqual(expect.arrayContaining(['peanut', 'sesame']));
+  });
+});
+
 describe('negated allergy sentences (B19)', () => {
   it.each([
     'I am not allergic to peanuts anymore',

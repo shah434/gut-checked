@@ -292,10 +292,26 @@ function partitionUnflag(rules, user) {
 const RE_ADD_HALF = /\b(?:add|also flag)\b|\b[ae]l+erg\w*\b/i;
 const RE_REMOVE_HALF = /\b(?:remove|unflag|stop flagging|don'?t flag|no longer flag)\b/i;
 
+// B43 (2026-09-17) — "flag sesame, stop flagging peanut" was NOT recognised as
+// two changes, so its add half vanished silently. Both verbs are ones
+// RE_EDIT_SIGNAL already knows, and "stop flagging X" is the exact wording the
+// app SUGGESTS in its own reply ("Send it on its own and I'll apply it, like
+// 'flag sesame' or 'stop flagging peanut'") — so it was teaching a phrasing its
+// own detector could not see.
+//
+// A bare "flag" could not simply be added to RE_ADD_HALF: "don't flag peanut"
+// contains the word "flag", so every plain removal would have read as a mixed
+// edit. Instead the removal clause is REMOVED from the string first, and the
+// add half is looked for in what is left. That is order-independent and needs
+// no lookbehind.
+const RE_REMOVE_HALF_G = new RegExp(RE_REMOVE_HALF.source, 'gi');
+
 export function looksMixedEdit(text) {
   const t = (text || '').trim();
   if (!t) return false;
-  return RE_ADD_HALF.test(t) && RE_REMOVE_HALF.test(t);
+  if (!RE_REMOVE_HALF.test(t)) return false;
+  const withoutRemoval = t.replace(RE_REMOVE_HALF_G, ' ');
+  return RE_ADD_HALF.test(withoutRemoval) || /\bflag\b/i.test(withoutRemoval);
 }
 
 export async function parseProfileEdit(text, env, user) {

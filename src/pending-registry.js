@@ -747,10 +747,34 @@ export async function presentRemovableRulesPicker(phone, user, env, waitCtx, { a
 // ── Handlers ────────────────────────────────────────────────────────────────
 
 async function resolveDeleteConfirm({ phone, text, messageType, user, env, track }) {
+  // B31 (2026-09-17) — only a clear yes/no claims this reply.
+  //
+  // Before this, ANY message arriving while the confirmation was armed was
+  // treated as a decline: the confirmation cancelled and the message itself
+  // was thrown away. Live, the worst case — "I am allergic to sesame" typed
+  // while this was open answered "Deletion cancelled — you're still family." and the allergy was never
+  // added and never mentioned, leaving the user believing it was flagged.
+  // A PHOTO fared worse still: the user got the cancellation line and nothing
+  // else, no verdict at all, which is the whole product failing on a message
+  // that was never an answer to this question.
+  //
+  // `resolveDietSwitchConfirm` and `resolveRuleClearConfirm` already worked
+  // this way; this is their rule, applied to the two that missed it. Falling
+  // through leaves the confirmation ARMED, so the question is still on the
+  // table and the user's real message gets handled on its own terms.
+  //
+  // 'cancel' is the Cancel button's own id and is not a word classifyYesNo
+  // treats as "no", so it needs naming explicitly — same as the diet-switch
+  // resolver does.
+  if (messageType !== 'text') return false;
+  const trimmedAnswer = text.trim();
+  const answer = trimmedAnswer.toLowerCase() === 'cancel' ? 'no'
+    : (trimmedAnswer.toUpperCase() === 'YES' ? 'yes' : classifyYesNo(trimmedAnswer));
+  if (!answer) return false;
   track('delete_confirm');
   await updateUser(phone, { pending_action: null }, env);
   user.pending_action = null;
-  if (messageType === 'text' && text.trim().toUpperCase() === 'YES') {
+  if (answer === 'yes') {
     // The goodbye is sent ONLY on a confirmed delete. It used to go out
     // regardless, so a failed Supabase DELETE told the user their account and
     // all their data were gone while the row was still there — the worst
@@ -769,10 +793,34 @@ async function resolveDeleteConfirm({ phone, text, messageType, user, env, track
 }
 
 async function resolveResetConfirm({ phone, text, messageType, user, env, track }) {
+  // B31 (2026-09-17) — only a clear yes/no claims this reply.
+  //
+  // Before this, ANY message arriving while the confirmation was armed was
+  // treated as a decline: the confirmation cancelled and the message itself
+  // was thrown away. Live, the worst case — "I am allergic to sesame" typed
+  // while this was open answered "Reset cancelled — your profile is unchanged." and the allergy was never
+  // added and never mentioned, leaving the user believing it was flagged.
+  // A PHOTO fared worse still: the user got the cancellation line and nothing
+  // else, no verdict at all, which is the whole product failing on a message
+  // that was never an answer to this question.
+  //
+  // `resolveDietSwitchConfirm` and `resolveRuleClearConfirm` already worked
+  // this way; this is their rule, applied to the two that missed it. Falling
+  // through leaves the confirmation ARMED, so the question is still on the
+  // table and the user's real message gets handled on its own terms.
+  //
+  // 'cancel' is the Cancel button's own id and is not a word classifyYesNo
+  // treats as "no", so it needs naming explicitly — same as the diet-switch
+  // resolver does.
+  if (messageType !== 'text') return false;
+  const trimmedAnswer = text.trim();
+  const answer = trimmedAnswer.toLowerCase() === 'cancel' ? 'no'
+    : (trimmedAnswer.toUpperCase() === 'YES' ? 'yes' : classifyYesNo(trimmedAnswer));
+  if (!answer) return false;
   track('reset_confirm');
   await updateUser(phone, { pending_action: null }, env);
   user.pending_action = null;
-  if (messageType === 'text' && text.trim().toUpperCase() === 'YES') {
+  if (answer === 'yes') {
     await updateUser(phone, {
       base_diet: 'vegetarian',
       religious_overlay: null,

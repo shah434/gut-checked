@@ -10,7 +10,7 @@
 // assertion states all five buckets, and a term appearing in the wrong one
 // fails loudly.
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { parseProfileEdit, shouldTryProfileEdit, isActionableEdit } from '../src/edit-parser.js';
+import { parseProfileEdit, shouldTryProfileEdit, isActionableEdit, looksLikeAvoidanceStatement } from '../src/edit-parser.js';
 
 const env = { ANTHROPIC_KEY: 'test' };
 
@@ -587,6 +587,36 @@ describe('shouldTryProfileEdit — phrasings that were silently ignored (B30/B32
     'send me a photo of the label',
   ])('does not fire on %j', (phrase) => {
     expect(shouldTryProfileEdit(phrase), phrase).toBe(false);
+  });
+});
+
+// B29 (2026-09-17) — narrower than shouldTryProfileEdit: did the message
+// STATE an avoidance? Used by rebuild-food.js to decide whether a message that
+// produced no rule gets the honest "I couldn't turn that into a rule" or the
+// generic label ask.
+describe('looksLikeAvoidanceStatement (B29)', () => {
+  it.each([
+    "I don't eat cold things",
+    'I avoid onion',
+    'I do not eat onion',
+    'I am gluten free',
+    "we don't eat garlic",
+  ])('true for the statement %j', (t) => {
+    expect(looksLikeAvoidanceStatement(t), t).toBe(true);
+  });
+
+  // Questions must NOT take the honest-refusal path — they belong to the food
+  // journey. "can I eat gelatin?" trips shouldTryProfileEdit (RE_EDIT_SIGNAL is
+  // checked before the "?" guard and "i eat" is inside it), which is exactly
+  // why this predicate is separate and excludes that pattern.
+  it.each([
+    'can I eat gelatin?',
+    'is this gluten free?',
+    'what should I avoid?',
+    'what is in this',
+    'hello',
+  ])('false for %j', (t) => {
+    expect(looksLikeAvoidanceStatement(t), t).toBe(false);
   });
 });
 

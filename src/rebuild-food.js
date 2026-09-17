@@ -50,6 +50,7 @@ import { readPendingPhoto, writePendingPhoto, deletePendingPhoto } from './pendi
 import { logAsk } from './ask-events.js';
 import { buildCacheKey, getCachedVerdict, setCachedVerdict, newHardTags, mergeIngredients } from './verdict-cache.js';
 import { writeWhySnapshot, generateWhySnapshotId } from './why-snapshot.js';
+import { looksLikeAvoidanceStatement } from './edit-parser.js';
 
 
 const TITHI_CLAIM_PATTERNS = [
@@ -74,6 +75,19 @@ const SCAN_FAILED_RETRY =
 const ASK_FOR_LABEL =
   `I can only check ingredients from a real label\n\n`
   + `Send a photo of the *ingredients list* — or paste it here, like: Ingredients: sugar, salt, wheat flour.`;
+
+// B29 (2026-09-17) — the honest answer when the message WAS about what someone
+// avoids and nothing in it could be turned into a rule.
+//
+// Live: a vegetarian typed "I don't eat cold things" and got ASK_FOR_LABEL,
+// which is about photographing a packet and says nothing about the rule that
+// was never created. The pre-filter had fired, the parser had tried, and the
+// failure was invisible. Sent only for an avoidance STATEMENT
+// (looksLikeAvoidanceStatement) — never a question, so "can I eat gelatin?"
+// still gets the label ask.
+const COULD_NOT_PLACE_RULE =
+  `I couldn't turn that into a rule — I can only flag specific foods and ingredients.\n\n`
+  + `If there's something you avoid, name the food itself, like "flag onion for me", and I'll add it.`;
 
 // Scan acknowledgement (PRD-verdict-message.md §3.8.1).
 //
@@ -2794,7 +2808,10 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // product, and no tagged ingredients. The only honest reply is to ask for
   // the real label — never a training-data guess.
   console.log(`[perf] sent=${Date.now() - t0}ms TOTAL`);
-  await sendMessage(phone, ASK_FOR_LABEL, env);
+  // B29 — an avoidance STATEMENT that produced no rule is told so, rather than
+  // being handed a message about photographing labels.
+  const fallbackMsg = looksLikeAvoidanceStatement(text) ? COULD_NOT_PLACE_RULE : ASK_FOR_LABEL;
+  await sendMessage(phone, fallbackMsg, env);
 
 
   // -- History (deferred) ----------------------------------------------------
@@ -2803,7 +2820,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // own early returns. This code is reachable for TEXT only, so the raw typed
   // message is always what belongs in history here; no photo placeholder
   // needed (that case is handled by useNewEngine's own history write above).
-  ctx.waitUntil(updateUser(phone, buildHistoryUpdate(user, text, ASK_FOR_LABEL), env));
+  ctx.waitUntil(updateUser(phone, buildHistoryUpdate(user, text, fallbackMsg), env));
 
   return true;
 }

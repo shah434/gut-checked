@@ -454,6 +454,27 @@ const RE_FREE_FROM_SIGNAL = /\b(?:i|we|they|he|she)\s*(?:'m|'re)?\s*(?:am|are|is
 
 const RE_AVOIDANCE_SIGNAL = /\b(?:i|we|they|he|she)\s+(?:do(?:es)?\s+not|do(?:es)?n'?t)\s+(?:eat|have|take|touch)\b|\b(?:can'?t|cannot|can not|couldn'?t|won'?t)\s+(?:eat|have|take|touch|do)\b|\bsensitive to\b|\bstay(?:s)? away from\b|\bkeep\s+[\w\s]{0,20}?\s*away\b|\b(?:i|we|they|he|she)\s+avoid\b|\bavoid(?:s|ing)?\b|\breact(?:s|ion)?\s+to\b|\bmakes?\s+(?:me|him|her|them|us)\s+(?:sick|ill)\b|\b(?:is|are)\s+an?\s+problem\b|\b(?:is|are)\s+a\s+problem\b|\bhave\s+an?\s+[\w\s]{0,20}?(?:issue|problem)\b|\bno\s+[\w\s]{0,20}?\s+for me\b|\bwatch out for\b|\bnot? good (?:for|with)\b/i;
 
+// B29 (2026-09-17) — "did this message STATE an avoidance?", which is a
+// narrower question than shouldTryProfileEdit's "is it worth parsing?".
+//
+// The difference matters at exactly one call site. When the parser comes back
+// with nothing placeable, rebuild-food.js's fallback says "I can only check
+// ingredients from a real label" — fine for "what's in this", wrong for
+// "I don't eat cold things", where the user has told us something about their
+// diet and is left unable to tell that no rule was made.
+//
+// Deliberately excludes RE_EDIT_SIGNAL. That pattern is checked BEFORE the
+// trailing-"?" guard and so fires on ordinary questions — "can I eat
+// gelatin?" contains "i eat". Answering that with "I couldn't make that a
+// rule" would be worse than the label ask, not better. Only the indirect
+// STATEMENT patterns qualify, and those are already question-guarded.
+export function looksLikeAvoidanceStatement(text) {
+  const t = (text || '').trim();
+  if (!t) return false;
+  if (/\?\s*$/.test(t)) return false;
+  return RE_AVOIDANCE_SIGNAL.test(t) || RE_FREE_FROM_SIGNAL.test(t);
+}
+
 export function shouldTryProfileEdit(text) {
   const t = (text || '').trim();
   if (!t) return false;

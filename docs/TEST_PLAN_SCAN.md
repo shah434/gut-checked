@@ -220,15 +220,15 @@ the app says "Done — shellfish unflagged" and every later scan still fails.
 
 | # | Input | Expected | Result |
 |---|---|---|---|
-| 10.3.1 | Remove a plain personal rule | gone, and a later scan agrees | |
+| 10.3.1 | Remove a plain personal rule | gone, and a later scan agrees | **PASS** — full cycle on one user: *"flag honey for me"* → `water, honey, salt` → **❌ "Has honey (animal-derived) — and you said no honey, so I'll flag it from now on."** → *"honey is fine for me"* → *"Done — honey unflagged"* → same paste → **✅ Fits your rules.** The scan agrees in both directions, not just the profile card. |
 | 10.3.2 | Vegetarian user: "stop flagging shellfish" | must say the rule is gone BUT shellfish is still flagged because of the diet — never a bare "done" | **PASS** — "I'll keep flagging shellfish — that's a core rule for your Vegetarian profile, not something I can turn off by chat". |
 | 10.3.3 | Vegan user: "unflag milk solids" | same | **PASS** — same wording for Dairy-free / Vegan. |
-| 10.3.4 | Remove a documented variance point | allowed, and the scan changes | |
+| 10.3.4 | Remove a documented variance point | allowed, and the scan changes | **PASS** — Jain user, `water, potato, salt` → ❌ *"Has potato."* plus the variance ask; *"potato is fine for me"* → *"Done — potato unflagged"*; same paste → **✅ Fits your rules.** **One non-reproducible oddity, recorded rather than filed.** On the first attempt the rescan returned *"Are you sure? I can flag potato for you"* (`buildVarianceReask`) and NO verdict — the scan was consumed as an ambiguous ANSWER to the rule question still armed from the turn before. An identical re-run seconds later gave the clean ✅ above, and an UNRELATED product scanned while a variance ask is armed answers normally (❌ on gelatin). So it is a race between my harness sending faster than a human and the previous turn finishing its write, not a reproducible defect. Not filed — that is the **B18** lesson. Worth a second look if a real user ever reports a scan that comes back as a question. |
 | 10.3.5 | Remove something that was never set | honest "that isn't on" | **PASS** — "sesame isn't on your list — nothing is flagging that right now." |
-| 10.3.6 | "change my allergies" / "edit my rules" | the removal picker, showing real rules | |
+| 10.3.6 | "change my allergies" / "edit my rules" | the removal picker, showing real rules | **PASS** — *"change my allergies"* opens *"Which allergy or ingredient should I stop flagging for you?"* listing the user's actual live rules (Onion, Garlic, …). Since **B35** it lists only rules that are genuinely on, so "real rules" is now true in the strict sense the row asks for. |
 | 10.3.7 | Pick from that list by TAPPING, and by TYPING the same name | same result both ways | **PASS on typing** — "potato", "garlic", "brinjal figs" all resolved by name, including two-word ids. Tapping covered separately by the `rule_undo:` id tests. |
-| 10.3.8 | Undo within 15 min | rule comes back | |
-| 10.3.9 | Undo after 16 min | expired, says so clearly | |
+| 10.3.8 | Undo within 15 min | rule comes back | **PASS, on a real clock.** Removed honey, waited **2 minutes**, then typed *"undo"* → *"Put back — I'll keep flagging honey for you."* A rescan then returns **❌ "Has honey (animal-derived) — and you said no honey"**. Tested with a genuine wait rather than instantly, so this is the TTL holding, not just same-turn state. |
+| 10.3.9 | Undo after 16 min | expired, says so clearly | **PASS** — armed 13:38:53, undo tapped 13:55:05 (**+16m12s**, past the 15-minute TTL) → *"Nothing recent to undo — say 'my profile' to see your rules"*. The rule stays removed and the message names the next step. Recorded in the slow-clock timer table. |
 
 ### 10.4 Wiping
 

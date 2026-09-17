@@ -1307,3 +1307,29 @@ describe('renderNoIngredientsFallback', () => {
     expect(msg).toContain("Send a photo of the back label and I'll check it directly.");
   });
 });
+
+
+// B15 (2026-09-17) — a panel HEADING is not a product name. Live, more than
+// once: "*Nutrition Facts*" appeared where the product name belongs
+// (IMG_6060, IMG_6074). The verdict was correct; the heading made it look
+// broken.
+describe('displayName rejects panel headings (B15)', () => {
+  it.each([
+    'Nutrition Facts', 'NUTRITION FACTS', 'Nutritional Information',
+    'Ingredients', 'Ingredients:', 'Allergen Advisory', 'Contains',
+    'Serving Size', 'Distributed by', 'Best Before',
+  ])('%j is not a product name', (n) => {
+    expect(displayName(n), n).toBe(null);
+  });
+
+  // The guard that matters: a real name that merely STARTS with one of those
+  // words must survive. Anchored to the whole string for exactly this reason.
+  it.each([
+    'Nutrition Bar',
+    'Contains Nuts Granola',
+    'Bonne Maman Four Fruits Preserve',
+    'Just Date Organic Date Syrup',
+  ])('%j is kept', (n) => {
+    expect(displayName(n), n).toBe(n);
+  });
+});

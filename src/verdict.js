@@ -742,9 +742,28 @@ function stripMarkdown(s) {
   return s.replace(/[*_~`]/g, '');
 }
 
+// B15 (2026-09-17) — a PANEL HEADING is not a product name.
+//
+// Live, more than once: "*Nutrition Facts*" was shown as the product name
+// (IMG_6060, IMG_6074). The verdict under it was correct, but a heading
+// printed where the product belongs makes a right answer look broken.
+//
+// Only headings are rejected — text that is definitionally not a name, on
+// every label in the corpus. Database typos ("Mini Marsgmallows",
+// "Berry Schambering Frosted") are deliberately NOT touched: correcting a
+// name means guessing what it should have said, and guessing wrong renames
+// the product the user is holding. Those stay as filed under B15's note.
+const PANEL_HEADING_RE = /^(?:nutrition(?:al)? (?:facts?|information|info)|ingredients?|ingredient list|allergen(?:s| advisory| information)?|contains|serving size|distributed by|manufactured (?:by|for)|net (?:wt|weight)|best (?:before|by)|directions|storage)\b[\s:.,-]*$/i;
+
+// One fallback, shared by every caller (2026-09-17). The three call sites each
+// wrote their own bare 'This', which reads as a truncation rather than a
+// deliberate choice — "*This*" alone looks like the name failed to print.
+export const UNNAMED_PRODUCT = 'This product';
+
 export function displayName(name) {
   const raw = stripMarkdown(String(name || '').trim()).trim();
   if (!raw) return null;
+  if (PANEL_HEADING_RE.test(raw)) return null;
   if (raw.length <= NAME_CAP) return raw;
   const cut = raw.slice(0, NAME_CAP);
   const lastSpace = cut.lastIndexOf(' ');
@@ -1164,7 +1183,7 @@ export function renderVerdict(v) {
     // Bolded (2026-08-17, the §Worth-knowing rework) — matches verdict mode's
     // name line, which is bolded for the same reason. displayName already
     // strips *_~` so a stray character in an OFF title can't break the run.
-    body.push(`*${displayName(v.productName) || 'This'}*`);
+    body.push(`*${displayName(v.productName) || UNNAMED_PRODUCT}*`);
 
     // The veg call is the one thing we CAN say without a profile, so it leads
     // — as a plain statement about the food, not a verdict about the user.
@@ -1267,7 +1286,7 @@ export function renderVerdict(v) {
   //
   //   "🚫" on the reason line — the header symbol already says which way this
   //   went. A second symbol two lines down reads as a second verdict.
-  const nameLine = displayName(v.productName) || 'This';
+  const nameLine = displayName(v.productName) || UNNAMED_PRODUCT;
 
   if (v.verdict === 'not_safe') {
     const violations = (v.violations && v.violations.length) ? v.violations : (v.deciding ? [v.deciding] : []);
@@ -1574,7 +1593,7 @@ function finishVerdict(v, body) {
 // line below, so this is just the one repeated fact worth paying for — what
 // the verdict was ABOUT — not restating the verdict itself a second time.
 function recapLine(productName) {
-  const name = displayName(productName) || 'This';
+  const name = displayName(productName) || UNNAMED_PRODUCT;
   return `*${name}*`;
 }
 

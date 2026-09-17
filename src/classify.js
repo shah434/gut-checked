@@ -67,7 +67,16 @@ const RE_CALENDAR   = /\b(tithi|calendar|panchang|ekadashi|paryushan(?:a)?|is to
 const RE_ENGLISH_FAST = /\b(fast|fasting|paryushana|paryushan|ekadashi|nirjala|jalahar|farari|nom|punam|chaturmas|sadh.porsi|navapad|oli|varshitap|vardhaman|visasthanak|upvas|upavas|ekasan|biyasan|ayambil|chauvihar|tivihar|navkarsi|porsi|atthai|attham|chhath)\b/i;
 
 const RE_GREETING = /^(hi|hello|hey|hiya|yo|namaste|namaskar|jai jinendra|jai swaminarayan|hola|good (morning|afternoon|evening))\b[\s!.?]*$/i;
-const RE_ACCOUNT  = /\b(delete me|delete my account|delete my data|remove my data|remove me|unsubscribe|stop using|forget me|opt out|wipe my)\b/i;
+// close/cancel/deactivate/shut down added 2026-09-17 (B26). "close my account"
+// was not in this list, so it never reached the account journey and instead
+// armed the profile-RESET confirmation — "Reset your whole dietary profile?
+// ... but keeps your account", the exact opposite of what was asked, with a
+// "Yes, reset it" button that destroys the user's data and leaves the account.
+// 7 of 8 deletion phrasings routed correctly; this was the eighth.
+//
+// Each new phrasing requires the account/profile noun, so "restaurants close
+// by" and a bare "cancel" (a button id) are untouched — both covered by tests.
+const RE_ACCOUNT  = /\b(delete me|delete my account|delete my data|remove my data|remove me|unsubscribe|stop using|forget me|opt out|wipe my|(?:close|cancel|deactivate|shut down|shutdown|terminate)\s+(?:my\s+)?(?:account|profile))\b/i;
 const RE_CITY_STATEMENT = /^(?:my (?:city|location|place) is|i live in|i'?m (?:from|in)|set (?:my )?(?:city|location) to|change my (?:city|location) to|update my (?:city|location) to)\s+(\d{5}|[a-zA-Z][a-zA-Z0-9\s,]+?)[?.!]*$/i;
 // Level word alternation is sourced from strictness.js so the 3 levels +
 // synonyms ("very strict", "flex", "relaxed", "monk") all route correctly.

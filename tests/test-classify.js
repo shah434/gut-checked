@@ -100,6 +100,18 @@ t('image + fast caption → food/label + fasting', 'during ayambil?', true, 'foo
 // ── ACCOUNT ─────────────────────────────────────────────────────────────────
 t('delete me → account', 'delete me', false, 'account');
 t('remove my data → account', 'please remove my data', false, 'account');
+// B26 (2026-09-17) — "close my account" was not in RE_ACCOUNT, so it armed the
+// profile-RESET confirmation instead: "Reset your whole dietary profile? ...
+// but keeps your account", with a "Yes, reset it" button that destroys the
+// user's data and leaves the account they asked to close.
+t('close my account → account', 'close my account', false, 'account');
+t('close account → account', 'close account', false, 'account');
+t('cancel my account → account', 'cancel my account', false, 'account');
+t('deactivate my account → account', 'deactivate my account', false, 'account');
+t('shut down my account → account', 'shut down my account', false, 'account');
+// The new phrasings all require the account/profile noun, so these stay put.
+t('restaurants close by is NOT account', 'restaurants close by', false, 'restaurant');
+t('bare cancel is NOT account', 'cancel', false, 'food');
 
 // ── OFFTOPIC: genuinely unrelated only ──────────────────────────────────────
 t('football → offtopic', 'who won the football last night', false, 'offtopic');

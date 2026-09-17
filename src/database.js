@@ -263,6 +263,15 @@ export async function fetchScheduledReminders(phone, env) {
 // (docs/SPEC_BUG_FIXES_2026-09-14.md §1). Same discipline updateUser already
 // offers with { ok }: report what happened and let the caller decide.
 export async function deleteUser(phone, env) {
+  // Injected DELETE failure — see FAULT_DELETE_PHONE_PREFIX. Returns `false`
+  // before touching anything, which is precisely what a rejected Supabase
+  // DELETE returns below, so the caller is exercised as a real outage would
+  // exercise it: KV untouched, the four cleanups unrun, and the goodbye
+  // unreachable.
+  if (env?.TEST_FAIL_WRITES === 'true' && String(phone || '').startsWith(FAULT_DELETE_PHONE_PREFIX)) {
+    console.log(`[db] test_fault_injected_delete phone=${await hashPhone(phone)}`);
+    return false;
+  }
   // 1. Supabase first — hard delete the row
   const res = await fetch(
     `${env.SUPABASE_URL}/rest/v1/users?phone_number=eq.${encodeURIComponent(phone)}`,
@@ -383,6 +392,21 @@ export const PROFILE_WRITE_FAILED =
 // exercised exactly as it would be by a real Supabase outage — no special case
 // reaches the code being tested.
 const FAULT_PHONE_PREFIX = '1999995501';
+
+// A SECOND reserved prefix, for failing the account DELETE only (test-plan row
+// 12.3.7, wired 2026-09-17). It has to be separate from the one above: the
+// delete path calls updateUser first (resolveDeleteConfirm clears
+// pending_action before deleting), and the profile has to be set up at all, so
+// a phone whose every write fails could never reach the code under test.
+//
+// On this prefix updateUser behaves NORMALLY and only deleteUser fails — which
+// is exactly the real-world shape this row is about: Supabase answers the
+// PATCH and rejects the DELETE.
+//
+// Same two guards as above: TEST_FAIL_WRITES must be "true" (it is "false" in
+// prod's [vars] by explicit value), and the number is in the 555-01xx fiction
+// block, longer than any real subscriber number reaches.
+const FAULT_DELETE_PHONE_PREFIX = '1999995502';
 
 export async function updateUser(phone, fields, env) {
   if (env?.TEST_FAIL_WRITES === 'true' && String(phone || '').startsWith(FAULT_PHONE_PREFIX)) {

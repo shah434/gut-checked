@@ -468,7 +468,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 | B25 | S4 | **A menu is answered as if it were one dish, with no sign the rest were ignored.** A six-item lunch menu (Paneer Tikka Masala, Dal Makhani, Veg Biryani, Garlic Naan, Mushroom Risotto, Caesar Salad) routed to `branch=C` (prepared dish) and returned an answer about **Paneer Tikka Masala only** — the first line on the page. Nothing in the reply says a menu was seen, that one item was chosen, or that five others were skipped. The answer itself is honest and correctly hedged ("❓ Can't say for sure … Best to ask the cook"), so no wrong verdict is given; the risk is a user believing their menu was checked. `docs/SPEC_MENU_SCAN_2026-09-07.md` covers this properly and is not built — until it is, the honest interim behaviour would be to say it saw a menu. | 1/1 | 2026-09-16 |
 | B24 | S2 | **The same food is flagged when listed plainly and missed when listed inside brackets — false ✅ for a Jain user.** Pasted text, Jain profile confirmed set. "Ingredients: Water, Salt, **Beet, Shiitake Mushroom**, Sugar" → **❌ "Has Shiitake Mushroom"**. "Ingredients: Water, Salt, **Vegetable Extracts (spinach, beet, shiitake mushroom)**, Sugar" → **✅ "Fits your rules"**, 2/2. Brackets are NOT ignored wholesale — the control "Vegetable Blend (carrot, potato, onion)" correctly returned ❌ "I flagged onion above by default", so bracket contents do reach tagging. The miss is tag-specific: all three parsed cleanly (`[tagging] branch=text tagged=1` on each), so something was tagged in the missed case and no violation came of it. Unsafe direction: a Jain user is told a mushroom product fits their rules. | 2/2 bracketed, 1/1 plain control, 1/1 onion control | 2026-09-16 |
 | B23 | S4 | **Typing a button's own label back is refused, where the plain word works.** The removal follow-up sends `{ id: 'YES', title: 'Yes' }` / `{ id: 'NO', title: "No, I'm done" }` (`src/pending-registry.js:834-836`). Typing **"No, I'm done"** — the label the user is looking at — falls through to "I can only check ingredients from a real label". Typing **"no"** resolves correctly ("Okay, done — nothing else changed"), because the resolver uses `classifyYesNo`, which knows the word but not the button's wording. Directly contrary to the stated convention that "row/button ids ARE the option's own name … so a tap and a typed name resolve through one path" (CLAUDE.md); here the id is `NO` and the title is something else. **Fourth instance of the same family** — typed "explain more", typed "undo", B20's "type the product name", and now this. | 1/1 refused, 1/1 plain word works | 2026-09-16 |
-| B22 | S2 | **Photographing the front of a packet overwrites a correct ❌ with ✅.** Same product, same vegetarian profile, same session, ~50s apart. Label (`IMG_6014`) → "❌ Better skip this — May contain egg (animal-derived)". Then the front (`IMG_6013`) → "✅ Fits your rules". 2/2 in both passes; the reverse order (front then label) correctly ends on ❌, also 2/2. The front is answered from a database record by barcode, which does not carry the packet's printed advisory; the label is read off the packet, which does. So the answer depends on which side the user photographs, and the unsafe direction is the one a user reaches by taking a second, "better" photo of the front. **Whether the verdict cache would prevent this is NOT established** — the run recorded 0 cache hits (36 KV put errors), so the cache may simply have been unable to write. Both sides do report the same UPC (0810048013494), so the key ought to match; re-test when `cache=hit` is confirmed live. | **4/4 each order** | 2026-09-16 |
+| B22 (ROOT CAUSE FOUND 2026-09-16) | **S2** | **One product gets TWO cache keys, so the front and the label each cache a different verdict and both are served.** Confirmed with the cache verified live in the same window (0 KV put errors, hits present): run 1 — label `not_safe cache=hit`, front `safe cache=MISS` (re-evaluated, then **stored**); run 2 — label `not_safe cache=hit`, front `safe cache=HIT` (served run 1's ✅). So the cache does not merely fail to prevent the flip — **it cements it**, and a later user gets the wrong answer faster. Cause: `buildCacheKey(productName, upcUsed, profile)` (`rebuild-food.js:1793`) and `upcUsed` is only set when a LOOKUP resolved by barcode. On branch A the barcode read off the label is deliberately held in a separate `scannedUpc` — *"A barcode read off the same photo is NOT used for the verdict … Kept separate from upcUsed so inputKind() still reports this as a label photo"* (`rebuild-food.js:918`). That separation is right for the verdict and wrong for the KEY: `productIdentity` prefers the UPC, so branch B keys on `0810048013494` and branch A keys on the NAME. Same packet, same profile, two identities. Passing `upcUsed || scannedUpc` to `buildCacheKey` — the expression already used at `rebuild-food.js:1339` for scan_history — would collapse them. | 4/4 flips, 2 runs cache-live | 2026-09-16 |
 | B21 | S3 | **A "may contain" / "made in a facility that processes" advisory is reported to the user as "contains".** `src/verdict.js:503` hardcodes the verb: `🚩 _Allergy_: contains ${namedPhrase(catLabels)}.` — it never asks whether the tag came from an ingredient or from a cross-contamination advisory. Cleanest case, live: Just Date Organic Date Syrup, whose entire ingredient list is "ORGANIC DATES" and whose label reads "ALLERGEN ADVISORY: MANUFACTURED IN A FACILITY THAT PROCESSES PEANUTS AND TREE NUTS" → the user is told **"contains tree nuts and peanut."** Same on the Vosges bar ("Processed on equipment that also processes milk, soy…" → "contains dairy, soy, and more"). Only affects DISCLOSURE mode — a user with no declared allergy. A user who HAS the allergy gets the correct "may contain X" from the verdict path. Overstates, so the direction is safe, but it is false on its face and pushes people off food they can eat. | 5+ products in one run | 2026-09-16 |
 | B20 | S3 | **The app tells the user to type the product name; typing it is refused.** Five refusal messages in `src/rebuild-food.js` (lines 67, 1314, 1323, 1325, 1327) end with "or type the product name and I'll look it up". Doing so returns "I can only check ingredients from a real label — send a photo of the ingredients list". Reproduced 3/3 in the exact states that offer it: after "too blurry to read", after "I couldn't make out the product", and on a fresh user. Seven real product names (Vosges, 365 granola, Field Roast, Bonne Maman, Just Panela, Lotus, plus a marketing-copy probe) were all refused. **Third instance of a known family** — typed "explain more" and typed "undo" were the same dead end, both fixed (see the comment at `src/commands.js:1128`). Worst part is the timing: the user has already failed once, follows the instruction, and gets a message contradicting the one before it. | 3/3 states, 7/7 names | 2026-09-16 |
 | B19 | S3 | **"I am not allergic to peanuts anymore" ADDS a peanut allergy instead of removing it.** The negation is dropped: the sentence matches "allergic to peanuts" and is processed as a flag request. Both negation forms fail, 2/2. Four other removal phrasings all work perfectly ("remove peanut", "unflag peanut", "stop flagging peanuts", "I can eat peanuts now" — each removes exactly the named rule, leaves the control allergy, offers Undo). Root cause is the dictionary-first shortcut at `src/edit-parser.js:288`, whose own comment states the false assumption: "Allergic to X is unambiguously a flag". It returns before Claude is called, and the unflag branch sits in the `else`, so it cannot run. The reply is worse than silence — "Already flagging Peanut allergy for you — nothing to change" reads, to someone who just said they are NOT allergic, like confirmation. Over-restriction, so the harm direction is safe. | 2/2 fail, 4/4 pass | 2026-09-16 |
@@ -3957,3 +3957,53 @@ The B31 family is now fully mapped: four confirmations, two broken
 (`reset_confirm`, `delete_confirm`), two correct (`rule_clear_confirm`,
 `diet_switch_confirm`), and both message types — text and image — affected on
 the broken pair.
+
+
+## 2026-09-16 — B22 solved: the cache makes it worse, not better
+
+Blocked all session on the KV quota. With the cache confirmed live in the same
+window (`0` put errors, `cache=hit` present), the pair ran twice:
+
+| | label `IMG_6014` | front `IMG_6013` |
+|---|---|---|
+| run 1 | `not_safe` **cache=hit** | `safe` **cache=MISS** → re-evaluated, then stored |
+| run 2 | `not_safe` **cache=hit** | `safe` **cache=HIT** ← served run 1's ✅ |
+
+Neither outcome I predicted. The cache does not cover the flip, and it does not
+merely fail to: **it stores the ✅ under its own key and serves it to the next
+user**. One product now holds two contradictory cached verdicts, indefinitely
+(90-day TTL), and the wrong one arrives faster than the right one.
+
+### The cause is one argument
+
+```js
+const cacheKey = await buildCacheKey(productName, upcUsed, profile);   // :1793
+```
+
+`upcUsed` is set only when a LOOKUP resolved by barcode — branch B. On branch A
+the barcode read off the label is deliberately kept apart:
+
+> A barcode read off the same photo is NOT used for the verdict — the label in
+> hand outranks any database. But it is the durable product key, so record it
+> for scan_history. **Kept separate from `upcUsed`** so `inputKind()` still
+> reports this as a label photo, not a barcode scan.
+
+That separation is correct for the VERDICT and for `inputKind()`, and wrong for
+the KEY. `productIdentity` prefers a UPC when it has one, so branch B keys on
+`0810048013494` while branch A keys on the normalized product name. Same packet,
+same profile, two identities — and the "same product + same profile → same
+verdict" guarantee cannot hold across a split it cannot see.
+
+The fix looks small: hand `buildCacheKey` the same expression the code already
+uses one line-block away for scan_history (`rebuild-food.js:1339`,
+`upc: upcUsed || scannedUpc`). Worth checking against `newHardTags`' escalation
+rule before doing it, since merging the two keys changes which stored tag set a
+re-scan compares against.
+
+### Why this took all day, and what it cost
+
+Three runs produced nothing because the result was read without checking the
+cache was alive, and once I claimed the quota had reset when it had not. The
+two-minute liveness probe that finally unblocked it — same photo, two fresh
+users, look for `cache=hit` — should have been the first thing written. It is in
+memory now as the precondition for any cache-dependent result.

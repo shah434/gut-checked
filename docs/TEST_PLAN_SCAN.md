@@ -4041,3 +4041,42 @@ two cache keys":
 
 Fixing either one leaves the other. They should be fixed together, since both
 break the same guarantee and a half-fix would look like it worked.
+
+
+## 2026-09-16 — B14: the direct test was confounded, and B14 stands as filed
+
+Tried to confirm B14 live by scanning the same tom yum cup twice (`IMG_5986`,
+`IMG_5987`) on one profile. Both missed the cache — but the run cannot be read
+as evidence:
+
+```
+IMG_5986  ->  branch=B  source=upc   17 ingredients   cache=miss
+IMG_5987  ->  branch=A  upc=0708953651033  18 ingredients   cache=miss
+```
+
+The two photos took DIFFERENT branches, so **B22 alone explains the double
+miss** — branch A keys on the name, branch B on the UPC. The leading-zero
+question never came into it. Only one decode line appeared, and it carried the
+zero.
+
+Recording this rather than counting it, because a confounded pass is how B16 got
+mis-filed earlier today.
+
+### What a clean B14 test needs
+
+The leading-zero split can only bite where the UPC IS the key — that is, two
+**branch B** scans of one product whose decodes differ by the zero. Two branch A
+scans would both key on the name and match regardless; two branch B scans with
+identical decodes would also match. So the test needs the decoder to produce
+both forms for the same physical symbol, which is what the original 46-photo
+analysis observed but cannot be forced on demand.
+
+B14's existing evidence is unchanged and still good: two products decoded both
+ways across photos, both forms checksum-valid, both resolving to the same
+product in OpenFoodFacts, and `verdict-cache.js` concatenating the raw string
+into the key with no normalisation. That is a code-level certainty; what is
+missing is only a live reproduction.
+
+**Practical consequence:** fix B14 and B22 together. B22 is now proven live and
+its fix (`upcUsed || scannedUpc`) will route MORE scans through the UPC key —
+which makes B14's unnormalised string matter more, not less.

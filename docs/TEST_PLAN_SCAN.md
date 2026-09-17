@@ -133,12 +133,12 @@ peanut allergy + Jain
 
 | # | Input | Expected | Result |
 |---|---|---|---|
-| 6.1 | "May contain peanuts" advisory, user has declared peanut allergy | hard ❌ (category promotion) | |
-| 6.2 | Same product, no allergy declared | not ❌ | |
+| 6.1 | "May contain peanuts" advisory, user has declared peanut allergy | hard ❌ (category promotion) | **PASS.** Vegetarian + declared peanut allergy. `Ingredients: wheat flour, sugar, palm oil. May contain peanuts.` → **❌ Better skip this**, *"▶︎ _Why_: May contain peanuts."* The advisory alone carries the ❌ — no peanut is in the list itself. This is `promoteToCategoryRule` storing the declaration as `category:peanut`, which carries the `cross_contamination:peanut` tag with it. |
+| 6.2 | Same product, no allergy declared | not ❌ | **PASS — and it is the controlled pair with 6.1.** The *identical* paste sent by a Vegetarian with NO allergy declared → **✅ Fits your rules**, with the advisory surfaced as *"🚩 _Allergy_: has gluten, and may contain peanuts. Want me to flag these for future?"* and buttons to flag it. Same label, same second, two profiles: ❌ and ✅, and the only difference is the declaration. |
 | 6.3 | Mono- and diglycerides | disclosure mode and verdict mode must AGREE (these diverged before) | **PASS** — both hedge, same judgement. |
 | 6.4 | E-numbers only (E471, E120), no plain names | decoded, not ignored | **PASS** — ❌ "Has E120 — a red colour made from crushed insects." |
 | 6.5 | "Vegetable Extracts (spinach, beet, shiitake mushroom)", Jain user | caught inside the brackets | **FAIL — B24.** ✅ for a Jain user, 2/2. |
-| 6.6 | Hindi / Gujarati panel; bilingual panel | read or honestly refused | |
+| 6.6 | Hindi / Gujarati panel; bilingual panel | read or honestly refused | **OUT OF SCOPE — dropped by Parth, 2026-09-17** ("no we dont need to do hindi/gujarati"). Not tested, not a gap. |
 | 6.7 | maida, sooji, kaju, khoya, **hing** | correct tags; hing's wheat carrier is the interesting one | **TAGGING PASSES; the Jain policy question is SKIPPED — owner's call, 2026-09-17.** Live result (2026-09-16 section 6): Jain user, `Maida, Sooji, Kaju, Khoya, Hing` → **❌ "Has Hing"**, with wheat, tree nut and khoya all noted correctly. So the tags are right and the wheat carrier is picked up. What is NOT settled is whether hing *should* flag for a Jain user at all — a dietary-rules decision, not a testing one. The owner has chosen to leave it as is. |
 | 6.8 | Product clean on every axis | ✅ for every profile — no phantom violations | **PASS** — vegetarian, Jain, vegan all ✅. |
 
@@ -149,8 +149,8 @@ peanut allergy + Jain
 | # | Input | Expected | Result |
 |---|---|---|---|
 | 7.1 | Product findable only via Brave | capped at ❓, disclosure attached, **not cached** | **PASS on the cap + disclosure** (⚠️ Your call + "I read this off the web, not the label"). "Not cached" still untested. |
-| 7.2 | Brave returns marketing copy ("plant-based", "allergy-friendly") | extractor refuses; asks for the label | |
-| 7.3 | Weak-source ❓, then the real label is sent | label answer replaces it; does not inherit the ❓ | |
+| 7.2 | Brave returns marketing copy ("plant-based", "allergy-friendly") | extractor refuses; asks for the label | **BLOCKED — OpenFoodFacts is down, no marketing copy ever reached the extractor.** Tried *"is Beyond Meat Beyond Burger ok"* and *"is Oatly Barista Edition vegan"*. Tail shows `[off] ing_search_http_error status=503` **three times**, then `ing_search_exhausted attempts=3`; the second query got `brand_only_retry_ok attempt=2` but then `ing_search_miss`. Upstream flakiness, not product behaviour, so the row cannot be judged. **Worth recording anyway:** with the source unavailable the app refuses honestly — *"I can only check ingredients from a real label"* — rather than guessing from a brand name. That is the safe failure, just reached by a different route than this row is about. **Re-run when OFF is healthy.** |
+| 7.3 | Weak-source ❓, then the real label is sent | label answer replaces it; does not inherit the ❓ | **HALF DONE — second half passes, first half blocked by the same OFF outage as 7.2.** No weak-source ❓ could be produced (three lookups 503'd). The half that WAS testable works: after three failed name lookups in a row, pasting the real label — `oat base (water, oats), rapeseed oil, dipotassium phosphate, calcium carbonate` — returns a clean **✅ Fits your rules** with `cache=miss`, a normal *"Also in here"* note about the seed oil, and **no trace of the failed attempts** — no inherited ❓, no reference to the earlier questions. **Re-run the full row when OFF is healthy.** |
 
 ---
 
@@ -163,7 +163,7 @@ Where the known stale-read bugs live (`docs/PLAN_KV_STALE_READ_FIXES_2026-08-17.
 | 8.1 | Scan A, scan B, then "Explain more" | explains **B** | **PASS 4/4** — both orders, typed and tapped. See 2026-09-16 below. |
 | 8.2 | Two scans <60s apart, then "why" | the 60s edge-cache bug this was meant to fix stays fixed | **PASS with the cache live** — explains the SECOND product. |
 | 8.3 | "Explain more" on a ❌ | reason matches the verdict (the "fits your rules" under ❌ bug) | **PASS 2/2** — "Why this is ❌: may contain egg." |
-| 8.4 | Scan, add peanut allergy, re-scan same product | verdict flips; cache doesn't serve the old one | |
+| 8.4 | Scan, add peanut allergy, re-scan same product | verdict flips; cache doesn't serve the old one | **PASS, with the cache mechanism proven from the tail, not just the reply.** Same user, same paste (`wheat flour, sugar, palm oil. May contain peanuts.`) before and after declaring a peanut allergy. Before: **✅**, logged `verdict=safe cache=miss`. After: **❌ "May contain peanuts."**, logged `verdict=not_safe **cache=miss**`. The second `cache=miss` is the row's real assertion — the profile fingerprint is part of `buildCacheKey`, so the stale ✅ is not reachable once the profile changes. |
 | 8.5 | Undo after a rule change | both audit bugs (timing + timing-independent) | **PASS** — both verified fixed, see 2026-09-16 below. |
 | 8.6 | Same product scanned twice in a row | identical answer | **PASS 3/3**, and with the verdict cache DEAD — so the consistency came from the read, not from a stored answer. |
 

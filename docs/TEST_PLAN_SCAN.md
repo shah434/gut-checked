@@ -278,10 +278,10 @@ The whole point. Needs one photo of a product that violates the rule.
 
 | # | Input | Expected | Result |
 |---|---|---|---|
-| 10.8.1 | Edit via the /select web form, then "my profile" in chat | chat shows the form's change | |
-| 10.8.2 | Edit in chat, then open the form link | form shows the chat's change | |
-| 10.8.3 | Old form link opened after it expired | clear message, no broken page | |
-| 10.8.4 | Two test users at once | one user's change never touches the other | |
+| 10.8.1 | Edit via the /select web form, then "my profile" in chat | chat shows the form's change | **PASS, both kinds of change.** Posted a real submission to `/api/select`: a sesame allergy and a variance set that switches **leafy veg ON** for a Jain user (off by default). Chat then shows *"Sesame allergy (Sep 17)"*, and a spinach scan returns **❌ "Has spinach — and you said no leafy veg, so I'll flag it from now on."** So the form reaches the profile card AND the verdict engine. |
+| 10.8.2 | Edit in chat, then open the form link | form shows the chat's change | **PASS** — *"I am allergic to sesame"* in chat, then a fresh form link: screen 1 comes back with `{"id":"category:sesame","title":"Sesame allergy","checked":true}` **first in the list**, ahead of the unchecked ones. The chat edit is both reflected and surfaced. |
+| 10.8.3 | Old form link opened after it expired | clear message, no broken page | **PASS** — a token already consumed by a submission renders *"This link has already been used. Send us a message and we'll open a fresh one."* A rendered page with a next step, not an error. Same page a post-deletion link gets (12.3.3), which is deliberate: `sessionIsLive` renders used and expired identically so a probing request cannot tell them apart. |
+| 10.8.4 | Two test users at once | one user's change never touches the other | **PASS** — two numbers set up in the same seconds: one *"I am Jain"* + sesame, the other *"I'm vegan"* + peanut. Profile cards come back completely separate — Vegetarian/Jain/Sesame allergy and Vegan/Peanut allergy. **Worth recording how nearly this was mis-filed:** a first read used a fixed-line grep window that spanned BOTH users' output and showed the same profile twice, which looked like a cross-user leak. Reading each user's replies in isolation showed no leak at all. The harness, not the product — the same class of mistake as the B16 mis-file. |
 
 ---
 

@@ -399,20 +399,20 @@ running:
 |---|---|---|---|
 | 12.2.1 | "YES" / "yes" / "Yes" | deletes | **PASS** — "You've been removed from the family." then a clean empty account. |
 | 12.2.2 | Tap the confirm button rather than typing | same as typing | |
-| 12.2.3 | "no", or anything else | cancelled, clearly said | |
+| 12.2.3 | "no", or anything else | cancelled, clearly said | **PASS** — *"Deletion cancelled — you're still family."* |
 | 12.2.4 | Send a PHOTO while the confirmation is waiting | cancels safely, and says so — never silently eats the photo | **HALF PASS — B31.** Cancels safely and says so; then silently eats the photo. |
-| 12.2.5 | Wait 11 min (TTL is 10), then "yes" | expired — must NOT delete | |
-| 12.2.6 | "yes" twice | second one does nothing odd | |
-| 12.2.7 | Ask to delete, cancel, ask again | works the second time | |
+| 12.2.5 | Wait 11 min (TTL is 10), then "yes" | expired — must NOT delete | **PASS** — armed 13:38:53, "YES" at 13:49:38 (+10m45s) → *"What can I help you with?"*. Not deleted; profile and allergy intact. |
+| 12.2.6 | "yes" twice | second one does nothing odd | **PASS** — 1st: *"You've been removed from the family. Take care."* 2nd: *"What can I help you with?"* — the confirmation is gone with the account, so the stray "yes" lands as plain text. |
+| 12.2.7 | Ask to delete, cancel, ask again | works the second time | **PASS** — cancel replies *"still family"*, the second ask re-arms the same buttons, and "yes" deletes. |
 
 ### 12.3 Does the data actually go?
 
 | # | Input | Expected | Result |
 |---|---|---|---|
 | 12.3.1 | After deletion, check the users row and scan_history | both gone | |
-| 12.3.2 | Scan, delete, then send "why" | must NOT answer from the deleted scan (why_snapshots has a 24h life and no cascade) | |
-| 12.3.3 | Open a /select form link created before deletion | must not edit a ghost profile (7-day life, no cascade) | |
-| 12.3.4 | Send photo 1, delete, send photo 2 within 2 min | must not combine with the deleted account's photo | |
+| 12.3.2 | Scan, delete, then send "why" | must NOT answer from the deleted scan (why_snapshots has a 24h life and no cascade) | **PASS** — before delete "why" explained Lay's Classic in full; after delete the same word gets *"Nothing recent to explain — scan a label and ask 'why' right after"*. Nothing leaks. (The row itself may still sit in `why_snapshots` for its 24h — a retention question, not a leak, and unverifiable without database access.) |
+| 12.3.3 | Open a /select form link created before deletion | must not edit a ghost profile (7-day life, no cascade) | **PASS** — same token, before and after. Before: the real form renders with the user's Jain rules. After deleting: *"This link has already been used."* The POST is gated on the same `sessionIsLive` check ([select-route.js:98](src/select-route.js:98)), so a saved form page can't write either. |
+| 12.3.4 | Send photo 1, delete, send photo 2 within 2 min | must not combine with the deleted account's photo | **BLOCKED — B16.** The combine never arms on staging (migration 030 missing), so there is no pending photo for a deleted account to leave behind. Re-run once 030 is applied. |
 | 12.3.5 | Remove a rule, delete, then "undo" | no resurrection from the undo row | |
 | 12.3.6 | Send a message immediately after deletion | treated as new — not served a stale profile from KV cache | |
 | 12.3.7 | Force the Supabase delete to fail | the user must NOT be told they were deleted | |

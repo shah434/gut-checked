@@ -228,6 +228,49 @@ export function resolveRestrictionTerm(term) {
 //                            no allergy clause was found at all — that's a
 //                            valid "diet only, no allergies mentioned" input,
 //                            not a parse failure.
+// "<something>-free" said ANYWHERE in the message, not only inside an
+// "allergic to ..." clause.
+//
+// B49 (2026-09-17, S1): "I am gluten free and allergic to peanuts" flagged
+// peanut and dropped gluten SILENTLY — no rule, no refusal, nothing said —
+// and a wheat-flour label then returned ✅ to someone who had declared
+// themselves gluten free one message earlier. The allergy clause is the only
+// thing that was being read, so a free-from declaration sitting OUTSIDE it
+// (before it, or after a second "I am") fell on the floor.
+//
+// Resolution goes through resolveRestrictionTerm, which is the resolver that
+// knows CATEGORIES. Its sibling resolveAllergyTerm returns null for every one
+// of them — `gluten`, `dairy`, `celiac`, `coeliac` — which is the root cause
+// B49 traced, and the reason "flag gluten" is refused by a message that
+// advertises gluten as flaggable three lines later.
+//
+// Only CATEGORY results are taken. A bare tag matching "<x> free" would be a
+// coincidence of wording rather than a declaration, and the allergy clause
+// already owns the tag case.
+const RE_FREE_FROM_TERM = /\b([a-z][\w-]{2,})[\s-]free\b/gi;
+
+// Negation has to be checked, or "I'm not gluten free anymore" would ADD the
+// rule it is removing. Same guard family as edit-parser's NEGATED_ALLERGY_RE.
+const RE_FREE_FROM_NEGATED = /\b(?:not|no longer|isn'?t|aren'?t|never)\b[^.!?]{0,24}?[\w-]+[\s-]free\b/i;
+
+// Words that appear as "<x>-free" on packaging as MARKETING, never as a rule
+// somebody sets. Without this, a sentence mentioning "sugar free" would try to
+// create a sugar rule the app has no concept of.
+const FREE_FROM_NOT_A_RULE = new Set(['sugar', 'fat', 'alcohol', 'caffeine', 'calorie', 'carb', 'cholesterol', 'hassle', 'worry', 'risk']);
+
+export function extractFreeFromCategories(text) {
+  const t = (text || '').trim();
+  if (!t || RE_FREE_FROM_NEGATED.test(t)) return [];
+  const out = [];
+  for (const m of t.matchAll(RE_FREE_FROM_TERM)) {
+    const term = m[1].toLowerCase();
+    if (FREE_FROM_NOT_A_RULE.has(term)) continue;
+    const resolved = resolveRestrictionTerm(`${term} free`);
+    if (resolved?.kind === 'category' && !out.includes(resolved.id)) out.push(resolved.id);
+  }
+  return out;
+}
+
 export function parseDietAndAllergiesLocally(text) {
   const raw = (text || '').trim();
   const dietWord = findDietWord(raw);
@@ -252,6 +295,25 @@ export function parseDietAndAllergiesLocally(text) {
       }
       const bucket = resolved.kind === 'category' ? resolvedCategories : resolvedAllergyTags;
       if (!bucket.includes(resolved.id)) bucket.push(resolved.id);
+    }
+  }
+
+  // B49: merge in any "<x>-free" declaration from anywhere in the message.
+  // After the loop above, so an explicit allergy clause still wins the
+  // ordering, and de-duped so "gluten free and allergic to gluten" is one rule.
+  for (const categoryId of extractFreeFromCategories(raw)) {
+    if (!resolvedCategories.includes(categoryId)) resolvedCategories.push(categoryId);
+  }
+
+  // A term the clause splitter could not place ("I am gluten free" — it keeps
+  // the repeated "I am ") must not ALSO be reported as untrackable once the
+  // free-from pass has resolved it. Leaving it in produced the worst of both:
+  // the rule is created AND the user is told "I can't track that yet".
+  const placed = new Set(resolvedCategories);
+  for (let i = unresolvedAllergyTerms.length - 1; i >= 0; i--) {
+    const fromTerm = extractFreeFromCategories(unresolvedAllergyTerms[i]);
+    if (fromTerm.length && fromTerm.every((c) => placed.has(c))) {
+      unresolvedAllergyTerms.splice(i, 1);
     }
   }
 

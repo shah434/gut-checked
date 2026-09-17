@@ -16,7 +16,7 @@ import {
   TAGS, findTagByAlias, findCategoryByAlias, categoryMentionedForTag,
 } from './watchlist.js';
 import { canUnflag, categoryRuleId, CATEGORY_RULE_PREFIX } from './profile-edit.js';
-import { extractAllergyClauseTerms, extractTrailingAllergyClauseTerms, resolveRestrictionTerm } from './diet-allergy-parser.js';
+import { extractAllergyClauseTerms, extractTrailingAllergyClauseTerms, resolveRestrictionTerm, extractFreeFromCategories } from './diet-allergy-parser.js';
 
 const VALID_ACTIONS = new Set(['flag', 'unflag', 'unclear']);
 
@@ -351,8 +351,22 @@ export async function parseProfileEdit(text, env, user) {
   const allergyTerms = negatedAllergy ? [] : extractAllergyClauseTerms(text).length
     ? extractAllergyClauseTerms(text)
     : extractTrailingAllergyClauseTerms(text);
-  if (!negatedAllergy && allergyTerms.length) {
+  // B49 (2026-09-17, S1): a "<x>-free" declaration sitting OUTSIDE the
+  // "allergic to ..." clause was dropped silently. extractAllergyClauseTerms
+  // only ever looked inside the clause, so "I am gluten free and allergic to
+  // peanuts" flagged peanut, said nothing about gluten, and a wheat-flour
+  // label then returned ✅. Resolved here as well as in
+  // parseDietAndAllergiesLocally because THIS is the path a live message
+  // actually takes — fixing only the other one left the bug in place, which
+  // is how it was caught on staging.
+  const freeFromCategories = negatedAllergy ? [] : extractFreeFromCategories(text);
+
+  if (!negatedAllergy && (allergyTerms.length || freeFromCategories.length)) {
     const edit = emptyEdit();
+    for (const categoryId of freeFromCategories) {
+      const rule = categoryRuleId(categoryId);
+      if (!edit.flag.includes(rule)) edit.flag.push(rule);
+    }
     for (const term of allergyTerms) {
       // resolveRestrictionTerm, not resolveAllergyTerm: a term naming a whole
       // category ("gluten", "dairy") comes back as a 'category:' rule id.
@@ -361,6 +375,17 @@ export async function parseProfileEdit(text, env, user) {
       const rule = resolved.kind === 'category' ? categoryRuleId(resolved.id) : resolved.id;
       if (!edit.flag.includes(rule)) edit.flag.push(rule);
     }
+    // A term the splitter could not place ("I am gluten free" — it keeps the
+    // repeated "I am ") must not ALSO be reported untrackable once the
+    // free-from pass has already flagged it, or the user gets the rule AND
+    // "I can't track that yet" in one reply.
+    if (freeFromCategories.length && edit.unresolved.length) {
+      edit.unresolved = edit.unresolved.filter((t) => {
+        const fromTerm = extractFreeFromCategories(t);
+        return !(fromTerm.length && fromTerm.every((c) => freeFromCategories.includes(c)));
+      });
+    }
+
     // Nothing resolved at all → fall through to Claude, which may still place
     // a term the dictionary can't (unchanged behaviour).
     if (edit.flag.length) return edit;

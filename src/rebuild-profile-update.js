@@ -7,7 +7,7 @@
 
 import { serializePending } from './pending.js';
 import { sendMessage, sendList } from './whatsapp.js';
-import { updateUser } from './database.js';
+import { updateUser, PROFILE_WRITE_FAILED } from './database.js';
 import { DIET_PICKLIST, DIET_REPICK_BODY, dietRowsFor, dietFallbackSuffix } from './onboarding.js';
 import { sendProfileEditLink } from './pending-registry.js';
 
@@ -89,7 +89,17 @@ export async function handleProfileUpdate(phone, text, user, intent, env) {
   const community = intent.params.community;
   if (community) {
     const religious_overlay = community === 'baps' ? 'swaminarayan' : 'jain';
-    await updateUser(phone, { religious_overlay, pending_action: null }, env);
+    // B1 audit (2026-09-17) — checked. Same reasoning as the tradition ask in
+    // pending-registry.js: this sets the user's community, and the line below
+    // tells them it is set. A silent failure leaves them believing a whole
+    // rule set applies when it does not.
+    const { ok: communityWriteOk } = await updateUser(
+      phone, { religious_overlay, pending_action: null }, env
+    );
+    if (!communityWriteOk) {
+      await sendMessage(phone, PROFILE_WRITE_FAILED, env);
+      return true;
+    }
     const label = community === 'baps' ? 'BAPS' : 'Jain';
     await sendMessage(phone, `Got it — set your community to ${label}. Ask me anything!`, env);
     return true;

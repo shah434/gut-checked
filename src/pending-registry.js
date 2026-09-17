@@ -1519,7 +1519,17 @@ async function resolveCategoryPickReply({ phone, trimmed, messageType, user, env
       flagged: tagPlan.flagged, already_active: tagPlan.alreadyFlagged,
     });
   }
-  await updateUser(phone, fields, env);
+  // B1 audit (2026-09-17) — this write is CHECKED now. The comment below
+  // already called it "the one that matters": the user has just tapped yes to
+  // a safety question and is about to be told "I'll check labels for that from
+  // now on". If the PATCH fails, that sentence is false and the next scan is
+  // judged without the rule. The 2026-09-14 fix covered four announcing paths
+  // found by pattern-matching; this was not among them.
+  const { ok: categoryWriteOk } = await updateUser(phone, fields, env);
+  if (!categoryWriteOk) {
+    await sendMessage(phone, PROFILE_WRITE_FAILED, env);
+    return true;
+  }
   // The PROFILE write above must land on its own — this is the one that
   // matters, and it must not be able to fail because of ask bookkeeping.
   await saveLedger(updateUser, phone, acceptLedger, env);
@@ -1704,7 +1714,17 @@ async function resolveVariancePick({ phone, trimmed, messageType, user, env, ctx
     // CURRENT overlay doesn't sanction — this ask can sit for 24h, and a diet
     // switch in between used to leave the stale row applying anyway.
     const plan = planVariance(user, { allow: [tag] }, 'variance_ask');
-    await updateUser(phone, { pending_action: null, ...plan.fields }, env);
+    // B1 audit (2026-09-17) — checked. The reply says "X unflagged". A failed
+    // write leaves the rule ON, which is the SAFE direction, but the user is
+    // still told something untrue about their own profile and will expect the
+    // next scan to allow it.
+    const { ok: varianceWriteOk } = await updateUser(
+      phone, { pending_action: null, ...plan.fields }, env
+    );
+    if (!varianceWriteOk) {
+      await sendMessage(phone, PROFILE_WRITE_FAILED, env);
+      return true;
+    }
     await saveLedger(updateUser, phone, recordOutcome(ledger, tag, 'accepted'), env);
     Object.assign(user, plan.fields);
     logProfileEdit(env, waitCtx, phone, 'variance_ask', {
@@ -1969,7 +1989,16 @@ async function applyTraditionOutcome(action, { phone, user, env, ctx: waitCtx, t
 
   track('tradition_accepted');
   const overlay = action.religious_overlay;
-  await updateUser(phone, { pending_action: null, religious_overlay: overlay }, env);
+  // B1 audit (2026-09-17) — checked. This sets the user's TRADITION, and the
+  // reply that follows says "you're set as Jain"/"Swaminarayan". A silent
+  // failure leaves them told a whole rule set applies when none of it does.
+  const { ok: overlayWriteOk } = await updateUser(
+    phone, { pending_action: null, religious_overlay: overlay }, env
+  );
+  if (!overlayWriteOk) {
+    await sendMessage(phone, PROFILE_WRITE_FAILED, env);
+    return true;
+  }
   user.religious_overlay = overlay;
   user.pending_action = null;
   await saveLedger(updateUser, phone, recordOutcome(ledger, TRADITION_ASK_KEY, 'accepted'), env);

@@ -360,7 +360,35 @@ export async function invalidateUserKV(phone, env) {
 export const PROFILE_WRITE_FAILED =
   "Something went wrong on my end and that didn't save — your settings are unchanged. Please try again in a moment.";
 
+// Fault injection for the failed-write path (B1, 2026-09-17).
+//
+// B1 was only ever HALF closable by reading code: the announcing paths could be
+// audited, but "does the user actually get PROFILE_WRITE_FAILED when the write
+// fails?" cannot be answered without making a write fail. The fix spec said so
+// outright — "the failure path itself is unproven — it needs fault injection" —
+// and it stayed unproven for three days because there was no way to trigger it.
+//
+// Two independent guards, both required:
+//   1. `TEST_FAIL_WRITES` must be "true". It is "false" in the top-level
+//      [vars] block, so prod is off by explicit value, not by omission — the
+//      same shape TEST_IMAGE_HOOK and SWAP_ENABLED use, for the same reason:
+//      absence should never be the thing that keeps a test hook shut.
+//   2. The phone must be in a RESERVED range that no real number can occupy.
+//      555-01xx is the North American fiction block, and the 1999995501
+//      prefix below is longer than any real E.164 subscriber number reaches in
+//      that block. So even with the flag on, a live user's write can never be
+//      failed by this.
+//
+// It returns the same shape a genuine failure returns, so every caller is
+// exercised exactly as it would be by a real Supabase outage — no special case
+// reaches the code being tested.
+const FAULT_PHONE_PREFIX = '1999995501';
+
 export async function updateUser(phone, fields, env) {
+  if (env?.TEST_FAIL_WRITES === 'true' && String(phone || '').startsWith(FAULT_PHONE_PREFIX)) {
+    console.log(`[db] test_fault_injected_write phone=${await hashPhone(phone)}`);
+    return { ok: false, row: null };
+  }
   // 1. Supabase first — source of truth
   const patchRes = await fetch(
     `${env.SUPABASE_URL}/rest/v1/users?phone_number=eq.${encodeURIComponent(phone)}`,

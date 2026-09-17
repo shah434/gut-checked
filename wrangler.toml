@@ -34,6 +34,12 @@ LOG_EXTRACTION = "false"
 # anyone who can POST to the webhook can have the worker spend a Claude vision
 # call on bytes they supply, and this webhook has no signature check.
 TEST_IMAGE_HOOK = "false"
+# Fault injection for the failed-write path (B1, 2026-09-17). MUST stay "false"
+# here. Even on, it only affects the reserved 1999995501 phone prefix, which no
+# real number can occupy — but prod has no reason to carry a live test hook, and
+# stating "false" explicitly is the same rule the two flags above follow:
+# absence must never be what keeps a hook shut.
+TEST_FAIL_WRITES = "false"
 # "Find a swap" master switch (2026-09-12). "true" turns the feature on;
 # anything else — including deleting this line — leaves it off. Checked in
 # exactly one place (rebuild-food.js, where swapSuggestion is built), which
@@ -77,6 +83,9 @@ LOG_EXTRACTION = "true"
 # ON here, and only here — it is what lets the photo half of the test plan run
 # without a phone. See the comment in worker.js.
 TEST_IMAGE_HOOK = "true"
+# ON here, and only here. Lets the B1 failed-write path be exercised end to end
+# against the reserved 1999995501 prefix — see the comment on updateUser.
+TEST_FAIL_WRITES = "true"
 # OFF in staging too (Parth, 2026-09-12). The first cut kept staging ON for
 # testability, and that was the wrong shape: it meant every staging QA pass
 # exercised the OPPOSITE branch from prod, so the one path real users take

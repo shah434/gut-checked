@@ -102,6 +102,54 @@ describe('parseProfileEdit — multi-target flag (2026-07-25 fix)', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  // B36 (2026-09-17) — the fourth clause shape, and the one people actually
+  // use. Measured live before the fix, always keeping the FIRST item only:
+  //   "I avoid mushroom, onion and garlic" -> mushroom
+  //   "I avoid mushroom and honey"         -> mushroom
+  //   "I avoid onion, garlic and mushroom" -> allium family
+  // and the reply said "Done" each time. Remove AVOID_CLAUSE_RE from the
+  // match chain and these fail.
+  it('the exact live bug: "I avoid onion, garlic and mushroom" keeps ALL THREE', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    const out = await parseProfileEdit('I avoid onion, garlic and mushroom', {}, {});
+    expect(out.flag).toContain('mushroom');
+    expect(out.flag.length).toBeGreaterThanOrEqual(2);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('"I avoid mushroom and honey" keeps both — no grouping involved', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    expect(await parseProfileEdit('I avoid mushroom and honey', {}, {}))
+      .toEqual(edit({ flag: ['mushroom', 'honey'] }));
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('"we don\'t eat X, Y and Z" is the same shape and keeps all of them', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    const out = await parseProfileEdit("we don't eat mushroom, honey and gelatin", {}, {});
+    expect(out.flag).toEqual(expect.arrayContaining(['mushroom', 'honey', 'gelatin']));
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('an unresolved term in an avoid clause is reported, not dropped', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    const out = await parseProfileEdit('I avoid mushroom and durian', {}, {});
+    expect(out.flag).toContain('mushroom');
+    expect(out.unresolved).toContain('durian');
+  });
+
+  // The single-term case must still reach Claude, which is what tells
+  // "I don't eat eggs" apart from "I eat eggs now". The shared
+  // `terms.length < 2` guard is what keeps that true.
+  it('a single-term avoid still goes to Claude, unchanged', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ content: [{ text: '{"action":"flag","tag":"mushroom"}' }] }),
+    })));
+    await parseProfileEdit('I avoid mushroom', {}, {});
+    expect(fetch).toHaveBeenCalled();
+  });
+
   it('the exact live bug: "can you flag peanut, shellfish for me?" flags BOTH, no Claude call needed', async () => {
     vi.stubGlobal('fetch', vi.fn());
     expect(await parseProfileEdit('can you flag peanut, shellfish for me?', {}, {}))

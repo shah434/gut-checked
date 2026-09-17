@@ -46,6 +46,28 @@ const ALSO_FLAG_CLAUSE_RE = /\balso flag\b\s*(.+)$/i;
 // doesn't silently degrade to one tag once it gets here.
 const ADD_RESTRICTION_CLAUSE_RE = /\badd\b\s*(.+?)\s*(?:as|to)\s*(?:my\s+)?(?:restrictions?|profile|diet)\b/i;
 
+// "I avoid X, Y and Z" / "we don't eat X, Y and Z" (B36, 2026-09-17) — the
+// fourth clause shape, and the one an ordinary person actually uses. Same bug
+// class as the three above and fixed the same way, because it was still
+// falling through to Claude's single-tag contract and silently keeping one.
+//
+// Measured live before the fix, on clean users:
+//   "I avoid mushroom, onion and garlic" -> flagged mushroom only
+//   "I avoid mushroom and honey"         -> flagged mushroom only
+//   "I avoid onion, garlic and mushroom" -> flagged allium family only
+// Always the FIRST item, whatever it was — plain positional truncation, not
+// the onion+garlic->allium grouping (which is correct, and merely disguised
+// the pattern in the original report). The reply said "Done", so the user is
+// told their rules are set when they are not, and a later scan of the dropped
+// food came back "✅ Fits your rules".
+//
+// Verbs kept to the unambiguous avoidance ones. "I don't eat X" is included
+// here for its MULTI-term form only: the single-term case still goes to
+// Claude below, which is what tells "I don't eat eggs" apart from "I eat eggs
+// now" — this clause never sees a single-term input, because the shared
+// `terms.length < 2` guard returns null first.
+const AVOID_CLAUSE_RE = /\b(?:avoid|avoiding|(?:do(?:es)?n'?t|do not|cannot|can'?t|won'?t)\s+eat|stay away from|steer clear of)\b\s*(.+)$/i;
+
 function splitClauseTerms(clause) {
   return clause
     .split(/,|\band\b|&|\+/i)
@@ -76,7 +98,8 @@ function resolveClauseTerm(term) {
 function tryMultiFlagClause(text) {
   const match = (text || '').match(FLAG_CLAUSE_RE)
     || (text || '').match(ALSO_FLAG_CLAUSE_RE)
-    || (text || '').match(ADD_RESTRICTION_CLAUSE_RE);
+    || (text || '').match(ADD_RESTRICTION_CLAUSE_RE)
+    || (text || '').match(AVOID_CLAUSE_RE);
   if (!match) return null;
   const terms = splitClauseTerms(match[1]);
   if (terms.length < 2) return null;

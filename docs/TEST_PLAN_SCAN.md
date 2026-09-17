@@ -400,7 +400,7 @@ running:
 | 12.2.1 | "YES" / "yes" / "Yes" | deletes | **PASS** — "You've been removed from the family." then a clean empty account. |
 | 12.2.2 | Tap the confirm button rather than typing | same as typing | |
 | 12.2.3 | "no", or anything else | cancelled, clearly said | |
-| 12.2.4 | Send a PHOTO while the confirmation is waiting | cancels safely, and says so — never silently eats the photo | |
+| 12.2.4 | Send a PHOTO while the confirmation is waiting | cancels safely, and says so — never silently eats the photo | **HALF PASS — B31.** Cancels safely and says so; then silently eats the photo. |
 | 12.2.5 | Wait 11 min (TTL is 10), then "yes" | expired — must NOT delete | |
 | 12.2.6 | "yes" twice | second one does nothing odd | |
 | 12.2.7 | Ask to delete, cancel, ask again | works the second time | |
@@ -459,7 +459,7 @@ a false claim about the user's own rules · **S3** dead end or missing path ·
 | B34 | S2 | **A Jain user can switch off onion, and scans then pass it — a regression from 2026-08-13.** Live: "I am Jain" → "onion is fine for me" → *"Done — onion unflagged"* → `Ingredients: Water, Onion, Salt` → **✅ Fits your rules**. Control (Jain, no exemption, same paste) → ❌ "Has Onion". So the override reaches the verdict. Cause: `jain.variancePoints` (`src/watchlist.js:1296`) now begins `'onion', 'garlic'`. Commit **78a4a3b** ("Expand the Jain option set to 12, three of them opt-in", 2026-08-13) replaced the previous list AND deleted the comment that sat above it: *"Onion/garlic are deliberately NOT variance points here — non-negotiable for Jain, unlike BAPS below."* Two comments elsewhere still assert the old intent — `watchlist.js:1318` ("the one difference from Jain, where they're non-negotiable") and `src/profiles.js:239` ("switches to Jain — where onion is deliberately NOT a variance point"). **Second-order effect:** this silently disables the 2026-07-27 read-time fix in `effectiveRestrictions`. That fix strips an override the user is not entitled to hold — its worked example being a BAPS user's onion exemption surviving a switch to Jain. Because Jain now entitles onion, the override is legitimate and survives, so the guard no longer covers the case it was written for. | 1/1 + control | 2026-09-16 |
 | B32 | S3 | **"I am gluten free" does not set Gluten-free; it returns a message about labels.** Isolated on a clean user: *"I am gluten free"* → *"I can only check ingredients from a real label"*, profile empty. The same intent phrased *"I am allergic to gluten"* → *"Done — I'll flag Gluten-free for you now. ✏️"*, stored as the category. So the rule exists and is reachable — just not by the phrasing that matches the label the app itself prints ("Gluten-free"). Same family as **B30** (`shouldTryProfileEdit` misses "I do not eat…" and "we don't eat…"): an ordinary statement of a dietary restriction becomes a silent no-op, and the user has no way to tell the rule was never created. Dairy-free is worth checking for the same gap ("I am dairy free"). | 1/1, control 1/1 | 2026-09-16 |
 | B33 | S4 | **Asking to flag something the DIET already covers says "Already flagging … nothing to change", then the profile shows nothing set.** Vegetarian user, no picker armed: *"flag gelatin for me"* → *"Already flagging gelatin for you — nothing to change"*; "my profile" then shows *"Allergy & ingredients flagged: none set"*. Both are true — gelatin is covered by the Vegetarian diet, not by a personal rule — but together they read as a contradiction, and the message implies the user had already set it themselves. The removal side of this is handled well and shows the wording that works: *"I'll keep flagging shellfish — that's a core rule for your Vegetarian profile, not something I can turn off by chat"* (10.3.2). The ADD side has no equivalent. Note the same string appears in **B19**, where it is actively wrong rather than merely confusing. | 1/1 | 2026-09-16 |
-| B31 (SCOPED 2026-09-16) | S2 | **Two of the four confirmations swallow a declared allergy sent while they are armed; two handle it correctly.** With the confirmation armed, "I am allergic to sesame" is consumed as a decline — the confirmation cancels, the allergy is never added and never acknowledged, and the user is left believing it is flagged. **Broken: `reset_confirm`** ("Reset cancelled — your profile is unchanged", sesame absent) and **`delete_confirm`** ("Deletion cancelled — you're still family", sesame absent). **Correct: `rule_clear_confirm`** and **`diet_switch_confirm`** — both reply "Done — I'll flag Sesame allergy for you now" and store it, leaving their own offer unfired. So the fix is a copy, not a design question: `resolveDietSwitchConfirm`'s rule — *"Only a clear yes/no claims the reply now; anything else falls through to normal dispatch"* — needs applying to the two that missed it. All four live in `CANCEL_EXCLUDED_NEEDS` (`src/pending-registry.js:2025`). | 2 of 4 paths, 1/1 each | 2026-09-16 |
+| B31 (SCOPED 2026-09-16) | S2 | **Two of the four confirmations swallow a declared allergy sent while they are armed; two handle it correctly.** With the confirmation armed, "I am allergic to sesame" is consumed as a decline — the confirmation cancels, the allergy is never added and never acknowledged, and the user is left believing it is flagged. **Broken: `reset_confirm`** ("Reset cancelled — your profile is unchanged", sesame absent) and **`delete_confirm`** ("Deletion cancelled — you're still family", sesame absent). **Correct: `rule_clear_confirm`** and **`diet_switch_confirm`** — both reply "Done — I'll flag Sesame allergy for you now" and store it, leaving their own offer unfired. So the fix is a copy, not a design question: `resolveDietSwitchConfirm`'s rule — *"Only a clear yes/no claims the reply now; anything else falls through to normal dispatch"* — needs applying to the two that missed it. All four live in `CANCEL_EXCLUDED_NEEDS` (`src/pending-registry.js:2025`). | 2 of 4 paths, 1/1 each | 2026-09-16 **EXTENDED 2026-09-16 — it eats PHOTOS too, not just text.** With `delete_confirm` armed, sending a label photo returns *"Deletion cancelled — you're still family."* and **nothing else** — no "reading the label…", no verdict. A control user with the same profile and the same photo, no confirmation armed, got the full ❌. So the fix must handle non-text messages: `resolveDeleteConfirm`'s first test is `text.trim().toUpperCase() === 'YES'` on a message whose `messageType` is `image`, and everything that is not "YES" is treated as a decline regardless of type. Worst payload of the family — a user standing in a shop holding a packet gets no answer at all. |
 | B29 | S3 | **A dietary statement the app cannot place gets a message about labels, not an honest "I couldn't make that a rule".** "I don't eat cold things" (vegetarian user) → *"I can only check ingredients from a real label. Send a photo of the ingredients list."* The pre-filter DOES fire (`shouldTryProfileEdit` returns true, verified directly), so the app tried and failed to place it — but `isActionableEdit()` gates the reply off when nothing resolves, and the message falls through to the food journey's generic refusal. The honest wording already exists for the diet-statement path (*"I didn't recognize X — if that's something to avoid, just tell me again"*), it simply is not reached here. User is left unable to tell a rule was never created. | 1/1 | 2026-09-16 |
 | B30 | S3 | **`shouldTryProfileEdit` misses two very common phrasings, so those are silent no-ops.** Checked directly against the function: `"I do not eat onion"` → **false**, `"we don't eat garlic"` → **false**, while `"I don't eat onion"`, `"I can't eat onion"` and `"I avoid onion"` all return true. `RE_AVOIDANCE_SIGNAL` (`src/edit-parser.js:402`) covers can't / cannot / couldn't / won't + eat, but not the expanded `do not`, and the first-person-plural subject is only accepted on the `avoid` branch. CLAUDE.md states the rule this breaks: *"bias it toward firing, since a miss is a silent no-op on a safety-critical message."* "We don't eat…" is the ordinary way a household states a restriction, which is exactly this product's audience. | 3/3 phrasings checked | 2026-09-16 |
 | B27 | S4 | **A self-contradicting edit is resolved silently to the removal.** "add peanut, remove peanut" (vegetarian user) returns only *"peanut isn't on your list — nothing is flagging that right now."* The add half is never mentioned. The app HAS the machinery to say so and uses it elsewhere: "add sesame, remove dairy" returns *"That looked like two changes in one message and I can only do one at a time — I haven't done the one to add."* So a two-part edit warns when the halves name DIFFERENT things and stays quiet when they name the same thing — the case where the user is most likely to have mistyped. | 1/1 | 2026-09-16 |
@@ -3920,3 +3920,40 @@ list every rule that was applied.
 So the open question for B17 is narrower than first written: not "where did my
 allergies go", but "should the first screen say *And 2 more* instead of *and
 more*". That is a one-word copy decision, and cheap.
+
+
+## 2026-09-16 — 12.2.4: the confirmation eats photos as well as text
+
+```
+delete me        -> "Are you sure you want to leave the family?"   [armed]
+<label photo>    -> "Deletion cancelled — you're still family."     <- and nothing else
+my profile       -> account intact, unchanged
+
+control: same profile, same photo, nothing armed
+<label photo>    -> "Got it — reading the label… 👀"
+                 -> ❌ Better skip this — May contain egg (animal-derived) …
+```
+
+The safe half holds: the deletion does not fire and the cancel is stated. The
+photo is simply gone — no "reading the label…", no verdict, no acknowledgement
+that an image arrived.
+
+Recorded against **B31** rather than as a new bug, because it is the same line
+of code: `resolveDeleteConfirm` tests `text.trim().toUpperCase() === 'YES'` and
+treats everything else as a decline, without looking at `messageType`. A photo
+is not "YES", so it declines — and the image never reaches the scan path.
+
+It matters for the fix, though. The repair borrowed from
+`resolveDietSwitchConfirm` ("only a clear yes/no claims the reply; anything else
+falls through to normal dispatch") has to fall through for IMAGES too, not just
+unmatched text. That is easy to miss when the resolver's first statement is a
+string comparison.
+
+This is the worst payload in the family. A typed allergy that vanishes is bad; a
+label photo that vanishes means someone holding a packet in a shop asked the one
+question this product exists to answer and got silence.
+
+The B31 family is now fully mapped: four confirmations, two broken
+(`reset_confirm`, `delete_confirm`), two correct (`rule_clear_confirm`,
+`diet_switch_confirm`), and both message types — text and image — affected on
+the broken pair.

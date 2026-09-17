@@ -36,9 +36,9 @@ import { parseIngredientsJson, parseProductNameLine, retagAgainstWatchlist,
          tagsFromClassLabeledAdditives, tagsFromAllergensTags } from './ingredient-tagging.js';
 import { splitIngredientText, toTaggableEntries, LEADING_LABEL } from './ingredient-split.js';
 import { parseContainsStatement, tagsFromContainsField } from './contains-statement.js';
-import { findTagByExactAlias } from './watchlist.js';
+import { findTagByExactAlias, findTagByAlias } from './watchlist.js';
 import { evaluateVerdict, currentUncertain } from './verdict-eval.js';
-import { takeFirstHit } from './profile-edit.js';
+import { takeFirstHit, isRestricted } from './profile-edit.js';
 import { renderVerdict, renderPreparedFoodVerdict, verdictButtons, renderNoIngredientsFallback, BUTTON, explainButton, swapButtonApplies, asideLine, pickBtwFact, pickSwapNutrient } from './verdict.js';
 import { lookupFatsecretFlags } from './fatsecret-lookup.js';
 import { normalizeOff, normalizeUsda, evaluateClaims } from './nutrition-claims.js';
@@ -73,6 +73,24 @@ const SCAN_FAILED_RETRY =
 // honest ask for the real label instead of a training-data guess. Mirrors
 // SCAN_FAILED_RETRY's "cheaper next action" rule — the same verdict engine is
 // reachable via photo or pasted list.
+// B40 (2026-09-17) — a PRONOUN is not a product name.
+//
+// Live: right after a scan the app says "Send a photo of the ingredients list
+// ... and I'll confirm." The user typed the obvious follow-up, "is this
+// vegan?", and the word **this** went to the product search, which returned
+// "This is super superfood", "This isn't pork sausages" and "This isn't bacon
+// rashers" — real products whose names happen to start with the word, offered
+// to a vegan.
+//
+// Module-level because there are TWO lookup sites (the fast path and the
+// post-tagging retry) and the first fix only covered one, which is how the
+// picker still appeared in testing. Refusing the lookup drops the message onto
+// the label ask — the same thing the app just requested — so the conversation
+// stays coherent. Resolving "this" against the HELD PHOTO would be better
+// still; that is a larger change, noted on the row rather than half-built.
+const PRONOUN_QUERY_RE = /^(?:this|that|it|these|those|the product|this one|that one)$/i;
+const isPronounQuery = (q) => !!q && PRONOUN_QUERY_RE.test(String(q).trim());
+
 const ASK_FOR_LABEL =
   `I can only check ingredients from a real label\n\n`
   + `Send a photo of the *ingredients list* — or paste it here, like: Ingredients: sugar, salt, wheat flour.`;
@@ -685,8 +703,29 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // products under the brand) asks which one, never guesses. Returns true
   // once the picker is on screen.
   const offerProductPick = async (queryName, candidates) => {
-    const rows = candidates.map((name) => ({ id: name, title: name.slice(0, 24) }));
-    const rec = serializePending({ need: 'product_pick', intent, choices: candidates });
+    // B40 (2026-09-17) — never offer a product the user's own diet rejects.
+    //
+    // Live: a VEGAN typed "is this vegan?" and was handed a picker containing
+    // "This isn't pork sausages" and "This isn't bacon rashers". Whatever
+    // produced the query, a list of things to scan should not include food the
+    // profile already refuses — the app would answer ❌ the moment they tapped
+    // one.
+    //
+    // Judged on the candidate NAME through the same watchlist the verdict uses
+    // (findTagByAlias tags both of those `pork`), then through isRestricted,
+    // which is the one definition of "is this off-limits for this user". A name
+    // that resolves to nothing is kept: unknown is not the same as unsafe, and
+    // dropping those would hide real products.
+    //
+    // If filtering would empty the list, the unfiltered list is shown rather
+    // than a dead end — better a slightly wrong menu than no way forward.
+    const allowedCandidates = candidates.filter((name) => {
+      const tag = findTagByAlias(name)?.id;
+      return !tag || !isRestricted(user, tag);
+    });
+    const shown = allowedCandidates.length ? allowedCandidates : candidates;
+    const rows = shown.map((name) => ({ id: name, title: name.slice(0, 24) }));
+    const rec = serializePending({ need: 'product_pick', intent, choices: shown });
     if (!rec) return false;
     await sendList(
       phone,
@@ -694,7 +733,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       'Pick one',
       rows,
       env,
-      candidates.map((n) => `- ${n}`).join('\n')
+      shown.map((n) => `- ${n}`).join('\n')
         + `\n\nNot on the list? Type it out, like "coca cola zero".`
     );
     await updateUser(phone, { pending_action: rec }, env);
@@ -1578,7 +1617,22 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       && !LEADING_LABEL.test(trimmedText)
       && classifyYesNo(trimmedText) === null;
     const bareNameQuery = (!intent.params.food_text && looksLikeAName) ? trimmedText : null;
-    const lookupQuery = intent.params.food_text || bareNameQuery;
+    // B40 (2026-09-17) — a PRONOUN is not a product name.
+    //
+    // Live: right after a scan the app says "Send a photo of the ingredients
+    // list ... and I'll confirm." The user typed the obvious follow-up, "is
+    // this vegan?", and the word **this** was sent to the product search,
+    // which came back with "This is super superfood", "This isn't pork
+    // sausages" and "This isn't bacon rashers" — real products whose names
+    // happen to start with the word.
+    //
+    // Refusing the lookup drops the message onto the label ask, which is the
+    // same thing the app just requested, so the conversation stays coherent
+    // instead of turning into a menu of unrelated food. Resolving "this"
+    // against the held photo would be better still and is a bigger change —
+    // noted on the row rather than half-built here.
+    const rawQuery = intent.params.food_text || bareNameQuery;
+    const lookupQuery = isPronounQuery(rawQuery) ? null : rawQuery;
     let productLookupDone = false;
     if (!labeledListDone && looksBareProduct && lookupQuery) {
       const queryName = lookupQuery.trim();
@@ -1670,6 +1724,9 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   if (
     messageType === 'text' && !productLookupAttempted
     && !taggedIngredients?.length && intent.params.food_text
+    // B40 — same guard as the fast path above; this site read the field
+    // directly and was the one still producing the picker.
+    && !isPronounQuery(intent.params.food_text)
   ) {
     const queryName = intent.params.food_text.trim();
     const [byName, usdaByName] = await Promise.all([

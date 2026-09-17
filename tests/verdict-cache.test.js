@@ -24,7 +24,46 @@ const profile = (label, restrictions, overrides = {}) => ({
 
 describe('productIdentity', () => {
   it('prefers the UPC when one was read', () => {
-    expect(productIdentity('Parle-G Gold', '8901719101234')).toBe('upc:8901719101234');
+    // Canonical GTIN-14: a 13-digit EAN gains one leading zero (B14).
+    expect(productIdentity('Parle-G Gold', '8901719101234')).toBe('upc:08901719101234');
+  });
+
+  // B14 — the same packet decodes as UPC-A (12) or EAN-13 (13, the same number
+  // with a zero in front) depending on the symbology the decoder reports. Both
+  // must be ONE identity, or the product holds two verdicts and both get
+  // served. Reintroduce the bug (return `upc:${code}` on the raw string) and
+  // this block fails.
+  it('gives one identity to the same barcode in different lengths', () => {
+    const upcA = productIdentity('Chips', '708953651033');
+    const ean13 = productIdentity('Chips', '0708953651033');
+    const gtin14 = productIdentity('Chips', '00708953651033');
+    expect(upcA).toBe('upc:00708953651033');
+    expect(ean13).toBe(upcA);
+    expect(gtin14).toBe(upcA);
+  });
+
+  it('canonicalises an EAN-8 the same way', () => {
+    expect(productIdentity('Small pack', '96385074')).toBe('upc:00000096385074');
+  });
+
+  it('ignores punctuation and spacing in a decoded barcode', () => {
+    expect(productIdentity('Chips', ' 7 0895-3651033 ')).toBe('upc:00708953651033');
+  });
+
+  // Two DIFFERENT barcodes must never merge. Padding is lossless, which is why
+  // it was chosen over stripping leading zeros: stripping would fold a genuine
+  // leading zero inside a short code onto a different product.
+  it('keeps different barcodes apart', () => {
+    expect(productIdentity('A', '708953651033'))
+      .not.toBe(productIdentity('B', '708953651034'));
+    expect(productIdentity('A', '00000096385074'))
+      .not.toBe(productIdentity('B', '00000096385075'));
+  });
+
+  // An unrecognised length is passed through rather than guessed at — it should
+  // miss the cache, never silently merge with something else.
+  it('leaves an unknown-length code alone', () => {
+    expect(productIdentity('Odd', '12345')).toBe('upc:12345');
   });
 
   it('falls back to the normalized name with no UPC', () => {

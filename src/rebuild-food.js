@@ -1790,7 +1790,18 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // repeat-scanned products produced different tag sets across scans, so a
     // key derived from one read misses on the majority of re-scans, which is
     // the live inconsistency bug (W1). See verdict-cache.js.
-    const cacheKey = await buildCacheKey(productName, upcUsed, profile);
+    // upcUsed || scannedUpc (B22, 2026-09-17) — the same expression already
+    // used for scan_history above. `upcUsed` is set ONLY when a lookup
+    // resolved by barcode (branch B). Branch A deliberately keeps the barcode
+    // it read off the label in `scannedUpc` instead, so the label outranks the
+    // database for the VERDICT (see the comment at the scannedUpc assignment).
+    // That separation is right for the verdict and was wrong for the KEY:
+    // productIdentity prefers the UPC, so branch B keyed on the number and
+    // branch A keyed on the NAME — one packet, one profile, two identities.
+    // Measured live: the label cached not_safe and the front cached safe, and
+    // the front's ✅ was then SERVED to the next scan. The cache did not merely
+    // fail to prevent the flip, it cemented it.
+    const cacheKey = await buildCacheKey(productName, upcUsed || scannedUpc, profile);
     // Brave is the only source that is not a label. Its verdicts are capped at
     // ❓ (see evaluateVerdict's weakSource) and are NOT cached: caching one
     // would pin a weak answer onto a product that a later barcode scan could

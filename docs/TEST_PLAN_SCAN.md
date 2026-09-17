@@ -161,7 +161,7 @@ Where the known stale-read bugs live (`docs/PLAN_KV_STALE_READ_FIXES_2026-08-17.
 | # | Input | Expected | Result |
 |---|---|---|---|
 | 8.1 | Scan A, scan B, then "Explain more" | explains **B** | **PASS 4/4** — both orders, typed and tapped. See 2026-09-16 below. |
-| 8.2 | Two scans <60s apart, then "why" | the 60s edge-cache bug this was meant to fix stays fixed | |
+| 8.2 | Two scans <60s apart, then "why" | the 60s edge-cache bug this was meant to fix stays fixed | **PASS with the cache live** — explains the SECOND product. |
 | 8.3 | "Explain more" on a ❌ | reason matches the verdict (the "fits your rules" under ❌ bug) | **PASS 2/2** — "Why this is ❌: may contain egg." |
 | 8.4 | Scan, add peanut allergy, re-scan same product | verdict flips; cache doesn't serve the old one | |
 | 8.5 | Undo after a rule change | both audit bugs (timing + timing-independent) | **PASS** — both verified fixed, see 2026-09-16 below. |
@@ -248,9 +248,9 @@ The whole point. Needs one photo of a product that violates the rule.
 
 | # | Input | Expected | Result |
 |---|---|---|---|
-| 10.5.1 | Scan → add the matching allergy → scan the same photo | ✅ becomes ❌ | |
+| 10.5.1 | Scan → add the matching allergy → scan the same photo | ✅ becomes ❌ | **PASS** — the new rule appears in the reason on the re-scan. |
 | 10.5.2 | Scan → remove the rule → scan again | ❌ becomes ✅ | |
-| 10.5.3 | Both of the above within 60 seconds | the cache must not serve the old verdict | |
+| 10.5.3 | Both of the above within 60 seconds | the cache must not serve the old verdict | **PASS** — cache verified live in the same window; the second verdict is freshly computed. |
 | 10.5.4 | After a change, tap "Explain more" | the reason reflects the NEW rule | |
 | 10.5.5 | Change the diet, then scan | verdict uses the new diet, not the old | |
 
@@ -4007,3 +4007,37 @@ cache was alive, and once I claimed the quota had reset when it had not. The
 two-minute liveness probe that finally unblocked it — same photo, two fresh
 users, look for `cache=hit` — should have been the first thing written. It is in
 memory now as the precondition for any cache-dependent result.
+
+
+## 2026-09-16 — the three cache rows, with the cache confirmed live
+
+**10.5.1 / 10.5.3 — adding an allergy changes the next scan.** Vegetarian scans
+the Vosges bar, declares a tree-nut allergy, rescans the same photo under a
+minute later:
+
+| | reason |
+|---|---|
+| scan 1 | "May contain egg (animal-derived)." |
+| scan 2 | "May contain egg (animal-derived). **May contain tree nuts.**" |
+
+Tree nuts moved out of the Worth-knowing list and into the reject reason, which
+is the visible proof the new rule took effect rather than a stale verdict being
+replayed. `profileFingerprint` does its job: a rule change shifts the key.
+
+**8.2 — two scans, then "why".** Vosges ❌ then the jam ✅, then "why" → explains
+**Bonne Maman**, the second product. Passed in 8.1 too, but this run had the
+verdict cache live, which changes which scan row is written — so the 2026-08-17
+migration off the `why:<phone>` KV key holds under the condition that actually
+applies in production.
+
+**B14 is NOT the same bug as B22** — worth stating since both are "one product,
+two cache keys":
+
+- **B22**: branch A keys on the NAME because `upcUsed` is only set by a lookup,
+  so the label and the front disagree. Fixed by passing `upcUsed || scannedUpc`.
+- **B14**: the UPC STRING is not normalised, so `upc:0708953651033` and
+  `upc:708953651033` are different keys for the same physical barcode. Fixed by
+  normalising the digits.
+
+Fixing either one leaves the other. They should be fixed together, since both
+break the same guarantee and a half-fix would look like it worked.

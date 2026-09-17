@@ -4178,3 +4178,40 @@ ingredients it is judging — probe 1 proves that. The failure is one step
 earlier, in routing: probe 2 never reaches the engine at all, because the
 message is classified as a profile edit first. Defending the engine harder
 would not have caught this.
+
+### 13.2 Every pending's TTL, measured
+
+Ran 2026-09-17, after B52. B52 was a TTL-table bug and **nothing was looking at
+that table** — only one TTL had ever been tested (delete's 10 min, at 12.2.5),
+and `city` sat at seven days in plain sight for weeks.
+
+Rather than wait out 24 expiries live, the effective TTL of every allowed
+`need` was **measured by bisecting `readPending`** — what the code actually
+does, not what the table claims. 22 of 24 measured on the first pass; the other
+two only needed a valid payload shape.
+
+| TTL | Needs |
+|---|---|
+| 5 min | `rule_add_offer` |
+| 10 min | `delete_confirm`, `reset_confirm`, `diet_switch_confirm`, `rule_clear_confirm`, `rule_remove_more` |
+| 30 min | **`city`** (was 7 days), `fast_pick`, `upvas_pick`, `tithi_followup`, `tithi_food_followup`, `food_followup`, `reminder_confirm`, `swap_offer`, `category_which_pick`, `tradition_which_pick`, `rule_remove_pick`, `rule_add_pick`, `product_pick` |
+| 24 h | `diet_pick`, `category_pick`, `variance_pick`, `tradition_pick` |
+| **7 days** | `city_pick` — the one remaining outlier, documented as deliberate in CLAUDE.md |
+
+**Findings: no new bugs.** Every allowed need has a TTL — none can sit armed
+forever — every measured value matches its declared one, and after the B52 fix
+`city_pick` is the only long one left.
+
+**What came out of it is a test, not a bug.** [tests/pending-ttl.test.js](tests/pending-ttl.test.js)
+pins all 24 at their boundaries: one tick inside must still resolve (a user who
+answers in time must not find the question gone), one tick outside must be gone
+(a stale "yes" must never fire a delete). Verified it bites — putting `city`
+back to 7 days fails 2 of its 27 tests by name.
+
+**One cleanup noticed, not a bug.** CLAUDE.md justifies still accepting bare
+digit replies "purely so a picker armed before that change resolves correctly
+until its pending expires (7 days for `city_pick`, the longest)". That change
+landed **2026-07-27**, so every pre-change picker expired seven weeks ago and
+the digit-acceptance code is now dead weight. Removing it is tidying, and it
+would remove the "a bare digit sent for an unrelated reason could resolve
+against an armed picker" risk the same note describes.

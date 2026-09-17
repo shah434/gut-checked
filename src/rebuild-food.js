@@ -1542,9 +1542,35 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // exact-match gate inside lookupIngredientsByName keeps a widened gate
     // from misfiring on a compound sentence.
     const looksBareProduct = trimmedText.length <= 80 && (trimmedText.match(/\?/g) || []).length <= 2;
+    // B20 (2026-09-17) — a BARE product name is a valid query, and until now it
+    // was the one thing the app asked for and then refused.
+    //
+    // Five refusal messages end with "or type the product name and I'll look it
+    // up". Typing one returned "I can only check ingredients from a real
+    // label". Measured: classify.js only fills `food_text` when the message has
+    // a question shape — "is Lotus Biscoff vegan" gives "Lotus Biscoff", while
+    // a plain "Lotus Biscoff", "Vosges" or "365 granola" gives null — so this
+    // gate never opened and the lookup never ran. 7 real product names refused,
+    // 3/3 in the exact states that offer it.
+    //
+    // Widened HERE rather than in classify.js on purpose. classify is the one
+    // routing chokepoint (CLAUDE.md), and teaching it to read a bare word as a
+    // product would put it in competition with city names, fast names and
+    // greetings. This gate is already downstream of all that: anything reaching
+    // it has been routed to food and has no label to read, which is exactly the
+    // dead end where a name lookup is the right last try. A miss costs one
+    // lookup and falls through to the same refusal as before.
+    const bareNameQuery = (!intent.params.food_text
+      && trimmedText.length >= 3
+      && !trimmedText.includes('?')
+      && /[a-z]/i.test(trimmedText)
+      && !LEADING_LABEL.test(trimmedText))
+      ? trimmedText
+      : null;
+    const lookupQuery = intent.params.food_text || bareNameQuery;
     let productLookupDone = false;
-    if (!labeledListDone && looksBareProduct && intent.params.food_text) {
-      const queryName = intent.params.food_text.trim();
+    if (!labeledListDone && looksBareProduct && lookupQuery) {
+      const queryName = lookupQuery.trim();
       productLookupAttempted = true;
       try {
         const [byName, usdaByName] = await Promise.all([

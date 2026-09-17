@@ -13,7 +13,7 @@ import { sendMessage, sendButtons, sendList, sendCtaUrl } from './whatsapp.js';
 import { buildSelectModel } from './select-form.js';
 import { createSession } from './select-session.js';
 import { clearReminders, activeReminders, cancelSummary, listRemindersText } from './reminders.js';
-import { getCapabilitiesMenu, getWelcomeMessage, getAboutMessage, getReturningGreeting, DIET_PICKLIST, DIET_REPICK_BODY, DIET_PICK_MAP, dietRowsFor, dietFallbackSuffix } from './onboarding.js';
+import { getCapabilitiesMenu, getWelcomeMessage, getAboutMessage, getReturningGreeting, DIET_PICKLIST, DIET_REPICK_BODY, DIET_PICK_MAP, dietRowsFor, dietFallbackSuffix, baseDietForPick } from './onboarding.js';
 import { buildHistoryUpdate } from './utils.js';
 import { getProfileViewText, buildRemovableRulesPicker, PROFILE_EDIT_BUTTONS, BASE_DIET_LABELS } from './profile-view.js';
 import { buildRecentScansText } from './scan-list.js';
@@ -786,7 +786,13 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
     const preview = parseDietAndAllergiesLocally(text.trim());
     if (preview.diet && hasDietConfirmed(user) && isDifferentDiet(user, preview.diet)) {
       const fromLabel = currentDietLabel(user) || 'something else';
-      await armDietSwitchConfirmation(phone, fromLabel, preview.diet.label, text.trim(), env);
+      // B44 — additive when the tradition sits ON TOP of the diet already set,
+      // i.e. the base survives. baseDietForPick is the one place that decides
+      // that, so the wording cannot disagree with the write.
+      const additive = !!preview.diet.religious_overlay
+        && baseDietForPick(user, preview.diet) === user.base_diet
+        && preview.diet.base_diet !== user.base_diet;
+      await armDietSwitchConfirmation(phone, fromLabel, preview.diet.label, text.trim(), env, { additive });
       track('diet_switch_confirm_asked');
       return true;
     }

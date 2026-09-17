@@ -234,6 +234,37 @@ export const DIET_CHAIN_BODY = "One more and you're set: what do you eat?";
 // id -> { base_diet?, religious_overlay?, label } for the reply handler.
 // Every pick is a template, not a cage — the confirmation always teaches
 // customization in the same breath (BUSINESS_PLAN §4.5).
+// B44 (2026-09-17) — adding a TRADITION must never loosen the diet underneath.
+//
+// Live: a vegan with two declared allergies said "I am Jain" and confirmed the
+// switch. Jain's entry below hardcodes `base_diet: 'vegetarian'`, so the
+// profile became Vegetarian/Jain and `water, milk solids, sugar` came back
+// **"✅ Fits your rules"** with only a dairy heads-up. Four messages after
+// declaring themselves vegan, the user was told milk was fine.
+//
+// The consent does not cover it: the button says "switch ... instead", so a
+// change WAS agreed to, but nothing in it says the change makes the rules
+// looser, and most people read Jain as stricter than vegan rather than as a
+// vegetarian base with extra rules on top.
+//
+// Jain and Swaminarayan are sets of ADDITIONAL restrictions. Applying them on
+// top of a vegan base is coherent and strictly stricter, and the schema
+// already allows it — `base_diet` and `religious_overlay` are separate
+// columns. So the vegetarian in those entries is a DEFAULT for someone with no
+// stricter diet, not a ceiling.
+//
+// Scoped to picks that carry an overlay. Choosing plain "Vegetarian" while
+// vegan is a deliberate downgrade and is still honoured exactly as before —
+// only the tradition picks are treated as additive.
+const DIET_STRICTNESS = { non_vegetarian: 0, eggetarian: 1, vegetarian: 2, vegan: 3 };
+
+export function baseDietForPick(user, pick) {
+  if (!pick?.religious_overlay) return pick?.base_diet;
+  const current = DIET_STRICTNESS[user?.base_diet] ?? -1;
+  const picked = DIET_STRICTNESS[pick.base_diet] ?? -1;
+  return current > picked ? user.base_diet : pick.base_diet;
+}
+
 export const DIET_PICK_MAP = {
   1: { base_diet: 'vegetarian', label: 'Vegetarian' },
   2: { base_diet: 'eggetarian', label: 'Eggetarian' },

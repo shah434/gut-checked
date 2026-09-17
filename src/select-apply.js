@@ -16,7 +16,7 @@ import {
 } from './profile-edit.js';
 import { ALLERGY_ONLY_CATEGORIES, DIET_IDENTITY_KEYS, hasConfirmedDiet } from './profiles.js';
 import { allowedScreen1Ids, DIET_ROW_IDS, currentDietRowId, screen1EligibleIds } from './select-form.js';
-import { DIET_PICK_MAP } from './onboarding.js';
+import { DIET_PICK_MAP, baseDietForPick } from './onboarding.js';
 import { readLedger, resetAsk, loadLedger, recordOutcome } from './ask-ledger.js';
 import { PRIORITY } from './ask-queue.js';
 import { ADD_ASK_KEY } from './rule-add.js';
@@ -87,7 +87,11 @@ function isAllergyTierRuleId(ruleId) {
 function dietFieldsFor(user, pick) {
   const existingConfirmed = Array.isArray(user.confirmed_profiles) ? user.confirmed_profiles : [];
   const nonDietEntries = existingConfirmed.filter((c) => !DIET_IDENTITY_KEYS.includes(c));
-  const fields = { base_diet: pick.base_diet };
+  // B44 — third write path, same rule: picking Jain or Swaminarayan on the WEB
+  // FORM must not drop a vegan to vegetarian either. All three paths now share
+  // one definition (onboarding.js's baseDietForPick) rather than three copies
+  // of `pick.base_diet`.
+  const fields = { base_diet: baseDietForPick(user, pick) };
   if (pick.religious_overlay) {
     fields.religious_overlay = pick.religious_overlay;
     fields.confirmed_profiles = nonDietEntries;

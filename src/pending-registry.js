@@ -50,7 +50,7 @@ import { sendMessage, sendButtons, sendList, sendCtaUrl } from './whatsapp.js';
 import { renderSwapSuggestion } from './verdict.js';
 import { updateUser, deleteUser, PROFILE_WRITE_FAILED } from './database.js';
 import { buildHistoryUpdate } from './utils.js';
-import { DIET_PICK_MAP, DIET_PICKLIST, DIET_CHAIN_BODY } from './onboarding.js';
+import { DIET_PICK_MAP, DIET_PICKLIST, DIET_CHAIN_BODY, baseDietForPick } from './onboarding.js';
 import { parseDietAndAllergiesLocally, resolveUnresolvedAllergyTerms } from './diet-allergy-parser.js';
 import { resolveCategoryPick, buildCategoryAsk, buildCategoryReask, CATEGORY_YES } from './category-ask.js';
 import { buildVarianceAsk, buildVarianceReask, varianceLabel } from './variance-ask.js';
@@ -261,14 +261,23 @@ export async function armDeleteConfirmation(phone, env) {
 // treat one message identically. (It was resolveDietPickFreeText until
 // 2026-07-27, which is why the confirmation kept dropping anything the diet
 // parser can't see; see applyDietStatement.)
-export async function armDietSwitchConfirmation(phone, currentLabel, newLabel, text, env) {
+export async function armDietSwitchConfirmation(phone, currentLabel, newLabel, text, env, { additive = false } = {}) {
   const rec = serializePending({ need: 'diet_switch_confirm', intent: { journey: 'food', params: {} }, text });
   await updateUser(phone, { pending_action: rec }, env);
+  // B44 (2026-09-17) — say ADD when it is an add. A vegan declaring Jain used
+  // to be asked "want to switch to Jain instead?", tapped yes, and lost the
+  // vegan rule without being told; milk came back ✅ minutes later. The base
+  // diet is kept now (onboarding.js's baseDietForPick), so "switch ... instead"
+  // would describe something that no longer happens. `additive` is decided by
+  // the caller, which is the only place that knows both the user and the pick.
+  const body = additive
+    ? `You're set as ${currentLabel}. ${newLabel} adds its own rules on top — I'll keep your ${currentLabel} rules as well. Add it?`
+    : `You're currently set as ${currentLabel} — want to switch to ${newLabel} instead?`;
   await sendButtons(
     phone,
-    `You're currently set as ${currentLabel} — want to switch to ${newLabel} instead?`,
+    body,
     [
-      { id: 'YES', title: 'Yes, switch' },
+      { id: 'YES', title: additive ? 'Yes, add it' : 'Yes, switch' },
       { id: 'cancel', title: 'Keep current' },
     ],
     env
@@ -1122,7 +1131,9 @@ export async function resolveDietPickFreeText({ phone, trimmed, user, env, waitC
 
   const fields = { pending_action: null };
   if (diet) {
-    fields.base_diet = diet.base_diet;
+    // B44 — the free-text path ("I am Jain") writes the same way the picker
+    // does, so it needs the same rule: a tradition never loosens the base.
+    fields.base_diet = baseDietForPick(user, diet);
     // Keep any non-diet-identity entry (a category-ask-confirmed allergy
     // like "Peanut allergy" also lives in confirmed_profiles — see
     // category-ask.js's ROW_ACTIONS), but REPLACE whatever diet identity
@@ -1272,7 +1283,8 @@ async function resolveDietPick({ phone, trimmed, messageType, user, env, ctx: wa
     return resolveDietPickFreeText({ phone, trimmed, user, env, waitCtx });
   }
 
-  const fields = { pending_action: null, base_diet: pick.base_diet };
+  // B44 — a tradition pick keeps a stricter base diet (see baseDietForPick).
+  const fields = { pending_action: null, base_diet: baseDietForPick(user, pick) };
   // NOT necessarily this user's first-ever confirmation (2026-07-25 fix) —
   // "change my diet" (rebuild-profile-update.js) re-arms this SAME diet_pick
   // pending for an already-confirmed user, so a digit tap here can just as

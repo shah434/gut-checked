@@ -33,20 +33,8 @@ const FAST_RULES = {
   navkarsi:  `*Navkarsi* — no food or water for 48 minutes after sunrise. After that, full Jain rules apply.`,
 };
 
-// Row order for both menus, and the one place the sequence is declared.
-// Numbers are GONE from every user-facing surface (2026-07-27, explicit
-// request) — see MENU_ROWS below for the display copy, and rulesForReply for
-// what a reply may now say.
-//
-// The legacy digit → category map stays, and only for that: a `fast_pick`
-// pending armed BEFORE this deployed offered a numbered list, lives 30
-// minutes, and a user tapping one of its rows still sends '3'. Resolving
-// that to Ekasan costs one lookup; refusing it would answer the wrong fast
-// or none at all. Nothing renders from this.
-const MENU_NUM = {
-  1: 'upvas_chovihar', 2: 'upvas_tivihar', 3: 'ekasan', 4: 'ayambil',
-  5: 'biyasan', 6: 'chauvihar', 7: 'tivihar', 8: 'navkarsi',
-};
+// (MENU_NUM — the legacy digit→fast map — was deleted 2026-09-17 along with
+// the last thing that read it. See resolveFastReply.)
 
 // category → { title, detail }. The single source for both the text menus
 // and the interactive ones, so the two can no longer drift (they were
@@ -135,13 +123,12 @@ export function resolveFastReply(reply, allowed = null) {
 
   const norm = (s) => (s || '').toLowerCase().replace(/[^a-z]+/g, '');
   const target = norm(raw);
-  if (!target) {
-    // All-punctuation/digits: the only thing left worth trying is the legacy
-    // digit, handled below.
-    return /^[1-8]$/.test(raw) && pool.some((r) => r.id === MENU_NUM[Number(raw)])
-      ? MENU_NUM[Number(raw)]
-      : null;
-  }
+  // All-punctuation/digits resolves to nothing. The legacy digit shortcut was
+  // REMOVED 2026-09-17: it covered a fast menu tapped before the 2026-07-27
+  // de-numbering, and fast_pick lives 30 MINUTES, so that window shut the same
+  // afternoon. Keeping it meant a bare digit sent for any unrelated reason
+  // could still be answered with a fast's rules.
+  if (!target) return null;
 
   const hit = pool.find((r) => norm(r.id) === target || norm(r.title) === target);
   if (hit) return hit.id;
@@ -156,9 +143,7 @@ export function resolveFastReply(reply, allowed = null) {
     return short;
   }
 
-  if (/^[1-8]$/.test(raw)) {
-    const legacy = MENU_NUM[Number(raw)];
-    if (legacy && pool.some((r) => r.id === legacy)) return legacy;
-  }
+  // (The legacy numbered-row branch used to sit here — removed 2026-09-17,
+  // see the note at the top of this function.)
   return null;
 }

@@ -455,13 +455,20 @@ describe('resolveFastReply', () => {
     expect(resolveFastReply('upvas-tivihar')).toBe('upvas_tivihar');
   });
 
-  it('still accepts a bare digit from a menu sent before numbers were removed', async () => {
+  // INVERTED 2026-09-17. fast_pick lives 30 MINUTES, so the window this shim
+  // covered shut on the afternoon of 2026-07-27. A bare digit sent for any
+  // unrelated reason must not be answered with a fast's rules.
+  it('no longer accepts a bare digit', async () => {
     const { resolveFastReply } = await import('../src/fasting-rules.js');
-    // fast_pick lives 30 minutes, so this window closes on its own — but
-    // inside it, a tap on the old numbered list must not answer the wrong fast.
-    expect(resolveFastReply('3')).toBe('ekasan');
-    expect(resolveFastReply('8')).toBe('navkarsi');
+    expect(resolveFastReply('3')).toBe(null);
+    expect(resolveFastReply('8')).toBe(null);
     expect(resolveFastReply('9')).toBe(null);
+  });
+
+  it('still resolves the row name a tap sends', async () => {
+    const { resolveFastReply } = await import('../src/fasting-rules.js');
+    expect(resolveFastReply('ekasan')).toBe('ekasan');
+    expect(resolveFastReply('Navkarsi')).toBe('navkarsi');
   });
 
   it('scopes to the rows actually offered', async () => {

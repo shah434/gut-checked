@@ -167,22 +167,19 @@ export async function handleCityJourney(phone, text, user, intent, env, journey)
   if (intent.journey === 'food' && pending && pending.intent.journey === journey.name && CITY_NEEDS.has(pending.need) && isBareReply(text)) {
     const reply = (text || '').trim();
 
-    // Resume A: a pick from a city_pick list. The digit branch is legacy
-    // only — a picker armed before numbers were removed lives 7 DAYS, the
-    // longest window of any pending here, so it has to keep resolving. A tap
-    // on a current picker sends the full "Columbus, Ohio, United States"
-    // string and falls through to the fuzzy matcher below.
+    // Resume A: a pick from a city_pick list. A tap sends the full
+    // "Columbus, Ohio, United States" string and resolves through the fuzzy
+    // matcher below.
+    //
+    // The legacy digit branch was REMOVED 2026-09-17. It was kept because
+    // city_pick lives 7 DAYS — the longest window here — so a picker armed
+    // before the 2026-07-27 de-numbering still had to resolve. That deadline
+    // passed on 2026-08-03, seven weeks ago. It was also the last place where
+    // a bare digit sent for an unrelated reason could SELECT something, which
+    // is the risk CLAUDE.md names. A stray "2" now simply fails to match and
+    // the user is asked again.
     if (pending.need === 'city_pick') {
-      const n = /^[1-9][0-9]?$/.test(reply) ? parseInt(reply, 10) : null;
-      const picked = n && pending.choices[n - 1];
-      if (picked) {
-        await saveCity(phone, user, picked, env);
-        await journey.answer(phone, user, picked, pending.intent, env);
-        return true;
-      }
-      // Non-numeric or out-of-range — try resolving as a fresh city name.
-      // e.g. user typed "columbus, oh" or "new york" instead of picking a number.
-      if (!n && reply.length >= 2) {
+      if (reply.length >= 2) {
         // First: fuzzy-match against the existing choices so "Columbus Ohio USA"
         // doesn't re-geocode into another ambiguous list when the answer is
         // already in the list in front of them.

@@ -22,7 +22,10 @@ import {
   planUnflag,
 } from './profile-edit.js';
 
-const BASE_DIET_LABELS = {
+// Exported 2026-09-17 (B28): commands.js names the user's current diet in the
+// "I haven't changed anything yet" reply, and a second copy of this map would
+// drift from the profile card that users read it next to.
+export const BASE_DIET_LABELS = {
   vegetarian: 'Vegetarian',
   vegan: 'Vegan',
   eggetarian: 'Eggetarian',

@@ -15,7 +15,7 @@ import { createSession } from './select-session.js';
 import { clearReminders, activeReminders, cancelSummary, listRemindersText } from './reminders.js';
 import { getCapabilitiesMenu, getWelcomeMessage, getAboutMessage, getReturningGreeting, DIET_PICKLIST, DIET_REPICK_BODY, DIET_PICK_MAP, dietRowsFor, dietFallbackSuffix } from './onboarding.js';
 import { buildHistoryUpdate } from './utils.js';
-import { getProfileViewText, buildRemovableRulesPicker, PROFILE_EDIT_BUTTONS } from './profile-view.js';
+import { getProfileViewText, buildRemovableRulesPicker, PROFILE_EDIT_BUTTONS, BASE_DIET_LABELS } from './profile-view.js';
 import { buildRecentScansText } from './scan-list.js';
 import { shouldTryProfileEdit } from './edit-parser.js';
 import { hasSelfDeclaredDiet, parseDietAndAllergiesLocally, DIET_WORDS } from './diet-allergy-parser.js';
@@ -869,7 +869,26 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
       // them here as well would make the refusal longer without telling the
       // user anything the next message doesn't.
       {
-        await sendMessage(phone, `That diet isn't one I support right now — I'm built for Vegetarian, Eggetarian, and Vegan eating`, env);
+        // B28 (2026-09-17) — "I'm not vegan ANYMORE" is someone leaving a diet
+        // they currently hold, not declaring a meat-family one. The blanket
+        // refusal read as self-contradicting: "That diet isn't one I support
+        // ... I'm built for Vegetarian, Eggetarian, and Vegan eating" — with
+        // Vegan listed among the supported diets, because "not vegan" had been
+        // parsed as the name of a diet.
+        //
+        // Narrow on purpose: it needs BOTH an explicit "anymore"/"no longer"
+        // AND a known diet word inside the negated term. "im not veg" with no
+        // such marker still gets the meat-family refusal, which is the
+        // behaviour the 2026-08-19 decision asked for and the comment above
+        // describes. The picker that follows is unchanged either way.
+        const leavingCurrentDiet = /\b(?:any ?more|no longer)\b/i.test(text) && containsKnownDiet;
+        // base_diet is the field the profile card reads (profile-view.js's
+        // BASE_DIET_LABELS), not `diet` — a first attempt used `diet` and the
+        // sentence came out with the name missing.
+        const currentDietLabel = BASE_DIET_LABELS[user?.base_diet] || null;
+        await sendMessage(phone, leavingCurrentDiet
+          ? `I haven't changed anything yet${currentDietLabel ? ` — you're still set as ${currentDietLabel}` : ''}. Pick a new one below, or say "reset" to clear your profile.`
+          : `That diet isn't one I support right now — I'm built for Vegetarian, Eggetarian, and Vegan eating`, env);
         const rec = serializePending({ need: 'diet_pick', intent: { journey: 'food', params: {} } });
         if (rec) {
           const rows = dietRowsFor(user);

@@ -9,7 +9,7 @@
 // string at the bottom only decides how it looks.
 // ============================================
 
-import { TAGS, CATEGORIES, TIERS } from './watchlist.js';
+import { TAGS, CATEGORIES, TIERS, TAG_LABELS } from './watchlist.js';
 import { REMOVABLE_CATEGORIES, hasConfirmedDiet, overlayCategoryFor } from './profiles.js';
 import { categoryRuleId, parseRuleId, isRestricted, promoteToCategoryRule } from './profile-edit.js';
 import { removableRules, ruleTitle } from './profile-view.js';
@@ -166,24 +166,11 @@ export function screen2Visible(user, { mode, taggedIngredients } = {}) {
 // Overrides only, and only for this screen. ruleTitle stays exactly as it is
 // for every other surface; a tag with no entry here falls through to it, so
 // adding a variance point can never leave a blank row.
-const SCREEN3_LABELS = {
-  onion: 'Onion',
-  garlic: 'Garlic',
-  potato: 'Potato',
-  leafy_veg: 'Leafy veg (spinach, methi, coriander, mint, cabbage, kale)',
-  brinjal_figs: 'Brinjal & figs',
-  other_root_veg: 'Root vegetables (carrot, beetroot, radish, yam, taro…)',
-  multi_seeded: 'Multi-seeded fruit (tomato, cucumber, okra, capsicum…)',
-  yeast_fermented: 'Yeast & fermented (vinegar, idli/dosa, soy sauce)',
-  sprouted_pulses: 'Sprouted pulses',
-  ginger_turmeric_dried: 'Ginger / turmeric powder (dried only)',
-  ginger_turmeric_fresh: 'Fresh ginger / turmeric root',
-  mushroom: 'Mushrooms / fungi',
-  honey: 'Honey',
-};
+// SCREEN3_LABELS moved to watchlist.js as TAG_LABELS (B47, 2026-09-17) so the
+// web form and the WhatsApp picker can no longer name the same rule two ways.
 
 export function screen3Label(tag) {
-  return SCREEN3_LABELS[tag] || ruleTitle(tag);
+  return TAG_LABELS[tag] || ruleTitle(tag);
 }
 
 export function buildScreen3Traditions(user) {

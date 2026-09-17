@@ -1880,3 +1880,57 @@ export function findAllTagsByAlias(text) {
   }
   return found;
 }
+
+// TAG_LABELS — the ONE human name for a tag, for every surface.
+//
+// B47 (2026-09-17): the WhatsApp rule picker printed raw ids —
+// "Brinjal figs", "Ginger turmeric fresh", "Yeast fermented" — because
+// ruleLabel humanized a tag with `id.replace(/_/g, ' ')` and nothing else,
+// while THREE other label tables sat unused (select-form's SCREEN3_LABELS,
+// variance-ask's own map, and the `phrase` field here). The same rule had
+// four names depending on where you saw it; "Brinjal figs" reads as one food
+// and is two.
+//
+// It lives in watchlist.js because this is where tags are defined and this
+// file imports nothing from the display layer — select-form.js and
+// profile-view.js both already import from here, so neither direction cycles.
+//
+// Written to survive WhatsApp's 24-CHARACTER row cap before the parenthesis:
+// a row is cut at 24, so everything before " (" must be distinct and readable
+// on its own. `screen3Label` shows the full string; the picker shows the head.
+export const TAG_LABELS = {
+  onion: 'Onion',
+  garlic: 'Garlic',
+  potato: 'Potato',
+  leafy_veg: 'Leafy veg (spinach, methi, coriander, mint, cabbage, kale)',
+  brinjal_figs: 'Brinjal & figs',
+  other_root_veg: 'Root vegetables (carrot, beetroot, radish, yam, taro…)',
+  multi_seeded: 'Multi-seeded fruit (tomato, cucumber, okra, capsicum…)',
+  yeast_fermented: 'Yeast & fermented (vinegar, idli/dosa, soy sauce)',
+  sprouted_pulses: 'Sprouted pulses',
+  ginger_turmeric_dried: 'Ginger / turmeric powder (dried only)',
+  ginger_turmeric_fresh: 'Fresh ginger / turmeric root',
+  mushroom: 'Mushrooms / fungi',
+  honey: 'Honey',
+};
+
+// The head of a label — what a 24-char WhatsApp row can actually show.
+//
+// The full string is the FORM's copy and is not touched: shortening
+// "Fresh ginger / turmeric root" in the table to fit a row would have changed
+// the web form's wording to satisfy a different surface's limit (a test caught
+// exactly that). The cap belongs here instead.
+//
+// Two steps: drop the parenthetical, then — if still too long — cut on a word
+// boundary rather than mid-word. Generic, so a label added later cannot
+// reintroduce the problem.
+const ROW_CAP = 24;
+export function tagLabelShort(id) {
+  const full = TAG_LABELS[id];
+  if (!full) return null;
+  const head = (full.split(' (')[0] || full).trim() || full;
+  if (head.length <= ROW_CAP) return head;
+  const cut = head.slice(0, ROW_CAP);
+  const lastSpace = cut.lastIndexOf(' ');
+  return (lastSpace > 0 ? cut.slice(0, lastSpace) : cut).replace(/[\s/,&-]+$/, '');
+}

@@ -1609,6 +1609,37 @@ const NEGATING_SUFFIX = new Set(['free', 'substitute', 'alternative', 'replacer'
 // Words right before the alias that negate presence ("no milk", "without milk").
 const NEGATING_PREFIX = new Set(['no', 'without', 'non', 'not', 'sans']);
 
+// B12 (2026-09-17) — a dairy WORD inside a name that declares itself plant-based
+// is not dairy.
+//
+// Live: "Organic Vegan Ricotta-Style Cheese" (tofu-based, the word Vegan
+// printed in the ingredient's own name) was flagged animal-derived FOR A VEGAN.
+// Also hits "Vegan Cheese", "Plant-Based Cheddar Style Slices", "Dairy-Free
+// Cream Cheese", "Vegan Butter". The failure direction is safe — nobody eats
+// something they shouldn't — but it makes the app useless in the one aisle
+// these users shop in.
+//
+// WORD_GUARDS already solves the adjacent case ("oat milk", "coconut cream")
+// and could not solve this one: it inspects only the word immediately before
+// the alias, and on that ingredient that word is "style". Measured, not
+// assumed. So this reads the WHOLE name instead.
+//
+// Scoped to tags carrying the `dairy_free` category, deliberately. This is the
+// one direction where a manufacturer's printed claim is load-bearing enough to
+// trust: "vegan" on an ingredient name is a legal claim about that ingredient.
+// It is NOT extended to allergens like peanut or gluten, where "may contain"
+// and shared equipment make the same inference unsafe.
+const PLANT_CLAIM_RE = /\b(?:vegan|plant[\s-]?based|dairy[\s-]?free|non[\s-]?dairy)\b/i;
+
+function claimsPlantBased(text) {
+  return PLANT_CLAIM_RE.test(text || '');
+}
+
+// Is this tag one whose match should defer to a plant claim in the name?
+function isDairyTag(tag) {
+  return Array.isArray(tag?.category) && tag.category.includes('dairy_free');
+}
+
 // Does `alias` appear as a clean whole-word match in `text` (word guards applied)?
 function aliasPresent(alias, text) {
   // Optional trailing "s" or "es" so English plurals match (peanuts, eggs,
@@ -1804,7 +1835,10 @@ export function findTagByAlias(text) {
   //    snake_case ids simply never whole-word-match normal text. Longest
   //    candidate first so "cheddar cheese" beats "cheese", and the first
   //    matching tag (TAG_LIST order = concern priority) wins.
+  const plantClaim = claimsPlantBased(norm);
   for (const t of TAG_LIST) {
+    // B12 — skip dairy tags entirely when the name declares itself plant-based.
+    if (plantClaim && isDairyTag(t)) continue;
     const candidates = [t.id, ...t.aliases].sort((a, b) => b.length - a.length);
     for (const c of candidates) {
       if (aliasPresent(c.toLowerCase(), norm)) return t;
@@ -1835,7 +1869,12 @@ export function findAllTagsByAlias(text) {
   const norm = (text || '').trim().toLowerCase();
   if (!norm) return [];
   const found = [];
+  // B12 — same plant-claim rule as findTagByAlias. This checker's own comment
+  // requires it: "A checker with looser matching than the tagger would report
+  // phantom drops on every scan and train everyone to ignore it."
+  const plantClaim = claimsPlantBased(norm);
   for (const t of TAG_LIST) {
+    if (plantClaim && isDairyTag(t)) continue;
     const candidates = [t.id, ...t.aliases];
     if (candidates.some((c) => aliasPresent(c.toLowerCase(), norm))) found.push(t.id);
   }

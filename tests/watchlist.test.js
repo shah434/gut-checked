@@ -6,7 +6,7 @@ import { describe, it, expect } from 'vitest';
 import {
   TAG_LIST, TAGS, CATEGORIES, TIERS, VEG_STATUS,
   triggersForCategory, allTriggersForCategory, ancestorsOf, findTagByAlias, findTagByExactAlias,
-  splitCombinedAdvisory,
+  splitCombinedAdvisory, findAllTagsByAlias,
 } from '../src/watchlist.js';
 
 describe('watchlist — tag shape', () => {
@@ -859,5 +859,50 @@ describe('beet (B41)', () => {
   it('the guard does not accidentally silence plain sugar or other roots', () => {
     expect(findTagByAlias('sugar')).toBe(null);
     expect(findTagByAlias('carrot')?.id).toBe('other_root_veg');
+  });
+});
+
+
+// B12 (2026-09-17) — a dairy word inside a name that declares itself
+// plant-based is not dairy. Live: "Organic Vegan Ricotta-Style Cheese"
+// (tofu-based) was flagged animal-derived FOR A VEGAN.
+//
+// WORD_GUARDS could not solve this: it inspects only the word immediately
+// before the alias, and on that ingredient that word is "style", not "vegan".
+describe('plant-based claims beat a dairy word in the same name (B12)', () => {
+  it.each([
+    'Organic Vegan Ricotta-Style Cheese',
+    'Vegan Cheese',
+    'Plant-Based Cheddar Style Slices',
+    'Dairy-Free Cream Cheese',
+    'Vegan Butter',
+    'Non-Dairy Creamer',
+  ])('%j is not dairy', (name) => {
+    expect(findTagByAlias(name), name).toBe(null);
+  });
+
+  // The guard that matters: real dairy must keep tagging.
+  it.each([
+    ['Cheddar Cheese', 'milk_solids'],
+    ['milk solids', 'milk_solids'],
+    ['Mozzarella', 'milk_solids'],
+    ['yogurt', 'milk_solids'],
+    ['whole milk powder', 'milk_solids'],
+  ])('%j still tags as %s', (name, tag) => {
+    expect(findTagByAlias(name)?.id, name).toBe(tag);
+  });
+
+  // Scoped to dairy on purpose. A "vegan" claim must NOT wave through a
+  // non-dairy animal ingredient — "may contain" and shared equipment make that
+  // inference unsafe for allergens, and gelatin is animal either way.
+  it('does not let a vegan claim clear a non-dairy animal ingredient', () => {
+    expect(findTagByAlias('Vegan Gelatin Substitute')?.id).toBe('gelatin');
+  });
+
+  // findAllTagsByAlias is the split-verification checker and must match the
+  // tagger exactly, or it reports phantom drops on every scan.
+  it('the all-tags checker applies the same rule', () => {
+    expect(findAllTagsByAlias('Organic Vegan Ricotta-Style Cheese')).not.toContain('milk_solids');
+    expect(findAllTagsByAlias('Cheddar Cheese')).toContain('milk_solids');
   });
 });

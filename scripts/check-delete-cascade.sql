@@ -30,7 +30,10 @@ where u.phone_number is null;
 -- 3. The same question for the four phone-keyed tables that do NOT cascade
 --    and are cleaned up in code by deleteUser (database.js:307).
 --    Expected: 0 for each.
-select 'why_snapshots'   as tbl, count(*) as orphaned from why_snapshots   s left join users u on u.phone_number = s.phone where u.phone_number is null
-union all select 'select_sessions', count(*) from select_sessions s left join users u on u.phone_number = s.phone where u.phone_number is null
-union all select 'rule_undos',      count(*) from rule_undos      s left join users u on u.phone_number = s.phone where u.phone_number is null
-union all select 'pending_photos',  count(*) from pending_photos  s left join users u on u.phone_number = s.phone where u.phone_number is null;
+--
+--    NOTE the column name. These four use `phone_number`; scan_history above
+--    uses plain `phone`. That inconsistency is real and cost a failed run.
+select 'why_snapshots'   as tbl, count(*) as orphaned from why_snapshots   s left join users u on u.phone_number = s.phone_number where u.phone_number is null
+union all select 'select_sessions', count(*) from select_sessions s left join users u on u.phone_number = s.phone_number where u.phone_number is null
+union all select 'rule_undos',      count(*) from rule_undos      s left join users u on u.phone_number = s.phone_number where u.phone_number is null
+union all select 'pending_photos',  count(*) from pending_photos  s left join users u on u.phone_number = s.phone_number where u.phone_number is null;

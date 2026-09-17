@@ -59,6 +59,7 @@ import { classifyYesNo } from './yes-no.js';
 import {
   removableRules, allergyRules, buildRemovableRulesPicker,
   ruleTitle, rulePickerFallbackText, CLEAR_ALLERGIES_ROW_ID, DONE_ROW_ID,
+  BASE_DIET_LABELS,
 } from './profile-view.js';
 import {
   planFlag, planUnflag, planAddRules, planConfirmCategory, ruleLabel, categoryRuleId,
@@ -523,17 +524,38 @@ export async function applyConversationalEdit({
       // Named the same way the REMOVAL side names it (see plan.refused's
       // `heldBy` below): the diet word is dropped entirely when we don't have
       // it, rather than substituted, which is what produced "Your your diet".
-      const dietName = user.profile_label || user.profileLabel || user.diet || '';
+      // base_diet through the shared label map — the same source the profile
+      // card reads. `profile_label`/`diet` are not populated on this path, and
+      // reading them printed the sentence with the diet name missing (seen
+      // live twice, in B33 and again in B37).
+      const dietName = BASE_DIET_LABELS[user?.base_diet] || user.profile_label || user.diet || '';
       if (byUser.length) {
         parts.push(plan.added.length
           ? `(Already flagging ${byUser.join(', ')}.)`
           : `Already flagging ${byUser.join(', ')} for you — nothing to change`);
       }
       if (byDiet.length) {
-        parts.push(
-          `Your${dietName ? ` ${dietName}` : ''} profile already covers ${byDiet.join(', ')}`
-          + `, so there's nothing to add — I'll keep flagging it either way.`
-        );
+        // B37 (2026-09-17) — "I eat chicken" from a vegan is a CONTRADICTION,
+        // not a request to add a rule.
+        //
+        // Live: "I'm vegan" then "I eat chicken" answered "Already flagging
+        // meat stock for you — nothing to change" (and, after the B33 fix,
+        // "Your profile already covers meat stock"). Three things wrong: it
+        // never asks which statement is right, it names "meat stock" when the
+        // user said chicken, and it reads as a reply about a rule when the
+        // user was talking about their diet.
+        //
+        // Fires only on the eating phrasing, so an ordinary "flag gelatin for
+        // me" from a vegetarian keeps B33's wording. Nothing is written either
+        // way — the stricter diet survives untouched, which is why this was
+        // only ever a trust problem and never a safety one.
+        const saysTheyEatIt = /\bi\s+(?:eat|can eat|do eat|still eat)\b/i.test(text || '');
+        parts.push(saysTheyEatIt
+          ? `You're set as ${dietName || 'your current diet'}, and that doesn't include ${byDiet.join(', ')}.`
+            + ` I haven't changed anything. Which is right — should I keep you as ${dietName || 'you are'},`
+            + ` or would you like to change your diet? Say "change my diet" and I'll show you the options.`
+          : `Your${dietName ? ` ${dietName}` : ''} profile already covers ${byDiet.join(', ')}`
+            + `, so there's nothing to add — I'll keep flagging it either way.`);
       }
     }
   }

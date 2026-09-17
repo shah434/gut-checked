@@ -421,23 +421,23 @@ running:
 
 | # | Input | Expected | Result |
 |---|---|---|---|
-| 12.4.1 | First message after deletion | full new-user intro + menu | |
-| 12.4.2 | Build a NEW, different profile (was vegan + peanut, now Jain + sesame) | clean, no trace of the old one | |
-| 12.4.3 | Scan a product the OLD profile blocked but the new one allows | ✅ — the old rule must not linger | |
-| 12.4.4 | Ask "my profile" right after rebuilding | shows only the new rules | |
-| 12.4.5 | Is the diet question offered again? | yes — a new user earns it afresh | |
-| 12.4.6 | Delete and rebuild on the same number 3 times in a row | works every time | |
-| 12.4.7 | Old scan history after rebuild | does not reappear | |
+| 12.4.1 | First message after deletion | full new-user intro + menu | **PASS** — *"Hello, I'm Samta 😄…"* with the Sunrise / Sunset / Restaurants list, exactly as a number that has never written in. |
+| 12.4.2 | Build a NEW, different profile (was vegan + peanut, now Jain + sesame) | clean, no trace of the old one | **PASS** — rebuilt as Vegetarian + Jain + Sesame allergy. Peanut is gone and Vegan is gone. |
+| 12.4.3 | Scan a product the OLD profile blocked but the new one allows | ✅ — the old rule must not linger | **PASS** — one list (`wheat flour, milk solids, sugar`), same number. As vegan: **❌** *"Has milk solids (animal-derived)."* After delete + rebuild as Jain: **✅ Fits your rules**. The old diet does not reach the new verdict. |
+| 12.4.4 | Ask "my profile" right after rebuilding | shows only the new rules | **PASS** — Diet: Vegetarian / Tradition: Jain / Sesame allergy. Nothing from the deleted profile. |
+| 12.4.5 | Is the diet question offered again? | yes — a new user earns it afresh | **PASS, with a note on what actually happens.** Ran a control: a number that had never written in, and a number deleted seconds earlier, both sent the same list as their first message. The two replies are **identical word for word** — same intro line, same assumed *"Vegetarian."*, same "Also spotted…" ask. So no residue, and the rebuilt user is treated exactly as new. Worth knowing: neither is *asked* their diet on a first scan — disclosure mode assumes vegetarian for both. The diet question belongs to the "hi" path, not the scan path. |
+| 12.4.6 | Delete and rebuild on the same number 3 times in a row | works every time | **PASS** — 5 deletions and 4 rebuilds on one number in a row, each confirmed (*"You've been removed…"* / *"Got it — you're set as Jain."*). No drift, no stuck state, no missed confirmation. |
+| 12.4.7 | Old scan history after rebuild | does not reappear | **PARTLY COVERED — needs the database.** The user-visible half passes: after a delete, "why" answers *"Nothing recent to explain"* (12.3.2). Whether the old `scan_history` rows are actually gone, rather than just unreachable, cannot be checked without Supabase access. Same blocker as 12.3.1. |
 
 ### 12.5 Delete vs reset — they are not the same
 
 | # | Input | Expected | Result |
 |---|---|---|---|
-| 12.5.1 | "reset" | account survives; diet, tradition, rules and scan history cleared | |
-| 12.5.2 | "delete me" | account itself is gone | |
-| 12.5.3 | After a reset, is the user treated as new? | the diet question is offered again | |
-| 12.5.4 | Scan, reset, then "why" on that scan | no answer from the pre-reset scan | |
-| 12.5.5 | Reset, then rebuild the same profile | same end state as before the reset | |
+| 12.5.1 | "reset" | account survives; diet, tradition, rules and scan history cleared | **PASS** — confirmation is honest about the difference (*"…but keeps your account"*). After confirming: *"Done — your profile and scan history are back to a clean slate."* |
+| 12.5.2 | "delete me" | account itself is gone | **PASS** — covered by 12.2.1. Different wording from reset (*"You've been removed from the family"*), and the next message gets the new-user intro rather than an empty profile. The two are clearly distinct to the user. |
+| 12.5.3 | After a reset, is the user treated as new? | the diet question is offered again | **PASS** — "my profile" then says *"You haven't set a diet yet 📋 — Just scan a label, or say 'change my diet' to pick one"*, and the button row drops to **Change my diet** alone, since there are no rules left to remove. |
+| 12.5.4 | Scan, reset, then "why" on that scan | no answer from the pre-reset scan | **PASS** — *"Nothing recent to explain — scan a label and ask 'why' right after"*. The pre-reset scan is unreachable. |
+| 12.5.5 | Reset, then rebuild the same profile | same end state as before the reset | **PASS** — "I am Jain" + "I am allergic to sesame" after the reset produces the identical profile card to the one before it (Vegetarian / Jain / Sesame allergy), and both buttons are back. |
 
 ---
 

@@ -57,8 +57,30 @@ async function sha256Hex(str) {
 // therefore a miss. That miss is a lost consistency guarantee, not a wrong
 // answer, and fuzzy name matching is its own rabbit hole with its own false
 // merges. Revisit only if repeat-scan misses show up in traffic.
+// canonicalUpc (B14, 2026-09-17) — one barcode must produce one identity.
+// The same packet decodes as `708953651033` (UPC-A, 12 digits) or
+// `0708953651033` (EAN-13, which IS a UPC-A with a zero in front) depending on
+// which symbology the decoder reports, and the raw strings were being used as
+// two different cache identities holding two different verdicts.
+//
+// Canonical form is GTIN-14: digits only, zero-padded on the LEFT to 14. Chosen
+// over stripping leading zeros because padding is lossless — every EAN-8,
+// UPC-A, EAN-13 and GTIN-14 maps onto exactly one 14-digit string and no two
+// distinct barcodes can collide. Stripping would turn a genuine leading zero
+// inside a short code into a different number.
+//
+// Anything that is not a recognised GTIN length is left exactly as it was
+// rather than guessed at: an unknown-shaped code should miss the cache, not
+// silently merge with something else.
+function canonicalUpc(upc) {
+  const digits = (upc || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (![8, 12, 13, 14].includes(digits.length)) return digits;
+  return digits.padStart(14, '0');
+}
+
 export function productIdentity(productName, upc) {
-  const code = (upc || '').trim();
+  const code = canonicalUpc(upc);
   if (code) return `upc:${code}`;
   const name = (productName || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
   return name ? `name:${name}` : '';

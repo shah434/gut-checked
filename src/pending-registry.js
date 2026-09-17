@@ -59,6 +59,7 @@ import { classifyYesNo } from './yes-no.js';
 import {
   removableRules, allergyRules, buildRemovableRulesPicker,
   ruleTitle, rulePickerFallbackText, CLEAR_ALLERGIES_ROW_ID, DONE_ROW_ID,
+  BASE_DIET_LABELS,
 } from './profile-view.js';
 import {
   planFlag, planUnflag, planAddRules, planConfirmCategory, ruleLabel, categoryRuleId,
@@ -512,9 +513,50 @@ export async function applyConversationalEdit({
       parts.push(`Done — I'll flag ${flagged.join(', ')} for you now. ✏️`);
     }
     if (alreadyFlagged.length) {
-      parts.push(plan.added.length
-        ? `(Already flagging ${alreadyFlagged.join(', ')}.)`
-        : `Already flagging ${alreadyFlagged.join(', ')} for you — nothing to change`);
+      // B33 (2026-09-17) — say WHICH kind of "already". A rule the user set
+      // themselves and a rule their diet covers are different facts, and
+      // "Already flagging gelatin for you" on a vegetarian was followed by a
+      // profile card reading "none set". Mirrors the wording the removal side
+      // already uses for the same situation.
+      const dietCovered = new Set(plan.coveredByDiet || []);
+      const byDiet = plan.alreadyActive.filter((r) => dietCovered.has(r)).map(ruleLabel);
+      const byUser = plan.alreadyActive.filter((r) => !dietCovered.has(r)).map(ruleLabel);
+      // Named the same way the REMOVAL side names it (see plan.refused's
+      // `heldBy` below): the diet word is dropped entirely when we don't have
+      // it, rather than substituted, which is what produced "Your your diet".
+      // base_diet through the shared label map — the same source the profile
+      // card reads. `profile_label`/`diet` are not populated on this path, and
+      // reading them printed the sentence with the diet name missing (seen
+      // live twice, in B33 and again in B37).
+      const dietName = BASE_DIET_LABELS[user?.base_diet] || user.profile_label || user.diet || '';
+      if (byUser.length) {
+        parts.push(plan.added.length
+          ? `(Already flagging ${byUser.join(', ')}.)`
+          : `Already flagging ${byUser.join(', ')} for you — nothing to change`);
+      }
+      if (byDiet.length) {
+        // B37 (2026-09-17) — "I eat chicken" from a vegan is a CONTRADICTION,
+        // not a request to add a rule.
+        //
+        // Live: "I'm vegan" then "I eat chicken" answered "Already flagging
+        // meat stock for you — nothing to change" (and, after the B33 fix,
+        // "Your profile already covers meat stock"). Three things wrong: it
+        // never asks which statement is right, it names "meat stock" when the
+        // user said chicken, and it reads as a reply about a rule when the
+        // user was talking about their diet.
+        //
+        // Fires only on the eating phrasing, so an ordinary "flag gelatin for
+        // me" from a vegetarian keeps B33's wording. Nothing is written either
+        // way — the stricter diet survives untouched, which is why this was
+        // only ever a trust problem and never a safety one.
+        const saysTheyEatIt = /\bi\s+(?:eat|can eat|do eat|still eat)\b/i.test(text || '');
+        parts.push(saysTheyEatIt
+          ? `You're set as ${dietName || 'your current diet'}, and that doesn't include ${byDiet.join(', ')}.`
+            + ` I haven't changed anything. Which is right — should I keep you as ${dietName || 'you are'},`
+            + ` or would you like to change your diet? Say "change my diet" and I'll show you the options.`
+          : `Your${dietName ? ` ${dietName}` : ''} profile already covers ${byDiet.join(', ')}`
+            + `, so there's nothing to add — I'll keep flagging it either way.`);
+      }
     }
   }
 
@@ -527,8 +569,21 @@ export async function applyConversationalEdit({
   //
   // Only fires when exactly ONE bucket came back, so a message the parser DID
   // handle in full never picks up this line.
-  if (looksMixedEdit(text) && (edit.flag.length === 0) !== (edit.unflag.length === 0)) {
-    const missing = edit.flag.length === 0 ? 'the one to add' : 'the one to remove';
+  // B27 (2026-09-17) — the condition used to be an exclusive-or on the two
+  // buckets, which cannot fire when the parser filled NEITHER. Live:
+  // "add peanut, remove peanut" on a vegetarian returned only "peanut isn't on
+  // your list — nothing is flagging that right now", and the add half was
+  // never mentioned. That sentence lands in `refused`, leaving flag AND unflag
+  // empty, so the exclusive-or was false and this line was skipped.
+  //
+  // Now it fires whenever the message looked like two changes and the parser
+  // did NOT carry both of them through. A message genuinely handled in full
+  // (both buckets non-empty) still never picks the line up, which is the
+  // property the original condition was protecting.
+  const didFlag = edit.flag.length > 0;
+  const didUnflag = edit.unflag.length > 0;
+  if (looksMixedEdit(text) && !(didFlag && didUnflag)) {
+    const missing = !didFlag ? 'the one to add' : 'the one to remove';
     parts.push(
       `That looked like two changes in one message and I can only do one at a time — I haven't done ${missing}. `
       + `Send it on its own and I'll apply it, like "flag sesame" or "stop flagging peanut".`
@@ -714,10 +769,34 @@ export async function presentRemovableRulesPicker(phone, user, env, waitCtx, { a
 // ── Handlers ────────────────────────────────────────────────────────────────
 
 async function resolveDeleteConfirm({ phone, text, messageType, user, env, track }) {
+  // B31 (2026-09-17) — only a clear yes/no claims this reply.
+  //
+  // Before this, ANY message arriving while the confirmation was armed was
+  // treated as a decline: the confirmation cancelled and the message itself
+  // was thrown away. Live, the worst case — "I am allergic to sesame" typed
+  // while this was open answered "Deletion cancelled — you're still family." and the allergy was never
+  // added and never mentioned, leaving the user believing it was flagged.
+  // A PHOTO fared worse still: the user got the cancellation line and nothing
+  // else, no verdict at all, which is the whole product failing on a message
+  // that was never an answer to this question.
+  //
+  // `resolveDietSwitchConfirm` and `resolveRuleClearConfirm` already worked
+  // this way; this is their rule, applied to the two that missed it. Falling
+  // through leaves the confirmation ARMED, so the question is still on the
+  // table and the user's real message gets handled on its own terms.
+  //
+  // 'cancel' is the Cancel button's own id and is not a word classifyYesNo
+  // treats as "no", so it needs naming explicitly — same as the diet-switch
+  // resolver does.
+  if (messageType !== 'text') return false;
+  const trimmedAnswer = text.trim();
+  const answer = trimmedAnswer.toLowerCase() === 'cancel' ? 'no'
+    : (trimmedAnswer.toUpperCase() === 'YES' ? 'yes' : classifyYesNo(trimmedAnswer));
+  if (!answer) return false;
   track('delete_confirm');
   await updateUser(phone, { pending_action: null }, env);
   user.pending_action = null;
-  if (messageType === 'text' && text.trim().toUpperCase() === 'YES') {
+  if (answer === 'yes') {
     // The goodbye is sent ONLY on a confirmed delete. It used to go out
     // regardless, so a failed Supabase DELETE told the user their account and
     // all their data were gone while the row was still there — the worst
@@ -736,10 +815,34 @@ async function resolveDeleteConfirm({ phone, text, messageType, user, env, track
 }
 
 async function resolveResetConfirm({ phone, text, messageType, user, env, track }) {
+  // B31 (2026-09-17) — only a clear yes/no claims this reply.
+  //
+  // Before this, ANY message arriving while the confirmation was armed was
+  // treated as a decline: the confirmation cancelled and the message itself
+  // was thrown away. Live, the worst case — "I am allergic to sesame" typed
+  // while this was open answered "Reset cancelled — your profile is unchanged." and the allergy was never
+  // added and never mentioned, leaving the user believing it was flagged.
+  // A PHOTO fared worse still: the user got the cancellation line and nothing
+  // else, no verdict at all, which is the whole product failing on a message
+  // that was never an answer to this question.
+  //
+  // `resolveDietSwitchConfirm` and `resolveRuleClearConfirm` already worked
+  // this way; this is their rule, applied to the two that missed it. Falling
+  // through leaves the confirmation ARMED, so the question is still on the
+  // table and the user's real message gets handled on its own terms.
+  //
+  // 'cancel' is the Cancel button's own id and is not a word classifyYesNo
+  // treats as "no", so it needs naming explicitly — same as the diet-switch
+  // resolver does.
+  if (messageType !== 'text') return false;
+  const trimmedAnswer = text.trim();
+  const answer = trimmedAnswer.toLowerCase() === 'cancel' ? 'no'
+    : (trimmedAnswer.toUpperCase() === 'YES' ? 'yes' : classifyYesNo(trimmedAnswer));
+  if (!answer) return false;
   track('reset_confirm');
   await updateUser(phone, { pending_action: null }, env);
   user.pending_action = null;
-  if (messageType === 'text' && text.trim().toUpperCase() === 'YES') {
+  if (answer === 'yes') {
     await updateUser(phone, {
       base_diet: 'vegetarian',
       religious_overlay: null,

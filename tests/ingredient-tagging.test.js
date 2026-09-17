@@ -214,6 +214,53 @@ describe('retagAgainstWatchlist — dictionary-first (P1-20, P1-82)', () => {
     expect(out[0].tag).toBe('wheat');
   });
 
+  // B24 (2026-09-17) — the winner is kept AND the losers are kept. Before this,
+  // pickBestTag returned one tag per item and every other concern inside the
+  // brackets was discarded. Live: a Jain user sent
+  // "Vegetable Extracts (spinach, beet, shiitake mushroom)" and got
+  // ✅ Fits your rules, because spinach won (leafy_veg, opt-in and OFF by
+  // default for Jain) and mushroom — which IS on — was never looked at. 2/2.
+  // Reintroduce the bug (return only the primary entry) and this fails.
+  it('keeps EVERY concerning sub-ingredient, not only the winning tag', () => {
+    const out = retagAgainstWatchlist([{
+      name: 'Vegetable Extracts (spinach, beet, shiitake mushroom)',
+      tag: null,
+      confidence: 1,
+      subIngredients: [{ name: 'spinach' }, { name: 'beet' }, { name: 'shiitake mushroom' }],
+    }]);
+    const tags = out.map((o) => o.tag);
+    expect(tags).toContain('mushroom');
+    expect(new Set(tags).size).toBe(tags.length); // no duplicate tags
+    expect(out.length).toBeGreaterThan(1);
+  });
+
+  // The item's own entry must be untouched, so nothing reading the primary
+  // sees a change — the extras ride behind it.
+  it('leaves the primary entry exactly as it was and marks the extras derived', () => {
+    const out = retagAgainstWatchlist([{
+      name: 'a blend (sweet potato, wheat flour)',
+      tag: null,
+      confidence: 1,
+      subIngredients: [{ name: 'sweet potato' }, { name: 'wheat flour' }],
+    }]);
+    expect(out[0].name).toBe('a blend (sweet potato, wheat flour)');
+    expect(out[0].tag).toBe('wheat');          // unchanged: highest severity still wins
+    expect(out[0].derived).toBeUndefined();    // the printed line is not derived
+    expect(out.slice(1).every((e) => e.derived === true)).toBe(true);
+    expect(out.map((e) => e.tag)).toContain('other_root_veg'); // the loser survives now
+  });
+
+  // Several sub-ingredients sharing one tag must not each add an entry.
+  it('adds one entry per distinct tag, not one per sub-ingredient', () => {
+    const out = retagAgainstWatchlist([{
+      name: 'greens (spinach, kale)',
+      tag: null,
+      confidence: 1,
+      subIngredients: [{ name: 'spinach' }, { name: 'kale' }],
+    }]);
+    expect(out.length).toBe(1); // both are leafy_veg — the winner covers them
+  });
+
   it('no subIngredients (a plain, non-compound item) behaves exactly as before', () => {
     const out = retagAgainstWatchlist([{ name: 'maida', tag: null, confidence: 1 }]);
     expect(out[0].tag).toBe('wheat');

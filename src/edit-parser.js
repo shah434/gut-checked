@@ -46,6 +46,28 @@ const ALSO_FLAG_CLAUSE_RE = /\balso flag\b\s*(.+)$/i;
 // doesn't silently degrade to one tag once it gets here.
 const ADD_RESTRICTION_CLAUSE_RE = /\badd\b\s*(.+?)\s*(?:as|to)\s*(?:my\s+)?(?:restrictions?|profile|diet)\b/i;
 
+// "I avoid X, Y and Z" / "we don't eat X, Y and Z" (B36, 2026-09-17) — the
+// fourth clause shape, and the one an ordinary person actually uses. Same bug
+// class as the three above and fixed the same way, because it was still
+// falling through to Claude's single-tag contract and silently keeping one.
+//
+// Measured live before the fix, on clean users:
+//   "I avoid mushroom, onion and garlic" -> flagged mushroom only
+//   "I avoid mushroom and honey"         -> flagged mushroom only
+//   "I avoid onion, garlic and mushroom" -> flagged allium family only
+// Always the FIRST item, whatever it was — plain positional truncation, not
+// the onion+garlic->allium grouping (which is correct, and merely disguised
+// the pattern in the original report). The reply said "Done", so the user is
+// told their rules are set when they are not, and a later scan of the dropped
+// food came back "✅ Fits your rules".
+//
+// Verbs kept to the unambiguous avoidance ones. "I don't eat X" is included
+// here for its MULTI-term form only: the single-term case still goes to
+// Claude below, which is what tells "I don't eat eggs" apart from "I eat eggs
+// now" — this clause never sees a single-term input, because the shared
+// `terms.length < 2` guard returns null first.
+const AVOID_CLAUSE_RE = /\b(?:avoid|avoiding|(?:do(?:es)?n'?t|do not|cannot|can'?t|won'?t)\s+eat|stay away from|steer clear of)\b\s*(.+)$/i;
+
 function splitClauseTerms(clause) {
   return clause
     .split(/,|\band\b|&|\+/i)
@@ -76,7 +98,8 @@ function resolveClauseTerm(term) {
 function tryMultiFlagClause(text) {
   const match = (text || '').match(FLAG_CLAUSE_RE)
     || (text || '').match(ALSO_FLAG_CLAUSE_RE)
-    || (text || '').match(ADD_RESTRICTION_CLAUSE_RE);
+    || (text || '').match(ADD_RESTRICTION_CLAUSE_RE)
+    || (text || '').match(AVOID_CLAUSE_RE);
   if (!match) return null;
   const terms = splitClauseTerms(match[1]);
   if (terms.length < 2) return null;
@@ -269,10 +292,26 @@ function partitionUnflag(rules, user) {
 const RE_ADD_HALF = /\b(?:add|also flag)\b|\b[ae]l+erg\w*\b/i;
 const RE_REMOVE_HALF = /\b(?:remove|unflag|stop flagging|don'?t flag|no longer flag)\b/i;
 
+// B43 (2026-09-17) — "flag sesame, stop flagging peanut" was NOT recognised as
+// two changes, so its add half vanished silently. Both verbs are ones
+// RE_EDIT_SIGNAL already knows, and "stop flagging X" is the exact wording the
+// app SUGGESTS in its own reply ("Send it on its own and I'll apply it, like
+// 'flag sesame' or 'stop flagging peanut'") — so it was teaching a phrasing its
+// own detector could not see.
+//
+// A bare "flag" could not simply be added to RE_ADD_HALF: "don't flag peanut"
+// contains the word "flag", so every plain removal would have read as a mixed
+// edit. Instead the removal clause is REMOVED from the string first, and the
+// add half is looked for in what is left. That is order-independent and needs
+// no lookbehind.
+const RE_REMOVE_HALF_G = new RegExp(RE_REMOVE_HALF.source, 'gi');
+
 export function looksMixedEdit(text) {
   const t = (text || '').trim();
   if (!t) return false;
-  return RE_ADD_HALF.test(t) && RE_REMOVE_HALF.test(t);
+  if (!RE_REMOVE_HALF.test(t)) return false;
+  const withoutRemoval = t.replace(RE_REMOVE_HALF_G, ' ');
+  return RE_ADD_HALF.test(withoutRemoval) || /\bflag\b/i.test(withoutRemoval);
 }
 
 export async function parseProfileEdit(text, env, user) {
@@ -284,10 +323,35 @@ export async function parseProfileEdit(text, env, user) {
   // call entirely: free, instant, zero hallucination risk. Handles the
   // leading form ("allergic to X and Y") and the trailing one ("add X and Y
   // allergy"); leading wins on the rare input matching both.
-  const allergyTerms = extractAllergyClauseTerms(text).length
+  // B19 (2026-09-17) — a NEGATED allergy sentence must never take the flag
+  // shortcut below.
+  //
+  // Live, 2/2: "I am not allergic to peanuts anymore" and "I'm no longer
+  // allergic to peanuts" both ADDED a peanut allergy. ALLERGY_CLAUSE_RE
+  // (diet-allergy-parser.js) matches "allergic to <rest>" with no view of what
+  // came before it, and the shortcut then treats every resolved term as a flag
+  // and returns BEFORE Claude is ever called. So the app did the exact
+  // opposite of what was asked, and said "Done" doing it.
+  //
+  // This does not try to decide flag-vs-unflag itself — it just declines the
+  // shortcut, so the sentence reaches Claude, which already distinguishes the
+  // two and has "I don't have peanut allergy anymore" in its unflag examples.
+  // Deciding here would mean re-implementing that judgement in a regex.
+  //
+  // Written to catch the negation ONLY where it governs the allergy word:
+  // "not/never/no longer allergic", "isn't allergic", or a trailing
+  // "anymore"/"no more" on the clause. It must NOT fire on
+  // "allergic to peanuts, not almonds", where "not" governs a listed term and
+  // the sentence really is a flag request — that case is covered by a test.
+  const NEGATED_ALLERGY_RE =
+    /\b(?:not|never|no longer|isn'?t|aren'?t|ain'?t|don'?t have|do not have|doesn'?t have|dont have)\b[^.!?]{0,20}?\ballerg/i;
+  const TRAILING_NO_MORE_RE = /\ballerg[\w]*\b[^.!?]*\b(?:anymore|any more|no more|no longer)\b/i;
+  const negatedAllergy = NEGATED_ALLERGY_RE.test(text || '') || TRAILING_NO_MORE_RE.test(text || '');
+
+  const allergyTerms = negatedAllergy ? [] : extractAllergyClauseTerms(text).length
     ? extractAllergyClauseTerms(text)
     : extractTrailingAllergyClauseTerms(text);
-  if (allergyTerms.length) {
+  if (!negatedAllergy && allergyTerms.length) {
     const edit = emptyEdit();
     for (const term of allergyTerms) {
       // resolveRestrictionTerm, not resolveAllergyTerm: a term naming a whole
@@ -399,7 +463,58 @@ export const RE_EDIT_SIGNAL = /\b(?:remove|unflag|stop flagging|don'?t flag|no l
 // Indirect avoidance phrasing. Fires even when the food named is one we don't
 // track: "I can't track celery yet" is a far better answer than silence, and
 // only the parser can tell which case it is.
-const RE_AVOIDANCE_SIGNAL = /\b(?:can'?t|cannot|can not|couldn'?t|won'?t)\s+(?:eat|have|take|touch|do)\b|\bsensitive to\b|\bstay(?:s)? away from\b|\bkeep\s+[\w\s]{0,20}?\s*away\b|\b(?:i|we|they|he|she)\s+avoid\b|\bavoid(?:s|ing)?\b|\breact(?:s|ion)?\s+to\b|\bmakes?\s+(?:me|him|her|them|us)\s+(?:sick|ill)\b|\b(?:is|are)\s+an?\s+problem\b|\b(?:is|are)\s+a\s+problem\b|\bhave\s+an?\s+[\w\s]{0,20}?(?:issue|problem)\b|\bno\s+[\w\s]{0,20}?\s+for me\b|\bwatch out for\b|\bnot? good (?:for|with)\b/i;
+// B30/B32 (2026-09-17) — three gaps measured directly against this function,
+// each a silent no-op on a message about someone's diet:
+//
+//   "I do not eat onion"   -> false   ("don't" worked, the expanded form did not)
+//   "we don't eat garlic"  -> false   (plural subject was only accepted on `avoid`)
+//   "I am gluten free"     -> false   ("I am allergic to gluten" worked)
+//   "I am dairy free"      -> false   (found while checking the above)
+//   "we are vegetarian"    -> false   (ditto)
+//
+// The last three are the app's OWN labels for its rules — it prints
+// "Gluten-free" and "Dairy-free" in the profile card and then does not
+// recognise them when typed back. CLAUDE.md's rule for this function is
+// explicit: "bias it toward firing, since a miss is a silent no-op on a
+// safety-critical message." A false positive costs one parser call and an
+// honest "I couldn't make that a rule"; a false negative costs the user a
+// rule they believe they set.
+//
+// Added below: the expanded do-not form, first-person-plural and third-person
+// subjects on the eat/have verbs, and the "<subject> is/am/are <food>-free"
+// shape.
+//
+// DIET words are deliberately NOT added here. "I am vegan" must stay false —
+// `tests/edit-parser.test.js` asserts it, because a diet statement is routed
+// by classify.js to the diet-setting journey, not to this ingredient-rule
+// parser. Sending it here would put two owners on one message. "I am gluten
+// free" is a different thing despite the similar shape: Gluten-free is a
+// CATEGORY RULE this parser owns, not a diet. So the pattern matches
+// "<something>-free" and stops short of the diet vocabulary.
+const RE_FREE_FROM_SIGNAL = /\b(?:i|we|they|he|she)\s*(?:'m|'re)?\s*(?:am|are|is)?\s*(?:a|an)?\s*[\w-]+[\s-]free\b/i;
+
+const RE_AVOIDANCE_SIGNAL = /\b(?:i|we|they|he|she)\s+(?:do(?:es)?\s+not|do(?:es)?n'?t)\s+(?:eat|have|take|touch)\b|\b(?:can'?t|cannot|can not|couldn'?t|won'?t)\s+(?:eat|have|take|touch|do)\b|\bsensitive to\b|\bstay(?:s)? away from\b|\bkeep\s+[\w\s]{0,20}?\s*away\b|\b(?:i|we|they|he|she)\s+avoid\b|\bavoid(?:s|ing)?\b|\breact(?:s|ion)?\s+to\b|\bmakes?\s+(?:me|him|her|them|us)\s+(?:sick|ill)\b|\b(?:is|are)\s+an?\s+problem\b|\b(?:is|are)\s+a\s+problem\b|\bhave\s+an?\s+[\w\s]{0,20}?(?:issue|problem)\b|\bno\s+[\w\s]{0,20}?\s+for me\b|\bwatch out for\b|\bnot? good (?:for|with)\b/i;
+
+// B29 (2026-09-17) — "did this message STATE an avoidance?", which is a
+// narrower question than shouldTryProfileEdit's "is it worth parsing?".
+//
+// The difference matters at exactly one call site. When the parser comes back
+// with nothing placeable, rebuild-food.js's fallback says "I can only check
+// ingredients from a real label" — fine for "what's in this", wrong for
+// "I don't eat cold things", where the user has told us something about their
+// diet and is left unable to tell that no rule was made.
+//
+// Deliberately excludes RE_EDIT_SIGNAL. That pattern is checked BEFORE the
+// trailing-"?" guard and so fires on ordinary questions — "can I eat
+// gelatin?" contains "i eat". Answering that with "I couldn't make that a
+// rule" would be worse than the label ask, not better. Only the indirect
+// STATEMENT patterns qualify, and those are already question-guarded.
+export function looksLikeAvoidanceStatement(text) {
+  const t = (text || '').trim();
+  if (!t) return false;
+  if (/\?\s*$/.test(t)) return false;
+  return RE_AVOIDANCE_SIGNAL.test(t) || RE_FREE_FROM_SIGNAL.test(t);
+}
 
 export function shouldTryProfileEdit(text) {
   const t = (text || '').trim();
@@ -410,5 +525,5 @@ export function shouldTryProfileEdit(text) {
   // gelatin?", "what should I avoid?") and this is the one cheap way to keep
   // them out without narrowing the patterns themselves.
   if (/\?\s*$/.test(t)) return false;
-  return RE_AVOIDANCE_SIGNAL.test(t);
+  return RE_AVOIDANCE_SIGNAL.test(t) || RE_FREE_FROM_SIGNAL.test(t);
 }

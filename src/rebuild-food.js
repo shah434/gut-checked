@@ -36,9 +36,9 @@ import { parseIngredientsJson, parseProductNameLine, retagAgainstWatchlist,
          tagsFromClassLabeledAdditives, tagsFromAllergensTags } from './ingredient-tagging.js';
 import { splitIngredientText, toTaggableEntries, LEADING_LABEL } from './ingredient-split.js';
 import { parseContainsStatement, tagsFromContainsField } from './contains-statement.js';
-import { findTagByExactAlias } from './watchlist.js';
+import { findTagByExactAlias, findTagByAlias } from './watchlist.js';
 import { evaluateVerdict, currentUncertain } from './verdict-eval.js';
-import { takeFirstHit } from './profile-edit.js';
+import { takeFirstHit, isRestricted } from './profile-edit.js';
 import { renderVerdict, renderPreparedFoodVerdict, verdictButtons, renderNoIngredientsFallback, BUTTON, explainButton, swapButtonApplies, asideLine, pickBtwFact, pickSwapNutrient } from './verdict.js';
 import { lookupFatsecretFlags } from './fatsecret-lookup.js';
 import { normalizeOff, normalizeUsda, evaluateClaims } from './nutrition-claims.js';
@@ -50,6 +50,8 @@ import { readPendingPhoto, writePendingPhoto, deletePendingPhoto } from './pendi
 import { logAsk } from './ask-events.js';
 import { buildCacheKey, getCachedVerdict, setCachedVerdict, newHardTags, mergeIngredients } from './verdict-cache.js';
 import { writeWhySnapshot, generateWhySnapshotId } from './why-snapshot.js';
+import { looksLikeAvoidanceStatement } from './edit-parser.js';
+import { classifyYesNo } from './yes-no.js';
 
 
 const TITHI_CLAIM_PATTERNS = [
@@ -71,9 +73,40 @@ const SCAN_FAILED_RETRY =
 // honest ask for the real label instead of a training-data guess. Mirrors
 // SCAN_FAILED_RETRY's "cheaper next action" rule — the same verdict engine is
 // reachable via photo or pasted list.
+// B40 (2026-09-17) — a PRONOUN is not a product name.
+//
+// Live: right after a scan the app says "Send a photo of the ingredients list
+// ... and I'll confirm." The user typed the obvious follow-up, "is this
+// vegan?", and the word **this** went to the product search, which returned
+// "This is super superfood", "This isn't pork sausages" and "This isn't bacon
+// rashers" — real products whose names happen to start with the word, offered
+// to a vegan.
+//
+// Module-level because there are TWO lookup sites (the fast path and the
+// post-tagging retry) and the first fix only covered one, which is how the
+// picker still appeared in testing. Refusing the lookup drops the message onto
+// the label ask — the same thing the app just requested — so the conversation
+// stays coherent. Resolving "this" against the HELD PHOTO would be better
+// still; that is a larger change, noted on the row rather than half-built.
+const PRONOUN_QUERY_RE = /^(?:this|that|it|these|those|the product|this one|that one)$/i;
+const isPronounQuery = (q) => !!q && PRONOUN_QUERY_RE.test(String(q).trim());
+
 const ASK_FOR_LABEL =
   `I can only check ingredients from a real label\n\n`
   + `Send a photo of the *ingredients list* — or paste it here, like: Ingredients: sugar, salt, wheat flour.`;
+
+// B29 (2026-09-17) — the honest answer when the message WAS about what someone
+// avoids and nothing in it could be turned into a rule.
+//
+// Live: a vegetarian typed "I don't eat cold things" and got ASK_FOR_LABEL,
+// which is about photographing a packet and says nothing about the rule that
+// was never created. The pre-filter had fired, the parser had tried, and the
+// failure was invisible. Sent only for an avoidance STATEMENT
+// (looksLikeAvoidanceStatement) — never a question, so "can I eat gelatin?"
+// still gets the label ask.
+const COULD_NOT_PLACE_RULE =
+  `I couldn't turn that into a rule — I can only flag specific foods and ingredients.\n\n`
+  + `If there's something you avoid, name the food itself, like "flag onion for me", and I'll add it.`;
 
 // Scan acknowledgement (PRD-verdict-message.md §3.8.1).
 //
@@ -670,8 +703,29 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // products under the brand) asks which one, never guesses. Returns true
   // once the picker is on screen.
   const offerProductPick = async (queryName, candidates) => {
-    const rows = candidates.map((name) => ({ id: name, title: name.slice(0, 24) }));
-    const rec = serializePending({ need: 'product_pick', intent, choices: candidates });
+    // B40 (2026-09-17) — never offer a product the user's own diet rejects.
+    //
+    // Live: a VEGAN typed "is this vegan?" and was handed a picker containing
+    // "This isn't pork sausages" and "This isn't bacon rashers". Whatever
+    // produced the query, a list of things to scan should not include food the
+    // profile already refuses — the app would answer ❌ the moment they tapped
+    // one.
+    //
+    // Judged on the candidate NAME through the same watchlist the verdict uses
+    // (findTagByAlias tags both of those `pork`), then through isRestricted,
+    // which is the one definition of "is this off-limits for this user". A name
+    // that resolves to nothing is kept: unknown is not the same as unsafe, and
+    // dropping those would hide real products.
+    //
+    // If filtering would empty the list, the unfiltered list is shown rather
+    // than a dead end — better a slightly wrong menu than no way forward.
+    const allowedCandidates = candidates.filter((name) => {
+      const tag = findTagByAlias(name)?.id;
+      return !tag || !isRestricted(user, tag);
+    });
+    const shown = allowedCandidates.length ? allowedCandidates : candidates;
+    const rows = shown.map((name) => ({ id: name, title: name.slice(0, 24) }));
+    const rec = serializePending({ need: 'product_pick', intent, choices: shown });
     if (!rec) return false;
     await sendList(
       phone,
@@ -679,7 +733,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       'Pick one',
       rows,
       env,
-      candidates.map((n) => `- ${n}`).join('\n')
+      shown.map((n) => `- ${n}`).join('\n')
         + `\n\nNot on the list? Type it out, like "coca cola zero".`
     );
     await updateUser(phone, { pending_action: rec }, env);
@@ -1528,9 +1582,60 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // exact-match gate inside lookupIngredientsByName keeps a widened gate
     // from misfiring on a compound sentence.
     const looksBareProduct = trimmedText.length <= 80 && (trimmedText.match(/\?/g) || []).length <= 2;
+    // B20 (2026-09-17) — a BARE product name is a valid query, and until now it
+    // was the one thing the app asked for and then refused.
+    //
+    // Five refusal messages end with "or type the product name and I'll look it
+    // up". Typing one returned "I can only check ingredients from a real
+    // label". Measured: classify.js only fills `food_text` when the message has
+    // a question shape — "is Lotus Biscoff vegan" gives "Lotus Biscoff", while
+    // a plain "Lotus Biscoff", "Vosges" or "365 granola" gives null — so this
+    // gate never opened and the lookup never ran. 7 real product names refused,
+    // 3/3 in the exact states that offer it.
+    //
+    // Widened HERE rather than in classify.js on purpose. classify is the one
+    // routing chokepoint (CLAUDE.md), and teaching it to read a bare word as a
+    // product would put it in competition with city names, fast names and
+    // greetings. This gate is already downstream of all that: anything reaching
+    // it has been routed to food and has no label to read, which is exactly the
+    // dead end where a name lookup is the right last try. A miss costs one
+    // lookup and falls through to the same refusal as before.
+    //
+    // TIGHTENED the same day, after a live regression: with only a
+    // length/"?" check, **"No, I'm done"** was sent to the product lookup and
+    // came back with a picker of "Milk lactose free / Soya drink / organic oat
+    // drink". A stray conversational line is not a product name. So the text
+    // must actually LOOK like one: at most six words, no comma, no apostrophe,
+    // and not a yes/no phrase. Real names pass ("Bonne Maman Four Fruits
+    // Preserve", "Lotus Biscoff", "365 granola"); conversation does not.
+    const looksLikeAName = trimmedText.length >= 3
+      && !trimmedText.includes('?')
+      && !trimmedText.includes(',')
+      && !/['’]/.test(trimmedText)
+      && trimmedText.split(/\s+/).length <= 6
+      && /[a-z]/i.test(trimmedText)
+      && !LEADING_LABEL.test(trimmedText)
+      && classifyYesNo(trimmedText) === null;
+    const bareNameQuery = (!intent.params.food_text && looksLikeAName) ? trimmedText : null;
+    // B40 (2026-09-17) — a PRONOUN is not a product name.
+    //
+    // Live: right after a scan the app says "Send a photo of the ingredients
+    // list ... and I'll confirm." The user typed the obvious follow-up, "is
+    // this vegan?", and the word **this** was sent to the product search,
+    // which came back with "This is super superfood", "This isn't pork
+    // sausages" and "This isn't bacon rashers" — real products whose names
+    // happen to start with the word.
+    //
+    // Refusing the lookup drops the message onto the label ask, which is the
+    // same thing the app just requested, so the conversation stays coherent
+    // instead of turning into a menu of unrelated food. Resolving "this"
+    // against the held photo would be better still and is a bigger change —
+    // noted on the row rather than half-built here.
+    const rawQuery = intent.params.food_text || bareNameQuery;
+    const lookupQuery = isPronounQuery(rawQuery) ? null : rawQuery;
     let productLookupDone = false;
-    if (!labeledListDone && looksBareProduct && intent.params.food_text) {
-      const queryName = intent.params.food_text.trim();
+    if (!labeledListDone && looksBareProduct && lookupQuery) {
+      const queryName = lookupQuery.trim();
       productLookupAttempted = true;
       try {
         const [byName, usdaByName] = await Promise.all([
@@ -1619,6 +1724,9 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   if (
     messageType === 'text' && !productLookupAttempted
     && !taggedIngredients?.length && intent.params.food_text
+    // B40 — same guard as the fast path above; this site read the field
+    // directly and was the one still producing the picker.
+    && !isPronounQuery(intent.params.food_text)
   ) {
     const queryName = intent.params.food_text.trim();
     const [byName, usdaByName] = await Promise.all([
@@ -1790,7 +1898,18 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // repeat-scanned products produced different tag sets across scans, so a
     // key derived from one read misses on the majority of re-scans, which is
     // the live inconsistency bug (W1). See verdict-cache.js.
-    const cacheKey = await buildCacheKey(productName, upcUsed, profile);
+    // upcUsed || scannedUpc (B22, 2026-09-17) — the same expression already
+    // used for scan_history above. `upcUsed` is set ONLY when a lookup
+    // resolved by barcode (branch B). Branch A deliberately keeps the barcode
+    // it read off the label in `scannedUpc` instead, so the label outranks the
+    // database for the VERDICT (see the comment at the scannedUpc assignment).
+    // That separation is right for the verdict and was wrong for the KEY:
+    // productIdentity prefers the UPC, so branch B keyed on the number and
+    // branch A keyed on the NAME — one packet, one profile, two identities.
+    // Measured live: the label cached not_safe and the front cached safe, and
+    // the front's ✅ was then SERVED to the next scan. The cache did not merely
+    // fail to prevent the flip, it cemented it.
+    const cacheKey = await buildCacheKey(productName, upcUsed || scannedUpc, profile);
     // Brave is the only source that is not a label. Its verdicts are capped at
     // ❓ (see evaluateVerdict's weakSource) and are NOT cached: caching one
     // would pin a weak answer onto a product that a later barcode scan could
@@ -2783,7 +2902,10 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // product, and no tagged ingredients. The only honest reply is to ask for
   // the real label — never a training-data guess.
   console.log(`[perf] sent=${Date.now() - t0}ms TOTAL`);
-  await sendMessage(phone, ASK_FOR_LABEL, env);
+  // B29 — an avoidance STATEMENT that produced no rule is told so, rather than
+  // being handed a message about photographing labels.
+  const fallbackMsg = looksLikeAvoidanceStatement(text) ? COULD_NOT_PLACE_RULE : ASK_FOR_LABEL;
+  await sendMessage(phone, fallbackMsg, env);
 
 
   // -- History (deferred) ----------------------------------------------------
@@ -2792,7 +2914,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // own early returns. This code is reachable for TEXT only, so the raw typed
   // message is always what belongs in history here; no photo placeholder
   // needed (that case is handled by useNewEngine's own history write above).
-  ctx.waitUntil(updateUser(phone, buildHistoryUpdate(user, text, ASK_FOR_LABEL), env));
+  ctx.waitUntil(updateUser(phone, buildHistoryUpdate(user, text, fallbackMsg), env));
 
   return true;
 }

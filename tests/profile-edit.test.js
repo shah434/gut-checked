@@ -262,6 +262,27 @@ describe('category rules', () => {
     expect(ruleLabel('tree_nut')).toBe('tree nut');
   });
 
+  // B33 (2026-09-17) — "you already set this" and "your DIET covers this" are
+  // different facts and were merged into one bucket, so the reply said
+  // "Already flagging gelatin for you — nothing to change" to a vegetarian
+  // whose profile card then read "none set". Both true, together a
+  // contradiction, and the wording implies the user set it themselves.
+  it('planAddRules separates a diet-covered rule from one the user set', () => {
+    const plan = planAddRules(vegetarian(), ['gelatin']);
+    expect(plan.added).toEqual([]);
+    expect(plan.alreadyActive).toContain('gelatin');
+    expect(plan.coveredByDiet).toContain('gelatin');
+  });
+
+  it('a rule the user set themselves is NOT reported as diet-covered', () => {
+    const u = vegetarian();
+    const first = planAddRules(u, ['honey']);
+    expect(first.added).toContain('honey');
+    const again = planAddRules({ ...u, ...first.fields }, ['honey']);
+    expect(again.alreadyActive).toContain('honey');
+    expect(again.coveredByDiet).not.toContain('honey');
+  });
+
   it('planAddRules sends a category to confirmed_profiles and a tag to restricted_ingredients', () => {
     // 'lactose' is allergy-tier but has no same-named category, so it stays a
     // tag. (This used to use 'egg', which gained its own category 2026-07-27.)

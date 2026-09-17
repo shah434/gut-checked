@@ -233,7 +233,11 @@ export const TAG_LIST = [
   // just recreate the wheat/whole-wheat problem that pattern exists to
   // avoid.
   { id: 'other_root_veg', phrase: "root vegetables",
-    aliases: ['carrot', 'beetroot', 'radish', 'mooli', 'turnip', 'yam', 'suran', 'sweet potato', 'taro', 'arbi', 'lotus root', 'water chestnut',
+    // 'beet' added 2026-09-17 (B41): US labels overwhelmingly write "beet",
+    // not "beetroot", and the bare word tagged as nothing. Guarded below so
+    // "beet sugar" does NOT flag — owner's decision, 2026-09-17: refined sugar
+    // from beet is not the root vegetable for this purpose.
+    aliases: ['carrot', 'beet', 'beetroot', 'radish', 'mooli', 'turnip', 'yam', 'suran', 'sweet potato', 'taro', 'arbi', 'lotus root', 'water chestnut',
               'cassava', 'tapioca', 'tapioca starch', 'sabudana', 'sago'],
     attributes: ['whole_food'],
     aliasAttributes: { 'tapioca starch': ['refined_starch'], 'sabudana': ['refined_starch'], 'sago': ['refined_starch'] },
@@ -1314,8 +1318,15 @@ export const CATEGORIES = {
   // longer extends a shared parent; onion/garlic/allium_family/
   // natural_flavors_opaque are tagged directly onto 'jain' and 'baps' in
   // TAG_LIST instead. Onion/garlic ARE variance points here (BAPS's own
-  // dietary rules describe them as "flexible: permitted") — the one
-  // difference from Jain, where they're non-negotiable.
+  // dietary rules describe them as "flexible: permitted").
+  //
+  // They are variance points for JAIN too, as of commit 78a4a3b (2026-08-13),
+  // which replaced the Jain list and removed the comment that had said the
+  // opposite. That became a live finding (B34, 2026-09-16): a Jain user can
+  // say "onion is fine for me" and onion then passes on every scan. Confirmed
+  // as INTENDED by the product owner on 2026-09-17 — onion stays switchable
+  // for Jain. Stated here because this sentence used to claim the reverse and
+  // was read as the rule.
   baps: {
     label: 'BAPS Swaminarayan',
     discriminators: ['onion', 'garlic'],
@@ -1565,6 +1576,13 @@ const WORD_GUARDS = {
   // for now rather than pointed at a trans-fat tag — that tag doesn't exist
   // yet (INGREDIENT_ENGINE_SPEC.md build step 7).
   ghee: { before: ['vegetable'], afterOf: [] },
+  // "Beet sugar" is refined sucrose — chemically identical to cane sugar and
+  // with none of the root left in it. It appears in a large share of US
+  // packaged food, so tagging it as a root vegetable would flag most of the
+  // shelf for Jain users. Owner's decision, 2026-09-17: beet sugar does not
+  // flag. Beet JUICE and beet POWDER are not excluded — those are the
+  // vegetable itself.
+  beet: { before: [], after: ['sugar'], afterOf: [] },
   // "Sunflower lecithin" is unambiguously plant, no soy in it at all.
   // lecithin_unspecified carries category ['vegetarian','vegan','soy'] —
   // built for the genuinely-ambiguous bare "lecithin" case (soy or egg,
@@ -1591,6 +1609,37 @@ const NEGATING_SUFFIX = new Set(['free', 'substitute', 'alternative', 'replacer'
 // Words right before the alias that negate presence ("no milk", "without milk").
 const NEGATING_PREFIX = new Set(['no', 'without', 'non', 'not', 'sans']);
 
+// B12 (2026-09-17) — a dairy WORD inside a name that declares itself plant-based
+// is not dairy.
+//
+// Live: "Organic Vegan Ricotta-Style Cheese" (tofu-based, the word Vegan
+// printed in the ingredient's own name) was flagged animal-derived FOR A VEGAN.
+// Also hits "Vegan Cheese", "Plant-Based Cheddar Style Slices", "Dairy-Free
+// Cream Cheese", "Vegan Butter". The failure direction is safe — nobody eats
+// something they shouldn't — but it makes the app useless in the one aisle
+// these users shop in.
+//
+// WORD_GUARDS already solves the adjacent case ("oat milk", "coconut cream")
+// and could not solve this one: it inspects only the word immediately before
+// the alias, and on that ingredient that word is "style". Measured, not
+// assumed. So this reads the WHOLE name instead.
+//
+// Scoped to tags carrying the `dairy_free` category, deliberately. This is the
+// one direction where a manufacturer's printed claim is load-bearing enough to
+// trust: "vegan" on an ingredient name is a legal claim about that ingredient.
+// It is NOT extended to allergens like peanut or gluten, where "may contain"
+// and shared equipment make the same inference unsafe.
+const PLANT_CLAIM_RE = /\b(?:vegan|plant[\s-]?based|dairy[\s-]?free|non[\s-]?dairy)\b/i;
+
+function claimsPlantBased(text) {
+  return PLANT_CLAIM_RE.test(text || '');
+}
+
+// Is this tag one whose match should defer to a plant claim in the name?
+function isDairyTag(tag) {
+  return Array.isArray(tag?.category) && tag.category.includes('dairy_free');
+}
+
 // Does `alias` appear as a clean whole-word match in `text` (word guards applied)?
 function aliasPresent(alias, text) {
   // Optional trailing "s" or "es" so English plurals match (peanuts, eggs,
@@ -1611,6 +1660,7 @@ function aliasPresent(alias, text) {
     const before = (m[1] || '').trim().replace(/[-\s]+$/, '').toLowerCase();
     const after = (m[2] || '').toLowerCase();
     if (NEGATING_SUFFIX.has(after)) continue;                 // "milk-free"
+    if (guard.after?.includes(after)) continue;               // "beet sugar"
     if (guard.before.includes(before)) continue;              // "coconut milk"
     if (NEGATING_PREFIX.has(before)) continue;                // "no milk"
     if (after === 'of' && guard.afterOf.length) {
@@ -1785,7 +1835,10 @@ export function findTagByAlias(text) {
   //    snake_case ids simply never whole-word-match normal text. Longest
   //    candidate first so "cheddar cheese" beats "cheese", and the first
   //    matching tag (TAG_LIST order = concern priority) wins.
+  const plantClaim = claimsPlantBased(norm);
   for (const t of TAG_LIST) {
+    // B12 — skip dairy tags entirely when the name declares itself plant-based.
+    if (plantClaim && isDairyTag(t)) continue;
     const candidates = [t.id, ...t.aliases].sort((a, b) => b.length - a.length);
     for (const c of candidates) {
       if (aliasPresent(c.toLowerCase(), norm)) return t;
@@ -1816,7 +1869,12 @@ export function findAllTagsByAlias(text) {
   const norm = (text || '').trim().toLowerCase();
   if (!norm) return [];
   const found = [];
+  // B12 — same plant-claim rule as findTagByAlias. This checker's own comment
+  // requires it: "A checker with looser matching than the tagger would report
+  // phantom drops on every scan and train everyone to ignore it."
+  const plantClaim = claimsPlantBased(norm);
   for (const t of TAG_LIST) {
+    if (plantClaim && isDairyTag(t)) continue;
     const candidates = [t.id, ...t.aliases];
     if (candidates.some((c) => aliasPresent(c.toLowerCase(), norm))) found.push(t.id);
   }

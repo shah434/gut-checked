@@ -659,10 +659,16 @@ function countFacts(ingredients) {
   // Without this, an unconfirmed model guess could inflate "N additives" —
   // a number stated as fact — off a mismatched tag.
   const isConfident = (i) => i.source !== 'model' || (typeof i.confidence === 'number' && i.confidence >= MODEL_VERDICT_CONFIDENCE);
-  const additiveCount = (ingredients || [])
+  // `derived` entries are extra TAGS pulled out of a bracketed item's
+  // sub-ingredients (B24, ingredient-tagging.js) — they carry a real concern
+  // for the verdict but they are not separate lines on the label. Both numbers
+  // here are spoken to the user as fact ("0 of the 5 ingredients are
+  // factory-made"), so they must count what is printed on the packet.
+  const printed = (ingredients || []).filter((i) => !i.derived);
+  const additiveCount = printed
     .filter((i) => i.tag && isConfident(i) && [...attributesOf(i.tag, i.name)].some((a) => ADDITIVE_ATTRIBUTES.includes(a) && a !== 'nutrient_fortification'))
     .length;
-  const total = (ingredients || []).length;
+  const total = printed.length;
   return {
     counts: { ingredients: total, additives: additiveCount },
     fact: fact({

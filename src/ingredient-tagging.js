@@ -162,10 +162,48 @@ export function retagAgainstWatchlist(ingredients) {
     // highest-severity match via pickBestTag when several pieces match
     // different tags (allergy beats religious/lifestyle/footnote) means a
     // real restriction no longer loses to an incidental word share.
-    const candidates = [findTagByAlias(ing.name)];
-    for (const sub of ing.subIngredients || []) candidates.push(findTagByAlias(sub.name));
+    const subTags = (ing.subIngredients || [])
+      .map((sub) => ({ sub, tag: findTagByAlias(sub.name) }))
+      .filter((x) => x.tag);
+    const candidates = [findTagByAlias(ing.name), ...subTags.map((x) => x.tag)];
     const dictTag = pickBestTag(candidates);
     if (dictTag) {
+      // B24 (2026-09-17) — EVERY concerning sub-ingredient is emitted, not just
+      // the winner. pickBestTag keeps one tag per item, and that silently drops
+      // the rest: "Vegetable Extracts (spinach, beet, shiitake mushroom)" tagged
+      // `leafy_veg` off spinach and stopped, so a Jain user (for whom leafy veg
+      // is opt-in and OFF by default, while mushroom is ON) was told the product
+      // fits their rules. Live, 2/2. Ties go to whichever candidate came first,
+      // so which rule survives is an accident of ingredient order.
+      //
+      // The item's OWN entry is unchanged — same name, same winning tag — so
+      // nothing that reads the primary entry sees a difference. The extra tags
+      // ride along as additional entries named after the sub-ingredient they
+      // came from, which is also what the verdict then says ("Has Shiitake
+      // Mushroom" rather than "Has Vegetable Extracts").
+      //
+      // `derived: true` marks them as not-a-real-line-on-the-label. panel-facts
+      // excludes them from its ingredient COUNT, which is user-facing prose
+      // ("0 of the 5 ingredients are factory-made") and must keep matching what
+      // is printed on the packet.
+      //
+      // One entry per distinct tag: several sub-ingredients sharing a tag
+      // ("spinach, kale" → both leafy_veg) add one entry, not one each.
+      const seen = new Set([dictTag.id]);
+      const extras = [];
+      for (const { sub, tag } of subTags) {
+        if (seen.has(tag.id)) continue;
+        seen.add(tag.id);
+        extras.push({
+          name: sub.name,
+          tag: tag.id,
+          confidence: 1,
+          source: 'dictionary',
+          conflict: false,
+          derived: true,
+          ...pos,
+        });
+      }
       return [{
         name: ing.name,
         tag: dictTag.id,
@@ -173,7 +211,7 @@ export function retagAgainstWatchlist(ingredients) {
         source: 'dictionary',
         conflict: !!(ing.tag && ing.tag !== dictTag.id),
         ...pos,
-      }];
+      }, ...extras];
     }
     // Dictionary miss — trust Claude's tag ONLY if it names a real watchlist
     // tag. An invented/unknown tag is discarded (tag: null), never surfaced.

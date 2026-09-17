@@ -17,12 +17,16 @@
 
 import { effectiveRestrictions, overlayCategoryFor, hasConfirmedDiet } from './profiles.js';
 import { CATEGORIES, TAGS, TIERS } from './watchlist.js';
+import { isRestricted } from './profile-edit.js';
 import {
   confirmedRemovableCategories, categoryRuleId, parseRuleId, ruleLabel, ruleAddedAt,
   planUnflag,
 } from './profile-edit.js';
 
-const BASE_DIET_LABELS = {
+// Exported 2026-09-17 (B28): commands.js names the user's current diet in the
+// "I haven't changed anything yet" reply, and a second copy of this map would
+// drift from the profile card that users read it next to.
+export const BASE_DIET_LABELS = {
   vegetarian: 'Vegetarian',
   vegan: 'Vegan',
   eggetarian: 'Eggetarian',
@@ -215,7 +219,24 @@ export function removableRules(user) {
   // a tag id and a category id) must not produce a second, duplicate row.
   const asCategories = new Set(confirmedRemovableCategories(user));
   const tagRules = [...new Set([...personal, ...variancePoints])]
-    .filter((tag) => TAGS[tag] && !allowed.has(tag) && !asCategories.has(tag));
+    .filter((tag) => TAGS[tag] && !allowed.has(tag) && !asCategories.has(tag))
+    // B35 (2026-09-17) — and it must be ACTUALLY FLAGGED, not merely
+    // flaggable. `variancePoints` includes opt-in tags that are OFF by default
+    // (leafy_veg is `optIn: ['jain']`), and the `allowed` filter above only
+    // drops tags explicitly overridden to 'allow' — a tag that was never
+    // turned on has no override, so it was offered anyway.
+    //
+    // Live: a Jain user's picker listed "Leafy veg"; typing it answered
+    // "Done — leafy veg unflagged. ✏️" and the next picker showed the same
+    // count with Leafy veg still in it, two pickers running. The app reported
+    // success for a removal that could not happen, because there was nothing
+    // to remove.
+    //
+    // isRestricted is the one definition of "is this on" (profile-edit.js) and
+    // is what the verdict itself asks, so the picker can no longer disagree
+    // with the scan. The comment above already promised "currently-flagged
+    // only"; this is what makes it true.
+    .filter((tag) => isRestricted(user, tag));
 
   // Confirmed categories are rules the user set too, and were removable by
   // no path at all before 2026-07-27 — not the pickers, not a typed edit.

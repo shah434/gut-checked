@@ -378,8 +378,18 @@ export function splitIngredientText(raw) {
 // ingredient is — neither question applies to a contamination warning.
 export function toTaggableEntries(split) {
   return [
+    // subIngredients carried through (B24, 2026-09-17). This map used to drop
+    // them, so on every path that assembles entries here — pasted text and the
+    // labeled-list branch — the tagger only ever saw the whole bracketed string
+    // and never its parts. Live: a Jain user's
+    // "Vegetable Extracts (spinach, beet, shiitake mushroom)" came back
+    // ✅ Fits your rules, 2/2. The breakdown was being computed correctly the
+    // whole time and thrown away one step before the only consumer that wants
+    // it. retagAgainstWatchlist already reads the field (2026-08-20) — it just
+    // never arrived from this direction.
     ...(split?.ingredients || []).map((i) => ({
       name: i.name, tag: null, confidence: null, position: i.position, bucket: i.bucket,
+      subIngredients: i.subIngredients || [],
     })),
     ...(split?.advisory || []).map((name) => ({
       name, tag: null, confidence: null, position: null, bucket: null,

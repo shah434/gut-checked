@@ -485,13 +485,37 @@ function disclosureWorthKnowingRows(v, { suppressIdentity = false } = {}) {
   const notable = Array.isArray(v.notable) ? v.notable : [];
   const traditionHit = notable.find((n) => n.category === 'onion_garlic_potato');
 
-  const catLabels = [];
+  // B21 (2026-09-17) — a "may contain" advisory must not be reported as
+  // "contains".
+  //
+  // This row hardcoded one verb and never asked where the tag came from, so a
+  // user with no declared allergy scanning Just Date syrup — whose entire
+  // ingredient list is "ORGANIC DATES" and whose label reads "ALLERGEN
+  // ADVISORY: MANUFACTURED IN A FACILITY THAT PROCESSES PEANUTS AND TREE
+  // NUTS" — was told the product "contains tree nuts and peanut". False on
+  // its face, and it pushes people off food they can eat. Seen on 5+ products
+  // in one run.
+  //
+  // The VERDICT path (renderVerdict, ~900 lines below) already gets this
+  // right: it splits `v.allergens` into advisory and direct, tests each name
+  // against ADVISORY_NAME_RE, and gives each its own voice. This is that same
+  // rule applied here — the same regex, already defined in this file for the
+  // same purpose — rather than a second, parallel idea of what an advisory is.
+  //
+  // Split on the notable's own NAME (the label's words), while the row still
+  // renders the CATEGORY label, which is what makes "peanut" read as "peanut"
+  // rather than "manufactured in a facility that processes peanuts".
+  const directLabels = [];
+  const advisoryLabels = [];
   const seen = new Set();
   for (const n of notable) {
     if (n === traditionHit) continue;
     const label = HEADS_UP_ALLERGEN_LABEL[n.category] || n.category.replace(/_/g, ' ');
-    if (!seen.has(label)) { seen.add(label); catLabels.push(label); }
+    if (seen.has(label)) continue;
+    seen.add(label);
+    (ADVISORY_NAME_RE.test(shortNotableName(n.name) || '') ? advisoryLabels : directLabels).push(label);
   }
+  const catLabels = [...directLabels, ...advisoryLabels];
 
   const rows = [];
   if (!suppressIdentity && traditionHit) {
@@ -500,7 +524,15 @@ function disclosureWorthKnowingRows(v, { suppressIdentity = false } = {}) {
   if (v.btw) rows.push(`💡 _Wellness_: ${v.btw}`);
   const footnote = footnoteRow(v.footnotes);
   if (footnote) rows.push(`🧾 _Also in here_: ${footnote}`);
-  if (!suppressIdentity && catLabels.length) rows.push(`🚩 _Allergy_: contains ${namedPhrase(catLabels)}.`);
+  if (!suppressIdentity && catLabels.length) {
+    // Each keeps its own verb. Mixed reads as two short sentences, the same
+    // shape the verdict path uses when it has both kinds.
+    const said = [
+      directLabels.length ? `contains ${namedPhrase(directLabels)}` : null,
+      advisoryLabels.length ? `may contain ${namedPhrase(advisoryLabels)}` : null,
+    ].filter(Boolean).join('. ');
+    rows.push(`🚩 _Allergy_: ${said}.`);
+  }
   return rows;
 }
 
@@ -742,9 +774,28 @@ function stripMarkdown(s) {
   return s.replace(/[*_~`]/g, '');
 }
 
+// B15 (2026-09-17) — a PANEL HEADING is not a product name.
+//
+// Live, more than once: "*Nutrition Facts*" was shown as the product name
+// (IMG_6060, IMG_6074). The verdict under it was correct, but a heading
+// printed where the product belongs makes a right answer look broken.
+//
+// Only headings are rejected — text that is definitionally not a name, on
+// every label in the corpus. Database typos ("Mini Marsgmallows",
+// "Berry Schambering Frosted") are deliberately NOT touched: correcting a
+// name means guessing what it should have said, and guessing wrong renames
+// the product the user is holding. Those stay as filed under B15's note.
+const PANEL_HEADING_RE = /^(?:nutrition(?:al)? (?:facts?|information|info)|ingredients?|ingredient list|allergen(?:s| advisory| information)?|contains|serving size|distributed by|manufactured (?:by|for)|net (?:wt|weight)|best (?:before|by)|directions|storage)\b[\s:.,-]*$/i;
+
+// One fallback, shared by every caller (2026-09-17). The three call sites each
+// wrote their own bare 'This', which reads as a truncation rather than a
+// deliberate choice — "*This*" alone looks like the name failed to print.
+export const UNNAMED_PRODUCT = 'This product';
+
 export function displayName(name) {
   const raw = stripMarkdown(String(name || '').trim()).trim();
   if (!raw) return null;
+  if (PANEL_HEADING_RE.test(raw)) return null;
   if (raw.length <= NAME_CAP) return raw;
   const cut = raw.slice(0, NAME_CAP);
   const lastSpace = cut.lastIndexOf(' ');
@@ -1164,7 +1215,7 @@ export function renderVerdict(v) {
     // Bolded (2026-08-17, the §Worth-knowing rework) — matches verdict mode's
     // name line, which is bolded for the same reason. displayName already
     // strips *_~` so a stray character in an OFF title can't break the run.
-    body.push(`*${displayName(v.productName) || 'This'}*`);
+    body.push(`*${displayName(v.productName) || UNNAMED_PRODUCT}*`);
 
     // The veg call is the one thing we CAN say without a profile, so it leads
     // — as a plain statement about the food, not a verdict about the user.
@@ -1267,7 +1318,7 @@ export function renderVerdict(v) {
   //
   //   "🚫" on the reason line — the header symbol already says which way this
   //   went. A second symbol two lines down reads as a second verdict.
-  const nameLine = displayName(v.productName) || 'This';
+  const nameLine = displayName(v.productName) || UNNAMED_PRODUCT;
 
   if (v.verdict === 'not_safe') {
     const violations = (v.violations && v.violations.length) ? v.violations : (v.deciding ? [v.deciding] : []);
@@ -1296,9 +1347,38 @@ export function renderVerdict(v) {
       // Two named inline, then an honest tail. §3.4: with no gloss the tail
       // attaches to the sentence; with one it gets its own, because a gloss
       // has already closed the sentence.
-      const shownViolations = violations.slice(0, 2);
+      // B17/B38 (2026-09-17) — the user's OWN declared rules get the two
+      // slots first.
+      //
+      // Live: someone allergic to peanut, sesame AND milk scanned the Vosges
+      // bar and read "May contain egg (animal-derived). May contain peanuts.
+      // And more." — the first slot went to the vegetarian DEFAULT (egg), and
+      // two of the three allergies they typed in themselves appeared nowhere
+      // in the message. The Worth-knowing row cannot rescue them either: it
+      // deliberately lists only allergens the user has NOT declared (see its
+      // comment below), so a declared allergy that loses its slot here is
+      // invisible.
+      //
+      // `profileParts` already classifies every restriction as 'avoid' (a rule
+      // the user declared) or 'identity'/'default' (their diet or tradition),
+      // so no new judgement is invented here — the ordering just reads a
+      // distinction profiles.js has always drawn. Sort is stable, so within
+      // each group the evaluator's own order is preserved and a scan with only
+      // declared rules, or only diet rules, is completely unchanged.
+      //
+      // The CAP stays at two, deliberately: B17's own note records that the
+      // two-line tail exists to stop a multi-violation ❌ turning into a list,
+      // and "Explain more" already names every violation.
+      const declaredLabels = new Set(
+        (v.profileParts || []).filter((p) => p?.kind === 'avoid').map((p) => p.label)
+      );
+      const ownRuleFirst = declaredLabels.size
+        ? [...violations].sort((a, b) =>
+            (declaredLabels.has(a?.violates) ? 0 : 1) - (declaredLabels.has(b?.violates) ? 0 : 1))
+        : violations;
+      const shownViolations = ownRuleFirst.slice(0, 2);
       const shown = shownViolations.map(violationPhrase);
-      const more = violations.length > 2;
+      const more = ownRuleFirst.length > 2;
       const lastHasGloss = /—/.test(shown[shown.length - 1]);
       let reason;
       if (shownViolations.some(isAdvisoryViolation)) {
@@ -1545,7 +1625,7 @@ function finishVerdict(v, body) {
 // line below, so this is just the one repeated fact worth paying for — what
 // the verdict was ABOUT — not restating the verdict itself a second time.
 function recapLine(productName) {
-  const name = displayName(productName) || 'This';
+  const name = displayName(productName) || UNNAMED_PRODUCT;
   return `*${name}*`;
 }
 

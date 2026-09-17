@@ -236,10 +236,17 @@ export function effectiveRestrictions(user) {
   // hold it (canUnflag). Enforcing the permission rule ONLY at write time
   // meant an override could outlive the profile that authorized it: a BAPS
   // user taps "It's fine for me" on onion (a documented BAPS variance point),
-  // later switches to Jain — where onion is deliberately NOT a variance point
-  // — and the stale override kept clearing onion on every scan, through a
-  // path canUnflag itself refuses, with no way to see or undo it (verified
-  // 2026-07-27). Checked here rather than in verdict-eval.js because this is
+  // later switches to Jain, and the stale override kept clearing onion on
+  // every scan, through a path canUnflag itself refuses, with no way to see or
+  // undo it (verified 2026-07-27).
+  //
+  // CAVEAT on that worked example (B34, 2026-09-17): onion became a Jain
+  // variance point in 78a4a3b (2026-08-13) and the owner has confirmed it
+  // stays that way. So a Jain user IS entitled to an onion override, and this
+  // guard no longer strips it — the example above no longer describes live
+  // behaviour. The GUARD itself is untouched and still does its job for any
+  // tag the target profile does not entitle; only its illustration went
+  // stale. Do not "fix" the example by re-locking onion. Checked here rather than in verdict-eval.js because this is
   // the one place that has the whole user; every consumer (verdict, "why",
   // the profile view, the verdict-cache fingerprint) then sees the same
   // corrected set instead of each re-deriving it.

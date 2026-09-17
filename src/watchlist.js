@@ -1314,8 +1314,15 @@ export const CATEGORIES = {
   // longer extends a shared parent; onion/garlic/allium_family/
   // natural_flavors_opaque are tagged directly onto 'jain' and 'baps' in
   // TAG_LIST instead. Onion/garlic ARE variance points here (BAPS's own
-  // dietary rules describe them as "flexible: permitted") — the one
-  // difference from Jain, where they're non-negotiable.
+  // dietary rules describe them as "flexible: permitted").
+  //
+  // They are variance points for JAIN too, as of commit 78a4a3b (2026-08-13),
+  // which replaced the Jain list and removed the comment that had said the
+  // opposite. That became a live finding (B34, 2026-09-16): a Jain user can
+  // say "onion is fine for me" and onion then passes on every scan. Confirmed
+  // as INTENDED by the product owner on 2026-09-17 — onion stays switchable
+  // for Jain. Stated here because this sentence used to claim the reverse and
+  // was read as the rule.
   baps: {
     label: 'BAPS Swaminarayan',
     discriminators: ['onion', 'garlic'],

@@ -422,7 +422,37 @@ export const RE_EDIT_SIGNAL = /\b(?:remove|unflag|stop flagging|don'?t flag|no l
 // Indirect avoidance phrasing. Fires even when the food named is one we don't
 // track: "I can't track celery yet" is a far better answer than silence, and
 // only the parser can tell which case it is.
-const RE_AVOIDANCE_SIGNAL = /\b(?:can'?t|cannot|can not|couldn'?t|won'?t)\s+(?:eat|have|take|touch|do)\b|\bsensitive to\b|\bstay(?:s)? away from\b|\bkeep\s+[\w\s]{0,20}?\s*away\b|\b(?:i|we|they|he|she)\s+avoid\b|\bavoid(?:s|ing)?\b|\breact(?:s|ion)?\s+to\b|\bmakes?\s+(?:me|him|her|them|us)\s+(?:sick|ill)\b|\b(?:is|are)\s+an?\s+problem\b|\b(?:is|are)\s+a\s+problem\b|\bhave\s+an?\s+[\w\s]{0,20}?(?:issue|problem)\b|\bno\s+[\w\s]{0,20}?\s+for me\b|\bwatch out for\b|\bnot? good (?:for|with)\b/i;
+// B30/B32 (2026-09-17) — three gaps measured directly against this function,
+// each a silent no-op on a message about someone's diet:
+//
+//   "I do not eat onion"   -> false   ("don't" worked, the expanded form did not)
+//   "we don't eat garlic"  -> false   (plural subject was only accepted on `avoid`)
+//   "I am gluten free"     -> false   ("I am allergic to gluten" worked)
+//   "I am dairy free"      -> false   (found while checking the above)
+//   "we are vegetarian"    -> false   (ditto)
+//
+// The last three are the app's OWN labels for its rules — it prints
+// "Gluten-free" and "Dairy-free" in the profile card and then does not
+// recognise them when typed back. CLAUDE.md's rule for this function is
+// explicit: "bias it toward firing, since a miss is a silent no-op on a
+// safety-critical message." A false positive costs one parser call and an
+// honest "I couldn't make that a rule"; a false negative costs the user a
+// rule they believe they set.
+//
+// Added below: the expanded do-not form, first-person-plural and third-person
+// subjects on the eat/have verbs, and the "<subject> is/am/are <food>-free"
+// shape.
+//
+// DIET words are deliberately NOT added here. "I am vegan" must stay false —
+// `tests/edit-parser.test.js` asserts it, because a diet statement is routed
+// by classify.js to the diet-setting journey, not to this ingredient-rule
+// parser. Sending it here would put two owners on one message. "I am gluten
+// free" is a different thing despite the similar shape: Gluten-free is a
+// CATEGORY RULE this parser owns, not a diet. So the pattern matches
+// "<something>-free" and stops short of the diet vocabulary.
+const RE_FREE_FROM_SIGNAL = /\b(?:i|we|they|he|she)\s*(?:'m|'re)?\s*(?:am|are|is)?\s*(?:a|an)?\s*[\w-]+[\s-]free\b/i;
+
+const RE_AVOIDANCE_SIGNAL = /\b(?:i|we|they|he|she)\s+(?:do(?:es)?\s+not|do(?:es)?n'?t)\s+(?:eat|have|take|touch)\b|\b(?:can'?t|cannot|can not|couldn'?t|won'?t)\s+(?:eat|have|take|touch|do)\b|\bsensitive to\b|\bstay(?:s)? away from\b|\bkeep\s+[\w\s]{0,20}?\s*away\b|\b(?:i|we|they|he|she)\s+avoid\b|\bavoid(?:s|ing)?\b|\breact(?:s|ion)?\s+to\b|\bmakes?\s+(?:me|him|her|them|us)\s+(?:sick|ill)\b|\b(?:is|are)\s+an?\s+problem\b|\b(?:is|are)\s+a\s+problem\b|\bhave\s+an?\s+[\w\s]{0,20}?(?:issue|problem)\b|\bno\s+[\w\s]{0,20}?\s+for me\b|\bwatch out for\b|\bnot? good (?:for|with)\b/i;
 
 export function shouldTryProfileEdit(text) {
   const t = (text || '').trim();
@@ -433,5 +463,5 @@ export function shouldTryProfileEdit(text) {
   // gelatin?", "what should I avoid?") and this is the one cheap way to keep
   // them out without narrowing the patterns themselves.
   if (/\?\s*$/.test(t)) return false;
-  return RE_AVOIDANCE_SIGNAL.test(t);
+  return RE_AVOIDANCE_SIGNAL.test(t) || RE_FREE_FROM_SIGNAL.test(t);
 }

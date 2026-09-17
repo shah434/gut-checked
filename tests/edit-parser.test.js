@@ -546,6 +546,50 @@ describe('parseProfileEdit — multi-target unflag (2026-07-25 fix)', () => {
 // positive costs one call that comes back "not an edit" and falls through
 // harmlessly; a false NEGATIVE is a silent no-op on safety-critical input.
 // Every phrase in the first block wrote NOTHING before 2026-07-27.
+// B30 / B32 (2026-09-17) — each of these was measured returning false against
+// the live function, and each is an ordinary way to state a dietary
+// restriction. A miss here is a SILENT no-op: no rule made, no error shown,
+// and the user is told to send a photo of a label instead. CLAUDE.md:
+// "bias it toward firing, since a miss is a silent no-op on a safety-critical
+// message."
+describe('shouldTryProfileEdit — phrasings that were silently ignored (B30/B32)', () => {
+  it.each([
+    'I do not eat onion',
+    'we do not eat onion',
+    "we don't eat garlic",
+    'they do not eat mushroom',
+    'I am gluten free',
+    'I am dairy free',
+    "I'm nut free",
+  ])('fires on %j', (phrase) => {
+    expect(shouldTryProfileEdit(phrase), phrase).toBe(true);
+  });
+
+  // The phrasings that already worked must keep working.
+  it.each([
+    "I don't eat onion",
+    "I can't eat onion",
+    'I avoid onion',
+    'I am allergic to gluten',
+  ])('still fires on %j', (phrase) => {
+    expect(shouldTryProfileEdit(phrase), phrase).toBe(true);
+  });
+
+  // And the widening must not swallow ordinary questions or plain chat. The
+  // trailing-"?" guard is what keeps the indirect patterns out of questions.
+  // "I am vegan" stays out on purpose: a DIET statement belongs to the
+  // diet-setting journey, not to this ingredient-rule parser.
+  it.each([
+    'are you dairy free?',
+    'is this gluten free?',
+    'what is in this',
+    'hello',
+    'send me a photo of the label',
+  ])('does not fire on %j', (phrase) => {
+    expect(shouldTryProfileEdit(phrase), phrase).toBe(false);
+  });
+});
+
 describe('shouldTryProfileEdit — misspelled allergy words (2026-09-14)', () => {
   // "alergic to peanut" returned false, so parseProfileEdit was never called
   // and a declared peanut allergy was dropped in silence — the user was told

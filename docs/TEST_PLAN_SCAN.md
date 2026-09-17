@@ -4215,3 +4215,41 @@ landed **2026-07-27**, so every pre-change picker expired seven weeks ago and
 the digit-acceptance code is now dead weight. Removing it is tidying, and it
 would remove the "a bare digit sent for an unrelated reason could resolve
 against an armed picker" risk the same note describes.
+
+### 13.3 Legacy digit replies — removed, and the live check is why
+
+Follow-up to §13.2, which noticed that CLAUDE.md justified still accepting bare
+digit replies "until its pending expires (7 days for `city_pick`, the longest)".
+That deadline was **2026-08-03** — seven weeks before this run. Four shims were
+still live: `diet_pick`, `category_pick`, `fast_pick`, `city_pick`.
+
+They mattered because two of those pickers **set allergy rules and diets**, and
+CLAUDE.md names the risk in the same breath: *a bare digit sent for an unrelated
+reason could resolve against an armed picker*.
+
+**The deterministic removal alone did nothing, and only the live test showed it.**
+After deleting every digit branch, a plain **"1"** at the gluten ask **still set
+Gluten-free**. Cause: `interpretPendingReply` is handed `options` with ids
+`"1"`, `"2"`, … — so a reply of `"1"` looks to the model exactly like a valid
+option id and comes back as `answer id=1`. The numbering had been removed from
+the UI, never from the prompt. A bare-digit reply is now refused before the
+interpreter too.
+
+| Check | Before | After |
+|---|---|---|
+| bare `"1"` at the category ask | ❌ set **Gluten-free** | ✅ nothing set |
+| bare `"1"` at the diet picker | ❌ set Vegetarian | ✅ nothing set |
+| tap **Gluten-free** (control) | ✅ | ✅ still sets it |
+| `resolveFastReply('3')` | `'ekasan'` | `null` |
+
+Also deleted ~75 lines that were a **second copy of the diet write** — two
+write paths for one action is what made B44 a three-place fix — plus `MENU_NUM`
+with the last thing that read it. Three tests were **inverted rather than
+deleted**: a digit must now NOT resolve, and the row name must still work.
+
+**A failure that was NOT this change, checked rather than assumed.** Tapping a
+city row returned *"Sorry — I couldn't look up that city right now"*. It does
+the same on the pre-change build (stash, redeploy, retest), and the tail gives
+the real cause: **`[cache] kv_write_error … KV put() limit exceeded for the
+day.`** — the staging KV daily quota, already a known trap. Not a product bug;
+city-picker testing is unreliable for the rest of today.

@@ -130,10 +130,23 @@ describe('resolvePending — diet_pick (PROFILE_ASK_NEEDS group), the button/lis
     expect(params.user.pending_action).toEqual(pending); // untouched
   });
 
-  it('a bare digit pick still works exactly as before', async () => {
+  // INVERTED 2026-09-17. This used to assert a bare "1" set Vegetarian — the
+  // shim for a picker armed before the 2026-07-27 de-numbering, 24h TTL, a
+  // window that shut seven weeks ago. A stray digit must no longer be able to
+  // SET SOMEBODY'S DIET.
+  it('a bare digit no longer picks a diet', async () => {
     mockFetch();
     const pending = { need: 'diet_pick', intent: intent() };
     const params = baseParams({ pending, text: '1', user: { pending_action: pending } });
+    await resolvePending(params, PROFILE_ASK_NEEDS);
+    // Nothing confirmed, and the question is still on the table.
+    expect(params.user.confirmed_profiles || []).toEqual([]);
+  });
+
+  it('the row name still picks a diet — the path a real tap takes', async () => {
+    mockFetch();
+    const pending = { need: 'diet_pick', intent: intent() };
+    const params = baseParams({ pending, text: 'Vegetarian', user: { pending_action: pending } });
     expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
     expect(params.user.pending_action).toBeNull();
   });
@@ -570,10 +583,21 @@ describe('resolvePending — category_pick fuzzy replies (context-aware fallback
     choices: ['Gluten-free', 'None — just those ingredients'],
   });
 
-  it('a bare digit still resolves with no Claude call', async () => {
-    const calls = mockFetch();
+  // INVERTED 2026-09-17, same removal. This picker's rows SET ALLERGY RULES,
+  // so it is the sharpest case of the risk CLAUDE.md names: "a bare digit sent
+  // for an unrelated reason could resolve against an armed picker".
+  it('a bare digit no longer picks an allergy rule', async () => {
+    mockFetch();
     const pending = catPending();
     const params = baseParams({ pending, text: '1', user: { pending_action: pending, confirmed_profiles: [] } });
+    await resolvePending(params, PROFILE_ASK_NEEDS);
+    expect(params.user.confirmed_profiles || []).toEqual([]);
+  });
+
+  it('the row name still resolves with no Claude call', async () => {
+    const calls = mockFetch();
+    const pending = catPending();
+    const params = baseParams({ pending, text: 'Gluten-free', user: { pending_action: pending, confirmed_profiles: [] } });
     expect(await resolvePending(params, PROFILE_ASK_NEEDS)).toBe(true);
     expect(calls.some((c) => c.url.includes('api.anthropic.com'))).toBe(false);
   });
@@ -1329,13 +1353,17 @@ describe('chained diet ask — after a POSITIVE allergy answer only', () => {
     need: 'category_pick', intent: intent(), categoryId: 'gluten_free',
     choices: ['Gluten-free', 'None — just those ingredients'],
   });
+  // The positive answer is typed as the ROW'S OWN NAME. It used to be the
+  // bare digit '1'; that shortcut was removed 2026-09-17 with the rest of
+  // the pre-de-numbering shims, and these tests are about the CHAINING, not
+  // about how the row was named.
   const waSends = (calls) =>
     calls.filter((c) => c.url.includes('graph.facebook.com')).map((c) => String(c.opts?.body || ''));
 
   it('arms the diet picker for a user who confirmed an allergy but has no diet', async () => {
     const calls = mockFetch();
     const pending = catPending();
-    const params = baseParams({ pending, text: '1', user: { pending_action: pending, confirmed_profiles: [] } });
+    const params = baseParams({ pending, text: 'Gluten-free', user: { pending_action: pending, confirmed_profiles: [] } });
     await resolvePending(params, PROFILE_ASK_NEEDS);
     expect(JSON.parse(params.user.pending_action).need).toBe('diet_pick');
     const sends = waSends(calls);
@@ -1345,7 +1373,7 @@ describe('chained diet ask — after a POSITIVE allergy answer only', () => {
   it('rides the confirmation as ONE message, never two', async () => {
     const calls = mockFetch();
     const pending = catPending();
-    const params = baseParams({ pending, text: '1', user: { pending_action: pending, confirmed_profiles: [] } });
+    const params = baseParams({ pending, text: 'Gluten-free', user: { pending_action: pending, confirmed_profiles: [] } });
     await resolvePending(params, PROFILE_ASK_NEEDS);
     const sends = waSends(calls);
     expect(sends).toHaveLength(1);
@@ -1358,7 +1386,7 @@ describe('chained diet ask — after a POSITIVE allergy answer only', () => {
     const calls = mockFetch();
     const pending = catPending();
     const params = baseParams({
-      pending, text: '1',
+      pending, text: 'Gluten-free',
       user: { pending_action: pending, base_diet: 'vegan', confirmed_profiles: ['vegan'] },
     });
     await resolvePending(params, PROFILE_ASK_NEEDS);
@@ -1375,7 +1403,7 @@ describe('chained diet ask — after a POSITIVE allergy answer only', () => {
     const calls = mockFetch();
     const pending = catPending();
     const params = baseParams({
-      pending, text: '1',
+      pending, text: 'Gluten-free',
       user: { pending_action: pending, base_diet: 'vegetarian', religious_overlay: 'jain' },
     });
     await resolvePending(params, PROFILE_ASK_NEEDS);
@@ -1395,7 +1423,7 @@ describe('chained diet ask — after a POSITIVE allergy answer only', () => {
     const calls = mockFetch();
     const pending = catPending();
     const params = baseParams({
-      pending, text: '1',
+      pending, text: 'Gluten-free',
       user: {
         pending_action: pending, confirmed_profiles: [],
         // The user answered the diet question already, on another surface.

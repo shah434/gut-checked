@@ -1270,81 +1270,16 @@ async function resolveDietPick({ phone, trimmed, messageType, user, env, ctx: wa
     return true;
   }
 
-  // LEGACY digit branch (2026-07-27). Row ids are diet NAMES now, so a tap on
-  // the current picker falls straight through to the typed path below — which
-  // resolves all six titles to exactly the diets these digits produce
-  // (verified before the change). This stays only because a diet_pick pending
-  // lives 24h, so a tap on a picker sent before the deploy still arrives as
-  // "1". Note it is NOT a renumbering: the map is untouched, so a stale "1"
-  // still means Vegetarian and can never land on a different diet.
-  const pick = /^[1-7]$/.test(norm) ? DIET_PICK_MAP[norm] : null;
-  if (!pick) {
-    // A tapped name, or genuinely typed text ("vegetarian, allergic to
-    // peanuts and sesame") — one path for both.
-    return resolveDietPickFreeText({ phone, trimmed, user, env, waitCtx });
-  }
-
-  // B44 — a tradition pick keeps a stricter base diet (see baseDietForPick).
-  const fields = { pending_action: null, base_diet: baseDietForPick(user, pick) };
-  // NOT necessarily this user's first-ever confirmation (2026-07-25 fix) —
-  // "change my diet" (rebuild-profile-update.js) re-arms this SAME diet_pick
-  // pending for an already-confirmed user, so a digit tap here can just as
-  // easily be a DIET SWITCH as a first pick. Keep any non-diet-identity
-  // entry (a category-ask-confirmed allergy also lives in confirmed_profiles
-  // — category-ask.js's ROW_ACTIONS) but replace the old diet identity,
-  // same reasoning and same DIET_IDENTITY_KEYS as resolveDietPickFreeText
-  // below.
-  const existingConfirmed = Array.isArray(user.confirmed_profiles) ? user.confirmed_profiles : [];
-  const nonDietEntries = existingConfirmed.filter((c) => !DIET_IDENTITY_KEYS.includes(c));
-  if (pick.religious_overlay) {
-    fields.religious_overlay = pick.religious_overlay;
-    fields.confirmed_profiles = nonDietEntries;
-  } else {
-    // Base-diet-only picks (Vegetarian/Eggetarian/Vegan/Non-vegetarian) set
-    // no overlay, and base_diet ALONE never signals confirmation to
-    // effectiveRestrictions (its DB default is 'vegetarian' for every user,
-    // picked or not) -- push into confirmed_profiles so the hasConfirmation
-    // gate actually fires and this user leaves disclosure mode.
-    fields.religious_overlay = null; // clear any prior overlay on a plain diet switch
-    fields.confirmed_profiles = [...new Set([...nonDietEntries, pick.base_diet])];
-  }
-  await updateUser(phone, fields, env);
-  // Merge the whole write, not just pending_action (2026-08-14):
-  // offerAllergyForm below builds the form model from this same object, and a
-  // stale confirmed_profiles here would render screen 2 showing the diet they
-  // just LEFT. The free-text path above has always done this.
-  Object.assign(user, fields);
-
-  // Every pick is a template, not a cage — the confirmation teaches
-  // customization in the same breath (BUSINESS_PLAN §4.5). Both Jain and
-  // Swaminarayan default to the strictest ruleset now (BAPS strictness
-  // removal) and customize via the same contextual "It's fine for me"
-  // ask — only the example ingredient differs per overlay.
-  const customizeLine = pick.religious_overlay === 'swaminarayan'
-    // "flexible" avoided on purpose (2026-07-28): it was one of the three old
-    // strictness LEVEL names, and none of those words should appear in
-    // user-facing copy anymore, even used in its ordinary sense.
-    ? `If your family's practice differs — like eating onion or garlic — just tell me and I'll remember.`
-    : pick.religious_overlay
-    ? `If your family's practice differs — like eating potatoes — just tell me and I'll remember.`
-    : `If anything's different for you, just tell me and I'll remember.`;
-  await sendMessage(
-    phone,
-    `Got it — you're set as ${pick.label}. From now on I'll check labels against that automatically. ${customizeLine}`,
-    env
-  );
-  // Terminal, and correct here — unlike a TOOL, a question genuinely is
-  // answered forever once answered (see resetAsk's note in ask-ledger.js).
-  // This branch always resolves a real diet, so no `diet` gate is needed.
-  await saveLedger(updateUser, phone, recordOutcome(loadLedger(user), DIET_ASK_KEY, 'accepted'), env);
-  logAsk(env, waitCtx, phone, 'diet_pick', 'accepted');
-
-  // Same follow-up as the free-text path — a digit tap names a diet and
-  // nothing else, so there is never an allergy in this message to collide
-  // with.
-  await offerAllergyForm({ phone, user, env });
-
-  return true;
+  // The LEGACY digit branch was REMOVED 2026-09-17, and with it ~75 lines
+  // that were a SECOND copy of the diet write. It existed only for a
+  // diet_pick armed before the 2026-07-27 de-numbering (24h TTL) — a window
+  // that shut seven weeks ago. Its own comment recorded that the typed path
+  // "resolves all six titles to exactly the diets these digits produce
+  // (verified before the change)", so deleting it changes no outcome.
+  //
+  // Worth more than the line count: two write paths for one action is what
+  // made B44 a three-place fix. One path now.
+  return resolveDietPickFreeText({ phone, trimmed, user, env, waitCtx });
 }
 
 // A profile ask ("want me to always flag peanut?") fires UNPROMPTED off a
@@ -1396,16 +1331,17 @@ async function resolveCategoryPickReply({ phone, trimmed, messageType, user, env
   // against the choices THIS pending stored, so a mid-flight wording change
   // can't shift what a stale record thinks was offered.
   //
-  // The bare digit is still accepted, and only because a category_pick armed
-  // before this change offered a numbered list and lives 24h — a tap on one
-  // of those rows still arrives as "2". Ambiguity resolves to NOTHING rather
+  // The bare-digit shortcut was REMOVED 2026-09-17. It existed only so a
+  // category_pick armed before the 2026-07-27 de-numbering — 24h TTL — still
+  // resolved; that window shut seven weeks ago. What it left behind was the
+  // exact risk CLAUDE.md warns about in the same breath: "a bare digit sent
+  // for an unrelated reason could resolve against an armed picker", and this
+  // picker's rows SET ALLERGY RULES. Ambiguity resolves to NOTHING rather
   // than a guess: on a safety rule, doing nothing beats doing the wrong thing.
   const norm = (s) => (s || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const target = norm(trimmed);
-  let label = pending.choices.find((c) => norm(c) === target) || null;
-  if (!label && /^[1-9]$/.test(trimmed.trim())) {
-    label = pending.choices[Number(trimmed.trim()) - 1] || null;
-  }
+  const label0 = pending.choices.find((c) => norm(c) === target) || null;
+  let label = label0;
   if (!label) {
     // A reply that uniquely PREFIXES one row ("peanut" for "Peanut allergy",
     // "none" for "None — just this ingredient"). One hit resolves; two or
@@ -1437,7 +1373,18 @@ async function resolveCategoryPickReply({ phone, trimmed, messageType, user, env
     return false; // falls through to normal dispatch — answer the question
   }
 
-  if (!label && messageType === 'text' && trimmed) {
+  // A BARE DIGIT never reaches the interpreter (2026-09-17). Removing the
+  // deterministic digit shortcut above achieved nothing on its own — verified
+  // live, a plain "1" still set Gluten-free — because the interpreter is
+  // handed `options` with ids "1", "2", …, so a reply of "1" looks to the
+  // model exactly like a valid option id and comes back as `answer id=1`.
+  // The numbering was removed from the UI, not from this prompt. Refusing it
+  // here is what actually closes "a bare digit sent for an unrelated reason
+  // could resolve against an armed picker" — and this picker sets ALLERGY
+  // RULES. A digit inside a real sentence ("flag the 1st one") is untouched:
+  // only a reply that is nothing but digits is refused.
+  const bareDigits = /^\d{1,3}$/.test((trimmed || '').trim());
+  if (!label && !bareDigits && messageType === 'text' && trimmed) {
     const ask = buildCategoryAsk(pending.categoryId);
     // When this ask's question was folded into the verdict's "Heads up:"
     // line (pending.folded — set by next-ask.js when it decided that,

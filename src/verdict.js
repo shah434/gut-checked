@@ -485,13 +485,37 @@ function disclosureWorthKnowingRows(v, { suppressIdentity = false } = {}) {
   const notable = Array.isArray(v.notable) ? v.notable : [];
   const traditionHit = notable.find((n) => n.category === 'onion_garlic_potato');
 
-  const catLabels = [];
+  // B21 (2026-09-17) — a "may contain" advisory must not be reported as
+  // "contains".
+  //
+  // This row hardcoded one verb and never asked where the tag came from, so a
+  // user with no declared allergy scanning Just Date syrup — whose entire
+  // ingredient list is "ORGANIC DATES" and whose label reads "ALLERGEN
+  // ADVISORY: MANUFACTURED IN A FACILITY THAT PROCESSES PEANUTS AND TREE
+  // NUTS" — was told the product "contains tree nuts and peanut". False on
+  // its face, and it pushes people off food they can eat. Seen on 5+ products
+  // in one run.
+  //
+  // The VERDICT path (renderVerdict, ~900 lines below) already gets this
+  // right: it splits `v.allergens` into advisory and direct, tests each name
+  // against ADVISORY_NAME_RE, and gives each its own voice. This is that same
+  // rule applied here — the same regex, already defined in this file for the
+  // same purpose — rather than a second, parallel idea of what an advisory is.
+  //
+  // Split on the notable's own NAME (the label's words), while the row still
+  // renders the CATEGORY label, which is what makes "peanut" read as "peanut"
+  // rather than "manufactured in a facility that processes peanuts".
+  const directLabels = [];
+  const advisoryLabels = [];
   const seen = new Set();
   for (const n of notable) {
     if (n === traditionHit) continue;
     const label = HEADS_UP_ALLERGEN_LABEL[n.category] || n.category.replace(/_/g, ' ');
-    if (!seen.has(label)) { seen.add(label); catLabels.push(label); }
+    if (seen.has(label)) continue;
+    seen.add(label);
+    (ADVISORY_NAME_RE.test(shortNotableName(n.name) || '') ? advisoryLabels : directLabels).push(label);
   }
+  const catLabels = [...directLabels, ...advisoryLabels];
 
   const rows = [];
   if (!suppressIdentity && traditionHit) {
@@ -500,7 +524,15 @@ function disclosureWorthKnowingRows(v, { suppressIdentity = false } = {}) {
   if (v.btw) rows.push(`💡 _Wellness_: ${v.btw}`);
   const footnote = footnoteRow(v.footnotes);
   if (footnote) rows.push(`🧾 _Also in here_: ${footnote}`);
-  if (!suppressIdentity && catLabels.length) rows.push(`🚩 _Allergy_: contains ${namedPhrase(catLabels)}.`);
+  if (!suppressIdentity && catLabels.length) {
+    // Each keeps its own verb. Mixed reads as two short sentences, the same
+    // shape the verdict path uses when it has both kinds.
+    const said = [
+      directLabels.length ? `contains ${namedPhrase(directLabels)}` : null,
+      advisoryLabels.length ? `may contain ${namedPhrase(advisoryLabels)}` : null,
+    ].filter(Boolean).join('. ');
+    rows.push(`🚩 _Allergy_: ${said}.`);
+  }
   return rows;
 }
 

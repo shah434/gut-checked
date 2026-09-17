@@ -319,7 +319,14 @@ export function readPending(storedValue) {
     // between the two taps.
     tradition_which_pick: 30 * 60 * 1000,         // 30 min
     rule_clear_confirm: 10 * 60 * 1000,           // 10 min — high stakes (bulk), mirrors delete_confirm/reset_confirm
-    city:                7 * 24 * 60 * 60 * 1000,
+    // B52 (2026-09-17): was 7 days — by far the longest in this table, where
+    // every confirmation is 10-30 min and even the 24h ones match a WhatsApp
+    // session. An unanswered "which city?" is not a week-long commitment, and
+    // while it was armed it refused every pasted label. 30 min matches the
+    // other "one specific just-asked question" pendings (food_followup,
+    // rule_remove_pick). city_pick keeps its 7 days deliberately — see
+    // CLAUDE.md on pickers armed before the de-numbering change.
+    city:                30 * 60 * 1000,
     city_pick:           7 * 24 * 60 * 60 * 1000,
     // Tied to one specific just-asked question, not a long-lived browsing
     // session — same 30-min window as rule_remove_pick/food_followup.

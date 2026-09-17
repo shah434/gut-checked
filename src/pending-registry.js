@@ -70,6 +70,7 @@ import { DIET_IDENTITY_KEYS, hasConfirmedDiet, hasConfirmedAllergy } from './pro
 import { buildSelectModel } from './select-form.js';
 import { createSession, deleteSessionsForPhone } from './select-session.js';
 import { parseProfileEdit, shouldTryProfileEdit, isActionableEdit, looksMixedEdit } from './edit-parser.js';
+import { looksLikeIngredientList } from './classify.js';
 import { logAsk } from './ask-events.js';
 import { loadLedger, recordOutcome, resetAsk, saveLedger, canAsk, recordShown, dietClock, DIET_ASK_KEY } from './ask-ledger.js';
 import {
@@ -1371,6 +1372,24 @@ function isQuestionNotAnswer(trimmed) {
 }
 
 async function resolveCategoryPickReply({ phone, trimmed, messageType, user, env, ctx: waitCtx, track, pending }) {
+  // B48 (2026-09-17, 3/3): a fresh ingredients paste arriving while this ask
+  // was armed came back as "Got it — I'll leave that alone" and NOTHING else.
+  // The label was never scanned, and the decline branch below writes
+  // declined_asks plus the ledger, so the offer was retired for good — a
+  // following `barley malt, wheat flour, salt` then returned a bare ✅ with no
+  // gluten offer at all. The user was opted out of a rule they never declined,
+  // by a message that was not an answer.
+  //
+  // The interpreter further down has exactly the right branch for this
+  // (`decision === 'unrelated'` clears the pending and falls through); it was
+  // simply calling a label a DECLINE instead. This check runs before any of
+  // that, on the same principle as B53: a pasted label is data, never a reply.
+  //
+  // Returning false leaves the pending ARMED, so the question stays on the
+  // table and the user's real answer still resolves later — the same shape as
+  // the sibling resolveCategoryWhichPickReply, which has always been immune
+  // because it returns false on anything that is not a clear yes/no.
+  if (messageType === 'text' && looksLikeIngredientList(trimmed)) return false;
   // Membership, not index arithmetic (2026-07-27): a row id IS its title
   // now, so a tap and a typed name arrive as the same token and both resolve
   // here with no model call. Matched case- and punctuation-insensitively

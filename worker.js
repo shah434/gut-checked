@@ -3,7 +3,7 @@
 // worker.js — Main Cloudflare Worker handler
 // location.js now used only by rebuild-restaurant.js
 // ============================================
-import { classify } from './src/classify.js';
+import { classify, looksLikeIngredientList } from './src/classify.js';
 import { readPending, serializePending } from './src/pending.js';
 import { rulesFor, resolveFastReply, FAST_MENU_LIST, UPVAS_MENU_BUTTONS } from './src/fasting-rules.js';
 import { handleRebuildSunset, rebuildSunsetClaims } from './src/rebuild-sunset.js';
@@ -860,12 +860,33 @@ export default {
           // mid-selection and their next reply needs the pending to resolve.
           // If their message wasn't bare enough for isBareReply, nudge them back.
           if (stalePending.need === 'city_pick' || stalePending.need === 'city') {
-            const max = stalePending.choices?.length || 0;
-            const msg = max > 0
-              ? `Please reply with a number (1–${max}) or type the city name`
-              : `Please type the city name`;
-            await sendMessage(phone, msg, env);
-            return new Response('OK', { status: 200 });
+            // B52 (2026-09-17): a pasted LABEL is never a city name, and
+            // answering it with "Please type the city name" took the core of
+            // the product away. Live: ask "when is sunset", never answer, and
+            // every pasted ingredients list was refused this way — for up to
+            // SEVEN DAYS, the city pending's TTL. Photos still scanned and
+            // profile edits still landed, so only the pasted path was dead,
+            // which is the path the app itself invites ("or paste it here,
+            // like: Ingredients: sugar, salt, wheat flour") in the very
+            // message a blocked user keeps seeing.
+            //
+            // This does NOT preserve the city question, and that is worth
+            // being plain about: `pending_action` is one column, so if the
+            // scan arms a follow-up of its own ("Also spotted wheat and
+            // peanut — flag any?") it replaces the city pending and the
+            // sunset question is gone. Verified live. That is the same
+            // "user moved on" behaviour every other pending already gets
+            // from the branch just below, and it beats the alternative by a
+            // wide margin — a lost question the user can retype in three
+            // words, against a week with no typed scanning at all.
+            if (!looksLikeIngredientList(text)) {
+              const max = stalePending.choices?.length || 0;
+              const msg = max > 0
+                ? `Please reply with a number (1–${max}) or type the city name`
+                : `Please type the city name`;
+              await sendMessage(phone, msg, env);
+              return new Response('OK', { status: 200 });
+            }
           }
           await updateUser(phone, { pending_action: null }, env);
           user.pending_action = null;

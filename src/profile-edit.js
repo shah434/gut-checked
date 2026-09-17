@@ -34,7 +34,7 @@ import {
   effectiveRestrictions, overlayCategoryFor, canUnflag, REMOVABLE_CATEGORIES,
   ALLERGY_ONLY_CATEGORIES,
 } from './profiles.js';
-import { CATEGORIES, TAGS, TIERS, allTriggersForCategory } from './watchlist.js';
+import { CATEGORIES, TAGS, TIERS, allTriggersForCategory, tagLabelShort } from './watchlist.js';
 import { appearancesForCategory } from './category-ask.js';
 
 // ── Reading ─────────────────────────────────────────────────────────────────
@@ -241,7 +241,14 @@ export function parseRuleId(ruleId) {
 export function ruleLabel(ruleId) {
   const { kind, id } = parseRuleId(ruleId);
   if (kind === 'category') return CATEGORIES[id]?.label || id.replace(/_/g, ' ');
-  return id.replace(/_/g, ' ');
+  // B47 (2026-09-17): a real name where one exists. Before this, a TAG got
+  // `id.replace(/_/g, ' ')` and nothing else, so the picker offered "Brinjal
+  // figs" (one food, and it is two) and "Ginger turmeric fresh" while the web
+  // form said "Brinjal & figs" and "Fresh ginger / turmeric root". One table
+  // now, in watchlist.js. The id fallback stays for every tag without an
+  // entry — those are ordinary single words (gelatin, whey_casein) that
+  // already read fine.
+  return tagLabelShort(id) || id.replace(/_/g, ' ');
 }
 
 // Defined in profiles.js (canUnflag needs it, and importing back from here

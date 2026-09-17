@@ -509,17 +509,36 @@ export async function applyConversationalEdit({
     flagged = plan.added.map(ruleLabel);
     alreadyFlagged = plan.alreadyActive.map(ruleLabel);
     if (plan.added.length) {
+      // B46 (2026-09-17): declaring a rule ANSWERS the "Got allergies? Just
+      // tell me" nudge, so it must not fire afterwards. Live, a user said
+      // "I'm vegan" then "I'm allergic to dairy", was told "Done — I'll flag
+      // Dairy-free", and eleven seconds later the next verdict asked whether
+      // they had any allergies.
+      //
+      // The gate is `hasConfirmedAllergy`, which reads ALLERGY_ONLY_CATEGORIES
+      // — and `dairy_free` is deliberately NOT in that list, because a Vegan
+      // pick drags it in on its own and the nudge must still reach plain
+      // vegans. So the gate genuinely cannot tell a TYPED dairy allergy from
+      // the diet's side effect, and adding dairy_free to that list would
+      // silence the nudge for every vegan, which is the case the exclusion
+      // exists for.
+      //
+      // Recording it on the ASK instead sidesteps that entirely: the question
+      // has been answered, whatever the answer widened to, and it needs no
+      // migration (B16 — a new column is not free).
+      const flagFields = { ...plan.fields };
+      if (!user.allergy_hint_shown_at) flagFields.allergy_hint_shown_at = new Date().toISOString();
       // Checked, not assumed — see applyUnflag above. A failed write here is
       // the worst of the set: the user has just declared an allergy and is
       // told it is flagged when it is not.
-      const { ok: flagWriteOk } = await updateUser(phone, plan.fields, env);
+      const { ok: flagWriteOk } = await updateUser(phone, flagFields, env);
       if (!flagWriteOk) {
         await sendMessage(phone, PROFILE_WRITE_FAILED, env);
         return true;
       }
       // Keep the in-memory user in step — anything later in this same
       // request (a re-issued verdict, the profile view) reads `user`.
-      Object.assign(user, plan.fields);
+      Object.assign(user, flagFields);
       parts.push(`Done — I'll flag ${flagged.join(', ')} for you now. ✏️`);
     }
     if (alreadyFlagged.length) {
@@ -1170,6 +1189,12 @@ export async function resolveDietPickFreeText({ phone, trimmed, user, env, waitC
   // against the post-diet-write user so the category confirm sees the diet
   // identity this same message just set.
   const ruleIds = [...allAllergyTags, ...resolvedCategories.map(categoryRuleId)];
+  // B46, same reasoning as applyConversationalEdit — and this is the path most
+  // first-time allergies actually arrive through ("vegetarian, allergic to
+  // peanuts and sesame"), so leaving it out would fix the rarer half only.
+  if (ruleIds.length > 0 && !user.allergy_hint_shown_at) {
+    fields.allergy_hint_shown_at = new Date().toISOString();
+  }
   let namedRules = [];
   let editLog = { untrackable: finalUnresolved };
   if (ruleIds.length > 0) {

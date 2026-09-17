@@ -10,6 +10,7 @@ import { sendMessage, sendList } from './whatsapp.js';
 import { updateUser, PROFILE_WRITE_FAILED } from './database.js';
 import { DIET_PICKLIST, DIET_REPICK_BODY, dietRowsFor, dietFallbackSuffix } from './onboarding.js';
 import { sendProfileEditLink } from './pending-registry.js';
+import { BASE_DIET_LABELS } from './profile-view.js';
 
 export function profileUpdateClaims(user, intent, text) {
   return intent.journey === 'profile_update';
@@ -81,6 +82,54 @@ export async function handleProfileUpdate(phone, text, user, intent, env) {
       return true;
     }
     return false;
+  }
+
+  // B45 (2026-09-17): leaving a tradition by chat. Before this, "I am not Jain
+  // anymore" was a silent no-op — the overlay stayed on and nothing said so.
+  //
+  // Clears the OVERLAY ONLY. The base diet and every allergy survive, which is
+  // what the picker already does when you choose a plain diet (11.7.4), so
+  // both routes out of a tradition now land in the same state.
+  if (intent.params.community_remove) {
+    const had = user?.religious_overlay;
+    if (!had) {
+      await sendMessage(phone, `You don't have a tradition set right now — nothing to remove.`, env);
+      return true;
+    }
+    const label = had === 'swaminarayan' ? 'BAPS' : 'Jain';
+    // Checked, same reasoning as the declaration below: this tells the user a
+    // whole rule set no longer applies. Being wrong about that in the loosening
+    // direction is the worse half.
+    // The overlay was CARRYING the diet confirmation. When B44's additive path
+    // set the tradition it wrote `confirmed_profiles = nonDietEntries`,
+    // dropping 'vegan' from the list, because `hasConfirmedDiet` returns true
+    // for any user with an overlay (profiles.js:101). Clearing the overlay
+    // therefore dropped the user out of confirmed state, and the profile read
+    // "Diet: not set yet — checking as vegan for now" for someone who had said
+    // "I am vegan" four messages earlier. Caught live on the first run of this
+    // fix, not by the unit tests.
+    //
+    // Re-assert the base diet in confirmed_profiles, which is exactly what the
+    // picker writes when you choose a plain diet — so both routes out of a
+    // tradition land in the same state.
+    const existing = Array.isArray(user?.confirmed_profiles) ? user.confirmed_profiles : [];
+    const fields = { religious_overlay: null, pending_action: null };
+    if (user?.base_diet && !existing.includes(user.base_diet)) {
+      fields.confirmed_profiles = [...existing, user.base_diet];
+    }
+    const { ok } = await updateUser(phone, fields, env);
+    if (!ok) {
+      await sendMessage(phone, PROFILE_WRITE_FAILED, env);
+      return true;
+    }
+    Object.assign(user, fields);
+    const dietLabel = BASE_DIET_LABELS[user?.base_diet] || 'your diet';
+    await sendMessage(
+      phone,
+      `Done — I've removed your ${label} rules. You're still set as ${dietLabel}, and your allergies are unchanged.`,
+      env
+    );
+    return true;
   }
 
   // Fresh: explicit community declaration. Same cross-schema reasoning as

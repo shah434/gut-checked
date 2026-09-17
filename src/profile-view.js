@@ -86,7 +86,27 @@ Just scan a label, or say "change my diet" to pick one — and I'll remember it 
   const headerLines = [];
   if (baseDietLabel && dietConfirmed) headerLines.push(`Diet: ${baseDietLabel}`);
   else if (baseDietLabel) headerLines.push(`Diet: not set yet — checking as ${baseDietLabel.toLowerCase()} for now`);
-  if (overlayLabel) headerLines.push(`Tradition: ${overlayLabel}`);
+  if (overlayLabel) {
+    // B50 (2026-09-17): the view listed only the user's OWN rules, so a Jain
+    // profile said "10" while the remove picker on the same profile opened
+    // with "(Showing 9 of 20 …)". Both numbers were right and they disagreed,
+    // in one session. The tradition's rules ARE enforced — `potato starch` is
+    // a ❌ on a profile whose view never mentioned potato — they were just
+    // invisible here.
+    //
+    // A COUNT plus the first two, not the full list: ten more bullets under a
+    // heading that says "Allergy & ingredients flagged" would read as ten
+    // things the user set themselves, and 10.2.4 already showed the maximal
+    // profile is long. The picker behind "Remove ingredient" shows them all.
+    const traditionRules = removableRules({ ...user, restricted_ingredients: [] })
+      .filter((rule) => parseRuleId(rule).kind !== 'category');
+    const extra = traditionRules.length;
+    headerLines.push(
+      extra > 0
+        ? `Tradition: ${overlayLabel} — ${extra} more rules (${traditionRules.slice(0, 2).map(ruleLabel).join(', ')} and ${extra - 2} others)`
+        : `Tradition: ${overlayLabel}`
+    );
+  }
   if (!baseDietLabel && !overlayLabel && profile.profileLabel) {
     headerLines.push(`Diet: ${profile.profileLabel}`);
   }

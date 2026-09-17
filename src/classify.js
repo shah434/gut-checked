@@ -94,6 +94,26 @@ const RE_BARE_LEVEL = new RegExp(`^(${LEVEL_WORDS})[.!?]*$`, 'i');
 // Anchored at both ends so "I'm Jain, can I eat X?" doesn't fire.
 const RE_COMMUNITY_UPDATE = /^(?:i'?m|i am|make me|set (?:my community )?to|switch (?:my community|me) to|change (?:my community|me) to|i follow)\s+(?:a\s+)?(baps|jain)[?.!]*$/i;
 
+// B45 (2026-09-17): the affirmative above had no mirror, so *"I am not Jain
+// anymore"*, *"I am no longer Jain"* and *"remove Jain"* all fell through to
+// the food path and did NOTHING — the tradition stayed on, and the user was
+// never told their sentence was ignored. Verified by calling classify()
+// directly on all four phrasings. There was no way out of a tradition by chat
+// at all; only the picker or the web form.
+//
+// Anchored at both ends, exactly like the affirmative, so "I'm not Jain, can I
+// eat this?" is still a food question. `anymore/any more/no longer` is
+// optional because "I'm not Jain" on its own is a complete statement.
+const RE_COMMUNITY_REMOVE = new RegExp(
+  '^(?:'
+  + "(?:i'?m|i am)\\s+(?:not|no longer)\\s+(?:a\\s+)?(baps|jain)(?:\\s+(?:any\\s?more|no\\s?more))?"
+  + '|(?:remove|drop|clear|stop)\\s+(?:my\\s+)?(baps|jain)(?:\\s+(?:rules?|tradition|community))?'
+  + "|(?:i\\s+)?(?:don'?t|do not|no longer)\\s+follow\\s+(?:baps|jain)"
+  + '|(?:i\\s+)?stopped\\s+(?:being|following)\\s+(?:baps|jain)'
+  + ')[?.!]*$',
+  'i'
+);
+
 // Genuinely-unrelated signals. Deliberately conservative — we would rather
 // answer a borderline message than wrongly reject a real one. offtopic is the
 // LAST resort, only when nothing on-topic matched AND one of these fired.
@@ -328,6 +348,14 @@ export function classify(message, hasImage = false) {
     if (RE_STRICTNESS_UPDATE.test(text) || RE_BARE_LEVEL.test(text.trim())) {
       intent.journey = 'profile_update';
       intent.params.ask_level = true;
+      intent.prompt_blocks = [];
+      return intent;
+    }
+    // Checked BEFORE the affirmative: "I am not Jain" contains "jain", and a
+    // loose affirmative must never win a sentence that negates it.
+    if (RE_COMMUNITY_REMOVE.test(text)) {
+      intent.journey = 'profile_update';
+      intent.params.community_remove = true;
       intent.prompt_blocks = [];
       return intent;
     }

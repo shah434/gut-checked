@@ -1296,9 +1296,38 @@ export function renderVerdict(v) {
       // Two named inline, then an honest tail. §3.4: with no gloss the tail
       // attaches to the sentence; with one it gets its own, because a gloss
       // has already closed the sentence.
-      const shownViolations = violations.slice(0, 2);
+      // B17/B38 (2026-09-17) — the user's OWN declared rules get the two
+      // slots first.
+      //
+      // Live: someone allergic to peanut, sesame AND milk scanned the Vosges
+      // bar and read "May contain egg (animal-derived). May contain peanuts.
+      // And more." — the first slot went to the vegetarian DEFAULT (egg), and
+      // two of the three allergies they typed in themselves appeared nowhere
+      // in the message. The Worth-knowing row cannot rescue them either: it
+      // deliberately lists only allergens the user has NOT declared (see its
+      // comment below), so a declared allergy that loses its slot here is
+      // invisible.
+      //
+      // `profileParts` already classifies every restriction as 'avoid' (a rule
+      // the user declared) or 'identity'/'default' (their diet or tradition),
+      // so no new judgement is invented here — the ordering just reads a
+      // distinction profiles.js has always drawn. Sort is stable, so within
+      // each group the evaluator's own order is preserved and a scan with only
+      // declared rules, or only diet rules, is completely unchanged.
+      //
+      // The CAP stays at two, deliberately: B17's own note records that the
+      // two-line tail exists to stop a multi-violation ❌ turning into a list,
+      // and "Explain more" already names every violation.
+      const declaredLabels = new Set(
+        (v.profileParts || []).filter((p) => p?.kind === 'avoid').map((p) => p.label)
+      );
+      const ownRuleFirst = declaredLabels.size
+        ? [...violations].sort((a, b) =>
+            (declaredLabels.has(a?.violates) ? 0 : 1) - (declaredLabels.has(b?.violates) ? 0 : 1))
+        : violations;
+      const shownViolations = ownRuleFirst.slice(0, 2);
       const shown = shownViolations.map(violationPhrase);
-      const more = violations.length > 2;
+      const more = ownRuleFirst.length > 2;
       const lastHasGloss = /—/.test(shown[shown.length - 1]);
       let reason;
       if (shownViolations.some(isAdvisoryViolation)) {

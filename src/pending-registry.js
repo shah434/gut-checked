@@ -512,9 +512,29 @@ export async function applyConversationalEdit({
       parts.push(`Done — I'll flag ${flagged.join(', ')} for you now. ✏️`);
     }
     if (alreadyFlagged.length) {
-      parts.push(plan.added.length
-        ? `(Already flagging ${alreadyFlagged.join(', ')}.)`
-        : `Already flagging ${alreadyFlagged.join(', ')} for you — nothing to change`);
+      // B33 (2026-09-17) — say WHICH kind of "already". A rule the user set
+      // themselves and a rule their diet covers are different facts, and
+      // "Already flagging gelatin for you" on a vegetarian was followed by a
+      // profile card reading "none set". Mirrors the wording the removal side
+      // already uses for the same situation.
+      const dietCovered = new Set(plan.coveredByDiet || []);
+      const byDiet = plan.alreadyActive.filter((r) => dietCovered.has(r)).map(ruleLabel);
+      const byUser = plan.alreadyActive.filter((r) => !dietCovered.has(r)).map(ruleLabel);
+      // Named the same way the REMOVAL side names it (see plan.refused's
+      // `heldBy` below): the diet word is dropped entirely when we don't have
+      // it, rather than substituted, which is what produced "Your your diet".
+      const dietName = user.profile_label || user.profileLabel || user.diet || '';
+      if (byUser.length) {
+        parts.push(plan.added.length
+          ? `(Already flagging ${byUser.join(', ')}.)`
+          : `Already flagging ${byUser.join(', ')} for you — nothing to change`);
+      }
+      if (byDiet.length) {
+        parts.push(
+          `Your${dietName ? ` ${dietName}` : ''} profile already covers ${byDiet.join(', ')}`
+          + `, so there's nothing to add — I'll keep flagging it either way.`
+        );
+      }
     }
   }
 
@@ -527,8 +547,21 @@ export async function applyConversationalEdit({
   //
   // Only fires when exactly ONE bucket came back, so a message the parser DID
   // handle in full never picks up this line.
-  if (looksMixedEdit(text) && (edit.flag.length === 0) !== (edit.unflag.length === 0)) {
-    const missing = edit.flag.length === 0 ? 'the one to add' : 'the one to remove';
+  // B27 (2026-09-17) — the condition used to be an exclusive-or on the two
+  // buckets, which cannot fire when the parser filled NEITHER. Live:
+  // "add peanut, remove peanut" on a vegetarian returned only "peanut isn't on
+  // your list — nothing is flagging that right now", and the add half was
+  // never mentioned. That sentence lands in `refused`, leaving flag AND unflag
+  // empty, so the exclusive-or was false and this line was skipped.
+  //
+  // Now it fires whenever the message looked like two changes and the parser
+  // did NOT carry both of them through. A message genuinely handled in full
+  // (both buckets non-empty) still never picks the line up, which is the
+  // property the original condition was protecting.
+  const didFlag = edit.flag.length > 0;
+  const didUnflag = edit.unflag.length > 0;
+  if (looksMixedEdit(text) && !(didFlag && didUnflag)) {
+    const missing = !didFlag ? 'the one to add' : 'the one to remove';
     parts.push(
       `That looked like two changes in one message and I can only do one at a time — I haven't done ${missing}. `
       + `Send it on its own and I'll apply it, like "flag sesame" or "stop flagging peanut".`

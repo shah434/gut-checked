@@ -367,6 +367,16 @@ export function planFlag(user, tags, source = 'conversational_edit') {
   let overrides = readOverrides(user);
   const flagged = [];
   const alreadyFlagged = [];
+  // B33 (2026-09-17) — `alreadyFlagged` merges two facts that read very
+  // differently to a user: "you already set this rule yourself" and "your DIET
+  // already excludes this". Live: a vegetarian typing "flag gelatin for me"
+  // was told "Already flagging gelatin for you — nothing to change", and "my
+  // profile" then showed "Allergy & ingredients flagged: none set". Both true,
+  // together a contradiction, and the wording implies the user had set it.
+  // Tracked separately so the caller can say which one it is. The REMOVAL side
+  // already words this well ("that's a core rule for your Vegetarian profile,
+  // not something I can turn off by chat"); the add side had no equivalent.
+  const coveredByDiet = [];
 
   for (const tag of tagList) {
     // Never store a rule for a tag the watchlist doesn't know: profiles.js
@@ -387,6 +397,9 @@ export function planFlag(user, tags, source = 'conversational_edit') {
     const isAllergyTier = TAGS[tag].tier === TIERS.ALLERGY;
     if (!hadAllowOverride && (alreadyPersonal || (covered && !isAllergyTier))) {
       alreadyFlagged.push(tag);
+      // Personal rule wins the label when both are true — the user really did
+      // set it, and that is the more specific thing to say.
+      if (!alreadyPersonal) coveredByDiet.push(tag);
       continue;
     }
     // One write covers both cases: clear any earlier 'allow' (re-flagging
@@ -405,6 +418,7 @@ export function planFlag(user, tags, source = 'conversational_edit') {
     },
     flagged,
     alreadyFlagged,
+    coveredByDiet,
   };
 }
 
@@ -458,6 +472,10 @@ export function planAddRules(user, ruleIds, source = 'conversational_edit') {
     fields: { ...tagPlan.fields, ...catPlan.fields },
     added: [...tagPlan.flagged, ...catPlan.confirmed.map(categoryRuleId)],
     alreadyActive: [...tagPlan.alreadyFlagged, ...catPlan.alreadyConfirmed.map(categoryRuleId)],
+    // B33 — the subset of alreadyActive that is covered by the DIET rather
+    // than by a rule the user set. Categories are never diet-covered, so this
+    // comes from the tag side only.
+    coveredByDiet: [...tagPlan.coveredByDiet],
   };
 }
 

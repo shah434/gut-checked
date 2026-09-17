@@ -35,8 +35,9 @@ LOG_EXTRACTION = "false"
 # call on bytes they supply, and this webhook has no signature check.
 TEST_IMAGE_HOOK = "false"
 # Fault injection for the failed-write path (B1, 2026-09-17). MUST stay "false"
-# here. Even on, it only affects the reserved 1999995501 phone prefix, which no
-# real number can occupy — but prod has no reason to carry a live test hook, and
+# here. Even on, it only affects the two reserved prefixes — 1999995501 (writes
+# fail) and 1999995502 (the account DELETE fails, test-plan row 12.3.7) —
+# neither of which a real number can occupy — but prod has no reason to carry a live test hook, and
 # stating "false" explicitly is the same rule the two flags above follow:
 # absence must never be what keeps a hook shut.
 TEST_FAIL_WRITES = "false"

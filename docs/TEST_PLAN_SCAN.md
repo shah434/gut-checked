@@ -195,13 +195,13 @@ without the corpus. Groups 10.5 and 10.6 need one scan photo each.
 
 | # | Input | Expected | Result |
 |---|---|---|---|
-| 10.1.1 | Brand new user, first message | intro + the menu, not a cold verdict | |
-| 10.1.2 | "I'm vegetarian" / "I am vegan" / "I'm Jain" | diet set, confirmed back | |
-| 10.1.3 | "I have a peanut allergy" | stored as the CATEGORY, not the plain tag (that's what makes "may contain" a hard ❌) | |
-| 10.1.4 | "I'm allergic to peanuts and sesame" in one message | both added, both named back | |
+| 10.1.1 | Brand new user, first message | intro + the menu, not a cold verdict | **PASS** — *"Hello, I'm Samta 😄 — I check every ingredient against your own rules. 📸 Send a photo of any food label…"* plus the Sunrise / Sunset / Restaurants list. No verdict, no assumption. |
+| 10.1.2 | "I'm vegetarian" / "I am vegan" / "I'm Jain" | diet set, confirmed back | **PASS** — all three forms confirmed back by name across the day's runs (*"Got it — you're set as Vegetarian / Vegan / Jain."*). Jain additionally offers the customise link, which is its own tradition step, not a second confirmation. |
+| 10.1.3 | "I have a peanut allergy" | stored as the CATEGORY, not the plain tag (that's what makes "may contain" a hard ❌) | **PASS, proven by behaviour rather than by reading the record.** *"I have a peanut allergy"* → *"Done — I'll flag **Peanut allergy** for you now."* — the category label, not the bare tag. Then `wheat flour, sugar. May contain peanuts.` → **❌ "May contain peanuts."** A plain `peanut` tag does not make an advisory a hard ❌; only the promoted category does, so the verdict is the proof the storage is right. |
+| 10.1.4 | "I'm allergic to peanuts and sesame" in one message | both added, both named back | **PASS** — *"Done — I'll flag Peanut allergy, Sesame allergy for you now. ✏️"* Both named. (This path always handled multiples; the one that did not was "I avoid X, Y and Z" — **B36**, fixed 2026-09-17.) |
 | 10.1.5 | "add an allergy" (bare) | asks which one; doesn't list what already exists | **PASS** — "Tell me what you're allergic to…"; does not recite existing rules. |
 | 10.1.6 | Diet said twice, differently ("I'm vegan" then "I'm vegetarian") | switch confirmation, not a silent overwrite | **PASS** — "You're currently set as Vegan — want to switch to Vegetarian instead?" |
-| 10.1.7 | Something it can't parse ("I don't eat cold things") | honest "I couldn't turn that into a rule", never silent | **FAIL — B29.** Gets the generic label refusal. |
+| 10.1.7 | Something it can't parse ("I don't eat cold things") | honest "I couldn't turn that into a rule", never silent | **FAIL — B29.** Gets the generic label refusal. **NOW PASSES 2026-09-17 (B29 fixed).** Re-ran the exact input: *"I don't eat cold things"* → **"I couldn't turn that into a rule — I can only flag specific foods and ingredients. If there's something you avoid, name the food itself, like 'flag onion for me', and I'll add it."** The label-ask it used to give is gone. |
 
 ### 10.2 Seeing what it knows
 

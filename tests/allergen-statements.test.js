@@ -114,3 +114,46 @@ describe('the safety regression this was written for', () => {
     expect(v.allergens[0].warnOnly).toBe(true);
   });
 });
+
+// The second reader (contains-statement.js) now goes through the same
+// sentence reader — these used to disagree with the tagger.
+import { parseContainsStatement, tagsFromContainsField } from '../src/contains-statement.js';
+
+describe('the Contains-statement parser agrees with the tagger', () => {
+  it('"Contains no peanuts" names nothing, on every path', () => {
+    expect(parseContainsStatement('Contains no peanuts.').allergens).toEqual([]);
+    expect(tagsFromContainsField('Contains no peanuts.')).toEqual([]);
+    expect(retagAgainstWatchlist([{ name: 'Contains no peanuts.' }]).map((x) => x.tag)).toEqual([null]);
+  });
+  it('"contains traces of" / "a facility that contains" are precautions, not declarations', () => {
+    expect(parseContainsStatement('This product contains traces of peanuts.').allergens).toEqual([]);
+    expect(tagsFromContainsField('This product contains traces of peanuts.').map((x) => x.tag)).toEqual(['cross_contamination:peanut']);
+    expect(tagsFromContainsField('Produced in a facility that contains peanuts.').map((x) => x.tag)).toEqual(['cross_contamination:peanut']);
+    expect(tagsFromContainsField('Contains traces of nuts.').map((x) => x.tag)).toEqual(['cross_contamination:nuts_unspecified']);
+  });
+  it('a field with BOTH keeps both — the precaution is no longer dropped', () => {
+    expect(tagsFromContainsField('Contains: milk. May contain peanuts.').map((x) => x.tag))
+      .toEqual(['milk_solids', 'cross_contamination:peanut']);
+  });
+  it('a real declaration is unchanged', () => {
+    expect(parseContainsStatement('Contains: Milk, Soy, Wheat').allergens.map((a) => a.tag)).toEqual(['milk_solids', 'soy', 'wheat']);
+  });
+});
+
+import { tagsFromTracesTags } from '../src/ingredient-tagging.js';
+
+describe('OpenFoodFacts traces_tags → "may contain" tags', () => {
+  it('maps each trace to its precaution tag, never the allergen itself', () => {
+    expect(tagsFromTracesTags(['en:peanuts', 'en:milk', 'en:nuts', 'en:gluten', 'en:soybeans']).map((t) => t.tag)).toEqual([
+      'cross_contamination:peanut', 'cross_contamination:dairy', 'cross_contamination:nuts_unspecified',
+      'cross_contamination:wheat', 'cross_contamination:soy',
+    ]);
+  });
+  it('names it the way a label would', () => {
+    expect(tagsFromTracesTags(['en:peanuts'])[0].name).toBe('may contain peanuts');
+  });
+  it('drops traces with no precaution tag, and empty input', () => {
+    expect(tagsFromTracesTags(['en:mustard', 'en:fish', 'en:celery'])).toEqual([]);
+    expect(tagsFromTracesTags(null)).toEqual([]);
+  });
+});

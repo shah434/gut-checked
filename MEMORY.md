@@ -1592,6 +1592,18 @@ ITSELF, or nothing ("may contain traces of gluten"). Now: precaution wording
 real tag, anything else → the ordinary path. Verdict cache bumped to v14 for
 it (matching changes don't move ruleSetVersion). `splitCombinedAdvisory` is
 no longer called by the tagger; kept only for its own tests.
+Same sweep, same day: `contains-statement.js` (the SECOND "Contains:" reader,
+run on raw OFF/pasted text and the photo's Contains field) now goes through
+the same reader — it had read "Contains NO peanuts" as peanut, "contains
+traces of"/"a facility that contains" as declarations, and dropped the
+precaution half of "Contains: milk. May contain peanuts." A pure exclusion
+sentence now tags nothing on every path (`isExclusionOnly`). OFF's
+`traces_tags` (its "may contain" list — on many records the ONLY place a
+precaution appears; Twix glacé: nuts, peanuts) was never requested; now
+fetched and merged as precaution tags (OFF cache → v4). Also: a folded
+category ask (question inside the 🚩 Allergy row) no longer sends its
+buttons when the row won't print the question (❌, or already answered) —
+live on prod, a bare "Yes, let's pick" under a ❌.
 
 **To ship:** run migration 031 in BOTH Supabase SQL editors → deploy staging →
 acceptance criteria 2-22 live (spec) + `scripts/regress-verdicts.mjs` (now

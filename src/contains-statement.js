@@ -25,7 +25,7 @@
 // (verdict-cache implications, why-snapshot, live testing), not something
 // to splice in as a side effect of adding a data-capture module.
 // ============================================
-import { findTagByAlias } from './watchlist.js';
+import { findTagByAlias, readAllergenStatement, isExclusionOnly } from './watchlist.js';
 import { retagAgainstWatchlist } from './ingredient-tagging.js';
 
 // Matches "Contains: X, Y, Z" but never "may contain X" — the negative
@@ -76,21 +76,23 @@ export function parseContainsStatement(raw) {
   const empty = { found: false, raw: null, allergens: [] };
   if (!raw || typeof raw !== 'string') return empty;
 
+  // ONE reader for allergen sentences (2026-09-24): watchlist.js's
+  // readAllergenStatement, the same one the ingredient tagger uses. This
+  // file's own regex used to read any "contains" anywhere as a declaration,
+  // so "Contains NO peanuts" came back as peanut (a false ❌), "This product
+  // contains traces of peanuts" / "…a facility that contains peanuts" as a
+  // real peanut rather than a precaution, and "Contains traces of nuts" as
+  // nothing. Only DECLARATIONS come back from here — the caller merges them
+  // as hard, present-for-certain tags; precautions arrive through the
+  // ingredient tagger's advisory path instead.
   const m = raw.match(CONTAINS_STATEMENT);
-  if (!m) return empty;
-
-  const terms = splitAllergenList(m[1]);
-  const allergens = [];
-  const seen = new Set();
-  for (const term of terms) {
-    if (!term) continue;
-    const tag = findTagByAlias(term);
-    if (!tag || seen.has(tag.id)) continue; // one entry per distinct tag, same rule collectFootnotes/allergenMap already use
-    seen.add(tag.id);
-    allergens.push({ name: term, tag: tag.id });
-  }
-
-  return { found: true, raw: m[1].trim(), allergens };
+  const declared = (readAllergenStatement(raw) || []).filter((x) => x.kind === 'declaration');
+  if (!declared.length) return m ? { found: true, raw: m[1].trim(), allergens: [] } : empty;
+  return {
+    found: true,
+    raw: m ? m[1].trim() : raw.trim(),
+    allergens: declared.map((x) => ({ name: x.name, tag: x.tag })),
+  };
 }
 
 /**
@@ -130,17 +132,20 @@ export function parseContainsStatement(raw) {
 export function tagsFromContainsField(raw) {
   if (!raw || typeof raw !== 'string') return [];
 
-  const parsed = parseContainsStatement(raw);
-  if (parsed.found) {
-    return parsed.allergens.map((a) => ({
-      name: a.name, tag: a.tag, confidence: 1, source: 'dictionary', conflict: false,
+  // Both kinds, sentence by sentence (2026-09-24). This used to return the
+  // declaration ALONE whenever one was found, so a field reading "Contains:
+  // milk. May contain peanuts." dropped the peanut warning entirely — a
+  // missed allergen for a strict peanut user whenever that sentence reached
+  // the scan only through this field.
+  if (isExclusionOnly(raw)) return [];
+  const statement = readAllergenStatement(raw);
+  if (statement) {
+    return statement.map((x) => ({
+      name: x.name, tag: x.tag, confidence: 1, source: 'dictionary', conflict: false,
     }));
   }
 
-  // Not a legal declaration. Hand the sentence to the same tagger the
-  // ingredients array uses — splitCombinedAdvisory inside it is what turns one
-  // seven-allergen sentence into one cross_contamination entry per allergen,
-  // rather than containment-matching whichever allergen word happens to sit
-  // earliest in TAG_LIST.
+  // No allergen statement the reader recognises — hand the text to the same
+  // tagger the ingredients array uses, as before.
   return retagAgainstWatchlist([{ name: raw }]).filter((t) => t.tag);
 }

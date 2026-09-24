@@ -11,7 +11,7 @@
 // or crashed reply (P1-20 acceptance criterion).
 // ============================================
 
-import { findTagByAlias, findAllTagsByAlias, TAGS, TIERS, readAllergenStatement } from './watchlist.js';
+import { findTagByAlias, findAllTagsByAlias, TAGS, TIERS, readAllergenStatement, isExclusionOnly } from './watchlist.js';
 
 // Tie-break once a compound ingredient's sub-ingredients match more than one
 // watchlist tag (2026-08-20 fix, see retagAgainstWatchlist below). A real
@@ -137,6 +137,9 @@ export function retagAgainstWatchlist(ingredients) {
     // The old path read "Contains: milk, soy" as a precaution, which the
     // "may contain" warn-only setting turned into a ✅ for a soy-allergic user;
     // see the watchlist.js comment above readAllergenStatement.
+    if (isExclusionOnly(ing.name)) {
+      return [{ name: ing.name, tag: null, confidence: null, source: null, conflict: false }];
+    }
     const statement = readAllergenStatement(ing.name);
     if (statement) {
       return statement.map((s) => ({
@@ -368,6 +371,36 @@ const OFF_ALLERGEN_MAP = {
   gelatin: { tag: 'gelatin', label: 'Gelatin' },
   pork: { tag: 'pork', label: 'Pork' },
 };
+
+// OFF's `traces_tags` — its "may contain" list (2026-09-24). Same slugs as
+// allergens_tags, but each is a PRECAUTION: mapped to the cross_contamination
+// tag, never the allergen itself, so it follows the user's "may contain"
+// setting like a printed "may contain" line does. A slug with no precaution
+// tag (fish, sulphites, gelatin, pork, celery, mustard …) is dropped rather
+// than guessed at, same discipline as the allergens table.
+const OFF_TRACE_MAP = {
+  milk: 'cross_contamination:dairy', eggs: 'cross_contamination:egg',
+  crustaceans: 'cross_contamination:shellfish', molluscs: 'cross_contamination:shellfish',
+  'tree-nuts': 'cross_contamination:tree_nut', nuts: 'cross_contamination:nuts_unspecified',
+  peanuts: 'cross_contamination:peanut', soybeans: 'cross_contamination:soy',
+  'sesame-seeds': 'cross_contamination:sesame', gluten: 'cross_contamination:wheat',
+};
+const TRACE_WORD = {
+  milk: 'milk', eggs: 'egg', crustaceans: 'crustaceans', molluscs: 'molluscs', 'tree-nuts': 'tree nuts',
+  nuts: 'nuts', peanuts: 'peanuts', soybeans: 'soy', 'sesame-seeds': 'sesame', gluten: 'gluten',
+};
+export function tagsFromTracesTags(tracesTags) {
+  const seen = new Set();
+  const out = [];
+  for (const raw of tracesTags || []) {
+    const slug = String(raw || '').replace(/^en:/i, '').trim().toLowerCase();
+    const tag = OFF_TRACE_MAP[slug];
+    if (!tag || seen.has(tag)) continue;
+    seen.add(tag);
+    out.push({ name: `may contain ${TRACE_WORD[slug]}`, tag, confidence: 1, source: 'dictionary' });
+  }
+  return out;
+}
 
 export function tagsFromAllergensTags(allergensTags) {
   const seen = new Set();

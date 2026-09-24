@@ -1776,6 +1776,16 @@ export function stripExclusionClauses(text) {
     .trim();
 }
 
+// True when `text` is nothing but exclusion sentences ("Contains no
+// peanuts.", "Amy's Kitchen does not use any peanuts or eggs.") — it names
+// allergens only to rule them out, so NOTHING in it may be tagged. Without
+// this the ordinary containment match read "Contains no peanuts" as peanut
+// (a false ❌), on both the ingredient-list and the Contains-field paths.
+export function isExclusionOnly(text) {
+  const raw = String(text || '');
+  return !!raw.trim() && !stripExclusionClauses(raw);
+}
+
 export function splitCombinedAdvisory(name) {
   const text = String(name || '');
   if (!text.trim() || !ADVISORY_DISCLOSURE_RE.test(text)) return null;

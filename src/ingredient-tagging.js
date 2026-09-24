@@ -11,7 +11,7 @@
 // or crashed reply (P1-20 acceptance criterion).
 // ============================================
 
-import { findTagByAlias, findAllTagsByAlias, TAGS, TIERS, splitCombinedAdvisory } from './watchlist.js';
+import { findTagByAlias, findAllTagsByAlias, TAGS, TIERS, readAllergenStatement } from './watchlist.js';
 
 // Tie-break once a compound ingredient's sub-ingredients match more than one
 // watchlist tag (2026-08-20 fix, see retagAgainstWatchlist below). A real
@@ -128,18 +128,20 @@ export function retagAgainstWatchlist(ingredients) {
     // watchlist.js, for the live miss this fixes). Position/bucket are
     // dropped for these — they describe where in a SPLIT ingredient list an
     // item sat, which doesn't mean anything once one entry becomes several.
-    const split = splitCombinedAdvisory(ing.name);
-    if (split) {
-      return split.map((advisoryName) => {
-        const dictTag = findTagByAlias(advisoryName);
-        return {
-          name: advisoryName,
-          tag: dictTag ? dictTag.id : null,
-          confidence: 1,
-          source: dictTag ? 'dictionary' : null,
-          conflict: false,
-        };
-      });
+    //
+    // readAllergenStatement (2026-09-24) replaced splitCombinedAdvisory here.
+    // It reads the entry sentence by sentence and tells a DECLARATION
+    // ("Contains: milk, soy" — it IS in there, real tags) from a PRECAUTION
+    // ("may contain…", "made in a facility that handles…", "traces of…" —
+    // cross_contamination tags), including a single allergen in any wording.
+    // The old path read "Contains: milk, soy" as a precaution, which the
+    // "may contain" warn-only setting turned into a ✅ for a soy-allergic user;
+    // see the watchlist.js comment above readAllergenStatement.
+    const statement = readAllergenStatement(ing.name);
+    if (statement) {
+      return statement.map((s) => ({
+        name: s.name, tag: s.tag, confidence: 1, source: 'dictionary', conflict: false,
+      }));
     }
     // Carried through, never computed here — this function only decides
     // TAGS, never item order. Absent on Claude-JSON/vision-extracted input

@@ -1580,6 +1580,19 @@ Warn-only keeps "✅ Fits your rules" with a `⚠️ _Heads up_:` row first in
   The durable record of the choice is the per-rule timestamp in
   `users.rule_advisory_warn`, not the events table.
 
+**Allergen statements are read sentence by sentence (2026-09-24, same day,
+`watchlist.js` readAllergenStatement).** Probing real "may contain" wordings
+found that "Contains: milk, soy" (a DECLARATION) was tagged as may-contain
+since the combined-advisory splitter's disclosure test included the word
+"contains" — harmless while a declared allergy blocked both, a false ✅ once
+warn-only shipped. And most precaution wordings outside the exact aliases
+("made in a facility that handles peanuts") were tagged as the allergen
+ITSELF, or nothing ("may contain traces of gluten"). Now: precaution wording
+→ cross_contamination tag, a sentence OPENING with "Contains/Allergens:" →
+real tag, anything else → the ordinary path. Verdict cache bumped to v14 for
+it (matching changes don't move ruleSetVersion). `splitCombinedAdvisory` is
+no longer called by the tagger; kept only for its own tests.
+
 **To ship:** run migration 031 in BOTH Supabase SQL editors → deploy staging →
 acceptance criteria 2-22 live (spec) + `scripts/regress-verdicts.mjs` (now
 13 cases) → PR → prod.

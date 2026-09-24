@@ -454,6 +454,11 @@ describe('the answer (advisory_pick)', () => {
     expect(sent(calls).map(textOf).some((t) => t.startsWith('Got it'))).toBe(false);
   });
 
+  it('confirmation grammar: "peanuts are", "gluten is"', () => {
+    expect(advisoryWarnConfirm(['category:peanut'])).toContain('If peanuts are in the actual ingredients');
+    expect(advisoryWarnConfirm(['category:gluten_free'])).toContain('If gluten is in the actual ingredients');
+  });
+
   it('matchAdvisoryReply', () => {
     expect(matchAdvisoryReply('Just warn me')).toBe('warn');
     expect(matchAdvisoryReply('yes.')).toBe('avoid');

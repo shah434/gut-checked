@@ -70,7 +70,10 @@ export const ADVISORY_REASK_TEXT = 'Just to be sure — tap one:';
 export const ADVISORY_AVOID_CONFIRM = "Got it — I'll treat those as a no.";
 export function advisoryWarnConfirm(ruleIds) {
   const things = advisoryThingWords(ruleIds);
-  const verb = (ruleIds || []).length > 1 ? 'are' : 'is';
+  // "peanuts are", "gluten is" — plural when there are several, or when the
+  // one word is itself plural (found live on staging: "If peanuts is in…").
+  const PLURAL = new Set(['peanuts', 'tree nuts']);
+  const verb = (ruleIds || []).length > 1 || PLURAL.has(things) ? 'are' : 'is';
   return `Got it — I'll just warn you when a label says that. If ${things} ${verb} in the actual ingredients, it's still a no.`;
 }
 

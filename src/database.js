@@ -79,7 +79,15 @@ async function mergeUserKVOnly(phone, fields, env) {
 //   { exists: true, ...profileFields } — user found
 //   { exists: false }                  — no row (KV ghost)
 //   undefined                          — fetch error
-const PROFILE_SELECT_FIELDS = [
+//
+// EXPORTED as the one list (2026-09-24): worker.js used to keep its own
+// hand-copied subset for the reconciliation that overwrites the KV copy, and
+// the two had already drifted (rule_added_at was fetched fresh here but never
+// copied over KV there). A verdict-deciding field missing from the worker's
+// list is read from KV — up to 60s stale — which for rule_advisory_warn would
+// mean "switch back to strict, scan straight away" still getting the old
+// warn-only result. One list, imported by both, cannot drift.
+export const PROFILE_SELECT_FIELDS = [
   'city', 'language',
   'religious_overlay', 'base_diet',
   'confirmed_profiles', 'restricted_ingredients', 'ingredient_overrides',
@@ -89,6 +97,10 @@ const PROFILE_SELECT_FIELDS = [
   // Absent until migration 023 runs; same gate, same fallback (verdict.js
   // §3.2's "and you said no egg" line simply never fires).
   'rule_first_hit_baseline',
+  // Absent until migration 031 runs; same gate (profile-edit.js's
+  // ADVISORY_WARN_FIELD) — un-migrated means the "may contain" question is
+  // never asked and every allergy stays strict.
+  'rule_advisory_warn',
 ];
 export async function fetchProfile(phone, env) {
   try {

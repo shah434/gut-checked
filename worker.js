@@ -11,7 +11,7 @@ import { handleRebuildRestaurant, rebuildRestaurantClaims } from './src/rebuild-
 import { handleCityUpdate, cityUpdateClaims } from './src/rebuild-city-update.js';
 import { handleProfileUpdate, profileUpdateClaims } from './src/rebuild-profile-update.js';
 import { handleRebuildTithi, tithiClaims } from './src/rebuild-tithi.js';
-import { getUser, createUser, updateUser, fetchPendingAction, fetchProfile } from './src/database.js';
+import { getUser, createUser, updateUser, fetchPendingAction, fetchProfile, PROFILE_SELECT_FIELDS } from './src/database.js';
 import { routeFallback } from './src/route-fallback.js';
 import { sendMessage, sendButtons, sendList, sendReaction, sendTypingIndicator, getImageAsBase64 } from './src/whatsapp.js';
 import { handleRebuildFood } from './src/rebuild-food.js';
@@ -430,12 +430,10 @@ export default {
       // row, so a genuinely missing column never clobbers a live in-memory
       // value with undefined.
       if (freshProfile && freshProfile.exists && user) {
-        const PROFILE_FIELDS = [
-          'city', 'language',
-          'religious_overlay', 'base_diet',
-          'confirmed_profiles', 'restricted_ingredients', 'ingredient_overrides',
-        ];
-        for (const f of PROFILE_FIELDS) {
+        // The same list fetchProfile copies from (database.js) — one list, so
+        // a verdict-deciding field can't be fetched fresh there and then
+        // left stale here.
+        for (const f of PROFILE_SELECT_FIELDS) {
           if (freshProfile[f] !== undefined) user[f] = freshProfile[f];
         }
       }

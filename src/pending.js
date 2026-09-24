@@ -44,12 +44,12 @@ const ALLOWED_JOURNEYS = new Set([
 // (remove_confirm removed 2026-07-26 — allergy-tier unflagging no longer
 // gets an extra Yes/Cancel step; picking it from a removal list IS the
 // confirmation now.)
-const ALLOWED_NEEDS = new Set(['city', 'city_pick', 'fast_pick', 'tithi_followup', 'tithi_food_followup', 'food_followup', 'upvas_pick', 'delete_confirm', 'reminder_confirm', 'diet_pick', 'category_pick', 'category_which_pick', 'variance_pick', 'reset_confirm', 'rule_remove_pick', 'diet_switch_confirm', 'rule_remove_more', 'rule_clear_confirm', 'rule_add_offer', 'rule_add_pick', 'tradition_pick', 'tradition_which_pick', 'swap_offer', 'product_pick']);
+const ALLOWED_NEEDS = new Set(['city', 'city_pick', 'fast_pick', 'tithi_followup', 'tithi_food_followup', 'food_followup', 'upvas_pick', 'delete_confirm', 'reminder_confirm', 'diet_pick', 'category_pick', 'category_which_pick', 'variance_pick', 'reset_confirm', 'rule_remove_pick', 'diet_switch_confirm', 'rule_remove_more', 'rule_clear_confirm', 'rule_add_offer', 'rule_add_pick', 'tradition_pick', 'tradition_which_pick', 'swap_offer', 'product_pick', 'advisory_pick']);
 // ── Serialize ───────────────────────────────────────────────────────────────
 // Build the JSON string to store in users.pending_action.
 // Returns null if the input is structurally invalid — callers should treat a
 // null return as "don't set a pending record" rather than storing garbage.
-export function serializePending({ need, intent, choices, reminder, categoryId, tag, text, auto, swap, folded }) {
+export function serializePending({ need, intent, choices, reminder, categoryId, tag, text, auto, swap, folded, addedAllergies }) {
   if (!ALLOWED_NEEDS.has(need)) {
     console.log(`[pending] refuse_serialize bad_need=${need}`);
     return null;
@@ -135,6 +135,13 @@ export function serializePending({ need, intent, choices, reminder, categoryId, 
     console.log(`[pending] refuse_serialize product_pick_invalid`);
     return null;
   }
+  // advisory_pick (2026-09-24, docs/SPEC_MAY_CONTAIN_ASK_2026-09-24.md) — the
+  // "may contain" question. `choices` are the category rule ids it asked
+  // about, so the answer applies to exactly the allergies the user saw named.
+  if (need === 'advisory_pick' && !isValidAdvisoryChoices(choices)) {
+    console.log(`[pending] refuse_serialize advisory_pick_invalid`);
+    return null;
+  }
 
   const record = { need, intent, created_at: Date.now() };
   if (need === 'city_pick') record.choices = choices;
@@ -163,6 +170,14 @@ export function serializePending({ need, intent, choices, reminder, categoryId, 
   if (need === 'rule_remove_pick') record.choices = choices;
   if (need === 'rule_clear_confirm') record.choices = choices;
   if (need === 'rule_add_offer' || need === 'rule_add_pick') record.choices = choices;
+  // The allergies flagged so far in this add loop, so ONE "may contain"
+  // question can cover them all when the loop ends. Optional; a malformed
+  // value is dropped rather than refusing the whole picker.
+  if (need === 'rule_add_pick') {
+    const added = cleanAddedAllergies(addedAllergies);
+    if (added.length) record.added_allergies = added;
+  }
+  if (need === 'advisory_pick') record.choices = choices;
   // Marks the picker the app offered UNPROMPTED (the removal loop) as opposed
   // to one the user opened. Only affects how long it stays live — see TTL_MS.
   if (need === 'rule_remove_pick' && auto) record.auto = true;
@@ -256,6 +271,10 @@ export function readPending(storedValue) {
     console.log(`[pending] event=corrupt reason=swap_offer_without_swap`);
     return null;
   }
+  if (parsed.need === 'advisory_pick' && !isValidAdvisoryChoices(parsed.choices)) {
+    console.log(`[pending] event=corrupt reason=advisory_pick_invalid`);
+    return null;
+  }
 
   const clean = { need: parsed.need, intent: parsed.intent };
   if (parsed.need === 'city_pick') clean.choices = parsed.choices;
@@ -277,6 +296,11 @@ export function readPending(storedValue) {
   if (parsed.need === 'product_pick') clean.choices = parsed.choices;
   if (parsed.need === 'rule_remove_pick') clean.choices = parsed.choices;
   if (parsed.need === 'rule_add_offer' || parsed.need === 'rule_add_pick') clean.choices = parsed.choices;
+  if (parsed.need === 'rule_add_pick') {
+    const added = cleanAddedAllergies(parsed.added_allergies);
+    if (added.length) clean.added_allergies = added;
+  }
+  if (parsed.need === 'advisory_pick') clean.choices = parsed.choices;
   if (parsed.need === 'rule_clear_confirm') clean.choices = parsed.choices;
   if (parsed.need === 'rule_remove_pick' && parsed.auto === true) clean.auto = true;
   if (parsed.need === 'diet_switch_confirm') clean.text = parsed.text;
@@ -331,6 +355,10 @@ export function readPending(storedValue) {
     // Tied to one specific just-asked question, not a long-lived browsing
     // session — same 30-min window as rule_remove_pick/food_followup.
     product_pick:        30 * 60 * 1000,
+    // The "may contain" question — asked right after the user set up an
+    // allergy, same kind of question as category_pick, same 24h. Silence
+    // keeps the strict default, so letting it lapse costs nothing.
+    advisory_pick:       24 * 60 * 60 * 1000,
   };
   // The UNPROMPTED picker (the removal loop's "here's what's left" offer)
   // expires far sooner than one the user opened. Silence is the intended way
@@ -378,6 +406,19 @@ function isValidCategoryPick({ categoryId, choices }) {
 function isValidTagChoices(choices) {
   if (!Array.isArray(choices) || choices.length === 0) return false;
   return choices.every((c) => typeof c === 'string' && c);
+}
+
+// Category rule ids only ('category:peanut'): the "may contain" setting is
+// per allergy CATEGORY, never a bare tag.
+function isValidAdvisoryChoices(choices) {
+  return isValidTagChoices(choices) && choices.every((c) => c.startsWith('category:') && c.length > 9);
+}
+
+const MAX_ADDED_ALLERGIES = 16;
+function cleanAddedAllergies(value) {
+  if (!Array.isArray(value)) return [];
+  const ids = value.filter((c) => typeof c === 'string' && c.startsWith('category:') && c.length > 9);
+  return [...new Set(ids)].slice(0, MAX_ADDED_ALLERGIES);
 }
 
 // A reminder offer stashed for the user to confirm with "yes". Shallow check:

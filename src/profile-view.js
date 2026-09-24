@@ -15,7 +15,7 @@
 // conversational-edit parser and reset flow are separate, unbuilt work).
 // ============================================
 
-import { effectiveRestrictions, overlayCategoryFor, hasConfirmedDiet } from './profiles.js';
+import { effectiveRestrictions, overlayCategoryFor, hasConfirmedDiet, readAdvisoryWarn } from './profiles.js';
 import { CATEGORIES, TAGS, TIERS } from './watchlist.js';
 import { isRestricted } from './profile-edit.js';
 import {
@@ -131,11 +131,23 @@ Just scan a label, or say "change my diet" to pick one — and I'll remember it 
   // reads the rule_added_at map — which matters most exactly here, since a
   // DECLARED ALLERGY is stored as its category, so peanut/sesame/soy were the
   // rules a user was least able to date.
+  // A declared allergy the user chose to be WARNED about on "may contain"
+  // lines (docs/SPEC_MAY_CONTAIN_ASK_2026-09-24.md) says so here — this is
+  // the page someone opens to check what they set. Read off the restriction
+  // itself, the same thing the verdict obeys. Strict is the default and gets
+  // no label.
+  const warnOnlyCats = new Set(profile.restrictions
+    .filter((r) => r.advisoryMode === 'warn').map((r) => r.category));
+  const advisoryWarn = readAdvisoryWarn(user);
   const categoryRules = confirmedRemovableCategories(user)
-    .map((catId) => ({
-      text: CATEGORIES[catId].label,
-      date: formatDate(ruleAddedAt(user, categoryRuleId(catId))),
-    }));
+    .map((catId) => {
+      let text = CATEGORIES[catId].label;
+      if (warnOnlyCats.has(catId)) {
+        const since = formatDate(advisoryWarn[categoryRuleId(catId)]);
+        text += ` (warn only for "may contain"${since ? `, since ${since}` : ''})`;
+      }
+      return { text, date: formatDate(ruleAddedAt(user, categoryRuleId(catId))) };
+    });
 
   // Live bug: "my allergies" kept listing peanut/sesame as flagged even
   // after unflagging them — unflagging only adds an 'allow' override, it

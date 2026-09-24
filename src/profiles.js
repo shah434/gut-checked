@@ -197,7 +197,12 @@ export function effectiveRestrictions(user) {
   if (!hasConfirmation) return empty;
 
   const restrictions = [];
-  const addCategory = (catId) => {
+  const advisoryWarn = readAdvisoryWarn(user);
+  // `fromConfirmed` — true only for a category reached through
+  // confirmed_profiles (an allergy the user declared). A base-diet or overlay
+  // category is always added FIRST (below), so when the same id arrives both
+  // ways the diet's 'block' entry wins the dedupe: a diet is never loosened.
+  const addCategory = (catId, fromConfirmed = false) => {
     const cat = CATEGORIES[catId];
     if (!cat || restrictions.some((r) => r.category === catId)) return;
     // allTriggersForCategory (not the direct triggersForCategory) so a
@@ -206,7 +211,22 @@ export function effectiveRestrictions(user) {
     // confirmed_profiles inheriting vegetarian+eggless's triggers),
     // without needing its own ancestor-array expansion the way
     // BASE_DIET_CATEGORIES gets above.
-    restrictions.push({ category: catId, label: cat.label, violatingTags: allTriggersForCategory(catId) });
+    const triggers = allTriggersForCategory(catId);
+    // The "may contain" setting (docs/SPEC_MAY_CONTAIN_ASK_2026-09-24.md)
+    // lives ON the restriction, not beside it: everything that stores or
+    // compares `restrictions` — the explain-more snapshot, the verdict-cache
+    // fingerprint, isRestricted — then carries it without having to know it
+    // exists. 'block' is today's behaviour byte-for-byte; 'warn' only drops
+    // this category's own cross_contamination:* tags from what makes it ❌,
+    // and the evaluator reports them as ⚠️ instead.
+    const advisoryTags = triggers.filter(isAdvisoryTag);
+    const warn = fromConfirmed && advisoryTags.length > 0 && isAskableAllergy(catId)
+      && advisoryWarn[`category:${catId}`] !== undefined;
+    restrictions.push({
+      category: catId, label: cat.label,
+      violatingTags: warn ? triggers.filter((t) => !isAdvisoryTag(t)) : triggers,
+      advisoryTags, advisoryMode: warn ? 'warn' : 'block',
+    });
   };
   const addTag = (tag) => {
     if (!tag || !TAGS[tag] || restrictions.some((r) => r.violatingTags.includes(tag))) return;
@@ -229,7 +249,7 @@ export function effectiveRestrictions(user) {
     // MATCHES on a rule id is affected, including the verdict cache
     // fingerprint (which keys on category, not label).
     const label = CATEGORIES[tag]?.label || humanizeTagId(TAGS[tag].id);
-    restrictions.push({ category: `tag:${tag}`, label, violatingTags: [tag] });
+    restrictions.push({ category: `tag:${tag}`, label, violatingTags: [tag], advisoryTags: [], advisoryMode: 'block' });
   };
 
   // An 'allow' override only counts if this user is actually entitled to
@@ -259,7 +279,7 @@ export function effectiveRestrictions(user) {
 
   for (const c of (BASE_DIET_CATEGORIES[baseDiet] || [])) addCategory(c);
   if (overlay && OVERLAY_CATEGORY[overlay]) addCategory(OVERLAY_CATEGORY[overlay]);
-  for (const c of confirmed) addCategory(c);
+  for (const c of confirmed) addCategory(c, true);
   // Skip a restricted_ingredients tag the user has since overridden to
   // 'allow' (unflagged) — verdict-eval.js already excludes it from the
   // actual safety check, but profileLabel/restrictions used to list it
@@ -372,6 +392,70 @@ export const ALLERGY_ONLY_CATEGORIES = ['peanut', 'tree_nut', 'sesame', 'soy', '
 // 'eggless' a Vegan pick drags in) are deliberately absent: changing one is
 // "change my diet", not an ingredient rule.
 export const REMOVABLE_CATEGORIES = [...ALLERGY_ONLY_CATEGORIES, 'dairy_free'];
+
+// ── "May contain" setting (docs/SPEC_MAY_CONTAIN_ASK_2026-09-24.md) ─────────
+// A user with a declared allergy may choose to have "may contain X" /
+// shared-facility lines shown as a ⚠️ warning instead of a ❌. Stored per
+// rule in users.rule_advisory_warn (migration 031): { 'category:peanut':
+// '<ISO time chosen>' }. A missing key is strict — the default.
+//
+// Lives here, not in profile-edit.js, for the same reason canUnflag does:
+// effectiveRestrictions has to read it, and profile-edit.js imports this
+// file. profile-edit.js re-exports these.
+export const ADVISORY_WARN_FIELD = 'rule_advisory_warn';
+
+const ADVISORY_TAG_PREFIX = 'cross_contamination:';
+export function isAdvisoryTag(tagId) {
+  return typeof tagId === 'string' && tagId.startsWith(ADVISORY_TAG_PREFIX);
+}
+
+// The ONE definition of which rules may be loosened this way: an allergy the
+// user declared themselves. dairy_free counts — it only reaches
+// confirmed_profiles by an explicit act (a Vegan pick doesn't write it). Diets
+// never do (decision 7), and neither does anything outside this list.
+export function isAskableAllergy(catId) {
+  return ALLERGY_ONLY_CATEGORIES.includes(catId) || catId === 'dairy_free';
+}
+
+// The stored map, sanitized. Anything malformed — null, an array, a missing
+// column, a key that isn't 'category:<askable id>' — reads as strict. A bad
+// value can only ever fail toward ❌.
+export function readAdvisoryWarn(user) {
+  const raw = user?.[ADVISORY_WARN_FIELD];
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  for (const [key, when] of Object.entries(raw)) {
+    if (typeof key !== 'string' || !key.startsWith('category:')) continue;
+    if (!isAskableAllergy(key.slice('category:'.length))) continue;
+    if (typeof when !== 'string' || !when) continue;
+    out[key] = when;
+  }
+  return out;
+}
+
+// Every tag this user's DIET already makes a ❌ — base diet, overlay, or a
+// diet identity they confirmed. An explicit "is this a diet" test rather than
+// "everything minus the allergies", so a new allergy category can never be
+// mistaken for a diet by omission. Used by the "may contain" question to skip
+// an allergy whose may-contain line the diet already blocks (egg for a
+// vegetarian): asking would change nothing.
+export function dietBlockedTags(user) {
+  const profile = effectiveRestrictions(user);
+  const baseDiet = user?.base_diet ?? 'vegetarian';
+  const overlayCat = overlayCategoryFor(user);
+  const dietCats = new Set([
+    ...(BASE_DIET_CATEGORIES[baseDiet] || []),
+    ...(overlayCat ? [overlayCat] : []),
+    ...DIET_IDENTITY_KEYS,
+    'eggless',
+  ]);
+  const out = new Set();
+  for (const r of profile.restrictions) {
+    if (!dietCats.has(r.category) || isAskableAllergy(r.category)) continue;
+    for (const t of r.violatingTags || []) out.add(t);
+  }
+  return out;
+}
 
 // Has this user EVER explicitly confirmed a real allergy (as opposed to a
 // lifestyle/religious diet whose restrictions happen to overlap allergy-tier

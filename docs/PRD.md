@@ -128,6 +128,8 @@ The tag dictionary and category definitions that every other feature reads.
 - **P1-13** Allergy-tier categories: "may contain" / shared-facility text is
   a distinct tag (`cross_contamination:<allergen>`) that always surfaces as
   ⚠️ and is never suppressed by any profile or override.
+  A declared allergy may be set to warn only for these lines (a ⚠️ line,
+  not a ❌) — see the P1-82 exception.
 
 **Acceptance:** unit tests — every alias resolves to its tag; every category
 trigger references an existing tag; no tag is orphaned (belongs to ≥1
@@ -567,6 +569,14 @@ existing proof of the pattern.
   by Haiku (not the dictionary) may only ever produce ❓/disclosure lines —
   never ✅ or ❌. Every model-assigned tag is logged to the conflict/review
   queue (§6.1); it enters the dictionary only via content-team review.
+  - **Exception (2026-09-24, issue #121,
+    docs/SPEC_MAY_CONTAIN_ASK_2026-09-24.md):** a user may choose, per
+    allergy, to have "may contain" / shared-facility lines shown as a ⚠️
+    warning instead of a ❌. Only by an explicit tap or a clear typed choice;
+    the default is ❌. Ingredients actually in the recipe are always ❌. The
+    choice and when it was made are stored per rule in
+    `users.rule_advisory_warn`. A model-guessed may-contain line for a
+    warn-only allergy still shows a "might say" ⚠️ line — it never goes silent.
 - **P1-83 Silent quality drift / no ground truth.** Before any site swaps
   to Haiku: a golden set of ≥50 real label photos (incl. blurry, Hinglish
   packaging, Indian sweets boxes) with hand-verified ingredient lists lives

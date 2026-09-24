@@ -93,7 +93,7 @@ Indian labels print class names with bare numbers and no prefix at all — "Emul
 
 Parsed separately from the ingredient list, and it is the **higher-confidence source of the two**. An FDA / FSSAI / CFIA "Contains:" declaration is a legal statement about allergens, not a description of the recipe — so an allergen named there is certain even when the ingredient list is unreadable.
 
-Handle the precautionary form ("may contain", "processed in a facility with") through the existing cross-contamination tags, which already turn it into a hard ❌ for a declared allergy.
+Handle the precautionary form ("may contain", "processed in a facility with") through the existing cross-contamination tags, which already turn it into a hard ❌ for a declared allergy. (2026-09-24: a user can choose, per allergy, to have these only warn — a ⚠️ line, verdict unchanged by it. Each allergy restriction carries `advisoryTags`/`advisoryMode`; see docs/SPEC_MAY_CONTAIN_ASK_2026-09-24.md.)
 
 **Known limit, carried over:** a combined "may contain" clause — "may contain milk, soy and tree nuts" — is one advisory item that exact-matches nothing. Not solved here.
 

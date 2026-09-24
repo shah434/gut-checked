@@ -33,8 +33,11 @@ enemy of this file being read.
 
 Every one of these cost real time. Check here first.
 
-**Line endings are mixed and committed that way.** Exactly FIVE files are
-committed as CRLF; everything else is LF:
+**Line endings — CHECK, don't trust this list.** Verified 2026-09-24:
+`git show HEAD:CLAUDE.md` and `HEAD:src/rebuild-food.js` both have ZERO
+CRLFs, so at least two of the five below are LF now. Run
+`grep -c $'\r' <file>` before assuming either way. The older note:
+Exactly FIVE files were committed as CRLF; everything else is LF:
 
 ```
 CLAUDE.md   docs/PERF_FRONT_OF_PACK_2026-07-26.md
@@ -1544,6 +1547,42 @@ and still recoverable. **Live effect beyond form users:** anyone who has ever
 tapped "don't flag that" on an allergy ask stops seeing that row immediately.
 
 Test count 2,669 → 2,696.
+
+---
+
+## 7q. "May contain" can be warn-only, per allergy (2026-09-24, issue #121)
+
+Built on `feature/may-contain-ask`; **not deployed, migration 031 not run
+anywhere yet.** Full record: `docs/SPEC_MAY_CONTAIN_ASK_2026-09-24.md`
+(decisions, two reviews, and where the build differs from the text).
+
+**Decisions (Parth):** after a user sets up an allergy, ONE question for all
+allergies added in that exchange — "may contain X" a no (❌, default) or just
+a warning. No allergy → nothing changes. Gluten asked; dairy only when
+declared (never via vegan); diets never loosened; skip an allergy the diet
+already blocks (egg for a vegetarian); re-adding asks again; undo never asks.
+Warn-only keeps "✅ Fits your rules" with a `⚠️ _Heads up_:` row first in
+*Worth knowing*.
+
+**Design that matters for future work:**
+- The setting lives ON each restriction (`advisoryTags`, `advisoryMode`), not
+  beside it. Reason: "Explain more" re-runs the verdict from a saved copy of
+  only `{hasProfile, profileLabel, restrictions, overrides}` — a side field
+  would have been lost there (same class as the weakSource bug).
+- Cache key now hashes each restriction's tag sets (`CACHE_SCHEMA_VERSION`
+  v13), so ANY future change to what a category blocks is covered.
+- `sendFollowUpAfterRuleEdit` is the one place that picks the follow-up after
+  a rule edit. Add new post-edit questions there, not at entry points.
+- `PROFILE_SELECT_FIELDS` is the one freshness list (worker.js AND the form
+  route import it). Before this, the worker kept its own drifted copy
+  (`rule_added_at` was never refreshed) and the form route read KV only.
+- A deliberate exception to P1-82 (zero-false-negative), recorded in the PRD.
+  The durable record of the choice is the per-rule timestamp in
+  `users.rule_advisory_warn`, not the events table.
+
+**To ship:** run migration 031 in BOTH Supabase SQL editors → deploy staging →
+acceptance criteria 2-22 live (spec) + `scripts/regress-verdicts.mjs` (now
+13 cases) → PR → prod.
 
 ---
 

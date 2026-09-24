@@ -1,5 +1,6 @@
 // ============================================
-// scripts/regress-verdicts.mjs — the twelve verdicts that must never move.
+// scripts/regress-verdicts.mjs — the verdicts that must never move (12, plus
+// one warn-only case added 2026-09-24).
 //
 // Written 2026-09-17, after a batch of 31 bug fixes touched tagging, the
 // watchlist, the cache key and the verdict renderer. Unit tests cover each fix
@@ -31,6 +32,11 @@ const CASES = [
   { id: 'vegan milk',         setup: ["I'm vegan"],       msg: 'Ingredients: water, milk solids, sugar',        want: '❌' },
   { id: 'peanut advisory',    setup: ['I am vegetarian','I am allergic to peanuts'], msg: 'Ingredients: wheat flour, sugar. May contain peanuts.', want: '❌' },
   { id: 'unrelated allergy',  setup: ['I am vegetarian','I am allergic to peanuts'], msg: 'Ingredients: wheat flour, sugar. May contain soy.',     want: '✅' },
+  // Added 2026-09-24 (docs/SPEC_MAY_CONTAIN_ASK_2026-09-24.md): the SAME label
+  // as 'peanut advisory' above, for a user who answered the may-contain
+  // question with "Just warn me". ✅ with a ⚠️ Heads up line; the case above
+  // (question left unanswered) must stay ❌.
+  { id: 'peanut warn-only',   setup: ['I am vegetarian','I am allergic to peanuts','Just warn me'], msg: 'Ingredients: wheat flour, sugar. May contain peanuts.', want: '✅' },
   { id: 'B24 bracket',        setup: ['I am Jain'],       msg: 'Ingredients: Water, Salt, Vegetable Extracts (spinach, beet, shiitake mushroom), Sugar', want: '❌' },
   { id: 'B12 vegan cheese',   setup: ["I'm vegan"],       msg: 'Ingredients: Water, Organic Vegan Ricotta-Style Cheese, Basil', want: '✅' },
   { id: 'B12 real cheese',    setup: ["I'm vegan"],       msg: 'Ingredients: Water, Cheddar Cheese, Basil',     want: '❌' },

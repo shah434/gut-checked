@@ -90,9 +90,22 @@ export function productIdentity(productName, upc) {
 // Two users both labeled "Vegan" but with different ingredient_overrides must
 // NOT share a cached verdict. Disclosure mode (profile null) gets its own
 // stable fingerprint so it's still covered by the consistency guarantee.
-function profileFingerprint(profile) {
+//
+// Keyed on what each restriction DOES, not just its name (2026-09-24). The
+// old key was the category id alone, so anything that changed what a
+// category blocks while keeping its id — the "may contain" warn-only setting
+// is the first, docs/SPEC_MAY_CONTAIN_ASK_2026-09-24.md — kept serving the
+// verdict cached before the change. Hashing the actual tag sets makes every
+// future change of that kind safe by construction.
+function restrictionKey(r) {
+  const v = [...(r.violatingTags || [])].sort().join('+');
+  const w = r.advisoryMode === 'warn' ? [...(r.advisoryTags || [])].sort().join('+') : '';
+  return `${r.category}:${v}${w ? `~warn:${w}` : ''}`;
+}
+
+export function profileFingerprint(profile) {
   if (!profile || !profile.hasProfile) return 'disclosure';
-  const restrictions = (profile.restrictions || []).map((r) => r.category).sort().join(',');
+  const restrictions = (profile.restrictions || []).map(restrictionKey).sort().join(',');
   const overrides = Object.entries(profile.overrides || {}).sort().map(([k, v]) => `${k}=${v}`).join(',');
   return `${profile.profileLabel || 'none'}|${restrictions}|${overrides}`;
 }
@@ -174,7 +187,12 @@ export function mergeIngredients(taggedIngredients, storedIngredients) {
 // fingerprint, and the stored value gained `ingredients`. Both halves are
 // shape changes; a v11 entry has no `ingredients` and would escalate on every
 // hit.
-const CACHE_SCHEMA_VERSION = 'v12';
+//
+// v12 → v13 (2026-09-24): the profile fingerprint now hashes each
+// restriction's tag sets, not just its id (restrictionKey above). Every key
+// changes, so every entry misses once — deliberate, and cheap with no real
+// users yet.
+const CACHE_SCHEMA_VERSION = 'v13';
 
 // `opts` (weakSource / coverageInsufficient) is deliberately NOT in the key.
 // rebuild-food.js relies on that: a weak Brave-sourced scan is allowed to HIT

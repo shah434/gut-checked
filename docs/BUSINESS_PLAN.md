@@ -184,6 +184,9 @@ Lactose-free level: lactose-free-certified dairy OK. Dairy-free level: all of it
 
 Allergy categories: cross-contamination warnings ("may contain", "processed in
 a facility") are a **separate verdict tier**, always shown, never suppressed.
+For a declared allergy they are a ❌ by default; right after setting up the
+allergy the user is asked once whether to keep that, or only be warned (⚠️).
+Either way the line is shown (2026-09-24, docs/SPEC_MAY_CONTAIN_ASK_2026-09-24.md).
 
 ### MSG-free / Clean-label (Tier 2 — *inform, don't validate panic*)
 

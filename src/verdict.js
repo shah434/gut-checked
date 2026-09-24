@@ -18,6 +18,7 @@ import { ruleLabel, CATEGORY_RULE_PREFIX } from './profile-edit.js';
 import { askCategoryFor } from './allergen-relevance.js';
 import { SEVERITY } from './panel-facts.js';
 import { shortNotableName } from './utils.js';
+import { advisoryLabelWords } from './advisory-ask.js';
 
 // Five sanctioned symbols. No decorative emoji anywhere in a verdict (P1-21).
 //
@@ -1493,7 +1494,21 @@ export function renderVerdict(v) {
   // i dont know what chocolate chips means and why its bad for me"). The fix
   // is the same reframing `askCategoryFor` already applies for the ASK this
   // row offers: group by the CONCERN, not the carrier.
-  if (v.allergens && v.allergens.length && !v.askEnumerates) {
+  // "May contain" lines for an allergy the user chose to be WARNED about
+  // rather than blocked (docs/SPEC_MAY_CONTAIN_ASK_2026-09-24.md). Their own
+  // row, FIRST in this block and outside the Allergy row's cap: folded into
+  // that row, the ⚠️ would make undeclared allergens look like warnings too,
+  // and "and more" could hide the one allergen the user asked us to call out.
+  // Rendered even when a riding ask enumerates its own list — this is a
+  // standing safety line about a declared allergy, not a question.
+  // Read from the evaluator's marks (warnOnly/guessed) alone, so "Explain
+  // more", which re-runs the evaluator from the saved restrictions, says the
+  // same thing.
+  const warnRow = warnOnlyRow(v.allergens);
+  if (warnRow) rows.unshift(warnRow);
+
+  const listed = (v.allergens || []).filter((a) => !a?.warnOnly);
+  if (listed.length && !v.askEnumerates) {
     // A cross-contamination advisory IS a sentence already — its name is the
     // label's own words ("may contain peanuts"), so prefixing "has" produces
     // "has may contain peanuts". Those keep their own phrasing; real
@@ -1501,7 +1516,7 @@ export function renderVerdict(v) {
     const advisory = [];
     const direct = [];
     const seenCategory = new Set();
-    for (const a of v.allergens) {
+    for (const a of listed) {
       const n = shortNotableName(a.name).toLowerCase();
       if (/^(may contain|made (on|in)|processed in|manufactured in)/.test(n)) {
         advisory.push(n);
@@ -1578,6 +1593,35 @@ export function renderVerdict(v) {
   // twice once a button existed — the button is the better half, since one
   // tap beats typing.
   return finishVerdict(v, body);
+}
+
+// The ⚠️ row for warn-only "may contain" lines (see renderVerdict). Confirmed
+// lines are quoted in the label's own words ("may contain peanuts"); a
+// GUESSED one (the model read it, not the dictionary) never states it as
+// fact. Returns null when there is nothing warn-only.
+export function warnOnlyRow(allergens) {
+  const marked = (allergens || []).filter((a) => a?.warnOnly);
+  if (!marked.length) return null;
+  const seen = (arr, x) => (arr.includes(x) ? arr : [...arr, x]);
+  let confirmed = [];
+  let guessed = [];
+  for (const a of marked) {
+    if (a.guessed) {
+      const cat = askCategoryFor(a.tag);
+      guessed = seen(guessed, cat ? advisoryLabelWords([`category:${cat}`]) : String(a.tag || '').replace(/_/g, ' '));
+      continue;
+    }
+    const n = shortNotableName(a.name).toLowerCase();
+    confirmed = seen(confirmed, ADVISORY_NAME_RE.test(n) ? n : `may contain ${n}`);
+  }
+  const parts = [];
+  if (confirmed.length) {
+    parts.push(`⚠️ _Heads up_: ${joinList(confirmed)} — you asked me to just warn you about these.`);
+  }
+  if (guessed.length) {
+    parts.push(`⚠️ _Heads up_: the label might say it may contain ${joinList(guessed)}. Check it to be sure.`);
+  }
+  return parts.join('\n');
 }
 
 // Shared tail: the calm allergy footer variant and the rotating hint. Both
@@ -1745,12 +1789,18 @@ function whySection(evald) {
       .filter((x) => x.kind !== 'default');
     const identities = parts.filter((x) => x.kind === 'identity').map((x) => x.label.toLowerCase());
     const avoids = parts.filter((x) => x.kind !== 'identity').map(checkedAsPart);
+    // A warn-only "may contain" line for a declared allergy must be named
+    // right here (docs/SPEC_MAY_CONTAIN_ASK_2026-09-24.md): "Nothing here has
+    // peanut" on a may-contain-peanuts label, with nothing after it, is the
+    // exact verdict-vs-Explain-more contradiction the weakSource bug was.
+    const warned = warnOnlyRow(evald.allergens);
+    const tail = warned ? ` ${warned.replace(/⚠️ _Heads up_: /g, 'But: ')}` : '';
     if (identities.length && avoids.length) {
-      return `Nothing here breaks ${humanJoin(identities)}, and ${humanJoin(avoids)}.`;
+      return `Nothing here breaks ${humanJoin(identities)}, and ${humanJoin(avoids)}.${tail}`;
     }
-    if (identities.length) return `Nothing here breaks ${humanJoin(identities)}.`;
-    if (avoids.length) return `Nothing here has ${humanJoin(avoids.map((a) => a.replace(/^no /, '')))}.`;
-    return 'Nothing here breaks any rule you have set.';
+    if (identities.length) return `Nothing here breaks ${humanJoin(identities)}.${tail}`;
+    if (avoids.length) return `Nothing here has ${humanJoin(avoids.map((a) => a.replace(/^no /, '')))}.${tail}`;
+    return `Nothing here breaks any rule you have set.${tail}`;
   }
 
   if (evald?.mode === 'disclosure') {

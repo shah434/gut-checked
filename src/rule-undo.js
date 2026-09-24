@@ -38,7 +38,13 @@ export function generateRuleUndoId() {
 // removal's "Undo" button), or null on any failure. Callers must treat null
 // as "no Undo button available this turn" — send the confirmation without
 // the button rather than a button that can never resolve.
-export async function writeRuleUndo(env, phone, rules) {
+//
+// `advisoryWarn` (migration 031): the "may contain" answers this removal took
+// away ({ 'category:peanut': '<ISO time>' }), so Undo puts them back too.
+// Only sent when non-empty — an environment without migration 031 would
+// reject the whole row over an unknown column, and losing the Undo button for
+// every removal is worse than losing the answer for the rare one that had it.
+export async function writeRuleUndo(env, phone, rules, advisoryWarn = {}) {
   const undoId = generateRuleUndoId();
   const now = Date.now();
   try {
@@ -49,6 +55,8 @@ export async function writeRuleUndo(env, phone, rules) {
         undo_id: undoId,
         phone_number: phone,
         rules,
+        ...(advisoryWarn && typeof advisoryWarn === 'object' && Object.keys(advisoryWarn).length
+          ? { advisory_warn: advisoryWarn } : {}),
         expires_at: new Date(now + UNDO_TTL_MS).toISOString(),
       }),
     });
@@ -69,6 +77,14 @@ export async function writeRuleUndo(env, phone, rules) {
 // forwarded button from ever undoing a DIFFERENT phone's removal, and it
 // costs nothing to always apply it. Returns the removed rules array or null.
 export async function readRuleUndo(env, phone, undoId) {
+  const entry = await readRuleUndoEntry(env, phone, undoId);
+  return entry ? entry.rules : null;
+}
+
+// The same read, with the "may contain" answers the removal took away
+// (migration 031). A row written before that migration — or one whose removal
+// had none — reads as {}, which restores strict: the safe direction.
+export async function readRuleUndoEntry(env, phone, undoId) {
   const row = await sbSelectFirst(
     env, 'rule_undos',
     `undo_id=eq.${encodeURIComponent(undoId)}&phone_number=eq.${encodeURIComponent(phone)}&limit=1`,
@@ -76,7 +92,11 @@ export async function readRuleUndo(env, phone, undoId) {
   );
   if (!row) return null;
   if (new Date(row.expires_at).getTime() <= Date.now()) return null;
-  return row.rules;
+  const aw = row.advisory_warn;
+  return {
+    rules: row.rules,
+    advisoryWarn: aw && typeof aw === 'object' && !Array.isArray(aw) ? aw : {},
+  };
 }
 
 // The most recent LIVE row for this phone, for a TYPED "undo".

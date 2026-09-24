@@ -65,6 +65,7 @@ import {
   planFlag, planUnflag, planAddRules, planConfirmCategory, ruleLabel, categoryRuleId,
   flaggableRestrictions, planVariance, planResetRules, readOverrides,
   parseRuleId, isVariancePoint, isRestricted,
+  advisoryAskCategories, planAdvisory, planRestoreAdvisory,
 } from './profile-edit.js';
 import { DIET_IDENTITY_KEYS, hasConfirmedDiet, hasConfirmedAllergy } from './profiles.js';
 import { buildSelectModel } from './select-form.js';
@@ -85,7 +86,11 @@ import { logProfileEdit } from './edit-events.js';
 import { deleteScanHistory } from './scan-history.js';
 import { deleteWhySnapshots } from './why-snapshot.js';
 import { deletePendingPhoto } from './pending-photo.js';
-import { deleteRuleUndo, deleteRuleUndos, readRuleUndo, RULE_UNDO_PREFIX, writeRuleUndo } from './rule-undo.js';
+import { deleteRuleUndo, deleteRuleUndos, readRuleUndoEntry, RULE_UNDO_PREFIX, writeRuleUndo } from './rule-undo.js';
+import {
+  ADVISORY_BUTTONS, ADVISORY_REASK_TEXT, ADVISORY_AVOID_CONFIRM,
+  buildAdvisoryQuestion, advisoryWarnConfirm, matchAdvisoryReply,
+} from './advisory-ask.js';
 import { handleRebuildFood } from './rebuild-food.js';
 
 // base_diet values that represent a DIET IDENTITY pick when written into
@@ -315,7 +320,12 @@ export async function armResetConfirmation(phone, env) {
 // and sent "Done — shellfish unflagged" while every later scan still hard-
 // failed on it. planUnflag hands back exactly which tags came off and which
 // ones survived, and each gets its own honest line.
-export async function applyUnflag(phone, user, tags, env, { waitCtx, source = 'conversational' } = {}) {
+// `offerRemoveMore` (2026-09-24): false when the SAME message also added an
+// allergy that gets the "may contain" question. Only one question can wait for
+// an answer at a time, so the "remove another?" offer would be left on screen
+// doing nothing once the may-contain question took the slot. The confirmation
+// and its Undo button still go out — Undo reads its own rule_undos row.
+export async function applyUnflag(phone, user, tags, env, { waitCtx, source = 'conversational', offerRemoveMore = true } = {}) {
   const plan = planUnflag(user, tags);
   const label = ruleLabel;
 
@@ -367,7 +377,7 @@ export async function applyUnflag(phone, user, tags, env, { waitCtx, source = 'c
   // the wrong pair on a safety rule: a mis-tap could previously only be walked
   // back by knowing to type the ingredient's name again.
   if (plan.removed.length) {
-    const undoId = await stashUndo(phone, plan.removed, env);
+    const undoId = await stashUndo(phone, plan.removed, env, plan.droppedAdvisory);
     // A failed stash means no resolvable row to point a button at — send the
     // confirmation without the button rather than a dead one (same contract
     // why-snapshot.js's writeWhySnapshot null carries: null = no button).
@@ -394,7 +404,11 @@ export async function applyUnflag(phone, user, tags, env, { waitCtx, source = 'c
   // to allergy tier only rather than showing every removable rule the
   // generic picker already listed. maybeOfferAnotherRule itself no-ops
   // when nothing remains, so this is always safe to call unconditionally.
-  await maybeOfferAnotherRule(phone, user, env, waitCtx);
+  if (offerRemoveMore) {
+    await maybeOfferAnotherRule(phone, user, env, waitCtx);
+  } else {
+    logAsk(env, waitCtx, phone, 'rule_remove_more', 'skipped_for_advisory');
+  }
 }
 
 // ── Undo ────────────────────────────────────────────────────────────────────
@@ -412,11 +426,13 @@ export async function applyUnflag(phone, user, tags, env, { waitCtx, source = 'c
 // removal always won, so tapping an OLDER Undo button undid the newer,
 // unrelated removal. Each button now carries its own removal's id, so a tap
 // can only ever read the exact row it names.
-async function stashUndo(phone, rules, env) {
+async function stashUndo(phone, rules, env, advisoryWarn = {}) {
   // Best-effort: writeRuleUndo never throws, returns null on any failure.
   // Losing an undo offer is survivable; failing the removal reply over it is
   // not — and a null means "no button" (see applyUnflag).
-  return writeRuleUndo(env, phone, rules);
+  // `advisoryWarn` — the "may contain" answers this removal took away, so
+  // Undo puts them back with the rule (migration 031).
+  return writeRuleUndo(env, phone, rules, advisoryWarn);
 }
 
 // Put back exactly what one specific removal took off. Two mechanisms, because
@@ -431,7 +447,8 @@ async function stashUndo(phone, rules, env) {
 // commands.js's RULE_UNDO_TAP_RE), so this can only ever read the exact row
 // that button was attached to — never a different, newer removal.
 export async function applyRuleUndo(phone, user, undoId, env, waitCtx) {
-  const rules = await readRuleUndo(env, phone, undoId);
+  const entry = await readRuleUndoEntry(env, phone, undoId);
+  const rules = entry?.rules;
   if (!Array.isArray(rules) || !rules.length) {
     await sendMessage(phone, `Nothing recent to undo — say "my profile" to see your rules`, env);
     return;
@@ -447,9 +464,14 @@ export async function applyRuleUndo(phone, user, undoId, env, waitCtx) {
   }
   if (owned.length) {
     const plan = planAddRules(user, owned, 'undo');
-    if (Object.keys(plan.fields).length) {
-      await updateUser(phone, plan.fields, env);
-      Object.assign(user, plan.fields);
+    // The "may contain" answers go back in the SAME write as the rules they
+    // belong to, with their original timestamps — undo restores what the
+    // user had, and never asks the question again (spec decision 10).
+    const restore = planRestoreAdvisory({ ...user, ...plan.fields }, entry.advisoryWarn);
+    const fields = { ...plan.fields, ...restore.fields };
+    if (Object.keys(fields).length) {
+      await updateUser(phone, fields, env);
+      Object.assign(user, fields);
     }
   }
 
@@ -494,7 +516,14 @@ export async function applyConversationalEdit({
 
   // Removals first — applyUnflag sends its own confirmation, including an
   // honest line for any rule that survived the edit. It logs its own outcome.
-  if (edit.unflag.length) await applyUnflag(phone, user, edit.unflag, env, { waitCtx, source });
+  // Worked out against the user AS THEY'LL BE after the add (planAddRules is
+  // pure): whether this message's add will get the "may contain" question,
+  // in which case the removal must not arm its own "remove another?" offer.
+  const willAskAdvisory = edit.flag.length > 0
+    && advisoryAskCategories({ ...user, ...planAddRules(user, edit.flag, 'conversational_edit').fields }, edit.flag).length > 0;
+  if (edit.unflag.length) {
+    await applyUnflag(phone, user, edit.unflag, env, { waitCtx, source, offerRemoveMore: !willAskAdvisory });
+  }
 
   let flagged = [];
   let alreadyFlagged = [];
@@ -653,8 +682,6 @@ export async function applyConversationalEdit({
     parts.push(`I can't track ${named} yet — so I don't want to promise I'll catch it\n\nRight now I can flag ${canFlagList}. Tell me any of those and I'll watch for them on every scan.`);
   }
 
-  if (parts.length) await sendMessage(phone, parts.join('\n\n'), env);
-
   // Per-rule rows (migration 019). `untrackable` is the one that names a word
   // the user typed rather than a rule id — it is what tells us which foods to
   // add to the watchlist next, and it is sanitized inside logProfileEdit.
@@ -681,12 +708,23 @@ export async function applyConversationalEdit({
   // Sent AFTER the confirmation above, so the reply to what they asked for
   // always lands first. It never blocks that reply: sendTraditionAsk returns
   // false rather than throwing if anything is off.
+  //
+  // One follow-up at most, chosen in one place (sendFollowUpAfterRuleEdit):
+  // the "may contain" question outranks the tradition one, which still has
+  // its scan-time backup (next-ask.js). The confirmation above rides along in
+  // the same message. allowDietChain stays false — the typed path never sent
+  // the chained diet question and this change doesn't start.
   const traditionTag = plannedAdded
     .map((rule) => parseRuleId(rule).id)
     .find((id) => flagSuggestsTradition(id));
-  if (traditionTag && traditionAskEligible(user)) {
-    await sendTraditionAsk(phone, user, env, { justFlagged: traditionTag });
-  }
+  await sendFollowUpAfterRuleEdit({
+    phone, user, env, waitCtx,
+    confirmText: parts.join('\n\n'),
+    addedRuleIds: [...plannedAdded, ...plannedAlready],
+    source: 'conversational_edit',
+    traditionTag,
+    allowDietChain: false,
+  });
   return true;
 }
 
@@ -1251,7 +1289,6 @@ export async function resolveDietPickFreeText({ phone, trimmed, user, env, waitC
     const named = finalUnresolved.map((t) => `"${t}"`).join(', ');
     confirmMsg = `I didn't recognize ${named} — if that's something to avoid, just tell me again, like "flag ${finalUnresolved[0]} for me", and I'll try to place it.`;
   }
-  await sendMessage(phone, confirmMsg, env);
   // Only a real DIET answers the diet question. This path also accepts
   // allergy-only replies ("allergic to peanuts") and unresolvable ones, and
   // 'accepted' is terminal — recording it for either would retire the diet
@@ -1265,10 +1302,17 @@ export async function resolveDietPickFreeText({ phone, trimmed, user, env, waitC
   // The other half of the profile (2026-08-14) — see offerAllergyForm. Only
   // after a real DIET, and only when this same message did not already name
   // allergies (namedRules), which is the case where they have just answered
-  // the question we would be about to ask.
-  if (diet && namedRules.length === 0) {
-    await offerAllergyForm({ phone, user, env });
-  }
+  // the question we would be about to ask. The "may contain" question
+  // outranks it (sendFollowUpAfterRuleEdit) — and can only fire when
+  // allergies WERE named, so the two never actually compete here.
+  await sendFollowUpAfterRuleEdit({
+    phone, user, env, waitCtx,
+    confirmText: confirmMsg,
+    addedRuleIds: namedRules,
+    source: 'diet_pick',
+    allowDietChain: false,
+    allowAllergyForm: !!diet && namedRules.length === 0,
+  });
 
   return true;
 }
@@ -1541,9 +1585,18 @@ async function resolveCategoryPickReply({ phone, trimmed, messageType, user, env
   // engaged they are ever going to be. It returns false (and sends nothing)
   // whenever it isn't allowed, so the confirmation always goes out exactly
   // once, either as the ask's own lead-in or on its own.
+  Object.assign(user, fields);
   const confirmText = `Got it — I'll check labels for that from now on. If anything's different for you, just tell me and I'll remember.`;
-  const chained = await sendChainedDietAsk(phone, user, env, waitCtx, pending.intent, confirmText);
-  if (!chained) await sendMessage(phone, confirmText, env);
+  // One follow-up at most: the "may contain" question (a declared allergy
+  // was just confirmed) outranks the chained diet question, which then rides
+  // the ANSWER instead (resolveAdvisoryPick).
+  await sendFollowUpAfterRuleEdit({
+    phone, user, env, waitCtx, intent: pending.intent,
+    confirmText,
+    addedRuleIds: (action.confirmed_profiles || []).map(categoryRuleId),
+    source: 'category_ask',
+    allowDietChain: true,
+  });
   logAsk(env, waitCtx, phone, 'category_pick', 'accepted');
   return true;
 }
@@ -1760,10 +1813,11 @@ async function resolveVariancePick({ phone, trimmed, messageType, user, env, ctx
 // Arms rule_add_pick and sends the list. Shared by the offer's "Pick them"
 // and by every subsequent rung of the loop, so the pending and the message
 // can never disagree about what was offered.
-async function sendAddPicker(phone, user, tags, env, { justFlagged = null, ledger = null } = {}) {
+async function sendAddPicker(phone, user, tags, env, { justFlagged = null, ledger = null, addedAllergies = [] } = {}) {
   const picker = buildAddPicker(tags, { justFlagged });
   const rec = serializePending({
     need: 'rule_add_pick', intent: { journey: 'food', params: {} }, choices: picker.tags,
+    addedAllergies,
   });
   if (!rec) return false;
   await updateUser(phone, { pending_action: rec }, env);
@@ -1836,8 +1890,15 @@ async function resolveRuleAddPick({ phone, trimmed, messageType, user, env, ctx:
     // was the common exit and it led nowhere). Someone who has just finished
     // flagging is exactly as engaged as someone the loop ran out of rows for.
     const doneText = `Okay — that's everything`;
-    const chained = await sendChainedDietAsk(phone, user, env, waitCtx, pending?.intent, doneText);
-    if (!chained) await sendMessage(phone, doneText, env);
+    // ONE "may contain" question for every allergy flagged in this loop,
+    // asked now that the loop is over rather than interrupting it.
+    await sendFollowUpAfterRuleEdit({
+      phone, user, env, waitCtx, intent: pending?.intent,
+      confirmText: doneText,
+      addedRuleIds: pending?.added_allergies || [],
+      source: 'add_loop',
+      allowDietChain: true,
+    });
     return true;
   }
 
@@ -1851,6 +1912,13 @@ async function resolveRuleAddPick({ phone, trimmed, messageType, user, env, ctx:
   logProfileEdit(env, waitCtx, phone, 'add_loop', {
     flagged: plan.added, already_active: plan.alreadyActive,
   });
+  // Allergies flagged so far in this loop that will get the "may contain"
+  // question when it ends — carried on the pending, since each tap is its own
+  // request.
+  const addedAllergies = [...new Set([
+    ...(pending?.added_allergies || []),
+    ...advisoryAskCategories(user, [...plan.added, ...plan.alreadyActive]),
+  ])];
 
   // ENTRY POINT 1 for the tradition ask — the STRONGEST one. Flagging garlic
   // is a statement about the person, not the packet, so nothing is being
@@ -1858,6 +1926,20 @@ async function resolveRuleAddPick({ phone, trimmed, messageType, user, env, ctx:
   // tradition is worth more than the next row, and the remaining ingredients
   // are still offered on the next scan.
   if (flagSuggestsTradition(picked) && traditionAskEligible(user)) {
+    // An allergy already flagged in this loop outranks the tradition
+    // question (it has a scan-time backup; the "may contain" one doesn't).
+    if (addedAllergies.length) {
+      await updateUser(phone, { pending_action: null }, env);
+      user.pending_action = null;
+      await sendFollowUpAfterRuleEdit({
+        phone, user, env, waitCtx, intent: pending?.intent,
+        confirmText: `Flagged ${tagPhrase(picked)}. I'll watch for it from now on.`,
+        addedRuleIds: addedAllergies,
+        source: 'add_loop',
+        allowDietChain: true,
+      });
+      return true;
+    }
     if (await sendTraditionAsk(phone, user, env, { justFlagged: picked })) return true;
   }
 
@@ -1867,7 +1949,7 @@ async function resolveRuleAddPick({ phone, trimmed, messageType, user, env, ctx:
   // ends on Done, on silence (30-min TTL), or when nothing is left.
   const remaining = offered.filter((t) => t !== picked);
   if (remaining.length) {
-    const sent = await sendAddPicker(phone, user, remaining, env, { justFlagged: picked });
+    const sent = await sendAddPicker(phone, user, remaining, env, { justFlagged: picked, addedAllergies });
     if (sent) return true;
   }
   await updateUser(phone, { pending_action: null }, env);
@@ -1877,8 +1959,124 @@ async function resolveRuleAddPick({ phone, trimmed, messageType, user, env, ctx:
   // accept: it only fires for someone who still has no diet, and it takes
   // the pending back over from the null just written above.
   const doneText = `Flagged ${tagPhrase(picked)}. I'll watch for it from now on.`;
-  const chained = await sendChainedDietAsk(phone, user, env, waitCtx, pending?.intent, doneText);
-  if (!chained) await sendMessage(phone, doneText, env);
+  await sendFollowUpAfterRuleEdit({
+    phone, user, env, waitCtx, intent: pending?.intent,
+    confirmText: doneText,
+    addedRuleIds: addedAllergies,
+    source: 'add_loop',
+    allowDietChain: true,
+  });
+  return true;
+}
+
+// ── Follow-ups after a rule edit (docs/SPEC_MAY_CONTAIN_ASK_2026-09-24.md §5)
+// Every place that adds rules used to decide on its own which follow-up
+// question to send — the chained diet ask, the tradition ask, the allergy
+// form — and each new follow-up meant touching all of them. The comments in
+// this file are a record of how that goes ("the one path that forgot", B46).
+// This is the one place that decides, in a fixed order, and sends AT MOST ONE
+// question — only one can wait for an answer (users.pending_action).
+//
+//   1. the "may contain" question — an allergy was just added that has a
+//      may-contain tag its diet doesn't already block. Never on undo.
+//   2. the tradition question — only the typed path passes a traditionTag.
+//   3. the chained diet question — its own gates still apply.
+//   4. the allergy form — only the diet-pick path asks for it.
+//
+// Always sends `confirmText` (when non-empty), riding the question's message
+// where it can. Callers no longer send their own confirmation. Pass the user
+// AFTER the edit was written — the diet test in (1) reads their rules.
+export async function sendFollowUpAfterRuleEdit({
+  phone, user, env, waitCtx, intent = null,
+  confirmText = '', addedRuleIds = [], source,
+  traditionTag = null, allowDietChain = true, allowAllergyForm = false,
+}) {
+  if (source !== 'undo') {
+    const askIds = advisoryAskCategories(user, addedRuleIds);
+    if (askIds.length && await sendAdvisoryAsk(phone, user, env, waitCtx, intent, askIds, confirmText)) {
+      return true;
+    }
+  }
+  if (traditionTag && traditionAskEligible(user)) {
+    // The tradition ask sends its own message; the confirmation goes first so
+    // the reply to what they asked for always lands before the question.
+    if (confirmText) await sendMessage(phone, confirmText, env);
+    await sendTraditionAsk(phone, user, env, { justFlagged: traditionTag });
+    return true;
+  }
+  if (allowDietChain && await sendChainedDietAsk(phone, user, env, waitCtx, intent, confirmText || null)) {
+    return true;
+  }
+  if (confirmText) await sendMessage(phone, confirmText, env);
+  if (allowAllergyForm) await offerAllergyForm({ phone, user, env });
+  return true;
+}
+
+// Arms advisory_pick and sends the question, with `leadIn` (the caller's
+// confirmation) above it in the same message. Returns false — having sent
+// nothing — if the pending can't be armed: a question whose answer we couldn't
+// match would just be noise, and silence keeps the strict default.
+async function sendAdvisoryAsk(phone, user, env, waitCtx, intent, ruleIds, leadIn) {
+  const rec = serializePending({
+    need: 'advisory_pick',
+    intent: intent && intent.journey ? intent : { journey: 'food', params: {} },
+    choices: ruleIds,
+  });
+  if (!rec) return false;
+  const { ok } = await updateUser(phone, { pending_action: rec }, env);
+  if (!ok) return false;
+  user.pending_action = rec;
+  const question = buildAdvisoryQuestion(ruleIds);
+  const combined = leadIn ? `${leadIn}\n\n${question}` : question;
+  // Same cap sendChainedDietAsk checks: an interactive body over 1024 chars
+  // is rejected, so a long confirmation goes out on its own first.
+  if (combined.length > 1024 && leadIn) {
+    await sendMessage(phone, leadIn, env);
+    await sendButtons(phone, question, ADVISORY_BUTTONS, env);
+  } else {
+    await sendButtons(phone, combined, ADVISORY_BUTTONS, env);
+  }
+  logAsk(env, waitCtx, phone, 'advisory_pick', 'shown');
+  return true;
+}
+
+// The answer. Only a clear choice changes anything: a tap or the same words
+// typed. A bare "no" is asked again rather than read as "warn me" — loosening
+// a safety rule needs a clear choice. Anything else isn't an answer to this
+// question, so normal routing takes the message and the strict default stands.
+async function resolveAdvisoryPick({ phone, trimmed, messageType, user, env, ctx: waitCtx, track, pending }) {
+  if (messageType !== 'text') return false;
+  const answer = matchAdvisoryReply(trimmed);
+  if (!answer) return false;
+  const choices = pending?.choices || [];
+
+  if (answer === 'unsure') {
+    await sendButtons(phone, ADVISORY_REASK_TEXT, ADVISORY_BUTTONS, env);
+    return true;
+  }
+
+  const plan = planAdvisory(user, choices, answer);
+  // One write: the answer and the cleared pending together. If it fails,
+  // nothing changed — the pending is still armed, so a retry can answer it —
+  // and the user is told, never "Got it" for an answer that wasn't saved.
+  const fields = { pending_action: null, ...plan.fields };
+  const { ok } = await updateUser(phone, fields, env);
+  if (!ok) {
+    await sendMessage(phone, PROFILE_WRITE_FAILED, env);
+    return true;
+  }
+  Object.assign(user, fields);
+  track(`advisory_${answer}`);
+  logAsk(env, waitCtx, phone, 'advisory_pick', `answered_${answer}`);
+  logProfileEdit(env, waitCtx, phone, 'advisory_pick', { [`advisory_${answer}`]: choices });
+
+  await sendFollowUpAfterRuleEdit({
+    phone, user, env, waitCtx, intent: pending?.intent,
+    confirmText: answer === 'warn' ? advisoryWarnConfirm(choices) : ADVISORY_AVOID_CONFIRM,
+    addedRuleIds: [],
+    source: 'advisory_pick',
+    allowDietChain: true,
+  });
   return true;
 }
 
@@ -2176,6 +2374,7 @@ const CANCEL_SUBJECTS = {
   tradition_pick: 'which tradition you follow',
   tradition_which_pick: 'a tradition detail',
   product_pick: 'which product you meant',
+  advisory_pick: 'how to treat "may contain" labels',
 };
 
 // Returns true if this call consumed the message (a cancel matched and was
@@ -2213,6 +2412,7 @@ const HANDLERS = {
   tradition_pick: resolveTraditionPickReply,
   tradition_which_pick: resolveTraditionWhichPickReply,
   product_pick: resolveProductPick,
+  advisory_pick: resolveAdvisoryPick,
 };
 
 // The needs this registry actually owns — pending.js's ALLOWED_NEEDS can be
@@ -2236,7 +2436,7 @@ export const EARLY_NEEDS = ['delete_confirm', 'reset_confirm', 'rule_remove_pick
 // EARLY_NEEDS and needed a 5-min TTL and an ownership guard to stop a stale
 // one swallowing real messages — putting these in the later group avoids
 // that class of problem rather than mitigating it.
-export const PROFILE_ASK_NEEDS = ['diet_pick', 'category_pick', 'category_which_pick', 'variance_pick', 'rule_add_offer', 'rule_add_pick', 'tradition_pick', 'tradition_which_pick', 'product_pick'];
+export const PROFILE_ASK_NEEDS = ['diet_pick', 'category_pick', 'category_which_pick', 'variance_pick', 'rule_add_offer', 'rule_add_pick', 'tradition_pick', 'tradition_which_pick', 'product_pick', 'advisory_pick'];
 
 // params: { phone, text, trimmed?, messageType, user, env, ctx, track, pending }
 // `trimmed` is optional — derived from `text` if omitted, so callers that

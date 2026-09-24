@@ -12,8 +12,9 @@ import { lookupSession, sessionIsLive } from './select-session.js';
 import { hashPhone } from './utils.js';
 import { renderSelectPage, renderStatusPage } from './select-form.js';
 import { sanitizePayload, computePlan, buildConfirmDialog, buildConfirmationMessage, applySubmit } from './select-apply.js';
-import { getUser } from './database.js';
+import { getUser, fetchProfile, PROFILE_SELECT_FIELDS } from './database.js';
 import { sendMessage } from './whatsapp.js';
+import { sendFollowUpAfterRuleEdit } from './pending-registry.js';
 
 // §9.2 — every response from this surface carries these. CSP is deliberately
 // this tight: the page is inline-everything by construction, and it posts
@@ -102,6 +103,19 @@ export async function handleSelectApi(req, env, ctx) {
   if (!user) {
     console.log('[select-route] submit_no_user');
     return jsonResponse({ ok: false }, 500);
+  }
+  // Profile fields fresh from Supabase, the same reconciliation worker.js
+  // runs on every message (one shared list, database.js). getUser alone is
+  // the KV copy — up to 60s stale, and missing any column added since it was
+  // cached — which here would mean planning removals against a stale rule
+  // set, and (2026-09-24) never seeing rule_advisory_warn at all: no "may
+  // contain" question, and a removed allergy keeping its warn-only answer.
+  // Best-effort: on a fetch error the KV copy is what we had before.
+  const freshProfile = await fetchProfile(phone, env);
+  if (freshProfile && freshProfile.exists) {
+    for (const f of PROFILE_SELECT_FIELDS) {
+      if (freshProfile[f] !== undefined) user[f] = freshProfile[f];
+    }
   }
 
   // Only the rows screen 1 ACTUALLY RENDERED, and only when that screen was
@@ -198,6 +212,23 @@ export async function handleSelectApi(req, env, ctx) {
   const confirmation = buildConfirmationMessage(plan);
   const waText = [confirmation.headline, ...confirmation.lines].join('\n\n');
   const messageSent = await sendMessage(phone, waText, env);
+
+  // The "may contain" question for any allergy this form just added
+  // (docs/SPEC_MAY_CONTAIN_ASK_2026-09-24.md). Its own message, AFTER the
+  // receipt above — whose delivery decides the saved screen's wording and
+  // must stay a plain send. No confirmation text here (the receipt was it),
+  // and no diet question: the form carries the diet itself. Best-effort — a
+  // failure leaves every allergy strict, which is the default anyway.
+  if (messageSent && plan.added?.length) {
+    try {
+      await sendFollowUpAfterRuleEdit({
+        phone, user: { ...user, ...plan.fields }, env, waitCtx: ctx,
+        addedRuleIds: plan.added, source: 'select_form', allowDietChain: false,
+      });
+    } catch (err) {
+      console.log(`[select-route] advisory_ask_error err=${err.message}`);
+    }
+  }
 
   return jsonResponse({
     ok: true,

@@ -32,7 +32,8 @@
 
 import {
   effectiveRestrictions, overlayCategoryFor, canUnflag, REMOVABLE_CATEGORIES,
-  ALLERGY_ONLY_CATEGORIES,
+  ALLERGY_ONLY_CATEGORIES, ADVISORY_WARN_FIELD, readAdvisoryWarn, isAskableAllergy,
+  isAdvisoryTag, dietBlockedTags,
 } from './profiles.js';
 import { CATEGORIES, TAGS, TIERS, allTriggersForCategory, tagLabelShort } from './watchlist.js';
 import { appearancesForCategory } from './category-ask.js';
@@ -254,6 +255,9 @@ export function ruleLabel(ruleId) {
 // Defined in profiles.js (canUnflag needs it, and importing back from here
 // would be a cycle); re-exported so rule-side callers have one import site.
 export { REMOVABLE_CATEGORIES };
+// Same reason for the "may contain" setting: effectiveRestrictions reads it,
+// so it's defined there and re-exported here.
+export { ADVISORY_WARN_FIELD, readAdvisoryWarn, isAskableAllergy };
 
 // peanut/tree_nut/sesame/soy/shellfish are each a TAG id and a CATEGORY id at
 // once. A declared allergy must be stored as the CATEGORY: the category also
@@ -597,7 +601,64 @@ export function planResetRules(user) {
   };
   if (user?.[RULE_DATES_FIELD] !== undefined) fields[RULE_DATES_FIELD] = {};
   if (user?.[FIRST_HIT_FIELD] !== undefined) fields[FIRST_HIT_FIELD] = {};
+  if (user?.[ADVISORY_WARN_FIELD] !== undefined) fields[ADVISORY_WARN_FIELD] = {};
   return { fields };
+}
+
+// ── The "may contain" setting (docs/SPEC_MAY_CONTAIN_ASK_2026-09-24.md) ─────
+
+// Which of these just-added (or re-added) rules get the "may contain"
+// question. Returns category rule ids, in the order given, deduped. Pass the
+// user AFTER the add has been applied — the diet test reads their rules.
+//
+// Four conditions, all required:
+//   1. an allergy the user can declare (isAskableAllergy) — never a diet;
+//   2. the category has a may-contain tag at all (sulfites has none);
+//   3. at least one of those tags isn't already a ❌ through their DIET
+//      (egg for a vegetarian) — asking would change nothing;
+//   4. the column exists. Where the answer couldn't be saved, don't ask.
+export function advisoryAskCategories(user, ruleIds) {
+  if (user?.[ADVISORY_WARN_FIELD] === undefined) return [];
+  const list = [...new Set((Array.isArray(ruleIds) ? ruleIds : [ruleIds]).filter(Boolean).map(promoteToCategoryRule))];
+  let blocked = null;
+  const out = [];
+  for (const ruleId of list) {
+    const { kind, id } = parseRuleId(ruleId);
+    if (kind !== 'category' || !isAskableAllergy(id)) continue;
+    const advisory = allTriggersForCategory(id).filter(isAdvisoryTag);
+    if (!advisory.length) continue;
+    blocked = blocked || dietBlockedTags(user);
+    if (advisory.every((t) => blocked.has(t))) continue;
+    out.push(ruleId);
+  }
+  return out;
+}
+
+// Write the answer for exactly these rules. 'warn' records when the user
+// chose it (an existing timestamp is kept — it records when they FIRST chose
+// it); 'avoid' deletes the entry (missing = strict). Returns { fields }, empty
+// when nothing changes or the column doesn't exist in this environment.
+export function planAdvisory(user, ruleIds, mode, now = new Date()) {
+  if (user?.[ADVISORY_WARN_FIELD] === undefined) return { fields: {} };
+  const ids = [...new Set((Array.isArray(ruleIds) ? ruleIds : [ruleIds]).filter(Boolean))]
+    .filter((r) => { const p = parseRuleId(r); return p.kind === 'category' && isAskableAllergy(p.id); });
+  const map = { ...readAdvisoryWarn(user) };
+  let changed = false;
+  for (const id of ids) {
+    if (mode === 'warn' && map[id] === undefined) { map[id] = now.toISOString(); changed = true; }
+    if (mode === 'avoid' && map[id] !== undefined) { delete map[id]; changed = true; }
+  }
+  return changed ? { fields: { [ADVISORY_WARN_FIELD]: map } } : { fields: {} };
+}
+
+// Undo's half: put back exactly the entries a removal took away, with their
+// ORIGINAL timestamps. Returns { fields }, empty when there is nothing to
+// restore or no column.
+export function planRestoreAdvisory(user, entries) {
+  if (user?.[ADVISORY_WARN_FIELD] === undefined) return { fields: {} };
+  const clean = readAdvisoryWarn({ [ADVISORY_WARN_FIELD]: entries });
+  if (!Object.keys(clean).length) return { fields: {} };
+  return { fields: { [ADVISORY_WARN_FIELD]: { ...readAdvisoryWarn(user), ...clean } } };
 }
 
 // Turn rules OFF, defined by outcome. Accepts tag ids and/or category rule
@@ -739,6 +800,18 @@ export function planUnflag(user, ruleIds, { source = 'conversational_edit' } = {
     for (const id of goneRules) delete baseline[id];
     fields[FIRST_HIT_FIELD] = baseline;
   }
+  // And the "may contain" answer (migration 031): a removed allergy forgets
+  // it, so re-adding starts strict and asks again. `droppedAdvisory` hands the
+  // removed entries back so the Undo row can restore them with their
+  // original timestamps (applyRuleUndo) — undo puts back the answer too.
+  let droppedAdvisory = {};
+  if (user?.[ADVISORY_WARN_FIELD] !== undefined && goneRules.length) {
+    const map = { ...readAdvisoryWarn(user) };
+    for (const id of goneRules) {
+      if (map[id] !== undefined) { droppedAdvisory[id] = map[id]; delete map[id]; }
+    }
+    if (Object.keys(droppedAdvisory).length) fields[ADVISORY_WARN_FIELD] = map;
+  }
 
-  return { fields, removed, stillFlagged, refused };
+  return { fields, removed, stillFlagged, refused, droppedAdvisory };
 }

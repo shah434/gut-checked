@@ -434,6 +434,39 @@ function evaluateWithProfile(taggedIngredients, profile, opts = {}) {
     }
   }
 
+  // "May contain" set to warn only (docs/SPEC_MAY_CONTAIN_ASK_2026-09-24.md).
+  // The restriction already dropped these tags from violatingTags, so they
+  // can't make this ❌; here they're MARKED so the renderer and "Explain more"
+  // can say why a declared allergen is only a warning — from this result
+  // alone, never by re-reading the profile. A tag another restriction still
+  // blocks (peanut warn-only, tree nut strict: "may contain nuts") is not
+  // warn-only at all, so it's subtracted.
+  const warnTags = new Set();
+  for (const r of profile.restrictions || []) {
+    if (r.advisoryMode !== 'warn') continue;
+    for (const t of r.advisoryTags || []) if (!restrictedTags.has(t)) warnTags.add(t);
+  }
+  if (warnTags.size) {
+    for (const ing of taggedIngredients) {
+      if (!warnTags.has(ing.tag)) continue;
+      const subject = subjectTag(ing.tag);
+      if (!isUncertainOnly(ing)) {
+        const entry = allergenMap.get(subject);
+        if (entry) entry.warnOnly = true;
+        continue;
+      }
+      // A GUESSED may-contain line (unusual wording, a blurry photo — the
+      // model supplied the tag, not the dictionary). Strict, it would have
+      // been a ❓; collectCautions and the loop above both skip it, so with
+      // warn only it would vanish entirely — a declared allergen turning into
+      // a plain ✅ with nothing said. Reported instead, marked `guessed` so
+      // the wording never states it as fact. Never changes the verdict.
+      if (!allergenMap.has(subject)) {
+        allergenMap.set(subject, { name: ing.name, detail: 'shared facility', tag: subject, warnOnly: true, guessed: true });
+      }
+    }
+  }
+
   const hardHits = [];     // ALL { ing, restriction } hard violations, not just the first
   let uncertainHit = null; // { ing, restriction } → drives ❓ when no hard hit at all
 

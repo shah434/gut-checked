@@ -510,3 +510,17 @@ describe('readAdvisoryWarn', () => {
       .toEqual({ 'category:peanut': T });
   });
 });
+
+describe('profile view', () => {
+  it('shows the date once, with warn-only as a note after it', async () => {
+    const { getProfileViewText } = await import('../src/profile-view.js');
+    const text = getProfileViewText({
+      base_diet: 'vegetarian', confirmed_profiles: ['vegetarian', 'peanut', 'soy'],
+      rule_added_at: { 'category:peanut': '2026-09-17T10:00:00Z', 'category:soy': '2026-09-24T10:00:00Z' },
+      [ADVISORY_WARN_FIELD]: { 'category:soy': '2026-09-24T11:00:00Z' },
+    });
+    expect(text).toContain('• Peanut allergy (Sep 17)\n');
+    expect(text).toContain('• Soy allergy (Sep 24) — warn only for "may contain"');
+    expect(text.match(/Sep 24/g)).toHaveLength(1);
+  });
+});

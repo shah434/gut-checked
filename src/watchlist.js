@@ -1776,6 +1776,16 @@ export function stripExclusionClauses(text) {
     .trim();
 }
 
+// True when `text` is nothing but exclusion sentences ("Contains no
+// peanuts.", "Amy's Kitchen does not use any peanuts or eggs.") — it names
+// allergens only to rule them out, so NOTHING in it may be tagged. Without
+// this the ordinary containment match read "Contains no peanuts" as peanut
+// (a false ❌), on both the ingredient-list and the Contains-field paths.
+export function isExclusionOnly(text) {
+  const raw = String(text || '');
+  return !!raw.trim() && !stripExclusionClauses(raw);
+}
+
 export function splitCombinedAdvisory(name) {
   const text = String(name || '');
   if (!text.trim() || !ADVISORY_DISCLOSURE_RE.test(text)) return null;
@@ -1801,6 +1811,156 @@ export function splitCombinedAdvisory(name) {
     }
   }
   return found.length >= 2 ? found : null;
+}
+
+// ── Allergen STATEMENTS, read one sentence at a time (2026-09-24) ─────────
+// A label's allergen paragraph mixes two statements that mean opposite
+// things, and until now they were read as one:
+//
+//   DECLARATION  "Contains: milk, soy."            — it IS in there.
+//   PRECAUTION   "May contain peanuts." / "Made in a facility that also
+//                handles peanuts." / "Traces of sesame." — it MIGHT be.
+//
+// Two live failures, both found probing real wordings for the "may contain"
+// warn-only setting (docs/SPEC_MAY_CONTAIN_ASK_2026-09-24.md):
+//
+//   1. A DECLARATION was tagged as a precaution. splitCombinedAdvisory's
+//      disclosure test includes the word "contains", so "Contains: milk, soy"
+//      came back as cross_contamination:dairy + cross_contamination:soy. Harmless
+//      while a declared allergy blocked both kinds; with warn-only it turned a
+//      soy-allergic user's "Contains: soy" into ✅. The same happened INSIDE an
+//      ingredient: "Milk chocolate (contains soy lecithin)".
+//   2. A PRECAUTION in any wording outside the few exact aliases fell to
+//      containment and was tagged as the allergen ITSELF — "Made in a
+//      facility that handles peanuts" read as "has peanuts" — or matched
+//      nothing at all ("May contain traces of gluten", "…crustaceans").
+//
+// So: split into sentences, drop exclusion sentences (stripExclusionClauses),
+// and classify each surviving sentence by its WORDING, not by which allergen
+// words appear. A precaution names allergens that get their
+// cross_contamination tag; a declaration names allergens that get their real
+// tag. A sentence that is neither is left alone, and if NO sentence
+// qualifies this returns null so the ordinary per-ingredient path runs
+// exactly as before — "Milk chocolate (contains soy lecithin)" is an
+// ingredient that mentions "contains", not a declaration, and is tagged as
+// milk + soy the ordinary way.
+//
+// Names keep the label's own word ("may contain crustaceans", "gluten"), so
+// the verdict quotes what was printed; the TAG carries meaning.
+
+// Precaution wording. Deliberately does NOT include a bare "packed in" /
+// "processed with": "Sardines (packed in soybean oil)" and "cocoa (processed
+// with alkali)" are ingredients, not warnings.
+const PRECAUTION_RE = new RegExp(
+  '\\b(?:'
+  + 'may\\s+(?:also\\s+)?contain'
+  + '|traces?\\s+of'
+  + '|may\\s+be\\s+present'
+  + '|facility|factory|premises|equipment'
+  + '|(?:shared|same|production)\\s+line'
+  + '|(?:a|the)\\s+line\\s+(?:that|which|where)'
+  + '|(?:plant|site)\\s+(?:that|which|where)'
+  + '|not\\s+suitable\\s+for\\b[^.;]*\\ballerg'
+  + ')',
+  'i'
+);
+
+// A declaration OPENS its sentence: "Contains: …", "Contains …",
+// "Allergens: …", "Allergen information: contains …". Not "contains 2% or
+// less of" (an ingredient-list header) and not "contains no …" (an
+// exclusion, already dropped above).
+const DECLARATION_RE = /^\W*(?:allerg(?:en|ens|y)\s*(?:information|info|advice|statement)?\s*[:\-–]\s*)?(?:contains?\b(?!\s+(?:no|less|\d))\s*[:\-–]?|allergens?\s*[:\-–])\s*/i;
+
+// word → { advisory: the cross_contamination tag a precaution maps to,
+//          direct: the tag a declaration maps to (null = resolve normally) }.
+// Longest first at use, so "tree nuts" claims its words before "nuts".
+const ALLERGEN_STATEMENT_WORDS = (() => {
+  const w = {};
+  const add = (words, advisory, direct = null) => { for (const x of words) w[x] = { advisory, direct }; };
+  add(['peanuts', 'peanut', 'groundnuts', 'groundnut', 'arachis'], 'cross_contamination:peanut', 'peanut');
+  add(['tree nuts', 'tree nut', 'almonds', 'almond', 'cashews', 'cashew', 'hazelnuts', 'hazelnut',
+    'walnuts', 'walnut', 'pistachios', 'pistachio', 'pecans', 'pecan', 'brazil nuts', 'brazil nut',
+    'macadamias', 'macadamia', 'pine nuts'], 'cross_contamination:tree_nut', 'tree_nut');
+  // An unnamed "nuts": a precaution warns BOTH nut groups (nuts_unspecified);
+  // a declaration means tree nuts (labels declare peanuts separately).
+  add(['nuts', 'nut'], 'cross_contamination:nuts_unspecified', 'tree_nut');
+  add(['sesame seeds', 'sesame seed', 'sesame'], 'cross_contamination:sesame', 'sesame');
+  add(['soybeans', 'soybean', 'soya', 'soy'], 'cross_contamination:soy', 'soy');
+  add(['shellfish', 'shell fish', 'crustaceans', 'crustacean', 'molluscs', 'mollusc', 'mollusks',
+    'mollusk', 'shrimp', 'prawns', 'prawn', 'crab', 'lobster'], 'cross_contamination:shellfish', 'shellfish');
+  add(['eggs', 'egg'], 'cross_contamination:egg', 'egg');
+  add(['milk products', 'milk solids', 'milk', 'dairy', 'lactose'], 'cross_contamination:dairy', 'milk_solids');
+  // Gluten-bearing cereals: the one precaution tag gluten_free has is
+  // cross_contamination:wheat; a declared "gluten" is carried by the wheat
+  // tag, which is what makes it a gluten_free ❌.
+  add(['wheat', 'gluten', 'barley', 'rye', 'spelt'], 'cross_contamination:wheat', 'wheat');
+  return w;
+})();
+const STATEMENT_WORDS_BY_LENGTH = Object.keys(ALLERGEN_STATEMENT_WORDS).sort((a, b) => b.length - a.length);
+
+// Every allergen word in `sentence`, in order of appearance, longest phrase
+// winning its span. Returns the words (lowercase).
+// "May contain nut shell fragments" / "…pit fragments" is a warning about
+// hard bits, not an allergen — blanked out before any word is matched (an
+// existing fixture: MANUFACTURED ON EQUIPMENT … MAY CONTAIN NUT SHELL
+// FRAGMENTS must not add a "may contain nuts").
+const NOT_AN_ALLERGEN_RE = /\b(?:nut\s*shells?|shells?|pits?|stones?)\s+(?:fragments?|pieces?)\b/gi;
+
+function allergenWordsIn(sentence) {
+  const lower = sentence.toLowerCase().replace(NOT_AN_ALLERGEN_RE, (m) => ' '.repeat(m.length));
+  const hits = [];
+  const claimed = [];
+  for (const word of STATEMENT_WORDS_BY_LENGTH) {
+    const re = new RegExp(`\\b${word.replace(/ /g, '\\s+')}\\b`, 'gi');
+    let m;
+    while ((m = re.exec(lower)) !== null) {
+      const start = m.index; const end = start + m[0].length;
+      if (claimed.some(([s, e]) => start < e && end > s)) continue;
+      claimed.push([start, end]);
+      hits.push({ word, at: start });
+    }
+  }
+  return hits.sort((a, b) => a.at - b.at).map((h) => h.word);
+}
+
+/**
+ * readAllergenStatement(text) → [{ name, tag, kind: 'precaution'|'declaration' }] | null
+ *
+ * null when `text` holds no allergen statement at all — the caller tags it
+ * the ordinary way. One entry per distinct tag.
+ */
+export function readAllergenStatement(text) {
+  const raw = String(text || '');
+  if (!raw.trim()) return null;
+  const kept = stripExclusionClauses(raw);
+  if (!kept) return null;
+  const out = [];
+  const seen = new Set();
+  let qualified = false;
+  for (const sentence of kept.split(/(?<=[.;])\s+|[.;]\s*$/).map((x) => x.trim()).filter(Boolean)) {
+    let kind = null;
+    let body = sentence;
+    if (PRECAUTION_RE.test(sentence)) kind = 'precaution';
+    else {
+      const d = sentence.match(DECLARATION_RE);
+      if (d) { kind = 'declaration'; body = sentence.slice(d[0].length); }
+    }
+    if (!kind) continue;
+    const words = allergenWordsIn(body);
+    if (!words.length) continue;
+    qualified = true;
+    for (const word of words) {
+      const entry = ALLERGEN_STATEMENT_WORDS[word];
+      const tag = kind === 'precaution' ? entry.advisory : (entry.direct || findTagByAlias(word)?.id);
+      if (!tag || !TAGS[tag] || seen.has(tag)) continue;
+      seen.add(tag);
+      // A declaration is named by the word alone ("soy") so the verdict reads
+      // "Has soy", not "Has contains soy"; a precaution keeps its "may
+      // contain" so it's never read as an ingredient.
+      out.push({ name: kind === 'precaution' ? `may contain ${word}` : word, tag, kind });
+    }
+  }
+  return qualified && out.length ? out : null;
 }
 
 // EXACT match only (id or alias, case-insensitive) — no whole-word

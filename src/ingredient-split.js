@@ -65,7 +65,16 @@ const INLINE_HEADER = /,?\s*contains\s+2%\s+or\s+less\s+of\s*:\s*/gi;
 // Allergen advisory clauses. Split these off BEFORE item splitting or
 // "Salt. May contain traces of nuts" becomes one item named
 // "Salt. May contain traces of nuts".
-const ADVISORY_SPLIT = /(?:^|[.;])\s*((?:contains|may\s+contain|produced\s+in\s+a\s+facility|manufactured\s+(?:in|on)|made\s+(?:in|on)\s+shared)\b[\s\S]*)$/i;
+//
+// Openers widened 2026-09-24 (docs/SPEC_MAY_CONTAIN_ASK_2026-09-24.md): "made
+// in a facility…", "processed on shared equipment…", "packed in a facility…",
+// "this product may contain…", "may also contain…", "allergens:", "traces
+// of…" and "not suitable for…" all stayed glued to the last ingredient before,
+// so "salt. Made in a facility that handles peanuts" became one ingredient
+// tagged as the allergen itself. What counts as a declaration vs a
+// precaution is decided later, per sentence (watchlist.js
+// readAllergenStatement) — this only has to cut the clause off.
+const ADVISORY_SPLIT = /(?:^|[.;])\s*((?:contains|may\s+(?:also\s+)?contain|allergens?\b|allergy\s+advice|traces?\s+of|not\s+suitable\s+for|this\s+product\s+(?:may|is|was)|(?:produced|manufactured|made|processed|packed|packaged)\s+(?:in|on)\s+(?:a|an|the|shared|same|equipment|lines?)\b)[\s\S]*)$/i;
 
 // Footnote legends ("*organic") are NOT stripped (2026-08-09). An earlier
 // draft removed them as noise, which also removed "*may contain milk" — a real

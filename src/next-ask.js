@@ -49,6 +49,7 @@ import { findVariancePointToAsk, buildVarianceAsk } from './variance-ask.js';
 import { offerableFromScan, buildAddOffer, ADD_ASK_KEY } from './rule-add.js';
 import { canAsk, dietClock, DIET_ASK_KEY } from './ask-ledger.js';
 import { hasConfirmedDiet } from './profiles.js';
+import { settledCategories, allergyRowNames } from './allergen-relevance.js';
 
 // The ADD loop's backoff clock is the ledger's own scan counter, not an
 // appearance count: the question isn't about one ingredient, so "how many
@@ -226,7 +227,26 @@ export function nextAsk({ user, profile, evald, flagHits, currentScanTags, tagge
     // combineAskWithHeadsUp) and the pending record (so a later free-text
     // reply is interpreted against the question actually shown, not the
     // standalone wording buildCategoryAsk reconstructs — pending-registry.js).
-    const folded = (evald?.allergens || []).some((a) => coversTags.includes(a.tag));
+    // Folded only when the Allergy row will really NAME one of this ask's
+    // tags (allergyRowNames — the same predicate verdict.js prints with), not
+    // merely when such an allergen exists. If the row is hidden for it, the ask
+    // rides with its own sentence instead of a bare button.
+    const settled = settledCategories(user);
+    const folded = (evald?.allergens || []).some((a) => coversTags.includes(a.tag) && allergyRowNames(a, settled));
+
+    // A FOLDED ask has no sentence of its own — its question lives inside
+    // verdict.js's 🚩 Allergy row. That row leaves the question out on a ❌
+    // (bad timing: they're putting the packet back), and leaves the whole
+    // category out once the user has answered it (settledAllergenCats). In
+    // either case the ask's buttons used to ride anyway: live on prod
+    // 2026-09-24, "Contains: milk, soy" for a soy-allergic user came back
+    // "❌ Better skip this / Why: Has soy" with a bare "Yes, let's pick"
+    // button answering a question that was never asked. If the row won't
+    // carry the question, this ask doesn't ride — the next candidate does,
+    // and the category is simply asked on a later scan.
+    // A category the user already ANSWERED is never asked again, folded or
+    // not; a folded ask on a ❌ is withheld (the row omits the question there).
+    if (settled.has(catId) || (folded && evald?.verdict === 'not_safe')) return null;
 
     // 3+ rows (vegetarian/vegan/eggless/dairy_free) — buildCategoryAsk's own
     // `buttons` is null here (WhatsApp's list message can't carry buttons

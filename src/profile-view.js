@@ -15,7 +15,7 @@
 // conversational-edit parser and reset flow are separate, unbuilt work).
 // ============================================
 
-import { effectiveRestrictions, overlayCategoryFor, hasConfirmedDiet, readAdvisoryWarn } from './profiles.js';
+import { effectiveRestrictions, overlayCategoryFor, hasConfirmedDiet } from './profiles.js';
 import { CATEGORIES, TAGS, TIERS } from './watchlist.js';
 import { isRestricted } from './profile-edit.js';
 import {
@@ -138,16 +138,16 @@ Just scan a label, or say "change my diet" to pick one — and I'll remember it 
   // no label.
   const warnOnlyCats = new Set(profile.restrictions
     .filter((r) => r.advisoryMode === 'warn').map((r) => r.category));
-  const advisoryWarn = readAdvisoryWarn(user);
+  // A note, not part of the name, and with no date of its own: the added-on
+  // date already follows every line, and a second one read as a bug
+  // ("Soy allergy (… since Sep 24) (Sep 24)", 2026-09-24). When they chose
+  // it stays in users.rule_advisory_warn.
   const categoryRules = confirmedRemovableCategories(user)
-    .map((catId) => {
-      let text = CATEGORIES[catId].label;
-      if (warnOnlyCats.has(catId)) {
-        const since = formatDate(advisoryWarn[categoryRuleId(catId)]);
-        text += ` (warn only for "may contain"${since ? `, since ${since}` : ''})`;
-      }
-      return { text, date: formatDate(ruleAddedAt(user, categoryRuleId(catId))) };
-    });
+    .map((catId) => ({
+      text: CATEGORIES[catId].label,
+      note: warnOnlyCats.has(catId) ? 'warn only for "may contain"' : null,
+      date: formatDate(ruleAddedAt(user, categoryRuleId(catId))),
+    }));
 
   // Live bug: "my allergies" kept listing peanut/sesame as flagged even
   // after unflagging them — unflagging only adds an 'allow' override, it
@@ -196,7 +196,7 @@ Just scan a label, or say "change my diet" to pick one — and I'll remember it 
   // it comes back on its own as older rules are removed and re-added.
   const allDated = entries.length > 0 && entries.every((e) => e.date);
   const allRuleLines = entries.map(
-    (e) => `• ${e.text}${allDated ? ` (${e.date})` : ''}`
+    (e) => `• ${e.text}${allDated ? ` (${e.date})` : ''}${e.note ? ` — ${e.note}` : ''}`
   );
 
   const bodyParts = [headerLines.join('\n')];

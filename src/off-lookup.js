@@ -361,7 +361,13 @@ const OFF_SEARCH_API = 'https://world.openfoodfacts.org/cgi/search.pl';
 // would silently produce NO swap offer — not a crash, just a feature quietly
 // not firing on exactly the products people re-scan most. Same failure shape
 // as v1->v2, caught before shipping this time instead of after.
-const OFF_CACHE_VERSION = 'v3';
+//
+// v3 -> v4 (2026-09-24): `traces_tags` added to both fields= lists and carried
+// as tracesTags — OFF's own "may contain" list, which on many records is the
+// ONLY place a precaution appears (it is entered separately from
+// ingredients_text). A v3 entry has none, so every cached product would keep
+// silently missing its "may contain" warnings.
+const OFF_CACHE_VERSION = 'v4';
 
 const CACHE_TTL = 60 * 60 * 24 * 30; // 30 days — community cache; long enough to
 // amortize repeat scans of the same product, short enough that a product a
@@ -451,7 +457,7 @@ export async function lookupByUpc(upc, env) {
   try {
     console.log('[off] lookupByUpc: querying', upc);
     const res = await fetch(
-      `${OFF_API}/${upc}.json?fields=product_name,brands,categories_tags,ingredients_text,ingredients_text_en,lang,ingredients_analysis_tags,nutriments,nutrition_data_per,nutrition_data_prepared_per,serving_size,additives_tags,allergens_tags`,
+      `${OFF_API}/${upc}.json?fields=product_name,brands,categories_tags,ingredients_text,ingredients_text_en,lang,ingredients_analysis_tags,nutriments,nutrition_data_per,nutrition_data_prepared_per,serving_size,additives_tags,allergens_tags,traces_tags`,
       { headers: { 'User-Agent': OFF_UA } }
     );
     if (!res.ok) {
@@ -465,7 +471,7 @@ export async function lookupByUpc(upc, env) {
       console.log(`[off] miss upc=${upc} status=${data?.status} lang=${data?.product?.lang || 'n/a'} had_text=${!!data?.product?.ingredients_text}`);
       return null;
     }
-    const result = { productName, brands: data?.product?.brands || null, categoriesTags: data?.product?.categories_tags || null, ingredientsText, nutriments: data?.product?.nutriments || null, isLiquid: isLiquidOff(data?.product), isConcentrate: !!data?.product?.nutrition_data_prepared_per, additivesTags: data?.product?.additives_tags || null, allergensTags: data?.product?.allergens_tags || null, ...analysisStatus(data?.product?.ingredients_analysis_tags) };
+    const result = { productName, brands: data?.product?.brands || null, categoriesTags: data?.product?.categories_tags || null, ingredientsText, nutriments: data?.product?.nutriments || null, isLiquid: isLiquidOff(data?.product), isConcentrate: !!data?.product?.nutrition_data_prepared_per, additivesTags: data?.product?.additives_tags || null, allergensTags: data?.product?.allergens_tags || null, tracesTags: data?.product?.traces_tags || null, ...analysisStatus(data?.product?.ingredients_analysis_tags) };
     try {
       await env.KV.put(cacheKey, JSON.stringify(result), { expirationTtl: CACHE_TTL });
     } catch {}
@@ -610,7 +616,7 @@ export async function lookupIngredientsByName(productName, env, variant = null) 
 
     const searchUrl = (q) =>
       `${OFF_SEARCH_API}?search_terms=${encodeURIComponent(q)}&json=1&page_size=5` +
-      `&fields=product_name,brands,code,ingredients_text,ingredients_text_en,lang,ingredients_analysis_tags,nutriments,nutrition_data_per,nutrition_data_prepared_per,serving_size,additives_tags,allergens_tags`;
+      `&fields=product_name,brands,code,ingredients_text,ingredients_text_en,lang,ingredients_analysis_tags,nutriments,nutrition_data_per,nutrition_data_prepared_per,serving_size,additives_tags,allergens_tags,traces_tags`;
 
     // Primary query first, with the full retry budget — unchanged behaviour,
     // and it is the query most likely to be right.
@@ -694,6 +700,7 @@ export async function lookupIngredientsByName(productName, env, variant = null) 
       isConcentrate: !!match.nutrition_data_prepared_per,
       additivesTags: match.additives_tags || null,
       allergensTags: match.allergens_tags || null,
+      tracesTags: match.traces_tags || null,
       code: match.code || null,
       ...analysisStatus(match.ingredients_analysis_tags),
     };

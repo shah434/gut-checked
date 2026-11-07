@@ -192,7 +192,14 @@ export function mergeIngredients(taggedIngredients, storedIngredients) {
 // restriction's tag sets, not just its id (restrictionKey above). Every key
 // changes, so every entry misses once — deliberate, and cheap with no real
 // users yet.
-const CACHE_SCHEMA_VERSION = 'v13';
+//
+// v13 → v14 (2026-09-24, same day): MATCHING logic changed — allergen
+// statements are now read sentence by sentence (watchlist.js
+// readAllergenStatement), so "Contains: soy" is a real soy tag, not a
+// may-contain one. ruleSetVersion() doesn't see matching changes (blind spot
+// 1 above), and a verdict cached under the old reading would keep telling a
+// warn-only soy-allergic user ✅ on "Contains: soy".
+const CACHE_SCHEMA_VERSION = 'v14';
 
 // `opts` (weakSource / coverageInsufficient) is deliberately NOT in the key.
 // rebuild-food.js relies on that: a weak Brave-sourced scan is allowed to HIT

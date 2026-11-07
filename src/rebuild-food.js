@@ -33,7 +33,7 @@ import { identifyImage, extractIngredientsFromLookup } from './identify.js';
 import { decodeBarcodeWithVariants } from './barcode-decode.js';
 import { parseIngredientsJson, parseProductNameLine, retagAgainstWatchlist,
          verifySplitPreservesTags, rawLabelReason, buildExtractionInput, tagsFromOffAdditives,
-         tagsFromClassLabeledAdditives, tagsFromAllergensTags } from './ingredient-tagging.js';
+         tagsFromClassLabeledAdditives, tagsFromAllergensTags, tagsFromTracesTags } from './ingredient-tagging.js';
 import { splitIngredientText, toTaggableEntries, LEADING_LABEL } from './ingredient-split.js';
 import { parseContainsStatement, tagsFromContainsField } from './contains-statement.js';
 import { findTagByExactAlias, findTagByAlias } from './watchlist.js';
@@ -589,6 +589,9 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
   // Preferred over parseContainsStatement's regex when present; converted
   // and merged below, same place and same pattern as productAdditives.
   let productAllergensTags = null;
+  // OFF-only: its "may contain" list (traces_tags), 2026-09-24 — see the
+  // merge below the allergens one.
+  let productTracesTags = null;
   // OFF-only: the category tree used to find swap candidates (swap-discovery.js).
   let productCategories = null;
   // OFF-only: the brand, used to keep a swap candidate to the same product line.
@@ -654,6 +657,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     productIsConcentrate = !!hit.isConcentrate;
     productAdditives = byName?.additivesTags || null;
     productAllergensTags = byName?.allergensTags || null;
+    productTracesTags = byName?.tracesTags || null;
     productCategories = byName?.categoriesTags || null;
     productBrand = byName?.brands || usdaByName?.brand || null;
     searchSnippets = hit.ingredientsText;
@@ -1137,6 +1141,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             productIsConcentrate = !!offResult.isConcentrate;
             productAdditives = offResult.additivesTags || null;
             productAllergensTags = offResult.allergensTags || null;
+            productTracesTags = offResult.tracesTags || null;
             productCategories = offResult.categoriesTags || null;
             productBrand = offResult.brands || null;
             upcUsed = barcode;
@@ -1293,6 +1298,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
             productIsConcentrate = !!resolvedByName.isConcentrate;
             productAdditives = resolvedByName.additivesTags || null;
             productAllergensTags = resolvedByName.allergensTags || null;
+            productTracesTags = resolvedByName.tracesTags || null;
             productCategories = resolvedByName.categoriesTags || null;
             productBrand = resolvedByName.brands || null;
             offNameUsed = true;
@@ -1809,6 +1815,20 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
         taggedIngredients.push(...declared);
         console.log(`[allergens] contains_statement added=${declared.map((a) => a.tag).join(',')}`);
       }
+    }
+  }
+  // OFF's own "may contain" list (traces_tags, 2026-09-24). On many OFF
+  // records the precaution is entered ONLY here, never in ingredients_text,
+  // so a barcode or name lookup used to drop it entirely — a missed
+  // "may contain peanuts" for a strict peanut user. Precaution tags only
+  // (cross_contamination:*), so it follows the user's "may contain" setting
+  // exactly like a printed line. Deduped against tags already held.
+  if (taggedIngredients && productTracesTags?.length) {
+    const already = new Set(taggedIngredients.map((t) => t.tag).filter(Boolean));
+    const fromTraces = tagsFromTracesTags(productTracesTags).filter((a) => !already.has(a.tag));
+    if (fromTraces.length) {
+      taggedIngredients.push(...fromTraces.map((a) => ({ ...a, conflict: false })));
+      console.log(`[allergens] off_traces_tags added=${fromTraces.map((a) => a.tag).join(',')}`);
     }
   }
   // Vision-path CONTAINS line (build step 8a, vision follow-up) — same

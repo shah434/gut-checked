@@ -15,7 +15,7 @@
 import { findTagByAlias, TIERS, TAGS, CATEGORIES } from './watchlist.js';
 import { ADD_PICK_TOKEN } from './rule-add.js';
 import { ruleLabel, CATEGORY_RULE_PREFIX } from './profile-edit.js';
-import { askCategoryFor, allergyRowNames } from './allergen-relevance.js';
+import { askCategoryFor, allergyRowNames, ADVISORY_NAME } from './allergen-relevance.js';
 import { SEVERITY } from './panel-facts.js';
 import { shortNotableName } from './utils.js';
 import { advisoryLabelWords } from './advisory-ask.js';
@@ -886,7 +886,7 @@ function violationPhrase(d) {
 // label's/model's own words, "may contain sesame") — prefixing "Has"/"Might
 // have" produces "Has may contain sesame." Same detection the Heads-up
 // allergens block already uses for the identical reason.
-const ADVISORY_NAME_RE = /^(may contain|made (on|in)|processed in|manufactured in)/i;
+const ADVISORY_NAME_RE = ADVISORY_NAME;
 function isAdvisoryViolation(d) {
   return typeof d?.name === 'string' && ADVISORY_NAME_RE.test(d.name.trim());
 }
@@ -1522,7 +1522,7 @@ export function renderVerdict(v) {
       // the row will really print (allergen-relevance.js allergyRowNames).
       if (!allergyRowNames(a, v.settledAllergenCats)) continue;
       const n = shortNotableName(a.name).toLowerCase();
-      if (/^(may contain|made (on|in)|processed in|manufactured in)/.test(n)) {
+      if (ADVISORY_NAME_RE.test(n)) {
         advisory.push(n);
         continue;
       }

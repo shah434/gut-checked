@@ -74,7 +74,10 @@ export function askCategoryFor(tagId) {
 // settled category, a different risk), or its category is not one the user
 // already answered. A warn-only precaution has a row of its own and is not
 // part of this one.
-const ADVISORY_NAME = /^(may contain|made (on|in)|processed in|manufactured in)/;
+// The ONE definition of "this entry's name is a precaution sentence" (a
+// cross-contamination line quotes the label, so it is never prefixed with
+// "has"). verdict.js uses it too — it used to carry two private copies.
+export const ADVISORY_NAME = /^(may contain|made (on|in)|processed in|manufactured in)/i;
 export function allergyRowNames(allergen, settledCats) {
   if (!allergen || allergen.warnOnly) return false;
   const n = String(shortNotableName(allergen.name) || '').toLowerCase();

@@ -15,7 +15,7 @@
 import { findTagByAlias, TIERS, TAGS, CATEGORIES } from './watchlist.js';
 import { ADD_PICK_TOKEN } from './rule-add.js';
 import { ruleLabel, CATEGORY_RULE_PREFIX } from './profile-edit.js';
-import { askCategoryFor } from './allergen-relevance.js';
+import { askCategoryFor, allergyRowNames } from './allergen-relevance.js';
 import { SEVERITY } from './panel-facts.js';
 import { shortNotableName } from './utils.js';
 import { advisoryLabelWords } from './advisory-ask.js';
@@ -1517,6 +1517,10 @@ export function renderVerdict(v) {
     const direct = [];
     const seenCategory = new Set();
     for (const a of listed) {
+      // The ONE predicate for "does this row name this allergen" — shared with
+      // next-ask.js, which must fold an ask's question into this row only when
+      // the row will really print (allergen-relevance.js allergyRowNames).
+      if (!allergyRowNames(a, v.settledAllergenCats)) continue;
       const n = shortNotableName(a.name).toLowerCase();
       if (/^(may contain|made (on|in)|processed in|manufactured in)/.test(n)) {
         advisory.push(n);
@@ -1554,7 +1558,7 @@ export function renderVerdict(v) {
       //   3. Absent/empty set = today's behaviour exactly, which is what
       //      keeps every existing caller and test unaffected. The scan path
       //      opts in by passing it.
-      if (cat && v.settledAllergenCats?.has?.(cat)) continue;
+      // (the settled-category skip now lives in allergyRowNames, above)
       const label = cat ? HEADS_UP_ALLERGEN_LABEL[cat] || cat.replace(/_/g, ' ') : n;
       if (!seenCategory.has(label)) { seenCategory.add(label); direct.push(label); }
     }

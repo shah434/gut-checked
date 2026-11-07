@@ -719,3 +719,43 @@ describe('a folded category ask never rides without its question', () => {
     expect(ask?.key).not.toBe('dairy_free');
   });
 });
+
+// Live on prod 2026-11-07 (screenshot): shredded cheese, "✅ Fits your rules /
+// Also in here: a preservative — E235", and a bare "Yes, let's pick" button
+// with no question. The button was the VEGAN ask (milk is a vegan trigger),
+// "folded" into the 🚩 Allergy row — which was hidden because the user had
+// already answered the DAIRY question. The fold decision and the row now share
+// one predicate (allergen-relevance.js allergyRowNames).
+describe('an ask is folded only into a row that will print', () => {
+  const cheese = [ing('cheddar cheese', 'milk_solids')];
+  const verdictWithMilk = () => ({
+    mode: 'verdict', verdict: 'safe', deciding: null, cautions: [], footnotes: [],
+    allergens: [{ name: 'cheddar cheese', tag: 'milk_solids', detail: null }],
+  });
+
+  it('dairy answered, vegan not: the vegan ask rides UNFOLDED, with its own sentence', () => {
+    const ask = callWithScan(vegUser({ declined_asks: ['dairy_free'] }), verdictWithMilk(), cheese, { flagHits: { milk_solids: 5 } });
+    expect(ask?.key).toBe('vegan');
+    expect(ask.folded).toBe(false);
+    expect(ask.body).toBeTruthy();
+  });
+
+  it('dairy NOT answered: still folded into the row that names dairy', () => {
+    const ask = callWithScan(vegUser(), verdictWithMilk(), cheese, { flagHits: { milk_solids: 5 } });
+    expect(ask?.folded).toBe(true);
+  });
+
+  it('the row and the fold agree for every case: folded iff the Allergy row prints', async () => {
+    const { renderVerdict } = await import('../src/verdict.js');
+    const { settledCategories } = await import('../src/allergen-relevance.js');
+    for (const declined of [[], ['dairy_free']]) {
+      const user = vegUser({ declined_asks: declined });
+      const evald = verdictWithMilk();
+      const ask = callWithScan(user, evald, cheese, { flagHits: { milk_solids: 5 } });
+      if (!ask) continue;
+      const text = renderVerdict({ ...evald, productName: 'x', settledAllergenCats: settledCategories(user), combineAskWithHeadsUp: !!ask.folded, askRiding: true });
+      const rowPrints = text.includes('🚩 _Allergy_');
+      if (ask.folded) expect(rowPrints).toBe(true);
+    }
+  });
+});

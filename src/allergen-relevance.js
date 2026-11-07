@@ -29,6 +29,7 @@
 import { TAGS } from './watchlist.js';
 import { subjectTag } from './verdict-eval.js';
 import { readLedger } from './ask-ledger.js';
+import { shortNotableName } from './utils.js';
 
 // ── The ask is per CATEGORY, never per ingredient ───────────────────────────
 //
@@ -58,6 +59,28 @@ export function askCategoryFor(tagId) {
   if (!Array.isArray(cats)) return null;
   for (const c of cats) if (ASKABLE_CATEGORIES.has(c)) return c;
   return null;
+}
+
+// Will the verdict's "🚩 Allergy" row actually NAME this allergen? ONE
+// predicate, shared by the two places that must agree (2026-11-07):
+// verdict.js prints the row, and next-ask.js decides whether an ask's question
+// can be folded into it. They used to decide separately, and disagreed — live,
+// cheese for a user who had already answered the DAIRY question: the row
+// dropped milk (its category was settled), yet a VEGAN ask — whose triggers
+// include milk — was still "folded" into that vanished row, so its "Yes,
+// let's pick" button arrived with no question.
+//
+// Named when: it is a precaution ("may contain …" — never dropped by a
+// settled category, a different risk), or its category is not one the user
+// already answered. A warn-only precaution has a row of its own and is not
+// part of this one.
+const ADVISORY_NAME = /^(may contain|made (on|in)|processed in|manufactured in)/;
+export function allergyRowNames(allergen, settledCats) {
+  if (!allergen || allergen.warnOnly) return false;
+  const n = String(shortNotableName(allergen.name) || '').toLowerCase();
+  if (ADVISORY_NAME.test(n)) return true;
+  const cat = askCategoryFor(allergen.tag);
+  return !(cat && settledCats?.has?.(cat));
 }
 
 // ── Relevance: is this worth spending an ask on, in THIS product? ───────────

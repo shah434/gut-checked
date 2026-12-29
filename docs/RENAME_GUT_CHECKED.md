@@ -37,7 +37,7 @@ Identifiers and comments:
 
 ## 3. Website (`mockup/`)
 
-- [ ] Confirm where the site is hosted and how it gets deployed.
+- [x] The site is a Cloudflare Pages project named `samta`, deployed from this repo (its check runs on pull requests). Merging to `main` likely publishes the new website too; check after the repo rename that Pages is still connected. Renaming the Pages project means creating a new one (optional).
 - [ ] `index.html`: title, logo, hero, buttons, footer, share link, `samta-meaning` CSS class.
 - [ ] `index.html`: rewrite the "समता, equanimity" section and the dedication around it. Find-and-replace will not work here.
 - [ ] `index.html`, `terms.html`: pre-filled `Hi%20Samta!` WhatsApp links.
@@ -74,10 +74,10 @@ Pushing to `main` deploys to production automatically (`.github/workflows/deploy
 
 ## 7. Git and GitHub
 
-- [ ] Rename the repo to `gut-checked` (Settings → General). GitHub redirects the old address.
-- [ ] Update the local remote:
+- [x] Rename the repo to `gut-checked` (Settings → General). GitHub redirects the old address.
+- [x] Update the local remote:
       `git remote set-url origin https://github.com/shah434/gut-checked.git`
-- [ ] Update the repo description.
+- [x] Update the repo description.
 - [ ] Leave old commits and branch names; do not rewrite history.
 - [ ] Optional: rename the local `Samta Agent` / `ask-samta-ingredients` folders. This breaks existing worktrees (`git worktree repair` afterwards) and detaches Claude's saved memory for the project.
 

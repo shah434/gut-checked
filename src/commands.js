@@ -53,10 +53,10 @@ const RULE_UNDO_TAP_RE = new RegExp(`^${RULE_UNDO_PREFIX}:(.+)$`, 'i');
 export function isBareGreeting(text) {
   const t = (text || '').trim();
   if (/^(hi|hello|hey|hola|namaste|jai jinendra)\b\s*[!.?]?$/i.test(t)) return true;
-  // Greeting + bot name ("Hi Samta!", "Hello Samta")
-  if (/^(hi|hello|hey|hola|namaste)\s+samta\b[!.?]*$/i.test(t)) return true;
+  // Greeting + bot name ("Hi Gut Checked!", "Hello Gut Checked"; "samta" is the old name, still accepted)
+  if (/^(hi|hello|hey|hola|namaste)\s+(gut\s*checked|samta)\b[!.?]*$/i.test(t)) return true;
   // Capability questions ("what can you help with?", "what ELSE can you do?",
-  // "what more can you help with?", "Hi Samta, what can you do?")
+  // "what more can you help with?", "Hi Gut Checked, what can you do?")
   if (/\bwhat (?:else |more )?can you (?:help|do)\b|\bwhat (?:else )?do you do\b|\bhow (?:else )?can you help\b|\bwhat are you( able to)? (?:do|help)\b/i.test(t)) return true;
   return false;
 }
@@ -70,7 +70,7 @@ export function isHelpRequest(text) {
 }
 
 // ── Answer engine — SPEC_ANSWER_ENGINE_2026-08-21.md ────────────────────────
-// About Samta (§2.2), personal medical (§2.1), pause/resume (§6.1). Every
+// About Gut Checked (§2.2), personal medical (§2.1), pause/resume (§6.1). Every
 // list below is Appendix A of that spec, kept in sync by hand — widen the
 // spec first, then this file, same discipline as command-phrasing.test.js.
 
@@ -93,7 +93,7 @@ function normalizeAsk(text) {
 // question, "should I trust you."
 const ABOUT_PHRASES = new Set([
   // identity
-  'who are you', 'what are you', 'who is samta', 'what is samta', 'who r u',
+  'who are you', 'what are you', 'who is gut checked', 'what is gut checked', 'who is samta', 'what is samta', 'who r u',
   'are you a real person', 'are you a person', 'are you human', 'r u human',
   'are you a bot', 'is this a bot', 'is this a robot', 'are you a robot',
   'are you ai', 'are you an ai', 'is this ai', 'is this an ai',
@@ -1158,7 +1158,7 @@ export async function handleCommand(phone, text, messageType, user, env, track, 
     return true;
   }
 
-  // -- About Samta (SPEC_ANSWER_ENGINE_2026-08-21.md §2.2) -----------------
+  // -- About Gut Checked (SPEC_ANSWER_ENGINE_2026-08-21.md §2.2) -----------------
   // Fixed, hand-written text — see getAboutMessage(). Runs AFTER every
   // profile-edit path above so "what do you do with my data" is never read
   // as a dietary declaration. Does not write history (§1.0) — not a food

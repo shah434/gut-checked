@@ -67,7 +67,7 @@ try {
 }
 
 if (keys.length === 0) {
-  console.log('No image scan logs found yet. Send a photo to Samta and check again.');
+  console.log('No image scan logs found yet. Send a photo to Gut Checked and check again.');
   process.exit(0);
 }
 

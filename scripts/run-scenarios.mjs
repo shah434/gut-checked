@@ -16,7 +16,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 
-const URL_STAGING = 'https://asksamta-ingredient-staging.greenbitenyc.workers.dev/';
+const URL_STAGING = 'https://gut-checked-staging.greenbitenyc.workers.dev/';
 const [file, tailLog, gapArg] = process.argv.slice(2);
 const GAP = Number(gapArg) || 14000;
 

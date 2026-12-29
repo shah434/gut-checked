@@ -1,5 +1,5 @@
 {
-  "name": "samta",
+  "name": "gut-checked",
   "type": "module",
   "scripts": {
     "test": "vitest run"

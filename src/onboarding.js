@@ -9,7 +9,7 @@ import { hasConfirmedDiet } from './profiles.js';
 // know, not a second description of the same app. Keep it here, in ONE
 // place: typed twice, the two would drift the first time either gets
 // reworded (SPEC_ANSWER_ENGINE_2026-08-21.md §2.2).
-export const WELCOME_OPENING = "Hello, I'm Samta 😄 — I check every ingredient against your own rules.";
+export const WELCOME_OPENING = "Hello, I'm Gut Checked 😄 — I check every ingredient against your own rules.";
 
 // Plain-text fallback for getCapabilitiesMenu()'s interactive send — NOT a
 // second draft of it. Before 2026-08-24 (W3, item 13,
@@ -27,7 +27,7 @@ export function getWelcomeMessage() {
   return `${menu.body}\n\n${menu.rows.map((r) => `• ${r.title.replace(/^\S+\s/, '')}`).join('\n')}`;
 }
 
-// About Samta (SPEC_ANSWER_ENGINE_2026-08-21.md §2.2) — a fixed, hand-written
+// About Gut Checked (SPEC_ANSWER_ENGINE_2026-08-21.md §2.2) — a fixed, hand-written
 // answer to "who are you / how do you know this / is my data safe". No model
 // ever generates this: a paraphrase of "here's what I can't do" is how a
 // promise we can't keep gets invented. Reached only via commands.js's
@@ -94,7 +94,7 @@ export function getCapabilitiesMenu() {
 
 // W3 (2026-08-24, docs/SPEC_UX_REMEDIATION_2026-08-24.md) — a bare "hi" from
 // a user who has messaged before got the identical first-time welcome,
-// re-explaining what Samta is and re-teaching the label-scan action to
+// re-explaining what Gut Checked is and re-teaching the label-scan action to
 // someone who already knows both. Same rows/buttonLabel as
 // getCapabilitiesMenu() (they're still useful taps for a returning user);
 // only the body changes, dropping WELCOME_OPENING's introduction entirely.

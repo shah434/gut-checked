@@ -2,14 +2,14 @@
 // commands-greeting.test.js — handleCommand's bare-greeting split
 // (W3, docs/SPEC_UX_REMEDIATION_2026-08-24.md). A user who has messaged
 // before ("hi", six months and eighty scans in) used to get the identical
-// first-time welcome as someone who has never talked to Samta — same body,
+// first-time welcome as someone who has never talked to Gut Checked — same body,
 // same re-explanation of what it is and how to use it.
 //
 // Same shape as commands-compare.test.js: fetch stubbed for both Supabase
 // and WhatsApp, handleCommand exercised end-to-end.
 // ============================================
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { handleCommand } from '../src/commands.js';
+import { handleCommand, isBareGreeting } from '../src/commands.js';
 
 const env = {
   SUPABASE_URL: 'https://example.test',
@@ -46,7 +46,7 @@ describe('bare greeting — new vs. returning', () => {
     expect(await handleCommand(phone, 'hi', 'text', user, env, track, null)).toBe(true);
     const body = sentBodies(calls).find((b) => b.interactive)?.interactive?.body?.text
       || sentBodies(calls).find((b) => b.text)?.text?.body;
-    expect(body).toMatch(/I'm Samta/);
+    expect(body).toMatch(/I'm Gut Checked/);
   });
 
   it('a user WITH last_message_at gets the short returning line, not the full welcome', async () => {
@@ -58,7 +58,7 @@ describe('bare greeting — new vs. returning', () => {
     expect(await handleCommand(phone, 'hello', 'text', user, env, track, null)).toBe(true);
     const body = sentBodies(calls).find((b) => b.interactive)?.interactive?.body?.text
       || sentBodies(calls).find((b) => b.text)?.text?.body;
-    expect(body).not.toMatch(/I'm Samta/);
+    expect(body).not.toMatch(/I'm Gut Checked/);
     expect(body).toMatch(/what can i help with/i);
   });
 
@@ -83,6 +83,14 @@ describe('bare greeting — new vs. returning', () => {
     expect(await handleCommand(phone, 'help', 'text', user, env, track, null)).toBe(true);
     const body = sentBodies(calls).find((b) => b.interactive)?.interactive?.body?.text
       || sentBodies(calls).find((b) => b.text)?.text?.body;
-    expect(body).toMatch(/I'm Samta/);
+    expect(body).toMatch(/I'm Gut Checked/);
+  });
+});
+
+// The product was renamed from Samta to Gut Checked. Old wa.me links and
+// habits still send the old name, so both must count as a bare greeting.
+describe('greeting by name', () => {
+  it.each(['Hi Gut Checked!', 'hello gutchecked', 'Hi Samta!'])('%s is a bare greeting', (text) => {
+    expect(isBareGreeting(text)).toBe(true);
   });
 });

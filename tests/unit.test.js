@@ -1,5 +1,5 @@
 // ============================================
-// unit.test.js — Pure function tests for Samta
+// unit.test.js — Pure function tests for Gut Checked
 // Covers: classify (classify.js), stripTags (utils.js),
 //         detectFastTerm (fasting-match.js),
 //         readPending/serializePending (pending.js),

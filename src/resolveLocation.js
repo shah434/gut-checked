@@ -69,7 +69,7 @@ export async function resolveLocation(cityRaw) {
       try {
         const nomRes = await fetchWithTimeout(
           `https://nominatim.openstreetmap.org/search?format=json&postalcode=${raw}&countrycodes=us&limit=1&addressdetails=1`,
-          { headers: { 'User-Agent': 'SamtaAgent/1.0' } },
+          { headers: { 'User-Agent': 'GutChecked/1.0' } },
           4000
         );
         const nomData = nomRes.ok ? await nomRes.json() : [];

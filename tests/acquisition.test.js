@@ -20,7 +20,7 @@ describe('deriveAcquiredVia', () => {
   });
 
   it('returns null for an ordinary greeting or question', () => {
-    expect(deriveAcquiredVia('Hi Samta!')).toBeNull();
+    expect(deriveAcquiredVia('Hi Gut Checked!')).toBeNull();
     expect(deriveAcquiredVia('Is this vegan?')).toBeNull();
   });
 

@@ -39,7 +39,7 @@ import { normalizeOff, LOW_FIBER_SOLID } from './nutrition-claims.js';
 import { fetchWithTimeout } from './utils.js';
 
 const OFF_SEARCH = 'https://world.openfoodfacts.org/api/v2/search';
-const OFF_UA = 'AskSamtaIngredientBot/1.0 (+https://www.isitjain.us)';
+const OFF_UA = 'GutCheckedBot/1.0 (+https://www.isitjain.us)';
 const SEARCH_TIMEOUT_MS = 8000; // generous: this only ever runs in the background
 const CACHE_TTL = 60 * 60 * 24 * 7; // 7 days — a category's contents move slowly
 const CACHE_VERSION = 'v1';

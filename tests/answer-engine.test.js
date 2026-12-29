@@ -1,6 +1,6 @@
 // ============================================
 // answer-engine.test.js — pure-logic matchers for the answer engine
-// (SPEC_ANSWER_ENGINE_2026-08-21.md): About Samta (§2.2), personal medical
+// (SPEC_ANSWER_ENGINE_2026-08-21.md): About Gut Checked (§2.2), personal medical
 // (§2.1), pause/resume (§6.1).
 //
 // Same discipline as command-phrasing.test.js: a miss here is invisible in

@@ -768,7 +768,7 @@ the receipt:
 ✅ Saved.
 
 I couldn't message you just now — your settings are updated.
-Send Samta any message to pick up where you left off.
+Send Gut Checked any message to pick up where you left off.
 ```
 
 This is the failure the 12-hour link limit exists to make rare (§9): WhatsApp
@@ -1303,7 +1303,7 @@ Budget it as real work, not a line in the routing step.
 
 ## 11. Explicitly not in scope
 
-- **The capabilities menu** ("What can Samta help you with?"). A journey router is
+- **The capabilities menu** ("What can Gut Checked help you with?"). A journey router is
   a different product question and is not what the 10-row cap is blocking.
 - **A general settings site.** No second visit, no bookmarking, no link that
   works twice.

@@ -65,12 +65,12 @@ npx wrangler deploy --env staging
 First, verify the worker is responding correctly:
 
 ```bash
-curl "https://greenbite-staging.greenbitenyc.workers.dev/webhook?hub.mode=subscribe&hub.verify_token=YOUR_VERIFY_TOKEN&hub.challenge=test"
+curl "https://gut-checked-staging.greenbitenyc.workers.dev/webhook?hub.mode=subscribe&hub.verify_token=YOUR_VERIFY_TOKEN&hub.challenge=test"
 ```
 
 You should get back `test`. If you do, go to Meta Developer Console → your app → WhatsApp → Configuration and set:
 
-- **Callback URL**: `https://greenbite-staging.greenbitenyc.workers.dev/webhook`
+- **Callback URL**: `https://gut-checked-staging.greenbitenyc.workers.dev/webhook`
 - **Verify token**: the value you chose for `VERIFY_TOKEN`
 
 Click **Verify and Save**.

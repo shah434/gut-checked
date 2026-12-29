@@ -11,7 +11,7 @@
 // STAGING ONLY. The URL is hardcoded for that reason; prod has APP_SECRET
 // signature checking and real users on the other end.
 // ============================================
-const URL_STAGING = 'https://asksamta-ingredient-staging.greenbitenyc.workers.dev/';
+const URL_STAGING = 'https://gut-checked-staging.greenbitenyc.workers.dev/';
 
 const [phone, ...rest] = process.argv.slice(2);
 if (!phone || !rest.length) {

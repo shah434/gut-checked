@@ -56,7 +56,8 @@ Changing `name` in `wrangler.toml` creates a **new** worker. KV data carries ove
 
 - [ ] `wrangler.toml`: `name = "gut-checked"` and `"gut-checked-staging"`; both `SELECT_FORM_ORIGIN` values.
 - [ ] Staging URL in `scripts/picker-matrix.mjs`, `run-scenarios.mjs`, `send-msg.mjs`, `send-photo.mjs`.
-- [ ] Deploy staging, then set its secrets by hand (`npx wrangler secret put NAME --env staging`). Take the list from the current staging worker: `npx wrangler secret list --env staging` (run before renaming).
+- [x] Deploy staging (done 2026-12-29).
+- [ ] Set its secrets by hand: `ANTHROPIC_KEY BRAVE_API_KEY FATSECRET_CLIENT_ID FATSECRET_CLIENT_SECRET GOOGLE_PLACES_KEY PHONE_NUMBER_ID SUPABASE_KEY SUPABASE_URL USDA_API_KEY VERIFY_TOKEN WHATSAPP_TOKEN`.
 - [ ] Point the staging Meta app's webhook at the new URL and test a message, a photo and a selection link.
 
 The account subdomain `greenbitenyc.workers.dev` is shared by the whole Cloudflare account. Changing it is optional and separate.
@@ -66,6 +67,7 @@ The account subdomain `greenbitenyc.workers.dev` is shared by the whole Cloudfla
 Pushing to `main` deploys to production automatically (`.github/workflows/deploy.yml`), so merging **is** the cutover. The workflow also sets the production secrets it lists.
 
 - [ ] Before merging, compare `npx wrangler secret list` with the secrets in `deploy.yml`; add any that are missing.
+      Known gap: the current production worker also has `APP_SECRET`, `FATSECRET_CLIENT_ID`, `FATSECRET_CLIENT_SECRET` and `USDA_API_KEY`, which `deploy.yml` does not set. Without `APP_SECRET` the new worker skips webhook signature checks.
 - [ ] Merge, and confirm the new worker deployed.
 - [ ] Right away, turn off the old worker's schedule. Both workers running it can send the same reminders twice.
 - [ ] Point the production Meta webhook at the new URL.

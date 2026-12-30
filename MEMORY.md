@@ -1805,6 +1805,6 @@ before touching `verdict.js`, `verdict-eval.js`, `watchlist.js` or
 Code, website and living docs use the new name. Older entries above keep the old
 worker and account names as history. `docs/RENAME_GUT_CHECKED.md` is the
 checklist. **Merging the rename to `main` is the production cutover**: it creates
-new workers (`gut-checked`, `gut-checked-staging`), so secrets, the Meta webhook
+new workers (`gutchecked`, `gutchecked-staging`), so secrets, the Meta webhook
 and the old workers' schedules have to be handled with it. Domain and email stay
 `asksamta.com` until new ones are chosen.

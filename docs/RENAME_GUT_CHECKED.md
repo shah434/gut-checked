@@ -2,7 +2,8 @@
 
 Written 2026-12-28. Sections 2–4 are done, plus the `wrangler.toml` and script edits in section 5, on branch `feature/rename-gut-checked`. No worker has been deployed under the new name. The domain, email and `www.isitjain.us` link are unchanged.
 
-Slug used below: `gut-checked`.
+Slug used below: `gut-checked` for GitHub, `gutchecked` for Cloudflare workers.
+The production worker was renamed to `gutchecked` in the dashboard on 2026-12-29, keeping its secrets.
 
 ## 0. Decide first
 
@@ -54,7 +55,7 @@ Identifiers and comments:
 
 Changing `name` in `wrangler.toml` creates a **new** worker. KV data carries over because namespaces are bound by ID.
 
-- [ ] `wrangler.toml`: `name = "gut-checked"` and `"gut-checked-staging"`; both `SELECT_FORM_ORIGIN` values.
+- [ ] `wrangler.toml`: `name = "gutchecked"` and `"gutchecked-staging"`; both `SELECT_FORM_ORIGIN` values.
 - [ ] Staging URL in `scripts/picker-matrix.mjs`, `run-scenarios.mjs`, `send-msg.mjs`, `send-photo.mjs`.
 - [x] Deploy staging (done 2026-12-29).
 - [ ] Set its secrets by hand: `ANTHROPIC_KEY BRAVE_API_KEY FATSECRET_CLIENT_ID FATSECRET_CLIENT_SECRET GOOGLE_PLACES_KEY PHONE_NUMBER_ID SUPABASE_KEY SUPABASE_URL USDA_API_KEY VERIFY_TOKEN WHATSAPP_TOKEN`.

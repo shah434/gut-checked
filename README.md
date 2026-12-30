@@ -8,7 +8,7 @@ allergies, and any personal rules they set. Send a photo of a label
 ingredients, looks the product up, and returns a clear verdict with reasons.
 
 Live at **www.isitjain.us**, deployed on Cloudflare Workers
-(`gut-checked`). A separate `gut-checked-staging` worker is
+(`gutchecked`). A separate `gutchecked-staging` worker is
 the test environment.
 
 ---

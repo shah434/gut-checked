@@ -8,7 +8,7 @@
 // rather than spot checks. Each combo runs on its OWN phone so no state
 // leaks between them. STAGING ONLY.
 import { setTimeout as sleep } from 'node:timers/promises';
-const URL = 'https://gut-checked-staging.greenbitenyc.workers.dev/';
+const URL = 'https://gutchecked-staging.greenbitenyc.workers.dev/';
 
 async function send(phone, payload, tap = false) {
   const id = `wamid.test.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`;

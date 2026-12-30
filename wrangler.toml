@@ -1,4 +1,4 @@
-name = "gut-checked"
+name = "gutchecked"
 main = "worker.js"
 compatibility_date = "2024-01-01"
 
@@ -16,7 +16,7 @@ BOT_WA_LINK = "www.isitjain.us"
 # host, unlike BOT_WA_LINK: the session row the link opens lives behind
 # whichever worker created it, so staging and prod need their own value here
 # (see [env.staging.vars] below) rather than sharing one.
-SELECT_FORM_ORIGIN = "gut-checked.greenbitenyc.workers.dev"
+SELECT_FORM_ORIGIN = "gutchecked.greenbitenyc.workers.dev"
 # THIS environment's bot number, digits only (no +, spaces or punctuation) —
 # the wa.me/<number> link on the select form's saved screen (§7.8). Same
 # per-environment reasoning as SELECT_FORM_ORIGIN: a bare wa.me with no
@@ -64,7 +64,7 @@ enabled = true
 invocation_logs = true
 
 [env.staging]
-name = "gut-checked-staging"
+name = "gutchecked-staging"
 
 # Named environments do NOT inherit top-level [vars] — must repeat here.
 # Points at the PROD site on purpose: the footer's job is to lead forwarded
@@ -73,7 +73,7 @@ name = "gut-checked-staging"
 BOT_WA_LINK = "www.isitjain.us"
 # Staging's OWN origin, deliberately not prod's — see the comment on
 # SELECT_FORM_ORIGIN above.
-SELECT_FORM_ORIGIN = "gut-checked-staging.greenbitenyc.workers.dev"
+SELECT_FORM_ORIGIN = "gutchecked-staging.greenbitenyc.workers.dev"
 # Staging's OWN number — see the comment on SELECT_FORM_WA_NUMBER above.
 SELECT_FORM_WA_NUMBER = "15551677091"
 # ON here, and only here — this is what lets a test run read the bot's replies

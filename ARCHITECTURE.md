@@ -1,4 +1,4 @@
-# Samta — Architecture
+# Gut Checked — Architecture
 
 ## Overview
 

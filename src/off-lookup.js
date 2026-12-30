@@ -374,7 +374,7 @@ const CACHE_TTL = 60 * 60 * 24 * 30; // 30 days — community cache; long enough
 // community member later corrects on OFF eventually refreshes here too.
 const NAME_CACHE_TTL = 60 * 60 * 24 * 7; // 7 days — name search is a noisier
 // match than an exact barcode, so a bad match self-corrects sooner.
-const OFF_UA = 'AskSamtaIngredientBot/1.0 (+https://www.isitjain.us)'; // OFF's
+const OFF_UA = 'GutCheckedBot/1.0 (+https://www.isitjain.us)'; // OFF's
 // API usage policy asks for an identifying User-Agent on every request.
 
 // Reduces OFF's ingredients_analysis_tags array (e.g. ["en:vegan",

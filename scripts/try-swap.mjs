@@ -19,7 +19,7 @@ import { normalizeOff } from '../src/nutrition-claims.js';
 import { isLiquidOff } from '../src/off-lookup.js';
 import { evaluateClaims } from '../src/nutrition-claims.js';
 
-const UA = 'AskSamtaIngredientBot/1.0 (+https://www.isitjain.us)';
+const UA = 'GutCheckedBot/1.0 (+https://www.isitjain.us)';
 
 // The profile a Jain user actually carries, built to the same contract
 // effectiveRestrictions() produces.

@@ -1,19 +1,19 @@
-# Ask Samta — WhatsApp Ingredient-Safety Bot
+# Gut Checked — WhatsApp Ingredient-Safety Bot
 
-Ask Samta is a WhatsApp bot that tells people whether a food — or a cosmetic,
+Gut Checked is a WhatsApp bot that tells people whether a food — or a cosmetic,
 supplement, or medicine — is safe for **their** diet: their
 vegetarian/eggetarian/vegan profile, Jain or Swaminarayan observance,
 allergies, and any personal rules they set. Send a photo of a label
-(ingredient list or product front) or ask a question in text; Samta reads the
+(ingredient list or product front) or ask a question in text; Gut Checked reads the
 ingredients, looks the product up, and returns a clear verdict with reasons.
 
 Live at **www.isitjain.us**, deployed on Cloudflare Workers
-(`asksamta-ingredient`). A separate `asksamta-ingredient-staging` worker is
+(`gutchecked`). A separate `gutchecked-staging` worker is
 the test environment.
 
 ---
 
-## What Samta does
+## What Gut Checked does
 
 ### Scan a label (photo)
 - **Ingredient-list photo** — reads and evaluates every ingredient against

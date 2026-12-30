@@ -13,7 +13,7 @@
 import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 
-const URL_STAGING = 'https://asksamta-ingredient-staging.greenbitenyc.workers.dev/';
+const URL_STAGING = 'https://gutchecked-staging.greenbitenyc.workers.dev/';
 const [phone, file, caption] = process.argv.slice(2);
 if (!phone || !file) {
   console.error('usage: node scripts/send-photo.mjs <phone> <file.jpg> ["caption"]');

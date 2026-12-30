@@ -1,4 +1,4 @@
-// Samta v2.5
+// Gut Checked v2.5
 // ============================================
 // worker.js — Main Cloudflare Worker handler
 // location.js now used only by rebuild-restaurant.js

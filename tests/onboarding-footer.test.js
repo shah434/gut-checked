@@ -72,9 +72,9 @@ describe('getWelcomeMessage — derived fallback, not a second draft (item 13)',
 // getReturningGreeting — no re-introduction for a known user
 // (W3, docs/SPEC_UX_REMEDIATION_2026-08-24.md).
 describe('getReturningGreeting — no re-introduction for a known user', () => {
-  it('does not open with WELCOME_OPENING (no "I\'m Samta", no re-explaining the product)', () => {
+  it('does not open with WELCOME_OPENING (no "I\'m Gut Checked", no re-explaining the product)', () => {
     const { body } = getReturningGreeting();
-    expect(body).not.toMatch(/I'm Samta/);
+    expect(body).not.toMatch(/I'm Gut Checked/);
   });
 
   it('is short — a line, not the full onboarding body', () => {

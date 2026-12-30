@@ -30,7 +30,7 @@ decision is made or an assumption is disproved.
 npm test                                  # run all vitest tests (pure-logic only)
 npx vitest run tests/foo.test.js          # run a single test file
 npx wrangler deploy                       # deploy to prod (main branch only)
-npx wrangler deploy --env staging         # deploy to greenbite-staging (feature branches)
+npx wrangler deploy --env staging         # deploy to gutchecked-staging (feature branches)
 npx wrangler tail                         # stream live logs from production
 npx wrangler tail --env staging           # stream live logs from staging
 ```
@@ -41,7 +41,7 @@ There is no local dev server — the worker runs exclusively on Cloudflare. Live
 
 - Feature work happens on a branch: `git checkout -b feature/my-feature`
 - Deploy to staging for live testing: `npx wrangler deploy --env staging`
-  - Staging worker URL: `greenbite-staging.<your-subdomain>.workers.dev`
+  - Staging worker URL: `gutchecked-staging.<your-subdomain>.workers.dev`
   - Staging has its own KV namespace (isolated from prod data)
   - Staging has its OWN Supabase project (separate from prod) — schema migrations must be run in BOTH SQL editors
 - When satisfied, open a PR → merge to `main` → `npx wrangler deploy`

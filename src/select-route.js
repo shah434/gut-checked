@@ -238,7 +238,7 @@ export async function handleSelectApi(req, env, ctx) {
     headline: messageSent ? confirmation.headline : '✅ Saved.',
     confirmationLines: messageSent
       ? confirmation.lines
-      : ["I couldn't message you just now — your settings are updated.", 'Send Samta any message to pick up where you left off.'],
+      : ["I couldn't message you just now — your settings are updated.", 'Send Gut Checked any message to pick up where you left off.'],
     // wa.me/<number> — the CORRECT documented format (a bare wa.me with no
     // number is what broke this, §7.8). env.SELECT_FORM_WA_NUMBER is THIS
     // environment's own bot number, same per-environment reasoning as

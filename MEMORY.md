@@ -1797,3 +1797,14 @@ before touching `verdict.js`, `verdict-eval.js`, `watchlist.js` or
 | `docs/PERF_FRONT_OF_PACK_2026-07-26.md` | Original measurement (pre-rewrite; historical) |
 | `docs/CODE_ANALYSIS_2026-07-26.md` | Broader audit incl. security items |
 | `docs/HANDOFF_PROFILE_EDIT_2026-07-27.md` | Profile-edit consolidation (§7b below): every fix verified, files touched, what's still open. Read this first if resuming §7b work — machine-readable status block at the top. |
+
+---
+
+## Rename: Samta → Gut Checked (2026-12-28)
+
+Code, website and living docs use the new name. Older entries above keep the old
+worker and account names as history. `docs/RENAME_GUT_CHECKED.md` is the
+checklist. **Merging the rename to `main` is the production cutover**: it creates
+new workers (`gutchecked`, `gutchecked-staging`), so secrets, the Meta webhook
+and the old workers' schedules have to be handled with it. Domain and email stay
+`asksamta.com` until new ones are chosen.

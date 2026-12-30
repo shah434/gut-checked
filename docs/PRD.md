@@ -1,4 +1,4 @@
-# PRD — Samta Ingredient-Intelligence Pivot
+# PRD — Gut Checked Ingredient-Intelligence Pivot
 
 > Companion docs: `BUSINESS_PLAN.md` (why / market), `ARCHITECTURE_AUDIT.md`
 > (current code state). This doc is the build spec: requirements carry IDs
@@ -9,7 +9,7 @@
 
 ## 1. Summary & goals
 
-Samta pivots from a Jain-only religious assistant to an ingredient-safety
+Gut Checked pivots from a Jain-only religious assistant to an ingredient-safety
 checker for Indian-diaspora adults (20s–40s) on WhatsApp. Vegetarian is the
 default lens; religious overlays (Jain, halal, NONG, Swaminarayan, satvik),
 allergies, and lifestyle flags layer on top. The product works with zero

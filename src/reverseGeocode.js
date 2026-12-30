@@ -9,7 +9,7 @@ export async function reverseGeocode(lat, lng) {
     const [nominatimRes, openMeteoRes] = await Promise.all([
       fetchWithTimeout(
         `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}`,
-        { headers: { 'User-Agent': 'SamtaAgent/1.0' } },
+        { headers: { 'User-Agent': 'GutChecked/1.0' } },
         4000
       ),
       fetchWithTimeout(

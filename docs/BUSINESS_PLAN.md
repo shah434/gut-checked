@@ -1,4 +1,4 @@
-# Samta Pivot — Business Plan
+# Gut Checked Pivot — Business Plan
 
 > Ingredient intelligence for the Indian diaspora, on WhatsApp.
 > Working draft — pressure-test before it feeds the PRD.
@@ -7,7 +7,7 @@
 
 ## 1. One-line thesis
 
-Every generic label-scanner app gets Indian food culture wrong. Samta is the
+Every generic label-scanner app gets Indian food culture wrong. Gut Checked is the
 WhatsApp-native ingredient checker that understands *eggless*, *no onion no
 garlic*, *vrat*, *Jain*, *halal*, and South Asian health realities (lactose
 intolerance, diabetes, PCOS) — and it learns each user's restrictions from how
@@ -32,7 +32,7 @@ in §3.
 | ICP | Persona sketch | Categories they activate | Why they're first |
 |---|---|---|---|
 | **The default vegetarian** | 28-year-old in New Jersey; grew up veg, checks labels reflexively but Western labels hide gelatin/rennet/carmine in unfamiliar names | Vegetarian, Eggless | Largest population; shortest hop from today's product; "eggless" is a gap every Western app misses |
-| **The observant traditional** | 35-year-old Jain/Swaminarayan/Vaishnav parent; needs no-onion-no-garlic or full Jain rules; extended family relies on their judgment | Jain, No Onion No Garlic, Swaminarayan, Satvik | Existing trust base; highest willingness to evangelize; Samta's proven wedge |
+| **The observant traditional** | 35-year-old Jain/Swaminarayan/Vaishnav parent; needs no-onion-no-garlic or full Jain rules; extended family relies on their judgment | Jain, No Onion No Garlic, Swaminarayan, Satvik | Existing trust base; highest willingness to evangelize; Gut Checked's proven wedge |
 | **The gluten-allergic** | 33-year-old with celiac or diagnosed gluten sensitivity; needs maida/sooji/atta/daliya recognized, not just "wheat" — and the compounded-hing trap caught | Gluten-free | Safety-tier need (not lifestyle), high retention, and the Indian-label vocabulary is the differentiator no Western app has |
 | **The lactose-intolerant (often undiagnosed)** | 32-year-old who feels bad after dairy but has never connected it to a label; South Asians have among the world's highest lactase non-persistence rates | Dairy-free / Lactose-free | Huge latent need, low current awareness = "did you know" acquisition content writes itself |
 | **The allergy parent** | 38-year-old checking every school snack for a nut-allergic kid; zero tolerance for error | Peanut-free, Tree-nut-free, Sesame-free, Soy-free | Safety-critical → highest retention and highest forwarding behavior in parent groups |
@@ -432,7 +432,7 @@ customize it anytime, down to single ingredients.
 ```
 
 No community question, no strictness picker, no feature list — but the
-intro DOES name the two things that make Samta different (it learns, and
+intro DOES name the two things that make Gut Checked different (it learns, and
 it's customizable), in two lines, before the first scan. Disclosure-first
 means full value on message one; onboarding IS the first scan.
 
@@ -587,7 +587,7 @@ profile_links                                  ← spouse/caretaker sharing
 ```
 
 **Profile sharing (spouse / caretaker).** A user can share their profile with
-another WhatsApp number: "share my profile with +1…" (or forward Samta's
+another WhatsApp number: "share my profile with +1…" (or forward Gut Checked's
 invite message). The delegate's scans can then run against the linked
 profile — "checking for Anish" switches the active profile for that scan (or
 per-session), reusing the same active-profile resolution the household model
@@ -661,7 +661,7 @@ that:
    generalize the domain/brand for the wider audience). Every verdict is an ad
    that arrives with built-in trust because a family member sent it.
 2. **Family-group mechanics.** "Forward any label photo from your family group
-   to Samta" — the aunties' food-warning chain-message culture, but verified.
+   to Gut Checked" — the aunties' food-warning chain-message culture, but verified.
    A `check for my family` share card after strong verdicts.
 3. **Seasonal spikes as campaigns.** Navratri/Ekadashi, Paryushana (Jain),
    Ramadan (halal): pre-built moments when whole communities suddenly need
@@ -690,7 +690,7 @@ that:
    arrives with a working profile on day one, skipping cold-start entirely.
    The invite message is itself the pitch: "Anish shared their dietary profile
    with you — send me any label photo and I'll check it for them."
-8. **Group-chat presence (later).** Samta as an addable member of family
+8. **Group-chat presence (later).** Gut Checked as an addable member of family
    groups answering @-mentions. High-leverage, but hold until 1:1 UX is tuned.
 
 ### Top-of-mind & activation
@@ -699,7 +699,7 @@ WhatsApp forbids push (paid templates, spam risk) — so top-of-mind comes
 from **placement, rhythm, and other people**, not notifications:
 
 1. **Physical placement at the decision point** — fridge-magnet / pantry
-   QR ("Is it safe? Ask Samta") distributed at temple events and community
+   QR ("Is it safe? Gut Checked") distributed at temple events and community
    fairs; the scan moment lives in the kitchen and the grocery aisle.
 2. **Teach the pin, once** — after the first successful week, one footer
    hint: "pin this chat." A pinned chat is a permanent home-screen slot.
@@ -711,7 +711,7 @@ from **placement, rhythm, and other people**, not notifications:
    the 1:1 product is proven. Content still exists as forwardable 1:1
    material (item 6 below).
 5. **Forwards are the notifications we don't send** — forwarded verdicts
-   and digests re-surface Samta to dormant users via family groups.
+   and digests re-surface Gut Checked to dormant users via family groups.
 
 **Activation hypothesis (to validate, not hardcode): 3 scans across ≥2
 distinct days in week one.** Separate days matter more than count — three
@@ -733,7 +733,7 @@ usage pattern. Instead:
 - **Curiosity chaining** — each verdict's single footer hint tees the next
   specific target ("sauces are where onion-garlic hides — check one next").
 - **Family surprise loop** — "forward this — see whose snack fails":
-  competition lives between relatives, never in Samta's own tone.
+  competition lives between relatives, never in Gut Checked's own tone.
 
 **North-star metric:** weekly returning scanners (not signups). Trust product
 → retention is the whole game. Guardrail metric: soft-ask decline rate (rising

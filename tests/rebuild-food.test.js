@@ -274,7 +274,7 @@ describe('handleRebuildFood — known-ingredient fast path (text, exact tag matc
     await handleRebuildFood('919999999999', 'is honey vegan?', user, intent, env, context);
 
     const [, msg] = sendMessage.mock.calls[0];
-    expect(msg).toMatch(/^Hi, I'm Samta/);
+    expect(msg).toMatch(/^Hi, I'm Gut Checked/);
     expect(msg).toContain('❌'); // the intro rides the real verdict, not a separate message
   });
 
@@ -287,7 +287,7 @@ describe('handleRebuildFood — known-ingredient fast path (text, exact tag matc
     await handleRebuildFood('919999999999', 'is honey vegan?', user, intent, env, context);
 
     const [, msg] = sendMessage.mock.calls[0];
-    expect(msg).not.toMatch(/I'm Samta/);
+    expect(msg).not.toMatch(/I'm Gut Checked/);
   });
 });
 

@@ -10,7 +10,7 @@ Jain families across all generations — grandparents who've observed fasts for 
 
 ## Product Purpose
 
-Samta is a WhatsApp-based AI assistant for the Jain community. It answers questions about fasting rules, tithi, sunrise/sunset timing, and Jain-friendly restaurants. It exists because dietary rules in Jainism are precise, vary by tradition and strictness, and change daily — and the existing options (Google, family WhatsApp groups, scattered websites) are slow, inconsistent, or impersonal. Success looks like a family member trusting Samta the way they'd trust a knowledgeable elder.
+Gut Checked is a WhatsApp-based AI assistant for the Jain community. It answers questions about fasting rules, tithi, sunrise/sunset timing, and Jain-friendly restaurants. It exists because dietary rules in Jainism are precise, vary by tradition and strictness, and change daily — and the existing options (Google, family WhatsApp groups, scattered websites) are slow, inconsistent, or impersonal. Success looks like a family member trusting Gut Checked the way they'd trust a knowledgeable elder.
 
 ## Brand Personality
 

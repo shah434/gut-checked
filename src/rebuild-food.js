@@ -473,7 +473,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
       // same gate or a new user whose first question hits this shortcut
       // ("is gelatin vegan?") gets neither the menu nor any introduction.
       const fastPathIntro = (isNewUser && messageType === 'text')
-        ? `Hi, I'm Samta 😄 I check every ingredient against your own rules.\n\n`
+        ? `Hi, I'm Gut Checked 😄 I check every ingredient against your own rules.\n\n`
         : '';
       // Same settled-categories filter as the main pipeline below — this
       // fast path renders its own verdict, so it needs its own copy of the
@@ -2324,7 +2324,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // A fresh number whose very first message is a photo, OR a real text
     // question, skips the full capabilities menu (worker.js) — their scan or
     // question IS the intro. A one-line identity prefix on this first answer
-    // replaces it, so "who is Samta" still gets answered without a second,
+    // replaces it, so "who is Gut Checked" still gets answered without a second,
     // separate message ahead of the result they're actually waiting for.
     //
     // Widened from image-only to also cover text 2026-08-24 (W3,
@@ -2333,7 +2333,7 @@ export async function handleRebuildFood(phone, text, user, intent, env, context)
     // would land here with NEITHER the menu NOR any introduction at all —
     // worse than the two-message collision it replaced, not better.
     const newUserIntro = (isNewUser && (messageType === 'image' || messageType === 'text'))
-      ? `Hi, I'm Samta 😄 I check every ingredient against your own rules.\n\n`
+      ? `Hi, I'm Gut Checked 😄 I check every ingredient against your own rules.\n\n`
       : '';
     // -- The ONE ask for this turn (2026-07-27) ----------------------------
     // Decided BEFORE the verdict renders, for two reasons: the verdict's own
